@@ -1,5 +1,7 @@
 # CMS core
 
+The [draft Page-only data migration kit](tools/migrate/README.md) inventories the host schema and provides an offline snapshot verifier. It has no database connectivity or production migration command.
+
 `@parker2808/cms-core` exports independently built ESM/CJS subpaths:
 `./contracts`, `./engine`, `./react`, and `./react/server`. B4 provides generic Zod
 page/block/locale/snapshot contracts, `defineBlock`, `createRegistry`, and the
