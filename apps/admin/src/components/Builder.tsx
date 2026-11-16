@@ -1,13 +1,13 @@
 'use client';
 
 import {
-  commitTreeHistory, createTreeHistory, readTree, type TreeDocument, type TreeHistory, type TreeNode,
+  commitTreeHistory, createTreeHistory, type TreeDocument, type TreeHistory, type TreeNode,
   undoTreeHistory, validateTreeForPublish,
 } from '@parker2808/cms-core/tree';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Chrome } from '@/components/Chrome';
-import { hostBlocks } from '@/lib/blocks';
+import { hostBlocks, validHostTree } from '@/lib/blocks';
 import { cms } from '@/lib/client';
 import { copy, type Locale } from '@/lib/copy';
 
@@ -19,7 +19,7 @@ function validDraft(value: unknown): value is PageDraft {
   return typeof record.draftTreeRevision === 'string' && /^\d+$/.test(record.draftTreeRevision) &&
     (record.seoTitleEn === null || typeof record.seoTitleEn === 'string') &&
     (record.seoTitleVi === null || typeof record.seoTitleVi === 'string') &&
-    (record.draftTree === null || readTree(record.draftTree, hostBlocks).ok);
+    (record.draftTree === null || validHostTree(record.draftTree));
 }
 
 type SavedDraft = { mode: 'tree'; revision: string; tree: TreeDocument };
@@ -27,7 +27,7 @@ function validSavedDraft(value: unknown): value is SavedDraft {
   if (!value || typeof value !== 'object') return false;
   const record = value as Record<string, unknown>;
   return record.mode === 'tree' && typeof record.revision === 'string' && /^\d+$/.test(record.revision) &&
-    readTree(record.tree, hostBlocks).ok;
+    validHostTree(record.tree);
 }
 
 function validPublish(value: unknown): value is { key: string; version: number; revision: string } {
@@ -50,11 +50,31 @@ function components(root: TreeNode): Extract<TreeNode, { type: 'component' }>[] 
   return found;
 }
 
+type Component = Extract<TreeNode, { type: 'component' }>;
+function editableProperty(block: Component): 'title' | 'body' | null {
+  if (block.componentType === 'page-header') return 'title';
+  if (block.componentType === 'prose') return 'body';
+  return null;
+}
+function localizedText(value: unknown, locale: Locale, fallback = false): string {
+  if (!value || typeof value !== 'object') return '';
+  const record = value as Record<string, unknown>;
+  return String(record[locale] || (fallback ? record.en : '') || '');
+}
+function blockLabel(block: Component, locale: Locale): string {
+  const props = block.responsive.base;
+  if (block.componentType === 'page-header') return localizedText(props.title, locale, true);
+  if (block.componentType === 'prose') return localizedText(props.body, locale, true);
+  if (block.componentType === 'hero' && props.primaryCta && typeof props.primaryCta === 'object')
+    return localizedText((props.primaryCta as Record<string, unknown>).label, locale, true);
+  return block.componentType;
+}
+
 export function Builder({ locale, pageKey }: { locale: Locale; pageKey: string }) {
   const text = copy[locale];
   const [history, setHistory] = useState<TreeHistory | null>(null);
   const [revision, setRevision] = useState('0');
-  const [selected, setSelected] = useState('heading');
+  const [selected, setSelected] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -82,22 +102,26 @@ export function Builder({ locale, pageKey }: { locale: Locale; pageKey: string }
   useEffect(() => { void load().catch(() => setMessage(text.unavailable)); }, [load, text.unavailable]);
   const blocks = history ? components(history.document.root) : [];
   const selectedBlock = blocks.find(block => block.id === selected);
+  const selectedProperty = selectedBlock ? editableProperty(selectedBlock) : null;
 
-  function edit(value: string) {
-    if (!history || !selectedBlock || busy) return;
-    const result = commitTreeHistory(history, { kind: 'property', nodeId: selected, breakpoint: 'base', key: 'text', value }, { selectedId: selected, at: Date.now(), typing: true }, hostBlocks);
+  function edit(value: string, language: Locale) {
+    if (!history || !selectedBlock || !selectedProperty || busy) return;
+    const previous = selectedBlock.responsive.base[selectedProperty];
+    if (!previous || typeof previous !== 'object') return;
+    const next = { ...previous, [language]: value };
+    const result = commitTreeHistory(history, { kind: 'property', nodeId: selected, breakpoint: 'base', key: selectedProperty, value: next }, { selectedId: selected, at: Date.now(), typing: true }, hostBlocks);
     if (!result.ok) { setMessage(result.code); return; }
     setHistory(result.value);
     treeGeneration.current += 1;
     setDirty(true);
     setMessage('');
   }
-  function add(type: 'heading' | 'paragraph') {
+  function addProse() {
     if (!history || busy) return;
     const section = history.document.root.sections[0];
     if (!section) return;
     const id = `block-${crypto.randomUUID()}`;
-    const node: Extract<TreeNode, { type: 'component' }> = { id, type: 'component', componentType: type, responsive: { base: { text: '' } } };
+    const node: Component = { id, type: 'component', componentType: 'prose', responsive: { base: { body: { en: 'New paragraph', vi: '' } } } };
     const result = commitTreeHistory(history, { kind: 'insert', parentId: section.id, slot: 'content', index: section.content.length, node }, { selectedId: id, at: Date.now() }, hostBlocks);
     if (!result.ok) { setMessage(result.code); return; }
     setHistory(result.value); setSelected(id); setDirty(true);
@@ -141,6 +165,7 @@ export function Builder({ locale, pageKey }: { locale: Locale; pageKey: string }
   async function publish() {
     if (!history || dirty || busy) return;
     if (seoDirty || !seo.en.trim() || !seo.vi.trim()) { setMessage(text.seoRequired); return; }
+    if (!validHostTree(history.document)) { setMessage(text.required); return; }
     const valid = validateTreeForPublish(history.document, hostBlocks);
     if (!valid.ok) { setMessage(text.required); return; }
     setBusy(true);
@@ -155,7 +180,7 @@ export function Builder({ locale, pageKey }: { locale: Locale; pageKey: string }
   }
   return <Chrome locale={locale}><h1>{text.editor}: {pageKey}</h1><p>{text.version}: {revision} {dirty ? '· *' : ''}</p>
     {legacy && <p role="alert">{text.legacy}</p>}
-    <div className="toolbar"><button type="button" onClick={() => add('paragraph')} disabled={!history || busy}>{text.add} {text.paragraph}</button>
+    <div className="toolbar"><button type="button" onClick={addProse} disabled={!history || busy}>{text.add} {text.prose}</button>
       <button type="button" onClick={() => { if (history && !busy) { setHistory(undoTreeHistory(history)); treeGeneration.current += 1; setDirty(true); } }} disabled={!history?.past.length || busy}>{locale === 'vi' ? 'Hoàn tác' : 'Undo'}</button>
       <button type="button" onClick={() => void load()} disabled={busy}>{text.reload}</button>
       <button type="button" onClick={() => void save()} disabled={!dirty || busy}>{text.save}</button>
@@ -168,9 +193,14 @@ export function Builder({ locale, pageKey }: { locale: Locale; pageKey: string }
     </section>}
     <div className="builder"><section aria-label={text.preview}><h2>{text.preview}</h2>
       <div className="canvas">{blocks.map(block => <button className="canvas-block" type="button" key={block.id} disabled={busy} aria-pressed={selected === block.id} onClick={() => setSelected(block.id)}>
-        {block.componentType === 'heading' ? <strong>{String(block.responsive.base.text ?? '')}</strong> : <span>{String(block.responsive.base.text ?? '')}</span>}
+        {block.componentType === 'page-header' || block.componentType === 'hero' ? <strong>{blockLabel(block, locale)}</strong> : <span>{blockLabel(block, locale)}</span>}
       </button>)}</div></section><aside aria-label={text.properties}><h2>{text.properties}</h2>
-      {selectedBlock && <label htmlFor="block-text">{text.selected}: {selectedBlock.componentType === 'heading' ? text.title : text.content}
-        <textarea id="block-text" disabled={busy} value={String(selectedBlock.responsive.base.text ?? '')} onChange={event => edit(event.target.value)} /></label>}
+      {selectedBlock && selectedProperty && <>
+        <label htmlFor="block-text">{text.selected}: {selectedProperty === 'title' ? text.title : text.content}
+          <textarea id="block-text" disabled={busy} value={localizedText(selectedBlock.responsive.base[selectedProperty], 'en')} onChange={event => edit(event.target.value, 'en')} /></label>
+        <label htmlFor="block-text-vi">{selectedProperty === 'title' ? text.titleVi : text.contentVi}
+          <textarea id="block-text-vi" disabled={busy} value={localizedText(selectedBlock.responsive.base[selectedProperty], 'vi')} onChange={event => edit(event.target.value, 'vi')} /></label>
+      </>}
+      {selectedBlock && !selectedProperty && <p>{text.heroReadOnly}</p>}
     </aside></div></Chrome>;
 }

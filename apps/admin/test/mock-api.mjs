@@ -4,7 +4,9 @@ import { URL } from 'node:url';
 
 const tree = { schemaVersion: 1, root: { id: 'page', type: 'page', responsive: { base: {} }, sections: [
   { id: 'section', type: 'section', responsive: { base: {} }, content: [
-    { id: 'heading', type: 'component', componentType: 'heading', responsive: { base: { text: 'Example page', level: 1 } } },
+    { id: 'page-header', type: 'component', componentType: 'page-header', responsive: { base: {
+      eyebrow: { en: 'Page' }, title: { en: 'Example page' },
+    } } },
   ] },
 ] } };
 const respond = (response, status, value, extra = {}) => { response.writeHead(status, { 'content-type': 'application/json', ...extra }); response.end(JSON.stringify(value)); };

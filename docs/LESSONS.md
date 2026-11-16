@@ -36,3 +36,5 @@
   approved single-host, locked migration gate and disable auto-deploy until verified.
 - 2026-11-16: Direct Vercel rewrites to an API would bypass the admin route's
   Origin/CSRF and cookie checks; use the protected server-side proxy instead.
+- 2026-11-16: Core tree validation also recognizes starter blocks when a host
+  registry is passed; enforce the API's host component allowlist separately.

@@ -42,6 +42,8 @@ for (const locale of ['en', 'vi']) for (const width of [390, 768, 1440]) {
     await expect(page.getByRole('status')).toHaveText(locale === 'en' ? 'SEO titles saved.' : 'Đã lưu tiêu đề SEO.');
     await expect(page.getByText(/Revision: 2|Phiên bản: 2/)).toBeVisible();
     await page.getByRole('textbox', { name: locale === 'en' ? /Selected block: Title/ : /Khối đã chọn: Tiêu đề/ }).fill('Updated heading');
+    await page.getByRole('button', { name: locale === 'en' ? 'Add Prose' : 'Thêm Văn bản' }).click();
+    await expect(page.getByRole('button', { name: 'New paragraph' })).toBeVisible();
     await page.getByRole('button', { name: locale === 'en' ? 'Save draft' : 'Lưu bản nháp' }).click();
     await expect(page.getByRole('status')).toHaveText(locale === 'en' ? 'Draft saved.' : 'Đã lưu bản nháp.');
     await expect(page.getByText(/Revision: 3|Phiên bản: 3/)).toBeVisible();

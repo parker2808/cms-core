@@ -33,6 +33,9 @@
   nested Markdown media references are explicit gates; B0 and production rollout remain blocked.
   The built admin is reached through ephemeral HTTPS in CI so its production
   origin policy remains strict while exercising the real login and proxy.
+- B3's draft editor now accepts only B2's hero/page-header/prose host subset;
+  page-header and prose text have EN/VI fields, while hero props stay read-only.
+  Core's starter blocks require an explicit B3 allowlist check before writes.
 - Render's Blueprint schema CI check is only structural validation; it is not
   evidence that the B2 image builds, the B3 app is secure or Free is available.
 - The manual migration script guards one approved host with an atomic lock and
