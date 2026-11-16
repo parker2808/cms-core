@@ -1,0 +1,44 @@
+name: Deploy configuration checks
+
+on:
+  pull_request:
+    paths:
+      - render.yaml
+      - apps/api/Dockerfile
+      - apps/admin/vercel.json
+      - .github/workflows/deploy-config.yml
+  push:
+    branches: [main]
+    paths:
+      - render.yaml
+      - apps/api/Dockerfile
+      - apps/admin/vercel.json
+      - .github/workflows/deploy-config.yml
+
+permissions:
+  contents: read
+
+jobs:
+  blueprint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate Render Blueprint against public schema
+        run: |
+          python -m pip install --disable-pip-version-check check-jsonschema==0.39.0
+          curl --fail --silent --show-error --location --retry 3 --max-time 30 https://render.com/schema/render.yaml.json -o "$RUNNER_TEMP/render-schema.json"
+          check-jsonschema --schemafile "$RUNNER_TEMP/render-schema.json" render.yaml
+      - name: Check Vercel site headers and no direct admin rewrite
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          config = json.loads(Path('apps/admin/vercel.json').read_text())
+          assert config['framework'] == 'nextjs'
+          assert any(rule['source'] == '/(.*)' and any(header == {'key': 'X-Robots-Tag', 'value': 'noindex, nofollow'} for header in rule['headers']) for rule in config['headers'])
+          assert not any(rule['source'].startswith('/api/cms') for rule in config.get('rewrites', []))
+          PY

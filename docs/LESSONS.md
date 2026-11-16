@@ -27,3 +27,8 @@
   Next sees the correct request scheme, instead of weakening that guard.
 - 2026-11-16: Use exact button names in stateful browser flows and avoid
   retrying a publish test against the same seeded database.
+- 2026-11-16: Render Free cannot use `preDeployCommand`; schema-checked IaC
+  must not silently trigger database migrations at startup. Keep a separately
+  approved single-host, locked migration gate and disable auto-deploy until verified.
+- 2026-11-16: Direct Vercel rewrites to an API would bypass the admin route's
+  Origin/CSRF and cookie checks; use the protected server-side proxy instead.
