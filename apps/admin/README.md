@@ -46,7 +46,8 @@ Run `pnpm --filter @parker2808/cms-core build`, then
 ## Real API integration gate (draft)
 
 The `B2 B3 real integration` Actions job starts the built API and admin against
-an isolated `cms_ci` MySQL service behind ephemeral local HTTPS. It seeds a synthetic user and unpublished
+an isolated `cms_ci` MySQL service. The production build serves local HTTPS
+directly; the API uses an ephemeral HTTPS test proxy. It seeds a synthetic user and unpublished
 tree through the API, then runs `playwright.integration.config.ts` against the
 built admin and its same-origin proxy. This gate checks that draft edits remain
 private until publish, EN/VI public reads reflect the published snapshot,

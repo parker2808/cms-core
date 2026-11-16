@@ -6,7 +6,7 @@ const [certificate, key] = process.argv.slice(2);
 if (!certificate || !key) throw new Error('Local test certificate and key required');
 const tls = { cert: readFileSync(certificate), key: readFileSync(key) };
 
-for (const [publicPort, internalPort] of [[3100, 3101], [4100, 4101]]) {
+for (const [publicPort, internalPort] of [[4100, 4101]]) {
   https.createServer(tls, (request, response) => {
     const upstream = http.request({ hostname: '127.0.0.1', port: internalPort,
       path: request.url, method: request.method,

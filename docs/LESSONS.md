@@ -23,4 +23,5 @@
 - 2026-11-16: Check the exact consumer route and versioned envelope alongside
   the publisher flow; also inspect localized Markdown for media references before publish.
 - 2026-11-16: A production-built Next app enforces HTTPS at its origin guard;
-  use ephemeral local TLS for browser integration instead of weakening that guard.
+  serve the build with direct ephemeral local TLS for browser integration so
+  Next sees the correct request scheme, instead of weakening that guard.
