@@ -5,6 +5,8 @@ This repository is a pnpm workspace. The root remains the standalone library;
 B2/B3 application PRs. See `STRUCTURE.md` and `PROJECT_CONTEXT.md`. No package
 exports or deployment behavior change in the workspace skeleton.
 
+The [independent admin-site plan](./docs/plans/admin-site.md) is a proposed Goal B architecture, not a deployment or data-migration authorization.
+
 This is the private, standalone `0.1.0` package. Pull requests and `main` run
 `.github/workflows/release-gate.yml` with a frozen install, typecheck, lint,
 dependency-boundary gate, package tests, exact 26-file tarball allowlist,
