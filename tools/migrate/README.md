@@ -27,6 +27,21 @@ The schema has **26 Prisma models and three implicit join tables**. Bundle v1 tr
 
 ## Proposed versioned read-only export
 
+### B1 offline commands (not a production authorization)
+
+Only the GitHub Actions disposable-MySQL service has executed the following flow. No production source or target connection has been attempted. Before any real export the plan owner must approve the author-provenance and media-retention policy; the verifier currently **rejects** non-null `createdById` and recognizable embedded media references. A zero-row or synthetic rehearsal does not prove live data is importable. Raw NDJSON is **not encrypted** by this draft tool: do not export real rows until an approved encryption, ACL, transport and retention procedure exists.
+
+The `export` command accepts `--source-connection-file` (owner-owned regular file, mode 0600, containing only the MySQL connection URL), `--source-commit` (full 40-character source SHA) and `--out` (new directory outside any Git checkout). `import` accepts `--target-connection-file` (same file restrictions) and `--bundle` (private directory outside any checkout). No URL, credentials, row data, digest or path is printed. Paths are operator-supplied; **never** pass a production credential during development or CI. CLI syntax:
+
+```sh
+node tools/migrate/cli.mjs export --source-connection-file /outside/credentials/source-url --source-commit <40-hex-sha> --out /outside/bundles/page-cut
+node tools/migrate/cli.mjs import --target-connection-file /outside/credentials/target-url --bundle /outside/bundles/page-cut
+```
+
+The exporter uses one `REPEATABLE-READ` connection and `START TRANSACTION WITH CONSISTENT SNAPSHOT`, checks all three tables' column names, pages by ID with prepared SELECTs and rolls back its read transaction. The source query path refuses non-SELECT statements; transaction start/rollback are fixed control statements. Grant the source account **SELECT only** on the three Page tables (and the necessary metadata access). TiDB's `READ ONLY` transaction keyword does **not** enforce read-only semantics, so the account's privileges and this code-level query allowlist are separate gates. The manifest includes `format`, `version`, `sourceCommit`, expected column-schema checksum, a server timestamp marking when the consistent transaction began (not an MVCC snapshot ID), three `{file,count,sha256}` records and a published-tree checksum; the data files are canonical ID-sorted NDJSON. Temporary files are created under mode 0700/0600 and atomically renamed only after validation. A failed attempt removes its temporary bundle.
+
+The importer requires pre-created **target-only** Page tables with identical column names and an empty target, or an already identical full import. Within one target transaction it inserts pages with null published pointers, versions and blocks, restores pointers, compares every row and published tree, then commits. A rerun on identical rows is a no-op; mismatch/partial state rolls back without overwriting. It does not create schemas, disable FKs, synthesize users, delete existing target rows or touch the source. The manifest checksum guards corruption, not authenticity: an independently approved signature/transport and target-auth/schema policy remain pre-cutover gates.
+
 1. The separate plan decides source freeze and routing; do not assume a consistent snapshot while writes continue. Give the source exporter a **SELECT-only DB identity** scoped to the three physical Page tables; never INSERT/UPDATE/DELETE/DDL/GRANT on source. A snapshot/transaction command is allowed only if confirmed compatible with the source engine, and never changes source records.
 2. Pin schema and cut marker, obtain one consistent read snapshot covering all three Page tables, and fail closed if stable snapshot semantics or privileges cannot be demonstrated (TiDB Starter compatibility to be validated). Bounded keyset `SELECT` by `id` must stay in that same snapshot. Do not access `user` or other excluded tables, even for counts, in this bundle.
    The planned query shape per table is `SELECT <approved columns> FROM <approved table> WHERE id > ? ORDER BY id LIMIT ?`; bind values, allowlist table/column names and retain the same snapshot session across all pages.

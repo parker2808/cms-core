@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add draft SELECT-only consistent Page snapshot bundle and idempotent target import with checksums, tested only against synthetic disposable MySQL.
 - Draft Page migration kit: strict three-table schema and unresolved author/media checks, plus synthetic import verification in an ephemeral MySQL CI service. No production migration runner.
 
 ## 0.1.0

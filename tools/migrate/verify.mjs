@@ -43,7 +43,7 @@ function assertRowContract(table, row) {
   }
 }
 
-function canonical(value) {
+export function canonical(value) {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') {
     return JSON.stringify(value);
   }

@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import process from 'node:process';
 import { test } from 'node:test';
 
+import { importSnapshot, readBundle, readSourceSnapshot, writeBundle } from './bundle.mjs';
 import { syntheticSnapshot } from './fixture.mjs';
 import { verifySnapshots } from './verify.mjs';
 
@@ -13,6 +17,7 @@ test('imports the three Page tables into an isolated MySQL database and verifies
   const database = `cms_migration_rehearsal_${randomBytes(6).toString('hex')}`;
   const connection = await createConnection({ host: '127.0.0.1', user: 'root', timezone: 'Z' });
   const source = syntheticSnapshot();
+  const bundleParent = await mkdtemp(path.join(os.tmpdir(), 'cms-page-db-test-'));
   try {
     await connection.query(`CREATE DATABASE \`${database}\``);
     await connection.query(`USE \`${database}\``);
@@ -53,6 +58,18 @@ test('imports the three Page tables into an isolated MySQL database and verifies
         block.isVisible, new Date(block.createdAt), new Date(block.updatedAt)]);
     await connection.execute('UPDATE page SET publishedVersionId = ? WHERE id = ?', [page.publishedVersionId, page.id]);
 
+    const { snapshot: exported, snapshotMarker } = await readSourceSnapshot(connection);
+    assert.equal(verifySnapshots(source, exported).ok, true);
+    const bundlePath = path.join(bundleParent, 'bundle');
+    await writeBundle(exported, bundlePath, 'a'.repeat(40), snapshotMarker);
+    const imported = await readBundle(bundlePath);
+    await connection.execute('UPDATE page SET publishedVersionId = NULL');
+    await connection.execute('DELETE FROM page_block');
+    await connection.execute('DELETE FROM page_version');
+    await connection.execute('DELETE FROM page');
+    assert.deepEqual(await importSnapshot(connection, imported), { alreadyImported: false });
+    assert.deepEqual(await importSnapshot(connection, imported), { alreadyImported: true });
+
     const [pages] = await connection.query('SELECT * FROM page ORDER BY id');
     const [versions] = await connection.query('SELECT * FROM page_version ORDER BY id');
     const [blocks] = await connection.query('SELECT * FROM page_block ORDER BY id');
@@ -67,10 +84,12 @@ test('imports the three Page tables into an isolated MySQL database and verifies
     const target = { page: normalize(pages), page_version: normalize(versions), page_block: normalize(blocks) };
     assert.equal(verifySnapshots(source, target).ok, true);
     await connection.execute('UPDATE page_block SET sortOrder = 2 WHERE id = ?', [block.id]);
+    await assert.rejects(importSnapshot(connection, imported), /Target is not identical/);
     const [modifiedBlocks] = await connection.query('SELECT * FROM page_block ORDER BY id');
     assert.equal(verifySnapshots(source, { ...target, page_block: normalize(modifiedBlocks) }).tables.page_block.mismatches, 1);
   } finally {
     await connection.query(`DROP DATABASE IF EXISTS \`${database}\``);
     await connection.end();
+    await rm(bundleParent, { recursive: true, force: true });
   }
 });

@@ -8,7 +8,7 @@ Gitleaks scan. A private GitHub Release tarball is the distribution artifact;
 the package is not published to a public registry. The host applications are not
 switched to this artifact by this release.
 
-The [draft Page-only data migration kit](tools/migrate/README.md) inventories the host schema and provides an offline snapshot verifier. It has no production database connectivity or cutover command.
+The [draft Page-only data migration kit](tools/migrate/README.md) inventories the host schema, provides a fail-closed verifier and stages a SELECT-only snapshot/export and target-only import runner. Its only database test uses disposable CI MySQL with synthetic rows; it has no production cutover authorization.
 
 `@parker2808/cms-core` exports independently built ESM/CJS subpaths:
 `./contracts`, `./engine`, `./react`, and `./react/server`. B4 provides generic Zod
