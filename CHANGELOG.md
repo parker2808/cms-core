@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Document proposed free-tier independent CMS provisioning, Page-only cutover and signed published-content consumer contract; no infrastructure or runtime change.
+- Specify durable cross-instance webhook delivery completion and retry gates; no runtime change.
 - Add private API/admin workspace placeholders without changing the root library
   exports or standalone release gate.
 

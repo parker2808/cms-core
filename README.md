@@ -6,6 +6,7 @@ B2/B3 application PRs. See `STRUCTURE.md` and `PROJECT_CONTEXT.md`. No package
 exports or deployment behavior change in the workspace skeleton.
 
 The [independent admin-site plan](./docs/plans/admin-site.md) is a proposed Goal B architecture, not a deployment or data-migration authorization.
+Its [provisioning and Page-only rollout runbook](./docs/runbooks/admin-site-rollout.md) and [published-Page consumer contract](./docs/specs/admin-site-consumer-cutover.md) are proposals, not executable production authorization.
 
 This is the private, standalone `0.1.0` package. Pull requests and `main` run
 `.github/workflows/release-gate.yml` with a frozen install, typecheck, lint,
