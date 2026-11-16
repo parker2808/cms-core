@@ -1,5 +1,5 @@
-import { mkdir, rmdir, stat } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { mkdir, rmdir, stat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 
 const file = process.argv[2];
@@ -11,7 +11,7 @@ if (((await stat(file)).mode & 0o777) !== 0o600) throw new Error('CMS DB env fil
 // second invocation on that host; a stale lock requires manual investigation.
 await mkdir(dirname(lock), { recursive: true });
 try { await mkdir(lock); } catch (error) {
-  if (error.code === 'EEXIST') throw new Error('CMS migration already locked; inspect before retry');
+  if (error.code === 'EEXIST') throw new Error('CMS migration already locked; inspect before retry', { cause: error });
   throw error;
 }
 try {
