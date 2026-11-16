@@ -12,7 +12,8 @@
   Blueprint and Docker build/start contract; migration remains a one-off gate.
 - `apps/admin/vercel.json`: Next.js and noindex headers; the B3 application
   owns its authenticated same-origin API proxy and environment configuration.
-- `.github/workflows/deploy-config.yml`: schema and header checks, not a deploy.
+- `.github/workflows/deploy-config.yml`: schema/header checks and a parallel
+  disposable-MySQL Docker smoke job against a pinned B2 head, not a deploy.
 - `scripts/migrate-cms-once.mjs`: manual, locked one-off Prisma migration runner
   for the sole approved operator host; never called by service startup or CI.
 

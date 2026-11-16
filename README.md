@@ -13,6 +13,7 @@ The B2 API is developed in a separate draft PR under `apps/api`. Its versioned
 `/api/public/pages/:key` DTO, isolated database guard, shared EN/VI fixtures,
 and disposable-DB test boundary are in
 [`apps/api/README.md`](./apps/api/README.md); B3 remains mock-only until review.
+The deploy-config CI also builds the Dockerfile against the pinned reviewed B2 API head and runs a disposable-MySQL migration, Page read test and health probe. This is pre-provisioning evidence only; the runbook lists the gated apply sequence.
 
 This is the private, standalone `0.1.0` package. Pull requests and `main` run
 `.github/workflows/release-gate.yml` with a frozen install, typecheck, lint,
