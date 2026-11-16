@@ -1,6 +1,6 @@
 {
   "name": "@parker2808/cms-core",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "packageManager": "pnpm@10.34.9",
   "license": "UNLICENSED",

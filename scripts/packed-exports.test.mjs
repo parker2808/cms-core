@@ -17,6 +17,17 @@ test('packed tarball installs with only subpath exports', { timeout: 60_000 }, (
     });
     const tarballs = readdirSync(scratchDirectory).filter((name) => name.endsWith('.tgz'));
     assert.equal(tarballs.length, 1);
+    const packedFiles = execFileSync('tar', ['-tzf', join(scratchDirectory, tarballs[0])], {
+      encoding: 'utf8',
+    })
+      .trim()
+      .split('\n');
+    assert.equal(packedFiles.length, 26);
+    assert.deepEqual(packedFiles, [...new Set(packedFiles)]);
+    assert.ok(packedFiles.includes('package/package.json'));
+    assert.ok(packedFiles.includes('package/README.md'));
+    assert.ok(packedFiles.includes('package/LICENSE'));
+    assert.ok(packedFiles.every((path) => /^(?:package\/(?:package\.json|README\.md|LICENSE)|package\/dist\/[^/]+)$/.test(path)));
     const consumerDirectory = join(scratchDirectory, 'consumer');
     mkdirSync(consumerDirectory);
     writeFileSync(

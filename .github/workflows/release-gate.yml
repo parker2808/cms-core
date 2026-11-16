@@ -1,0 +1,41 @@
+name: Standalone release gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  standalone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - name: Install frozen dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Lint
+        run: pnpm lint
+      - name: Dependency boundary
+        run: pnpm check:deps
+      - name: Build and tests, including installed tarball exports and file list
+        run: pnpm test
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+      - name: Scan complete retained Git history
+        run: |
+          go install github.com/gitleaks/gitleaks/v8@v8.29.0
+          "$(go env GOPATH)/bin/gitleaks" git --redact --log-opts=HEAD --report-format=json --report-path="$RUNNER_TEMP/cms-core-gitleaks.json"
