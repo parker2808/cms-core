@@ -36,8 +36,8 @@ export default tseslint.config(
     },
   },
   {
-    files: ['scripts/**/*.{js,mjs}', 'test/**/*.{js,mjs}'],
-    languageOptions: { globals: { console: 'readonly', process: 'readonly' } },
+    files: ['scripts/**/*.{js,mjs}', 'test/**/*.{js,mjs}', 'apps/*/test/**/*.{js,mjs}'],
+    languageOptions: { globals: { console: 'readonly', fetch: 'readonly', process: 'readonly' } },
   },
   eslintConfigPrettier,
 );
