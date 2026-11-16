@@ -10,3 +10,7 @@
   Set-Cookie after setting the admin CSRF cookie; NextResponse.cookies.set can
   replace manually appended headers. Test the subsequent authenticated GET,
   then save/publish against the API's distinct acknowledgement DTOs.
+- 2026-11-16: A null CMS draft tree can coexist with legacy blocks. Never
+  substitute a starter tree and overwrite those blocks; fail closed until
+  migration has been reviewed. Require both persisted locale SEO titles before
+  publish and preserve unsaved changes across in-flight saves.

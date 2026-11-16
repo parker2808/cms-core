@@ -4,6 +4,8 @@
 
 - Draft isolated Next 16 CMS admin with EN/VI, light/dark, core tree editing,
   host-only CMS Page proxy and mock-backed unit/axe/keyboard CI. No deployment.
+- B3 draft admin: prevent implicit legacy-tree overwrite, handle concurrent
+  saves safely, save required bilingual SEO titles via CAS, and SSR locale lang.
 - Add private API/admin workspace placeholders without changing the root library
   exports or standalone release gate.
 
