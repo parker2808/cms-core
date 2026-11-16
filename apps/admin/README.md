@@ -23,6 +23,8 @@ the B2 exact-head integration gate. The editor currently supports heading and
 paragraph text (including core tree validation/CAS); the other host-specific
 blocks and full visual builder parity are not implemented. Do not point this
 app at lil.p or deploy it until B2 and independent review land.
+The proxy allowlist includes B2's version list and
+`/admin/pages/:key/versions/:version/restore`; the UI does not expose restore.
 
 The mock now checks the login session and CSRF/Origin on draft and publish
 mutations. Draft GET uses `draftTreeRevision`; draft PUT acknowledges
