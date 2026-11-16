@@ -4,7 +4,7 @@ import simpleImportSort from 'eslint-plugin-simple-import-sort';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'node_modules/**'] },
+  { ignores: ['dist/**', 'node_modules/**', '**/.next/**', 'graphify-out/**', '**/next-env.d.ts'] },
   eslint.configs.recommended,
   tseslint.configs.recommended,
   {

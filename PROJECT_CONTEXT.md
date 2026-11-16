@@ -13,3 +13,8 @@
   install; its packed export and exact file-list assertions must still pass.
 - The B2 API PR will add disposable-database CI and source-independent auth.
   No infrastructure provisioning, deployment or production migration is granted.
+- B3 admin is stacked on skeleton #5. Mock-only security/unit + sharded browser
+  coverage must not be represented as B2 integration. Host block definitions
+  belong in `apps/admin`, and its proxy fails closed without explicit origins.
+  B2 auth/CAS response contracts need an exact-head integration review before
+  enabling real Page writes or provisioning an admin site.

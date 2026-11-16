@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Draft isolated Next 16 CMS admin with EN/VI, light/dark, core tree editing,
+  host-only CMS Page proxy and mock-backed unit/axe/keyboard CI. No deployment.
 - Add private API/admin workspace placeholders without changing the root library
   exports or standalone release gate.
 
