@@ -13,7 +13,7 @@ mutations require an exact `Origin` and `X-CMS-CSRF` header. Auth:
 | Method | Route | Request | Response |
 | --- | --- | --- | --- |
 | POST | `/auth/login` | `{email,password}` | `{csrfToken}` plus `__Host-cms_session` Secure/HttpOnly cookie |
-| GET | `/auth/session` | cookie | `{userId}` |
+| GET | `/auth/session` | cookie | `{userId,csrfToken}`; recover the CSRF header after a page refresh, never persist it in local storage |
 | POST | `/auth/logout` | cookie + CSRF | `{ok:true}` plus cleared cookie |
 | GET | `/admin/pages` | cookie | array of `{key,draftTreeRevision,publishedAt}` |
 | POST | `/admin/pages` | `{key,title?,locale:'en'|'vi'}` | `{key,draftTreeRevision}` |

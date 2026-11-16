@@ -65,6 +65,11 @@ after(async () => {
 });
 
 test('authenticated Page CAS, immutable publish and public snapshot boundary', async () => {
+  const resumedSession = await request('/auth/session');
+  assert.equal(resumedSession.status, 200);
+  const recovered = await resumedSession.json() as { userId: string; csrfToken: string };
+  assert.equal(recovered.csrfToken, csrfToken);
+  csrfToken = recovered.csrfToken;
   assert.equal((await request(`/admin/pages/${key}`, 'GET', undefined, false)).status, 401);
   assert.equal((await request(`/public/pages/${key}`)).status, 404);
   const created = await request('/admin/pages', 'POST', { key, locale: 'en', title: 'Fixture' });
@@ -97,4 +102,6 @@ test('authenticated Page CAS, immutable publish and public snapshot boundary', a
     { expectedRevision: '3' });
   assert.equal(restored.status, 201);
   assert.equal((await restored.json() as { revision: string }).revision, '4');
+  assert.equal((await request('/auth/logout', 'POST')).status, 201);
+  assert.equal((await request('/auth/session')).status, 401);
 });

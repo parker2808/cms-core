@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import {
   Body, CanActivate, Controller, ExecutionContext, ForbiddenException, Get,
@@ -13,6 +13,10 @@ import { apiConfig } from './config.js';
 import { Database } from './database.js';
 
 const tokenHash = (value: string) => createHash('sha256').update(value).digest('hex');
+const csrfForSession = (token: string) => createHmac('sha256', token)
+  .update('cms-csrf-v1').digest('base64url');
+const sessionToken = (request: Request) => request.header('cookie')?.split(';').map((part) => part.trim())
+  .find((part) => part.startsWith('__Host-cms_session='))?.slice('__Host-cms_session='.length);
 const loginSchema = z.strictObject({ email: z.email().max(254), password: z.string().min(1) });
 export type AuthenticatedRequest = Request & { cmsUser?: { id: string }; cmsSession?: string };
 
@@ -42,7 +46,7 @@ export class AuthService {
       throw new UnauthorizedException();
     }
     const token = randomBytes(32).toString('base64url');
-    const csrfToken = randomBytes(32).toString('base64url');
+    const csrfToken = csrfForSession(token);
     const session = await this.database.adminSession.create({ data: {
       userId: user.id, tokenHash: tokenHash(token), csrfHash: tokenHash(csrfToken),
       expiresAt: new Date(Date.now() + 8 * 60 * 60 * 1000),
@@ -51,9 +55,7 @@ export class AuthService {
   }
 
   async authenticate(request: AuthenticatedRequest) {
-    const cookie = request.header('cookie')?.split(';').map((part) => part.trim())
-      .find((part) => part.startsWith('__Host-cms_session='));
-    const token = cookie?.slice('__Host-cms_session='.length);
+    const token = sessionToken(request);
     if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new UnauthorizedException();
     const session = await this.database.adminSession.findUnique({
       where: { tokenHash: tokenHash(token) },
@@ -103,7 +105,7 @@ export class AuthController {
   @Get('session')
   @UseGuards(SessionGuard)
   session(@Req() request: AuthenticatedRequest) {
-    return { userId: request.cmsUser!.id };
+    return { userId: request.cmsUser!.id, csrfToken: csrfForSession(sessionToken(request)!) };
   }
 
   @Post('logout')

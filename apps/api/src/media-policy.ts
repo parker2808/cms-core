@@ -10,14 +10,17 @@ export async function assertMediaReferences(
   },
 ): Promise<void> {
   const urls = new Set<string>();
-  const inspect = (value: unknown): void => {
-    if (Array.isArray(value)) return value.forEach(inspect);
+  const inspect = (value: unknown, inMedia = false): void => {
+    if (Array.isArray(value)) return value.forEach((item) => inspect(item, inMedia));
     if (!value || typeof value !== 'object') return;
     for (const [key, child] of Object.entries(value)) {
-      if (/(?:media|image|asset|resume)(?:[A-Z]\w*)?Id$/i.test(key) && child != null) {
+      const mediaField = /^(?:media|image|asset|resume|avatar|photo|poster|thumbnail|video)(?:[A-Z]\w*)?$/i.test(key);
+      if (((inMedia && /^id$/i.test(key)) ||
+          /(?:media|image|asset|resume|avatar|photo|poster|thumbnail|video)(?:[A-Z]\w*)?Id$/i.test(key)) && child != null) {
         throw new BadRequestException('Unmapped media reference');
       }
-      if (/(?:src|mediaUrl|assetUrl|imageUrl|resumeUrl)$/i.test(key) &&
+      if ((/(?:src|mediaUrl|assetUrl|imageUrl|resumeUrl)$/i.test(key) ||
+          (inMedia && /^(?:url|href)$/i.test(key)) || mediaField) &&
           typeof child === 'string' && child.trim()) {
         let origin: string;
         try {
@@ -29,7 +32,7 @@ export async function assertMediaReferences(
         }
         if (!apiConfig().mediaOrigins.includes(origin)) throw new BadRequestException('Unapproved media origin');
         urls.add(child);
-      } else inspect(child);
+      } else inspect(child, inMedia || mediaField);
     }
   };
   inspect(input);

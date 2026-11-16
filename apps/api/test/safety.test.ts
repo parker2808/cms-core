@@ -21,9 +21,19 @@ test('media policy rejects unmapped IDs, unapproved hosts and missing assets', a
   process.env.CMS_ADMIN_ORIGIN = 'http://localhost:3000';
   process.env.CMS_MEDIA_ORIGINS = 'https://assets.example.test';
   await assert.rejects(assertMediaReferences({ mediaId: 42 }), BadRequestException);
+  await assert.rejects(assertMediaReferences({ image: { id: 42 } }), BadRequestException);
+  await assert.rejects(assertMediaReferences({ blocks: [{ props: { asset: { details: { id: 42 } } } }] }),
+    BadRequestException);
+  await assertMediaReferences({ blocks: [{ id: 42, props: { label: 'Safe' } }] });
   await assert.rejects(assertMediaReferences({ src: 'https://unapproved.example.test/image.png' }),
+    BadRequestException);
+  await assert.rejects(assertMediaReferences({ image: { url: 'https://unapproved.example.test/image.png' } }),
+    BadRequestException);
+  await assert.rejects(assertMediaReferences({ image: 'https://unapproved.example.test/image.png' }),
     BadRequestException);
   await assert.rejects(assertMediaReferences({ imageUrl: 'https://assets.example.test/missing.png' },
     async () => false), BadRequestException);
   await assertMediaReferences({ imageUrl: 'https://assets.example.test/present.png' }, async () => true);
+  await assertMediaReferences({ image: { url: 'https://assets.example.test/present.png' } },
+    async () => true);
 });
