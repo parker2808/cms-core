@@ -25,3 +25,5 @@
 - 2026-11-16: A production-built Next app enforces HTTPS at its origin guard;
   serve the build with direct ephemeral local TLS for browser integration so
   Next sees the correct request scheme, instead of weakening that guard.
+- 2026-11-16: Use exact button names in stateful browser flows and avoid
+  retrying a publish test against the same seeded database.

@@ -26,7 +26,7 @@ test('real API + admin: unpublished draft stays private, published EN/VI persist
   const unpublishedThroughProxy = await page.request.get(`/api/cms/public/pages/${key}?locale=en`);
   expect(unpublishedThroughProxy.status()).toBe(404);
 
-  await page.getByRole('button', { name: 'Publish' }).click();
+  await page.getByRole('button', { name: 'Publish', exact: true }).click();
   await expect(page.getByRole('status')).toHaveText('Published.');
   for (const [locale, title] of [['en', 'Synthetic English'], ['vi', 'Tiêu đề thử nghiệm']]) {
     const response = await request.get(`${api}?locale=${locale}`);

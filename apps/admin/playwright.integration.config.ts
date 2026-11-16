@@ -4,7 +4,7 @@ export default defineConfig({
   testDir: './e2e',
   testMatch: 'real-api.spec.ts',
   timeout: 45_000,
-  retries: process.env.CI ? 1 : 0,
+  retries: 0,
   use: {
     baseURL: 'https://localhost:3100',
     ignoreHTTPSErrors: true,
