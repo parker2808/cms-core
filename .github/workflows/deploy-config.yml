@@ -42,3 +42,53 @@ jobs:
           assert any(rule['source'] == '/(.*)' and any(header == {'key': 'X-Robots-Tag', 'value': 'noindex, nofollow'} for header in rule['headers']) for rule in config['headers'])
           assert not any(rule['source'].startswith('/api/cms') for rule in config.get('rewrites', []))
           PY
+
+  docker-api-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: disposable-ci-only
+          MYSQL_DATABASE: cms_ci
+          MYSQL_USER: cms_ci
+          MYSQL_PASSWORD: disposable-ci-only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -u cms_ci --password=disposable-ci-only"
+          --health-interval=5s --health-timeout=5s --health-retries=10
+    env:
+      CMS_DATABASE_URL: mysql://cms_ci:disposable-ci-only@127.0.0.1:3306/cms_ci
+      CMS_DATABASE_NAME: cms_ci
+      CMS_ADMIN_ORIGIN: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out reviewed B2 API source at exact head
+        uses: actions/checkout@v4
+        with:
+          ref: 745addbafebace01eff07f5a50555e5664ba47a9
+          path: b2-source
+      - name: Build B2 source with this PR's Docker contract
+        run: |
+          cp apps/api/Dockerfile b2-source/apps/api/Dockerfile
+          cp .dockerignore b2-source/.dockerignore
+          docker build -f b2-source/apps/api/Dockerfile -t cms-api-smoke:${{ github.sha }} b2-source
+      - name: Migrate disposable CMS database and verify Page read in image
+        run: |
+          docker run --rm --network host -e CMS_DATABASE_URL -e CMS_DATABASE_NAME -e CMS_ADMIN_ORIGIN cms-api-smoke:${{ github.sha }} pnpm --filter @parker2808/cms-api db:deploy
+          docker run --rm --network host -e CMS_DATABASE_URL -e CMS_DATABASE_NAME -e CMS_ADMIN_ORIGIN cms-api-smoke:${{ github.sha }} pnpm --filter @parker2808/cms-api test:e2e
+      - name: Start built image and probe B2 health route
+        run: |
+          container=$(docker run --rm --detach --network host -e CMS_DATABASE_URL -e CMS_DATABASE_NAME -e CMS_ADMIN_ORIGIN cms-api-smoke:${{ github.sha }})
+          trap 'docker stop "$container" >/dev/null' EXIT
+          for attempt in {1..20}; do
+            if curl --fail --silent --show-error http://127.0.0.1:3001/api/cms/health -o /tmp/cms-health.json; then
+              python -c "import json; assert json.load(open('/tmp/cms-health.json')) == {'status': 'ok'}"
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs "$container"
+          exit 1

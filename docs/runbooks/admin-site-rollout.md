@@ -37,3 +37,27 @@ Service creation, migrations, probes and copy are **not** performed by this runb
 - `render.yaml` declares a single Free Docker web service, automatic deploys off, no disk or add-ons, with only environment names (`sync: false`). `apps/api/Dockerfile` defines the build and start commands. The current skeleton has no B2 API implementation: do not provision until the B2 build, health route, target identity guard and exact-head tests are accepted. CI validates the Blueprint against Render's public schema; that is not a build or deploy proof. `sync: false` prompts for values only at initial Blueprint creation; subsequent secret changes require a separate controlled setting step.
 - Render Free does **not** support `preDeployCommand`. Do not use `initialDeployHook`, startup or per-instance init for Prisma migration. After the coordinator's step-specific go and B2 landing, run `node scripts/migrate-cms-once.mjs ~/.config/cms-core/db.env` from the repo root on the **sole approved migration host**. The script requires an owner-only env file, an atomic local lock, a `cms_` target database name matching the URL path, then runs `prisma migrate deploy` once and removes the lock. A stale lock requires investigation, never blind deletion. Exclude all other migration runners operationally; this host-local lock cannot coordinate across hosts. Record the Prisma migration ledger afterward. No runner or credential handoff is installed by this PR: without approved single-runner exclusivity and the target-only identity proof, **STOP** before migration or deploy.
 - Set the separate Vercel project's Root Directory to `apps/admin` in project settings; `apps/admin/vercel.json` declares Next.js and a sitewide `X-Robots-Tag: noindex, nofollow`. B3's server-side same-origin `/api/cms/[...path]` route is the protected proxy to `CMS_API_ORIGIN` from Vercel environment settings. It allowlists paths, checks canonical Origin and CSRF, and sanitizes cookies. **Do not add a direct external rewrite for `/api/cms/:path*`**: that would bypass B3's security boundary. This route is the reviewed equivalent of the proposed same-site proxy; prove cookie, CSRF, Origin and direct-Render denial after B3 lands. Root Directory and secret values are not stored here.
+
+## Apply sequence after a separate written go
+
+These are operator instructions, **not commands to run as part of a PR**. Confirm the approved exact head and all STOP gates above before each stage. On the operator Mac, check only whether the credential handoff exists; the migration command reads it directly and rejects permissions other than `0600`:
+
+```sh
+test -f "$HOME/.config/cms-core/db.env"
+git rev-parse HEAD
+node scripts/migrate-cms-once.mjs "$HOME/.config/cms-core/db.env"
+```
+
+Run that migration command only on the sole approved runner host, after the new `cms_` database and dedicated migration user exist. Its host-local lock does not exclude another host; the coordinator must exclude all other runners, verify the target-only identity, and record the Prisma ledger before API deployment. Never run it against lil.p's database.
+
+**Render Free Blueprint:** there is no Render CLI installed or authenticated on the operator Mac. In the Render dashboard, choose **New → Blueprint**, connect `parker2808/cms-core` at the reviewed branch, select `render.yaml`, and inspect the proposed single `cms-admin-api` web service before applying. Require `plan: free`, `runtime: docker`, Singapore (if available), `/api/cms/health`, auto-deploy **off**, no disk and no add-ons. Set only the requested `sync: false` environment names from the approved handoff using Render's protected entry fields; never paste values into commands, PRs or logs. STOP if the plan is paid, the build/health probe fails or the account cannot accept Free cold starts. Blueprint sync is the apply operation; no shell command can substitute for the account login and review here.
+
+**Vercel Hobby admin project:** the CLI is not installed or authenticated on the operator Mac. After the coordinator's project-creation go and account login, the verified Vercel CLI 65 `project` commands are:
+
+```sh
+vercel project create lil-p-admin
+vercel project update lil-p-admin --framework nextjs --root-directory apps/admin --yes
+vercel project inspect lil-p-admin
+```
+
+Use the personal Hobby scope only if eligible, then connect the reviewed Git repository/branch in project settings and enter `CMS_API_ORIGIN` and `ADMIN_ORIGIN` as server-side environment variables in protected fields. Do not set a direct `/api/cms` rewrite. Prove B3's cookie/CSRF/Origin behavior and noindex headers on a preview before any production alias or auto-deploy. These commands create/configure a project; they do not deploy it.
