@@ -5,6 +5,8 @@
 - Reject recognized media URLs embedded in localized Markdown or nested Page JSON before export/import; retain the separate asset-retention gate.
 - Add draft SELECT-only consistent Page snapshot bundle and idempotent target import with checksums, tested only against synthetic disposable MySQL.
 - Draft Page migration kit: strict three-table schema and unresolved author/media checks, plus synthetic import verification in an ephemeral MySQL CI service. No production migration runner.
+- Add private API/admin workspace placeholders without changing the root library
+  exports or standalone release gate.
 
 ## 0.1.0
 

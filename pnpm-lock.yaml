@@ -42,6 +42,10 @@ importers:
         specifier: ^4.0.0
         version: 4.6.7
 
+  apps/admin: {}
+
+  apps/api: {}
+
 packages:
 
   '@cacheable/memory@2.2.0':
