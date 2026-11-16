@@ -1,6 +1,14 @@
 # CMS core
 
-The [draft Page-only data migration kit](tools/migrate/README.md) inventories the host schema and provides an offline snapshot verifier. It has no database connectivity or production migration command.
+This is the private, standalone `0.1.0` package. Pull requests and `main` run
+`.github/workflows/release-gate.yml` with a frozen install, typecheck, lint,
+dependency-boundary gate, package tests, exact 26-file tarball allowlist,
+installed ESM/CJS subpath and rejected-root checks, and a redacted retained-history
+Gitleaks scan. A private GitHub Release tarball is the distribution artifact;
+the package is not published to a public registry. The host applications are not
+switched to this artifact by this release.
+
+The [draft Page-only data migration kit](tools/migrate/README.md) inventories the host schema and provides an offline snapshot verifier. It has no production database connectivity or cutover command.
 
 `@parker2808/cms-core` exports independently built ESM/CJS subpaths:
 `./contracts`, `./engine`, `./react`, and `./react/server`. B4 provides generic Zod
