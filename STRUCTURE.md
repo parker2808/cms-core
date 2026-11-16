@@ -5,6 +5,13 @@
 - `apps/api/`: B2 isolated API workspace (placeholder until its own PR).
 - `apps/admin/`: B3 admin workspace (placeholder until its own PR).
 - `docs/`: implementation context and decisions.
+- `render.yaml`, `.dockerignore`, `apps/api/Dockerfile`: inactive Free API
+  Blueprint and Docker build/start contract; migration remains a one-off gate.
+- `apps/admin/vercel.json`: Next.js and noindex headers; the B3 application
+  owns its authenticated same-origin API proxy and environment configuration.
+- `.github/workflows/deploy-config.yml`: schema and header checks, not a deploy.
+- `scripts/migrate-cms-once.mjs`: manual, locked one-off Prisma migration runner
+  for the sole approved operator host; never called by service startup or CI.
 
 The repository root remains the publishable library package. Its package name,
 entrypoints, subpath exports and packed-file allowlist do not move with the
