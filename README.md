@@ -1,5 +1,7 @@
 # CMS core
 
+The [independent admin-site plan](./docs/plans/admin-site.md) is a proposed Goal B architecture, not a deployment or data-migration authorization.
+
 `@parker2808/cms-core` exports independently built ESM/CJS subpaths:
 `./contracts`, `./engine`, `./react`, and `./react/server`. B4 provides generic Zod
 page/block/locale/snapshot contracts, `defineBlock`, `createRegistry`, and the
