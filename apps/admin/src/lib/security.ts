@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 
 const unsafeMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-const allowedPath = /^(?:auth\/(?:login|logout|session)|admin\/pages(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)?(?:\/(?:draft|versions(?:\/\d+)?|publish|restore|preview))?|public\/pages\/[a-z0-9]+(?:-[a-z0-9]+)*)$/;
+const allowedPath = /^(?:auth\/(?:login|logout|session)|admin\/pages(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)?(?:\/(?:draft|publish|versions(?:\/\d+\/restore)?))?|public\/pages\/[a-z0-9]+(?:-[a-z0-9]+)*)$/;
 
 export function permittedPath(parts: string[]): string | null {
   const path = parts.join('/');

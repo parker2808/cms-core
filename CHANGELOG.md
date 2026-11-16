@@ -10,6 +10,7 @@
   host-only CMS Page proxy and mock-backed unit/axe/keyboard CI. No deployment.
 - B3 draft admin: prevent implicit legacy-tree overwrite, handle concurrent
   saves safely, save required bilingual SEO titles via CAS, and SSR locale lang.
+- Align the admin proxy allowlist with B2's version restore route.
 - Document proposed free-tier independent CMS provisioning, Page-only cutover and signed published-content consumer contract; no infrastructure or runtime change.
 - Specify durable cross-instance webhook delivery completion and retry gates; no runtime change.
 - Add private API/admin workspace placeholders without changing the root library
