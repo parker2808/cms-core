@@ -1,0 +1,119 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+enum LayoutPreset {
+  ONE
+  TWO
+  THREE
+  FOUR
+  SPLIT_8_4
+  SPLIT_4_8
+  SPLIT_7_5
+
+  @@map("layout_preset")
+}
+
+enum BlockSurface {
+  PLAIN
+  BAND
+
+  @@map("block_surface")
+}
+
+model Page {
+  id                 Int           @id @default(autoincrement())
+  key                String        @unique @db.VarChar(64)
+  title              String?       @db.VarChar(120)
+  locale             String        @default("en") @db.VarChar(2)
+  seoTitleEn         String?
+  seoTitleVi         String?
+  seoDescriptionEn   String?       @db.Text
+  seoDescriptionVi   String?       @db.Text
+  publishedVersionId Int?          @unique
+  publishedVersion   PageVersion?  @relation("PublishedVersion", fields: [publishedVersionId], references: [id], onDelete: SetNull)
+  publishedAt        DateTime?
+  blocks             PageBlock[]
+  draftTree          Json?
+  draftTreeRevision  BigInt        @default(0)
+  versions           PageVersion[] @relation("PageVersions")
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  @@map("page")
+}
+
+model PageVersion {
+  id          Int      @id @default(autoincrement())
+  pageId      Int
+  page        Page     @relation("PageVersions", fields: [pageId], references: [id], onDelete: Cascade)
+  version     Int
+  snapshot    Json
+  note        String?  @db.VarChar(200)
+  createdById Int?
+  createdAt   DateTime @default(now())
+  publishedOn Page?    @relation("PublishedVersion")
+  actor       VersionActor?
+
+  @@unique([pageId, version])
+  @@index([pageId])
+  @@map("page_version")
+}
+
+model PageBlock {
+  id            Int          @id @default(autoincrement())
+  pageId        Int
+  page          Page         @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  type          String       @db.VarChar(48)
+  key           String       @db.VarChar(48)
+  schemaVersion Int          @default(1)
+  props         Json
+  layout        LayoutPreset
+  surface       BlockSurface @default(PLAIN)
+  sortOrder     Int          @default(0)
+  isVisible     Boolean      @default(true)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@unique([pageId, key])
+  @@index([pageId, sortOrder])
+  @@map("page_block")
+}
+
+model AdminUser {
+  id           String         @id @default(uuid()) @db.VarChar(36)
+  email        String         @unique @db.VarChar(254)
+  passwordHash String         @db.VarChar(255)
+  createdAt    DateTime       @default(now())
+  sessions     AdminSession[]
+  versions     VersionActor[]
+
+  @@map("cms_admin_user")
+}
+
+model AdminSession {
+  id        String    @id @default(uuid()) @db.VarChar(36)
+  userId    String    @db.VarChar(36)
+  user      AdminUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique @db.Char(64)
+  csrfHash  String    @db.Char(64)
+  expiresAt DateTime
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("cms_admin_session")
+}
+
+model VersionActor {
+  versionId   Int         @id
+  version     PageVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  adminUserId String      @db.VarChar(36)
+  adminUser   AdminUser   @relation(fields: [adminUserId], references: [id], onDelete: Restrict)
+
+  @@map("cms_version_actor")
+}

@@ -2,7 +2,8 @@
 
 - `src/`, `test/`, `scripts/`: unchanged standalone `@parker2808/cms-core`
   library and its release/packed-export checks.
-- `apps/api/`: B2 isolated API workspace (placeholder until its own PR).
+- `apps/api/`: B2 draft isolated Page API, target-only Prisma schema/migrations,
+  auth/session, route contract and disposable-MySQL tests. No deployment.
 - `apps/admin/`: B3 admin workspace (placeholder until its own PR).
 - `docs/`: implementation context and decisions.
 

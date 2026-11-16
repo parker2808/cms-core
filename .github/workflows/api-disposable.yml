@@ -1,0 +1,47 @@
+name: CMS API disposable database
+
+on:
+  pull_request:
+    paths:
+      - 'apps/api/**'
+      - 'src/tree/**'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/api-disposable.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: temporary-ci-only
+          MYSQL_DATABASE: cms_ci
+          MYSQL_USER: cms_ci
+          MYSQL_PASSWORD: temporary-ci-only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -u cms_ci --password=temporary-ci-only"
+          --health-interval=5s --health-timeout=5s --health-retries=10
+    env:
+      CMS_DATABASE_URL: mysql://cms_ci:temporary-ci-only@127.0.0.1:3306/cms_ci
+      CMS_DATABASE_NAME: cms_ci
+      CMS_ADMIN_ORIGIN: http://localhost:3000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter @parker2808/cms-api typecheck
+      - run: pnpm --filter @parker2808/cms-api test
+      - run: pnpm --filter @parker2808/cms-api db:deploy
+      - run: pnpm --filter @parker2808/cms-api test:e2e

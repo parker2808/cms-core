@@ -7,6 +7,10 @@ exports or deployment behavior change in the workspace skeleton.
 
 The [independent admin-site plan](./docs/plans/admin-site.md) is a proposed Goal B architecture, not a deployment or data-migration authorization.
 
+The B2 API is developed in a separate draft PR under `apps/api`. Its route and
+DTO status, isolated database guard, and disposable-DB test boundary are in
+[`apps/api/README.md`](./apps/api/README.md); B3 remains mock-only until review.
+
 This is the private, standalone `0.1.0` package. Pull requests and `main` run
 `.github/workflows/release-gate.yml` with a frozen install, typecheck, lint,
 dependency-boundary gate, package tests, exact 26-file tarball allowlist,
