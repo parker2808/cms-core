@@ -6,6 +6,8 @@ B2/B3 application PRs. See `STRUCTURE.md` and `PROJECT_CONTEXT.md`. No package
 exports or deployment behavior change in the workspace skeleton.
 
 The [independent admin-site plan](./docs/plans/admin-site.md) is a proposed Goal B architecture, not a deployment or data-migration authorization.
+Its [provisioning and Page-only rollout runbook](./docs/runbooks/admin-site-rollout.md) and [published-Page consumer contract](./docs/specs/admin-site-consumer-cutover.md) are proposals, not executable production authorization.
+`render.yaml` and `apps/api/Dockerfile` describe a Free, **disabled-auto-deploy** CMS API; `apps/admin/vercel.json` provides framework/noindex headers. CI schema-checks the Blueprint. These files do not provision a service or run migrations. After B2 lands and receives a separate go, `scripts/migrate-cms-once.mjs` is the manual, single-host locked Prisma migration command. B2/B3 must land and be reviewed before any deployment; the protected B3 proxy, rather than an external Vercel rewrite, forwards admin requests. See the runbook's deploy configuration and STOP gates.
 
 This is the private, standalone `0.1.0` package. Pull requests and `main` run
 `.github/workflows/release-gate.yml` with a frozen install, typecheck, lint,
