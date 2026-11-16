@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
-const origin = 'http://localhost:3100';
-const api = 'http://localhost:4100/api/cms';
+const origin = 'https://localhost:3100';
+const api = 'https://localhost:4100/api/cms';
 const key = 'integration-page';
 const password = process.env.CMS_INTEGRATION_PASSWORD;
 assert.ok(password, 'Synthetic integration password is required');

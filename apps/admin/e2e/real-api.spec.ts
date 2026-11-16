@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 const key = 'integration-page';
-const api = `http://localhost:4100/api/cms/public/pages/${key}`;
+const api = `https://localhost:4100/api/cms/public/pages/${key}`;
 
 test('real API + admin: unpublished draft stays private, published EN/VI persists, logout revokes session', async ({ page, request }) => {
   const unpublished = await request.get(`${api}?locale=en`);
@@ -39,7 +39,7 @@ test('real API + admin: unpublished draft stays private, published EN/VI persist
     const proxied = await page.request.get(`/api/cms/public/pages/${key}?locale=${locale}`);
     expect(proxied.status()).toBe(200);
     expect((await proxied.json()).seo).toMatchObject({ title, lang: locale });
-    const consumer = await request.get(`http://localhost:4100/api/public/pages/${key}?locale=${locale}`);
+    const consumer = await request.get(`https://localhost:4100/api/public/pages/${key}?locale=${locale}`);
     expect(consumer.status()).toBe(200);
     const envelope = await consumer.json();
     expect(envelope).toMatchObject({ contractVersion: 1, publishedVersion: 1,
@@ -53,13 +53,13 @@ test('real API + admin: unpublished draft stays private, published EN/VI persist
 });
 
 test('real service denies foreign Origin and admin never indexes', async ({ request }) => {
-  const deniedApi = await request.post('http://localhost:4100/api/cms/auth/login', {
+  const deniedApi = await request.post('https://localhost:4100/api/cms/auth/login', {
     headers: { Origin: 'https://denied.example.test' },
     data: { email: 'integration@example.test', password: 'irrelevant' },
   });
   expect(deniedApi.status()).toBe(403);
   expect(deniedApi.headers()['access-control-allow-origin']).not.toBe('https://denied.example.test');
-  const preflight = await request.fetch('http://localhost:4100/api/cms/auth/login', {
+  const preflight = await request.fetch('https://localhost:4100/api/cms/auth/login', {
     method: 'OPTIONS', headers: {
       Origin: 'https://denied.example.test',
       'Access-Control-Request-Method': 'POST',
@@ -71,7 +71,7 @@ test('real service denies foreign Origin and admin never indexes', async ({ requ
   });
   expect(deniedProxy.status()).toBe(403);
   expect((await request.post(`/api/cms/public/pages/${key}`, {
-    headers: { Origin: 'http://localhost:3100' }, data: {},
+    headers: { Origin: 'https://localhost:3100' }, data: {},
   })).status()).toBe(404);
   for (const path of ['/en/login', '/vi/login', '/api/csrf', '/api/cms/auth/session']) {
     const response = await request.get(path);

@@ -6,7 +6,8 @@ export default defineConfig({
   timeout: 45_000,
   retries: process.env.CI ? 1 : 0,
   use: {
-    baseURL: 'http://localhost:3100',
+    baseURL: 'https://localhost:3100',
+    ignoreHTTPSErrors: true,
     ...devices['Desktop Chrome'],
     trace: 'retain-on-failure',
   },

@@ -27,3 +27,5 @@
   synthetic data in a disposable CI database. Its Playwright route checks are
   separate from B3's mock gate. The lil.p versioned public reader contract and
   nested Markdown media references are explicit gates; B0 and production rollout remain blocked.
+  The built admin is reached through ephemeral HTTPS in CI so its production
+  origin policy remains strict while exercising the real login and proxy.
