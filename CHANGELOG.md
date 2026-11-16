@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add a draft B2+B3 disposable-MySQL integration gate for built admin/API,
+  synthetic Page lifecycle, EN/VI public snapshots, CORS and noindex checks.
+- Draft isolated Next 16 CMS admin with EN/VI, light/dark, core tree editing,
+  host-only CMS Page proxy and mock-backed unit/axe/keyboard CI. No deployment.
 - Add private API/admin workspace placeholders without changing the root library
   exports or standalone release gate.
 

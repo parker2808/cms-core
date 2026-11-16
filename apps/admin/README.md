@@ -1,4 +1,45 @@
-# CMS admin placeholder
+# Isolated CMS admin (B3 draft)
 
-The B3 owner will implement this application in a separate stacked pull request.
-No user interface, authentication or deployment is included here.
+Next.js 16 / React 19, EN/VI page list, login and a minimal accessible Page-tree
+editor. The host owns its block registry; tree validation/history comes from
+`@parker2808/cms-core/tree`. Unlike lil.p, this app has **no access to its DB,
+API write routes or credentials**. Only same-origin `/api/cms/*` calls reach the
+separate CMS API. There is no deployment or production connection in this PR.
+
+Set `ADMIN_ORIGIN` and `CMS_API_ORIGIN` **server-side only**; production requires
+both HTTPS origins. Never use `NEXT_PUBLIC_*` for these values. Missing or
+mismatched origins fail closed. `/api/cms/*` allowlists auth, CMS Page admin and
+GET-only public Page routes, forwards a host-only CMS session cookie, rejects mismatched
+Origin and CSRF token on writes, denies upstream redirects and strips upstream
+cookie Domain attributes. Login obtains the API's CSRF token and stores it in a
+host-only HttpOnly cookie. No authenticated or preview response is cached.
+Robots disallows all crawlers; metadata and response headers mark every route
+noindex/nofollow. These controls are **not authentication**.
+
+The B2 API is still in progress. This B3 PR tests a **disposable mock** with
+provisional B2 routes `/api/cms/auth/*` and `/api/cms/admin/pages/*`. It cannot
+claim real API compatibility, session security or publish propagation until
+the B2 exact-head integration gate. The editor currently supports heading and
+paragraph text (including core tree validation/CAS); the other host-specific
+blocks and full visual builder parity are not implemented. Do not point this
+app at lil.p or deploy it until B2 and independent review land.
+
+The mock now checks the login session and CSRF/Origin on draft and publish
+mutations. Draft GET uses `draftTreeRevision`; draft PUT acknowledges
+`{mode:'tree',revision,tree}` and publish acknowledges `{key,version,revision}`.
+These are B2 draft shapes, not a frozen cross-app contract.
+
+Run `pnpm --filter @parker2808/cms-core build`, then
+`pnpm --filter @parker2808/cms-admin typecheck`, `test`, `build` and
+`test:e2e` (browser install required). CI shards the mock-only browser gate.
+
+## Real API integration gate (draft)
+
+The `B2 B3 real integration` Actions job starts the built API and admin against
+an isolated `cms_ci` MySQL service. It seeds a synthetic user and unpublished
+tree through the API, then runs `playwright.integration.config.ts` against the
+built admin and its same-origin proxy. This gate checks that draft edits remain
+private until publish, EN/VI public reads reflect the published snapshot,
+logout revokes the session, foreign Origin is rejected and admin responses
+have noindex headers. The separate mock-only admin gate remains unchanged.
+Passing this gate does not authorize production deployment, import, or B0/C3.

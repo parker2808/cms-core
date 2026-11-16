@@ -5,3 +5,14 @@
 - 2026-11-16: Align B2 routes with the B3 same-origin mock before freezing DTOs;
   Prisma client generation must not require a live DB, while migration and
   runtime connections must check explicit new CMS target identity.
+- 2026-11-16: Keep a draft admin's API credentials and CMS mutations behind a
+  same-origin, allowlisted proxy with canonical Origin + CSRF checks, host-only
+  cookies and no-store. An isolated mock gate proves UI/security wiring, not
+  integration with the separate B2 service or approval to deploy.
+- 2026-11-16: When forwarding a login response, append the upstream session
+  Set-Cookie after setting the admin CSRF cookie; NextResponse.cookies.set can
+  replace manually appended headers. Test the subsequent authenticated GET,
+  then save/publish against the API's distinct acknowledgement DTOs.
+- 2026-11-16: Exercise draft/public isolation through a real API and built
+  same-origin admin proxy; a mock-only browser suite cannot prove that the
+  persisted snapshot is unpublished before publish or visible in both locales.
