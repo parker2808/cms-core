@@ -4,12 +4,12 @@
 - cluster-only mode — file stats not available
 
 ## Summary
-- 579 nodes · 988 edges · 31 communities (29 shown, 2 thin omitted)
+- 579 nodes · 989 edges · 31 communities (29 shown, 2 thin omitted)
 - Extraction: 100% EXTRACTED · 0% INFERRED · 0% AMBIGUOUS · INFERRED: 3 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `8133cb8b`
+- Built from commit: `0edd858f`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -53,8 +53,8 @@
 4. `DraftAutosave` - 14 edges
 5. `next` - 14 edges
 6. `compilerOptions` - 14 edges
-7. `cms()` - 12 edges
-8. `Builder()` - 12 edges
+7. `Builder()` - 12 edges
+8. `cms()` - 12 edges
 9. `PageKey` - 11 edges
 10. `react` - 11 edges
 
@@ -152,7 +152,7 @@ Cohesion: 0.23
 Nodes (6): checkDependencies(), checkSpecifier(), root, scanSource(), visit(), packageDirectory
 
 ### Community 19 - "snapshot.ts"
-Cohesion: 0.18
+Cohesion: 0.19
 Nodes (10): createRegistry(), defineBlock(), insertSortOrder(), nextBlockKey(), orderBlocks(), OrderedBlock, block, definition (+2 more)
 
 ### Community 20 - "mock-api.mjs"
@@ -168,22 +168,22 @@ Cohesion: 0.24
 Nodes (3): renderBlocks(), definition, require
 
 ### Community 23 - "policy.ts"
-Cohesion: 0.22
-Nodes (9): BlockDefinition, isBlockAllowedOnPage(), BlockRegistry, checkBlockLayout(), checkBlockLimit(), checkBlockRole(), checkH1Insert(), checkPageAllowance() (+1 more)
+Cohesion: 0.31
+Nodes (10): PageSnapshotBlock, pageSnapshotSchema, checkH1Insert(), findBlock(), buildSnapshot(), copyValue(), hasUnknownFields(), migrateSnapshot() (+2 more)
 
 ### Community 24 - "snapshot.ts"
-Cohesion: 0.36
-Nodes (9): PageSnapshotBlock, pageSnapshotSchema, findBlock(), buildSnapshot(), copyValue(), hasUnknownFields(), migrateSnapshot(), readSnapshot() (+1 more)
-
-### Community 25 - "measure-cms-core.mjs"
 Cohesion: 0.28
 Nodes (6): caps, dist, measure(), packageFile, root, source
+
+### Community 25 - "measure-cms-core.mjs"
+Cohesion: 0.25
+Nodes (8): BlockDefinition, isBlockAllowedOnPage(), BlockRegistry, checkBlockLayout(), checkBlockLimit(), checkBlockRole(), checkPageAllowance(), PolicyFinding
 
 ### Community 26 - "scripts"
 Cohesion: 0.33
 Nodes (6): scripts, build, dev, test, test:e2e, typecheck
 
-### Community 27 - "scripts"
+### Community 28 - "ref_node_url"
 Cohesion: 0.33
 Nodes (6): scripts, build, check:deps, lint, test, typecheck
 
