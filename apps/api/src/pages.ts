@@ -2,13 +2,14 @@ import {
   BadRequestException, Body, ConflictException, Controller, Get, Inject, Injectable,
   NotFoundException, Param, Patch, Post, Put, Query, Req, UseGuards,
 } from '@nestjs/common';
-import { readTree, starterComponentSchemas, validateTreeForPublish } from '@parker2808/cms-core/tree';
+import { readTree, validateTreeForPublish } from '@parker2808/cms-core/tree';
 import { z } from 'zod';
 
 import type { AuthenticatedRequest } from './auth.js';
 import { SessionGuard } from './auth.js';
 import { Database } from './database.js';
 import { BlockSurface, LayoutPreset, Prisma } from './generated/prisma/client.js';
+import { assertHostTreeComponents, hostTreeRegistry } from './host-tree.js';
 import { assertMediaReferences } from './media-policy.js';
 
 const pageKey = z.string().min(1).max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
@@ -32,8 +33,6 @@ const blocksInput = z.strictObject({ expectedRevision: revision, blocks: z.array
 const publishInput = z.strictObject({ expectedRevision: revision, note: z.string().max(200).optional() });
 type Snapshot = { seo: z.infer<typeof seo>; blocks: z.infer<typeof blockInput>[] };
 type TreeSnapshot = { format: 'tree'; snapshotVersion: 1; seo: z.infer<typeof seo>; tree: unknown };
-const componentRegistry = Object.fromEntries(Object.entries(starterComponentSchemas)
-  .map(([type, props]) => [type, { props }]));
 
 function parse<Value>(schema: z.ZodType<Value>, value: unknown): Value {
   const result = schema.safeParse(value);
@@ -114,8 +113,9 @@ export class PagesService {
 
   async saveTree(key: string, input: unknown) {
     const body = parse(draftInput, input);
-    const parsed = readTree(body.tree, componentRegistry);
+    const parsed = readTree(body.tree, hostTreeRegistry);
     if (!parsed.ok) throw new BadRequestException({ code: parsed.code });
+    assertHostTreeComponents(parsed.value);
     await assertMediaReferences(parsed.value);
     const page = await this.requirePage(key);
     checkRevision(page.draftTreeRevision, body.expectedRevision);
@@ -181,8 +181,9 @@ export class PagesService {
       }
       let snapshot: Snapshot | TreeSnapshot;
       if (page.draftTree !== null) {
-        const tree = validateTreeForPublish(page.draftTree, componentRegistry);
+        const tree = validateTreeForPublish(page.draftTree, hostTreeRegistry);
         if (!tree.ok) throw new BadRequestException({ code: tree.code });
+        assertHostTreeComponents(tree.value);
         snapshot = { format: 'tree', snapshotVersion: 1, seo: publishedSeo, tree: tree.value };
       } else {
         const allowed = new Set((process.env.CMS_BLOCK_TYPES ?? '').split(',').filter(Boolean));
@@ -261,15 +262,18 @@ export class PagesService {
     const treeSnapshot = z.strictObject({ format: z.literal('tree'), snapshotVersion: z.literal(1),
       seo, tree: z.json() }).safeParse(page.publishedVersion.snapshot);
     if (treeSnapshot.success) {
-      const parsed = readTree(treeSnapshot.data.tree, componentRegistry);
+      const parsed = readTree(treeSnapshot.data.tree, hostTreeRegistry);
       if (!parsed.ok) throw new NotFoundException();
-      return { key, seo: localizedSeo(treeSnapshot.data, lang), tree: parsed.value };
+      try { assertHostTreeComponents(parsed.value); } catch { throw new NotFoundException(); }
+      return { contractVersion: 1, publishedVersion: page.publishedVersion.version,
+        page: { key, seo: localizedSeo(treeSnapshot.data, lang), tree: parsed.value } };
     }
     const parsed = z.strictObject({ seo, blocks: z.array(blockInput.omit({ id: true })) })
       .safeParse(page.publishedVersion.snapshot);
     if (!parsed.success) throw new NotFoundException();
     const allowed = new Set((process.env.CMS_BLOCK_TYPES ?? '').split(',').filter(Boolean));
-    return { key, seo: localizedSeo(parsed.data, lang),
+    return { contractVersion: 1, publishedVersion: page.publishedVersion.version,
+      page: { key, seo: localizedSeo(parsed.data, lang),
       blocks: parsed.data.blocks.filter((block) => block.isVisible && allowed.has(block.type))
         .sort((left, right) => left.sortOrder - right.sortOrder)
         .map((block, index) => {
@@ -278,7 +282,7 @@ export class PagesService {
           const blockLang = useVi ? 'vi' : 'en';
           return { id: index + 1, type: block.type, key: block.key, layout: block.layout,
             surface: block.surface, props: localizedProps(block.props, blockLang), lang: blockLang };
-        }) };
+        }) } };
   }
 }
 
@@ -305,7 +309,7 @@ export class PagesController {
   }
 }
 
-@Controller('public/pages')
+@Controller('api/public/pages')
 export class PublicPagesController {
   constructor(@Inject(PagesService) private readonly pages: PagesService) {}
   @Get(':key') get(@Param('key') key: string, @Query('locale') language: string) {

@@ -36,4 +36,7 @@ test('media policy rejects unmapped IDs, unapproved hosts and missing assets', a
   await assertMediaReferences({ imageUrl: 'https://assets.example.test/present.png' }, async () => true);
   await assertMediaReferences({ image: { url: 'https://assets.example.test/present.png' } },
     async () => true);
+  await assert.rejects(assertMediaReferences({ props: { body: {
+    en: '![asset](/api/public/media/42)', vi: 'Nội dung',
+  } } }), BadRequestException);
 });

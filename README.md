@@ -8,8 +8,9 @@ exports or deployment behavior change in the workspace skeleton.
 The [independent admin-site plan](./docs/plans/admin-site.md) is a proposed Goal B architecture, not a deployment or data-migration authorization.
 Its [provisioning and Page-only rollout runbook](./docs/runbooks/admin-site-rollout.md) and [published-Page consumer contract](./docs/specs/admin-site-consumer-cutover.md) are proposals, not executable production authorization.
 
-The B2 API is developed in a separate draft PR under `apps/api`. Its route and
-DTO status, isolated database guard, and disposable-DB test boundary are in
+The B2 API is developed in a separate draft PR under `apps/api`. Its versioned
+`/api/public/pages/:key` DTO, isolated database guard, shared EN/VI fixtures,
+and disposable-DB test boundary are in
 [`apps/api/README.md`](./apps/api/README.md); B3 remains mock-only until review.
 
 This is the private, standalone `0.1.0` package. Pull requests and `main` run

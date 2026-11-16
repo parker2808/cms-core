@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Align the B2 public Page route/envelope and host tree subset with lil.p's
+  strict reader; add shared EN/VI fixtures and reject nested unmapped media.
 - Document proposed free-tier independent CMS provisioning, Page-only cutover and signed published-content consumer contract; no infrastructure or runtime change.
 - Specify durable cross-instance webhook delivery completion and retry gates; no runtime change.
 - Add private API/admin workspace placeholders without changing the root library
