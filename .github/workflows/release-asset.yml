@@ -1,0 +1,52 @@
+name: Build private release asset
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full, reviewed main commit SHA tagged v0.1.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  tarball:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          fetch-depth: 0
+      - name: Verify immutable source and release tag
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(git rev-parse 'refs/tags/v0.1.0^{}')" = "$SOURCE_SHA"
+          test "$(node -p 'require("./package.json").version')" = 0.1.0
+          test "$(node -p 'require("./package.json").private')" = true
+          test "$(node -p 'require("./package.json").license')" = UNLICENSED
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck && pnpm lint && pnpm check:deps && pnpm test
+      - name: Pack and checksum
+        run: |
+          mkdir -p release
+          pnpm pack --pack-destination release
+          cd release
+          sha256sum parker2808-cms-core-0.1.0.tgz > parker2808-cms-core-0.1.0.tgz.sha256
+          sha256sum --check parker2808-cms-core-0.1.0.tgz.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-cms-core-v0.1.0-${{ inputs.source_sha }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 7
