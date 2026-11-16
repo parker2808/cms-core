@@ -16,3 +16,7 @@
 - 2026-11-16: Exercise draft/public isolation through a real API and built
   same-origin admin proxy; a mock-only browser suite cannot prove that the
   persisted snapshot is unpublished before publish or visible in both locales.
+- 2026-11-16: A null CMS draft tree can coexist with legacy blocks. Never
+  substitute a starter tree and overwrite those blocks; fail closed until
+  migration has been reviewed. Require both persisted locale SEO titles before
+  publish and preserve unsaved changes across in-flight saves.

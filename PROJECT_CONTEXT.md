@@ -16,10 +16,12 @@
   The browser route/DTO draft is in `apps/api/README.md`; legacy public block
   compatibility, author provenance and media retention remain review gates.
   No infrastructure provisioning, deployment or production migration is granted.
-- B3 admin is stacked on skeleton #5. Mock-only security/unit + sharded browser
+- B3 admin targets main after the skeleton #5 merge. Mock-only security/unit + sharded browser
   coverage must not be represented as B2 integration. Host block definitions
   belong in `apps/admin`, and its proxy fails closed without explicit origins.
-  B2 auth/CAS response contracts need an exact-head integration review before
+  Null draft trees remain read-only to preserve legacy blocks; bilingual SEO
+  titles and tree revisions use separate CAS writes. B2 auth/CAS response
+  contracts need an exact-head integration review before
   enabling real Page writes or provisioning an admin site.
 - The B2+B3 integration draft stacks both source branches and exercises only
   synthetic data in a disposable CI database. Its Playwright route checks are

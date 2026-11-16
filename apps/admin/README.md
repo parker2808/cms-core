@@ -27,7 +27,15 @@ app at lil.p or deploy it until B2 and independent review land.
 The mock now checks the login session and CSRF/Origin on draft and publish
 mutations. Draft GET uses `draftTreeRevision`; draft PUT acknowledges
 `{mode:'tree',revision,tree}` and publish acknowledges `{key,version,revision}`.
-These are B2 draft shapes, not a frozen cross-app contract.
+These are B2 draft shapes, not a frozen cross-app contract. A Page with a null
+`draftTree` is **not** treated as empty: editing/publishing are disabled, since
+it may contain legacy blocks and an implicit starter tree would destroy those
+blocks. Tree writes return the canonical tree and revision; the editor blocks
+input while a write is pending and preserves newer local edits if they raced
+the response. SEO titles use a separate CAS PATCH and must both be saved before
+publishing; no title is invented from the draft. The SSR document language
+matches EN/VI. Descriptions, full legacy editing and real B2 integration remain
+outside this draft's scope.
 
 Run `pnpm --filter @parker2808/cms-core build`, then
 `pnpm --filter @parker2808/cms-admin typecheck`, `test`, `build` and
