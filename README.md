@@ -9,8 +9,9 @@ The [independent admin-site plan](./docs/plans/admin-site.md) is a proposed Goal
 Its [provisioning and Page-only rollout runbook](./docs/runbooks/admin-site-rollout.md) and [published-Page consumer contract](./docs/specs/admin-site-consumer-cutover.md) are proposals, not executable production authorization.
 `render.yaml` and `apps/api/Dockerfile` describe a Free, **disabled-auto-deploy** CMS API; `apps/admin/vercel.json` provides framework/noindex headers. CI schema-checks the Blueprint. These files do not provision a service or run migrations. After B2 lands and receives a separate go, `scripts/migrate-cms-once.mjs` is the manual, single-host locked Prisma migration command. B2/B3 must land and be reviewed before any deployment; the protected B3 proxy, rather than an external Vercel rewrite, forwards admin requests. See the runbook's deploy configuration and STOP gates.
 
-The B2 API is developed in a separate draft PR under `apps/api`. Its route and
-DTO status, isolated database guard, and disposable-DB test boundary are in
+The B2 API is developed in a separate draft PR under `apps/api`. Its versioned
+`/api/public/pages/:key` DTO, isolated database guard, shared EN/VI fixtures,
+and disposable-DB test boundary are in
 [`apps/api/README.md`](./apps/api/README.md); B3 remains mock-only until review.
 
 This is the private, standalone `0.1.0` package. Pull requests and `main` run

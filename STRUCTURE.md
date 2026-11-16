@@ -3,11 +3,13 @@
 - `src/`, `test/`, `scripts/`: unchanged standalone `@parker2808/cms-core`
   library and its release/packed-export checks.
 - `apps/api/`: B2 draft isolated Page API, target-only Prisma schema/migrations,
-  auth/session, route contract and disposable-MySQL tests. No deployment.
+  auth/session, host tree subset, route contract and disposable-MySQL tests. No deployment.
 - `apps/admin/`: isolated Next 16 B3 draft (login, EN/VI editor, host-only
   block registry, CAS SEO/tree editor, same-origin security proxy,
   mock-backed tests). The separate B2+B3 integration gate uses a disposable
   database and does not deploy.
+- `fixtures/public-pages/`: versioned EN/VI tree and legacy published DTOs shared
+  with the lil.p public reader contract gate.
 - `docs/`: implementation context and decisions.
 - `render.yaml`, `.dockerignore`, `apps/api/Dockerfile`: inactive Free API
   Blueprint and Docker build/start contract; migration remains a one-off gate.

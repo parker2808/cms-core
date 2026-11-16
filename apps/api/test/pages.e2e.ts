@@ -3,6 +3,7 @@ import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 
+import { RequestMethod } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { hash } from 'argon2';
 
@@ -20,8 +21,9 @@ const tree = {
   schemaVersion: 1,
   root: { id: 'page', type: 'page', responsive: { base: {} }, sections: [{
     id: 'section', type: 'section', responsive: { base: {} }, content: [{
-      id: 'heading', type: 'component', componentType: 'heading',
-      responsive: { base: { text: 'First version', level: 1 } },
+      id: 'hero', type: 'component', componentType: 'hero',
+      responsive: { base: { primaryCta: { label: { en: 'Projects', vi: 'Dự án' }, href: '/projects' },
+        showDiagram: true, showAvailability: true } },
     }],
   }] },
 };
@@ -46,7 +48,9 @@ before(async () => {
     email: 'fixture@example.test', passwordHash: await hash('fixture-password-only'),
   } });
   app = await NestFactory.create(AppModule, { logger: ['error'] });
-  app.setGlobalPrefix('api/cms');
+  app.setGlobalPrefix('api/cms', { exclude: [
+    { path: 'api/public/pages/:key', method: RequestMethod.GET },
+  ] });
   await app.listen(0, '127.0.0.1');
   origin = await app.getUrl();
   const login = await request('/auth/login', 'POST', {
@@ -71,7 +75,7 @@ test('authenticated Page CAS, immutable publish and public snapshot boundary', a
   assert.equal(recovered.csrfToken, csrfToken);
   csrfToken = recovered.csrfToken;
   assert.equal((await request(`/admin/pages/${key}`, 'GET', undefined, false)).status, 401);
-  assert.equal((await request(`/public/pages/${key}`)).status, 404);
+  assert.equal((await fetch(`${origin}/api/public/pages/${key}`)).status, 404);
   const created = await request('/admin/pages', 'POST', { key, locale: 'en', title: 'Fixture' });
   assert.equal(created.status, 201);
   assert.equal((await created.json() as { draftTreeRevision: string }).draftTreeRevision, '0');
@@ -83,17 +87,21 @@ test('authenticated Page CAS, immutable publish and public snapshot boundary', a
   const draft = await request(`/admin/pages/${key}/draft`, 'PUT', { expectedRevision: '1', tree });
   assert.equal(draft.status, 200);
   assert.equal((await draft.json() as { revision: string }).revision, '2');
-  assert.equal((await request(`/public/pages/${key}`)).status, 404);
+  assert.equal((await fetch(`${origin}/api/public/pages/${key}`)).status, 404);
   assert.equal((await request(`/admin/pages/${key}/publish`, 'POST',
     { expectedRevision: '1' })).status, 409);
   const published = await request(`/admin/pages/${key}/publish`, 'POST', { expectedRevision: '2' });
   assert.equal(published.status, 201);
   assert.deepEqual(await published.json(), { key, version: 1, revision: '3' });
-  const publicPage = await request(`/public/pages/${key}?locale=vi`, 'GET', undefined, false);
+  const publicPage = await fetch(`${origin}/api/public/pages/${key}?locale=vi`);
   assert.equal(publicPage.status, 200);
   const publicDto = await publicPage.json() as Record<string, unknown>;
-  assert.deepEqual(publicDto.seo, { title: 'Đã xuất bản', description: null, lang: 'vi' });
-  assert.deepEqual(publicDto.tree, tree);
+  assert.equal(publicDto.contractVersion, 1);
+  assert.equal(publicDto.publishedVersion, 1);
+  const body = publicDto.page as Record<string, unknown>;
+  assert.equal(body.key, key);
+  assert.deepEqual(body.seo, { title: 'Đã xuất bản', description: null, lang: 'vi' });
+  assert.deepEqual(body.tree, tree);
   assert.equal('draftTree' in publicDto, false);
   assert.equal((await request(`/admin/pages/${key}/versions`)).status, 200);
   assert.equal((await request(`/admin/pages/${key}/versions/1/restore`, 'POST',

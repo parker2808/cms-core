@@ -27,6 +27,8 @@
   Next sees the correct request scheme, instead of weakening that guard.
 - 2026-11-16: Use exact button names in stateful browser flows and avoid
   retrying a publish test against the same seeded database.
+- 2026-11-16: Publish Page DTOs and tree components against the public host's
+  strict reader and block registry, with shared EN/VI fixtures for both formats.
 - 2026-11-16: Render Free cannot use `preDeployCommand`; schema-checked IaC
   must not silently trigger database migrations at startup. Keep a separately
   approved single-host, locked migration gate and disable auto-deploy until verified.

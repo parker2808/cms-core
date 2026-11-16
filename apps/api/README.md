@@ -7,7 +7,8 @@ and begins with `cms_` is accepted. Never use a production URL in local tests.
 
 ## Browser contract (draft until disposable-DB CI and independent review)
 
-Global prefix: `/api/cms`. Admin routes require a new CMS session cookie;
+Admin/auth prefix: `/api/cms`; public Page route: `/api/public/pages`.
+Admin routes require a new CMS session cookie;
 mutations require an exact `Origin` and `X-CMS-CSRF` header. Auth:
 
 | Method | Route | Request | Response |
@@ -23,16 +24,18 @@ mutations require an exact `Origin` and `X-CMS-CSRF` header. Auth:
 | POST | `/admin/pages/:key/publish` | `{expectedRevision,note?}` | `{key,version,revision}` |
 | GET | `/admin/pages/:key/versions` | cookie | immutable version metadata array |
 | POST | `/admin/pages/:key/versions/:version/restore` | `{expectedRevision}` | `{key,revision,restoredFrom,publishedVersionId}` |
-| GET | `/public/pages/:key?locale=en\|vi` | none | published-only `{key,seo,tree}` or `{key,seo,blocks}`; 404 without publication |
+| GET | `/api/public/pages/:key?locale=en\|vi` | none | `{contractVersion:1,publishedVersion,page:{key,seo,tree\|blocks}}`; 404 without publication |
 | GET | `/health` | none | `{status:'ok'}` |
 
 All revisions are **decimal strings**. A stale revision is HTTP 409; invalid
 payload is 400, missing private session is 401, untrusted mutation origin or
 missing CSRF is 403. Public reads do not include draft or session data. The
-standalone lil.p public adapter and host-specific legacy block definitions are
-not yet implemented; do not treat the generic legacy-block fallback as verified
-DTO compatibility. B0 must approve lossless author provenance and media asset
-retention before any import. Keep B3 mock-only until this contract is reviewed.
+four EN/VI tree/legacy examples are in `fixtures/public-pages/`. B2 accepts the
+`hero`, `page-header` and `prose` tree subset of lil.p's host registry; starter
+`heading`/`paragraph` components are rejected on draft write and publication.
+Nested localized Markdown with unmapped media is rejected. B0 must approve
+lossless author provenance and media asset retention before any import. Keep B3
+mock-only until this contract is reviewed.
 
 ## Local verification
 

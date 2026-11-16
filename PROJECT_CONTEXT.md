@@ -16,8 +16,9 @@
 - Run the existing standalone release gate unchanged with a frozen workspace
   install; its packed export and exact file-list assertions must still pass.
 - The B2 API PR adds disposable-database CI and source-independent auth.
-  The browser route/DTO draft is in `apps/api/README.md`; legacy public block
-  compatibility, author provenance and media retention remain review gates.
+  The browser route/DTO is in `apps/api/README.md`; four public fixtures cover
+  EN/VI tree and legacy snapshots. Host rendering and exact-head cross-repo
+  integration, author provenance and media retention remain review gates.
   No infrastructure provisioning, deployment or production migration is granted.
 - B3 admin targets main after the skeleton #5 merge. Mock-only security/unit + sharded browser
   coverage must not be represented as B2 integration. Host block definitions

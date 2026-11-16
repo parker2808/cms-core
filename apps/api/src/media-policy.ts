@@ -12,6 +12,13 @@ export async function assertMediaReferences(
   const urls = new Set<string>();
   const inspect = (value: unknown, inMedia = false): void => {
     if (Array.isArray(value)) return value.forEach((item) => inspect(item, inMedia));
+    if (typeof value === 'string') {
+      // Markdown and localized text can carry an old media URL under any key.
+      if (/\/api\/public\/media(?:\/|\b)/i.test(value)) {
+        throw new BadRequestException('Unmapped media reference');
+      }
+      return;
+    }
     if (!value || typeof value !== 'object') return;
     for (const [key, child] of Object.entries(value)) {
       const mediaField = /^(?:media|image|asset|resume|avatar|photo|poster|thumbnail|video)(?:[A-Z]\w*)?$/i.test(key);
