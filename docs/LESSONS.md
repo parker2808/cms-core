@@ -7,3 +7,6 @@
   approved single-host, locked migration gate and disable auto-deploy until verified.
 - 2026-11-16: Direct Vercel rewrites to an API would bypass the admin route's
   Origin/CSRF and cookie checks; use the protected server-side proxy instead.
+- 2026-11-16: A schema-valid Blueprint does not prove its Docker image works;
+  pin the reviewed API head and exercise build, migration, Page read and health
+  with disposable MySQL before any service is created.
