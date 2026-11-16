@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add private API/admin workspace placeholders without changing the root library
+  exports or standalone release gate.
+
 ## 0.1.0
 
 - First private standalone extraction of the reviewed cms-core package from lil.p main `5ea13342e0e530399771586aed7d99a73986cc0d`.
