@@ -27,7 +27,11 @@ test('packed tarball installs with only subpath exports', { timeout: 60_000 }, (
     assert.ok(packedFiles.includes('package/package.json'));
     assert.ok(packedFiles.includes('package/README.md'));
     assert.ok(packedFiles.includes('package/LICENSE'));
-    assert.ok(packedFiles.every((path) => /^(?:package\/(?:package\.json|README\.md|LICENSE)|package\/dist\/[^/]+)$/.test(path)));
+    assert.ok(
+      packedFiles.every((path) =>
+        /^(?:package\/(?:package\.json|README\.md|LICENSE)|package\/dist\/(?:[^/]+|react\/server\.(?:js|cjs|d\.ts|d\.cts)))$/.test(path),
+      ),
+    );
     const consumerDirectory = join(scratchDirectory, 'consumer');
     mkdirSync(consumerDirectory);
     writeFileSync(
