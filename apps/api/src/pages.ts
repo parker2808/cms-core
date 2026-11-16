@@ -1,6 +1,6 @@
 import {
-  BadRequestException, Body, ConflictException, Controller, Get, Injectable, NotFoundException,
-  Param, Patch, Post, Put, Query, Req, UseGuards,
+  BadRequestException, Body, ConflictException, Controller, Get, Inject, Injectable,
+  NotFoundException, Param, Patch, Post, Put, Query, Req, UseGuards,
 } from '@nestjs/common';
 import { readTree, starterComponentSchemas, validateTreeForPublish } from '@parker2808/cms-core/tree';
 import { z } from 'zod';
@@ -79,7 +79,7 @@ function localizedProps(value: unknown, language: 'en' | 'vi'): unknown {
 
 @Injectable()
 export class PagesService {
-  constructor(private readonly database: Database) {}
+  constructor(@Inject(Database) private readonly database: Database) {}
 
   private async requirePage(key: string) {
     const page = await this.database.page.findUnique({ where: { key: keyOf(key) },
@@ -285,7 +285,7 @@ export class PagesService {
 @Controller('admin/pages')
 @UseGuards(SessionGuard)
 export class PagesController {
-  constructor(private readonly pages: PagesService) {}
+  constructor(@Inject(PagesService) private readonly pages: PagesService) {}
   @Get() list() { return this.pages.list(); }
   @Post() create(@Body() body: unknown) { return this.pages.create(body); }
   @Get(':key') get(@Param('key') key: string) { return this.pages.getDraft(key); }
@@ -307,7 +307,7 @@ export class PagesController {
 
 @Controller('public/pages')
 export class PublicPagesController {
-  constructor(private readonly pages: PagesService) {}
+  constructor(@Inject(PagesService) private readonly pages: PagesService) {}
   @Get(':key') get(@Param('key') key: string, @Query('locale') language: string) {
     return this.pages.getPublic(key, language);
   }

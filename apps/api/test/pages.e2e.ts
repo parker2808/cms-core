@@ -45,7 +45,7 @@ before(async () => {
   await database.adminUser.create({ data: {
     email: 'fixture@example.test', passwordHash: await hash('fixture-password-only'),
   } });
-  app = await NestFactory.create(AppModule, { logger: false });
+  app = await NestFactory.create(AppModule, { logger: ['error'] });
   app.setGlobalPrefix('api/cms');
   await app.listen(0, '127.0.0.1');
   origin = await app.getUrl();

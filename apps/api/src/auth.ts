@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import {
   Body, CanActivate, Controller, ExecutionContext, ForbiddenException, Get,
-  Injectable, Post, Req, Res, UnauthorizedException, UseGuards,
+  Inject, Injectable, Post, Req, Res, UnauthorizedException, UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { verify } from 'argon2';
@@ -30,7 +30,7 @@ export class OriginGuard implements CanActivate {
 
 @Injectable()
 export class AuthService {
-  constructor(private readonly database: Database) {}
+  constructor(@Inject(Database) private readonly database: Database) {}
 
   async login(body: unknown) {
     const parsed = loginSchema.safeParse(body);
@@ -79,7 +79,7 @@ export class AuthService {
 
 @Injectable()
 export class SessionGuard implements CanActivate {
-  constructor(private readonly auth: AuthService) {}
+  constructor(@Inject(AuthService) private readonly auth: AuthService) {}
   async canActivate(context: ExecutionContext) {
     await this.auth.authenticate(context.switchToHttp().getRequest<AuthenticatedRequest>());
     return true;
@@ -88,7 +88,7 @@ export class SessionGuard implements CanActivate {
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(@Inject(AuthService) private readonly auth: AuthService) {}
 
   @Post('login')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
