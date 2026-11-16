@@ -34,8 +34,11 @@ assert.equal((await created.json()).draftTreeRevision, '0');
 const tree = { schemaVersion: 1, root: {
   id: 'page', type: 'page', responsive: { base: {} }, sections: [{
     id: 'section', type: 'section', responsive: { base: {} }, content: [{
-      id: 'heading', type: 'component', componentType: 'heading',
-      responsive: { base: { text: 'Before editing', level: 1 } },
+      id: 'page-header', type: 'component', componentType: 'page-header',
+      responsive: { base: {
+        eyebrow: { en: 'Page', vi: 'Trang' },
+        title: { en: 'Before editing', vi: 'Trước khi chỉnh sửa' },
+      } },
     }],
   }],
 } };

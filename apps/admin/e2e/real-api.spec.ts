@@ -31,7 +31,8 @@ test('real API + admin: unpublished draft stays private, published EN/VI persist
     const published = await response.json();
     expect(published).toMatchObject({ contractVersion: 1, publishedVersion: 1,
       page: { key, seo: { title, lang: locale } } });
-    expect(published.page.tree.root.sections[0].content[0].responsive.base.text).toBe('Published integration heading');
+    expect(published.page.tree.root.sections[0].content[0].responsive.base.title.en).toBe('Published integration heading');
+    expect(published.page.tree.root.sections[0].content[0].responsive.base.title.vi).toBe('Trước khi chỉnh sửa');
     expect(published.page).not.toHaveProperty('draftTree');
     expect(published.page).not.toHaveProperty('draftTreeRevision');
   }
