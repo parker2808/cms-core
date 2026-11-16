@@ -41,10 +41,6 @@ async function proxy(request: NextRequest, context: Context) {
     const result = new NextResponse(payload ?? response.body, { status: response.status, headers });
     const contentType = response.headers.get('content-type');
     if (contentType) result.headers.set('content-type', contentType);
-    for (const cookie of response.headers.getSetCookie()) {
-      const sanitized = safeCookie(cookie);
-      if (sanitized) result.headers.append('set-cookie', sanitized);
-    }
     if (login && payload) {
       try {
         const data = JSON.parse(payload) as { csrfToken?: unknown };
@@ -53,6 +49,10 @@ async function proxy(request: NextRequest, context: Context) {
       } catch { return NextResponse.json({ error: 'Invalid login response' }, { status: 502, headers }); }
     }
     if (path === 'auth/logout' && response.ok) result.cookies.delete('cms_csrf');
+    for (const cookie of response.headers.getSetCookie()) {
+      const sanitized = safeCookie(cookie);
+      if (sanitized) result.headers.append('set-cookie', sanitized);
+    }
     return result;
   } catch {
     return NextResponse.json({ error: 'CMS unavailable' }, { status: 502, headers });

@@ -6,3 +6,7 @@
   same-origin, allowlisted proxy with canonical Origin + CSRF checks, host-only
   cookies and no-store. An isolated mock gate proves UI/security wiring, not
   integration with the separate B2 service or approval to deploy.
+- 2026-11-16: When forwarding a login response, append the upstream session
+  Set-Cookie after setting the admin CSRF cookie; NextResponse.cookies.set can
+  replace manually appended headers. Test the subsequent authenticated GET,
+  then save/publish against the API's distinct acknowledgement DTOs.

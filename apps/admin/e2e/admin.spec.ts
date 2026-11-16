@@ -28,6 +28,14 @@ for (const locale of ['en', 'vi']) for (const width of [390, 768, 1440]) {
     await page.keyboard.press('Enter');
     await expect(page.getByRole('button', { name: 'Example page' })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await page.getByRole('textbox', { name: locale === 'en' ? /Selected block: Title/ : /Khối đã chọn: Tiêu đề/ }).fill('Updated heading');
+    await page.getByRole('button', { name: locale === 'en' ? 'Save draft' : 'Lưu bản nháp' }).click();
+    await expect(page.getByRole('status')).toHaveText(locale === 'en' ? 'Draft saved.' : 'Đã lưu bản nháp.');
+    await expect(page.getByText(/Revision: 2|Phiên bản: 2/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Updated heading' })).toBeVisible();
+    await page.getByRole('button', { name: locale === 'en' ? 'Publish' : 'Xuất bản' }).click();
+    await expect(page.getByRole('status')).toHaveText(locale === 'en' ? 'Published.' : 'Đã xuất bản.');
+    await expect(page.getByText(/Revision: 3|Phiên bản: 3/)).toBeVisible();
   });
 }
 

@@ -19,6 +19,21 @@ function validDraft(value: unknown): value is PageDraft {
     (record.draftTree === null || readTree(record.draftTree, hostBlocks).ok);
 }
 
+type SavedDraft = { mode: 'tree'; revision: string; tree: TreeDocument };
+function validSavedDraft(value: unknown): value is SavedDraft {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  return record.mode === 'tree' && typeof record.revision === 'string' && /^\d+$/.test(record.revision) &&
+    readTree(record.tree, hostBlocks).ok;
+}
+
+function validPublish(value: unknown): value is { key: string; version: number; revision: string } {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  return typeof record.key === 'string' && Number.isSafeInteger(record.version) &&
+    typeof record.revision === 'string' && /^\d+$/.test(record.revision);
+}
+
 function components(root: TreeNode): Extract<TreeNode, { type: 'component' }>[] {
   const found: Extract<TreeNode, { type: 'component' }>[] = [];
   const visit = (node: TreeNode) => {
@@ -81,8 +96,8 @@ export function Builder({ locale, pageKey }: { locale: Locale; pageKey: string }
       if (response.status === 409 || response.status === 412) { setMessage(text.conflict); return; }
       if (!response.ok) throw new Error('Save failed');
       const data: unknown = await response.json();
-      if (!validDraft(data)) throw new Error('Invalid save response');
-      setRevision(data.draftTreeRevision); setDirty(false); setMessage(text.saved);
+      if (!validSavedDraft(data)) throw new Error('Invalid save response');
+      setHistory(createTreeHistory(data.tree)); setRevision(data.revision); setDirty(false); setMessage(text.saved);
     } catch { setMessage(text.unavailable); } finally { setBusy(false); }
   }
   async function publish() {
@@ -94,7 +109,9 @@ export function Builder({ locale, pageKey }: { locale: Locale; pageKey: string }
       const response = await cms(`admin/pages/${pageKey}/publish`, { method: 'POST', headers: { 'if-match': revision }, body: JSON.stringify({ expectedRevision: revision }) });
       if (response.status === 409 || response.status === 412) { setMessage(text.conflict); return; }
       if (!response.ok) throw new Error('Publish failed');
-      setMessage(text.published);
+      const data: unknown = await response.json();
+      if (!validPublish(data) || data.key !== pageKey) throw new Error('Invalid publish response');
+      setRevision(data.revision); setMessage(text.published);
     } catch { setMessage(text.unavailable); } finally { setBusy(false); }
   }
   return <Chrome locale={locale}><h1>{text.editor}: {pageKey}</h1><p>{text.version}: {revision} {dirty ? '· *' : ''}</p>

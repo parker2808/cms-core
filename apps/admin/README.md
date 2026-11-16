@@ -24,6 +24,11 @@ paragraph text (including core tree validation/CAS); the other host-specific
 blocks and full visual builder parity are not implemented. Do not point this
 app at lil.p or deploy it until B2 and independent review land.
 
+The mock now checks the login session and CSRF/Origin on draft and publish
+mutations. Draft GET uses `draftTreeRevision`; draft PUT acknowledges
+`{mode:'tree',revision,tree}` and publish acknowledges `{key,version,revision}`.
+These are B2 draft shapes, not a frozen cross-app contract.
+
 Run `pnpm --filter @parker2808/cms-core build`, then
 `pnpm --filter @parker2808/cms-admin typecheck`, `test`, `build` and
 `test:e2e` (browser install required). CI shards the mock-only browser gate.
