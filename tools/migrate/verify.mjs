@@ -4,6 +4,7 @@ import { pageExportTables } from './inventory.mjs';
 import { pageColumns } from './schema.mjs';
 
 const mediaReference = /^(?:mediaId|mediaIds|imageId|imageIds|assetId|assetIds|coverId|avatarId|resume(?:En|Vi)?Id|imageUrl|mediaUrl|assetUrl|publicId)$/i;
+const embeddedMediaUrl = /\/api\/public\/media\/|https?:\/\/res\.cloudinary\.com\/[^/\s<>"'`)\]]+\/(?:image|video|raw)\/upload\//i;
 const requiredColumns = Object.freeze({
   page: ['key', 'locale', 'createdAt', 'updatedAt', 'draftTreeRevision'],
   page_version: ['pageId', 'version', 'snapshot', 'createdAt'],
@@ -11,7 +12,9 @@ const requiredColumns = Object.freeze({
 });
 
 function assertNoUnresolvedMedia(value) {
-  if (Array.isArray(value)) {
+  if (typeof value === 'string' && embeddedMediaUrl.test(value)) {
+    throw new TypeError('Unresolved embedded media reference');
+  } else if (Array.isArray(value)) {
     for (const item of value) assertNoUnresolvedMedia(item);
   } else if (value && typeof value === 'object') {
     for (const [key, item] of Object.entries(value)) {

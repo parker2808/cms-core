@@ -84,6 +84,34 @@ test('rejects incomplete or extra columns and unresolved author/media policies',
   assert.throws(() => verifySnapshots(source, snapshot()), /Unresolved embedded media reference/);
 });
 
+test('rejects media URLs inside localized Markdown, links and nested strings', () => {
+  const cases = [
+    (source) => {
+      source.page[0].draftTree.nodes[0].props = { body: { vi: '![ảnh](/api/public/media/synthetic.png)' } };
+    },
+    (source) => {
+      source.page_version[0].snapshot.nodes[0].props = {
+        body: { en: '[asset](https://example.test/api/public/media/synthetic.png?w=640)' },
+      };
+    },
+    (source) => {
+      source.page_block[0].props = { body: { en: 'See /api/public/media/synthetic.png for details' } };
+    },
+    (source) => {
+      source.page_block[0].props = { nested: ['https://res.cloudinary.com/synthetic/image/upload/synthetic.png'] };
+    },
+  ];
+  for (const putMediaInSnapshot of cases) {
+    const source = snapshot();
+    putMediaInSnapshot(source);
+    assert.throws(() => verifySnapshots(source, snapshot()), /Unresolved embedded media reference/);
+  }
+
+  const source = snapshot();
+  source.page_block[0].props = { body: { en: '[ordinary link](https://example.test/about)' } };
+  assert.equal(verifySnapshots(source, cloneSnapshot(source)).ok, true);
+});
+
 test('fails closed if the export tries to include users or other unapproved data', () => {
   const source = snapshot();
   source.user = [{ id: 1, passwordHash: 'synthetic-only' }];
