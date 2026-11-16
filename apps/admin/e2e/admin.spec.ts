@@ -59,7 +59,7 @@ test('legacy Page cannot silently replace its blocks with a starter tree', async
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page).toHaveURL(/\/en\/pages$/);
   await page.goto('/en/pages/legacy');
-  await expect(page.getByRole('alert')).toContainText('preserves its content');
+  await expect(page.getByRole('alert').filter({ hasText: 'This page uses legacy blocks' })).toContainText('preserves its content');
   await expect(page.getByRole('button', { name: 'Save draft' })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Publish' })).toBeDisabled();
   await expect(page.getByRole('textbox', { name: 'English SEO title' })).toHaveCount(0);
