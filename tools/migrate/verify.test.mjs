@@ -1,15 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { pageExportTables } from './inventory.mjs';
+import { syntheticSnapshot } from './fixture.mjs';
 import { verifySnapshots } from './verify.mjs';
 
-function snapshot() {
-  const tables = Object.fromEntries(pageExportTables.map((table) => [table, []]));
-  tables.page = [{ id: 1, draftTree: { nodes: [{ kind: 'heading', width: 0.5 }] }, publishedVersionId: 4 }];
-  tables.page_version = [{ id: 4, pageId: 1, snapshot: { nodes: [{ kind: 'heading' }] } }];
-  return tables;
-}
+const snapshot = syntheticSnapshot;
 
 function cloneSnapshot(value) {
   return JSON.parse(JSON.stringify(value));
@@ -33,11 +28,7 @@ test('normalizes JSON object key order but not values', () => {
   const target = cloneSnapshot(source);
   target.page_version[0].snapshot = { nodes: [{ kind: 'heading' }] };
   target.page[0].draftTree = { nodes: [{ kind: 'heading', width: 0.5 }] };
-  target.page_version[0] = {
-    snapshot: target.page_version[0].snapshot,
-    pageId: 1,
-    id: 4,
-  };
+  target.page_version[0] = Object.fromEntries(Object.entries(target.page_version[0]).reverse());
   assert.equal(verifySnapshots(source, target).ok, true);
 });
 
@@ -62,11 +53,35 @@ test('rejects duplicated row identities', () => {
 
 test('rejects orphan blocks and unpublished versions', () => {
   const source = snapshot();
-  source.page_block.push({ id: 8, pageId: 2, props: {} });
+  source.page_block[0].pageId = 2;
   assert.throws(() => verifySnapshots(source, snapshot()), /Invalid page reference in page_block/);
-  source.page_block = [];
-  source.page_version.push({ id: 9, pageId: 2, snapshot: {} });
+  source.page_block[0].pageId = 1;
+  source.page_version[0].pageId = 2;
   assert.throws(() => verifySnapshots(source, snapshot()), /Invalid page reference in page_version/);
+});
+
+test('rejects incomplete or extra columns and unresolved author/media policies', () => {
+  const source = snapshot();
+  delete source.page[0].seoTitleVi;
+  assert.throws(() => verifySnapshots(source, snapshot()), /Invalid column schema in page/);
+  source.page[0].seoTitleVi = null;
+  source.page[0].unknownColumn = 'synthetic';
+  assert.throws(() => verifySnapshots(source, snapshot()), /Invalid column schema in page/);
+  delete source.page[0].unknownColumn;
+  source.page[0].key = null;
+  assert.throws(() => verifySnapshots(source, snapshot()), /Missing required column in page/);
+  source.page[0].key = 'synthetic';
+  source.page[0].draftTreeRevision = 1;
+  assert.throws(() => verifySnapshots(source, snapshot()), /Invalid draft tree revision/);
+  source.page[0].draftTreeRevision = '1';
+  source.page_version[0].createdById = 7;
+  assert.throws(() => verifySnapshots(source, snapshot()), /Unresolved author identity mapping/);
+  source.page_version[0].createdById = null;
+  source.page[0].draftTree.nodes[0].props = { imageId: 3 };
+  assert.throws(() => verifySnapshots(source, snapshot()), /Unresolved embedded media reference/);
+  delete source.page[0].draftTree.nodes[0].props;
+  source.page_block[0].props = { nested: [{ mediaId: 3 }] };
+  assert.throws(() => verifySnapshots(source, snapshot()), /Unresolved embedded media reference/);
 });
 
 test('fails closed if the export tries to include users or other unapproved data', () => {

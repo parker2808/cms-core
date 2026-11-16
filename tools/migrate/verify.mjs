@@ -1,6 +1,47 @@
 import { createHash } from 'node:crypto';
 
 import { pageExportTables } from './inventory.mjs';
+import { pageColumns } from './schema.mjs';
+
+const mediaReference = /^(?:mediaId|mediaIds|imageId|imageIds|assetId|assetIds|coverId|avatarId|resume(?:En|Vi)?Id|imageUrl|mediaUrl|assetUrl|publicId)$/i;
+const requiredColumns = Object.freeze({
+  page: ['key', 'locale', 'createdAt', 'updatedAt', 'draftTreeRevision'],
+  page_version: ['pageId', 'version', 'snapshot', 'createdAt'],
+  page_block: ['pageId', 'type', 'key', 'schemaVersion', 'props', 'layout', 'surface', 'sortOrder', 'isVisible', 'createdAt', 'updatedAt'],
+});
+
+function assertNoUnresolvedMedia(value) {
+  if (Array.isArray(value)) {
+    for (const item of value) assertNoUnresolvedMedia(item);
+  } else if (value && typeof value === 'object') {
+    for (const [key, item] of Object.entries(value)) {
+      if (mediaReference.test(key) && item !== null && item !== '' && (!Array.isArray(item) || item.length)) {
+        throw new TypeError('Unresolved embedded media reference');
+      }
+      assertNoUnresolvedMedia(item);
+    }
+  }
+}
+
+function assertRowContract(table, row) {
+  const expected = pageColumns[table];
+  if (Object.keys(row).length !== expected.length || expected.some((column) => !Object.hasOwn(row, column))) {
+    throw new TypeError(`Invalid column schema in ${table}`);
+  }
+  if (requiredColumns[table].some((column) => row[column] === null || row[column] === undefined)) {
+    throw new TypeError(`Missing required column in ${table}`);
+  }
+  if (!Number.isSafeInteger(row.id) || row.id <= 0) throw new TypeError(`Invalid row identity in ${table}`);
+  if (table === 'page' && (typeof row.draftTreeRevision !== 'string' || !/^(0|[1-9]\d*)$/.test(row.draftTreeRevision))) {
+    throw new TypeError('Invalid draft tree revision');
+  }
+  if (table === 'page_version' && row.createdById !== null) {
+    throw new TypeError('Unresolved author identity mapping');
+  }
+  for (const column of table === 'page' ? ['draftTree'] : table === 'page_version' ? ['snapshot'] : ['props']) {
+    assertNoUnresolvedMedia(row[column]);
+  }
+}
 
 function canonical(value) {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') {
@@ -34,6 +75,7 @@ function indexRows(table, rows) {
     if (row === null || typeof row !== 'object' || Array.isArray(row)) {
       throw new TypeError(`Invalid snapshot row in ${table}`);
     }
+    assertRowContract(table, row);
     const keys = ['id'];
     if (keys.some((key) => row[key] === null || row[key] === undefined)) {
       throw new TypeError(`Missing row identity in ${table}`);

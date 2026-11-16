@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Draft Page migration kit: strict three-table schema and unresolved author/media checks, plus synthetic import verification in an ephemeral MySQL CI service. No production migration runner.
+
 ## 0.1.0
 
 - First private standalone extraction of the reviewed cms-core package from lil.p main `5ea13342e0e530399771586aed7d99a73986cc0d`.
