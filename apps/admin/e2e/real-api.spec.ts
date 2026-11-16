@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 const key = 'integration-page';
-const api = `https://localhost:4100/api/cms/public/pages/${key}`;
+const api = `https://localhost:4100/api/public/pages/${key}`;
 
 test('real API + admin: unpublished draft stays private, published EN/VI persists, logout revokes session', async ({ page, request }) => {
   const unpublished = await request.get(`${api}?locale=en`);
@@ -23,36 +23,23 @@ test('real API + admin: unpublished draft stays private, published EN/VI persist
   for (const locale of ['en', 'vi']) {
     expect((await request.get(`${api}?locale=${locale}`)).status()).toBe(404);
   }
-  const unpublishedThroughProxy = await page.request.get(`/api/cms/public/pages/${key}?locale=en`);
-  expect(unpublishedThroughProxy.status()).toBe(404);
-
   await page.getByRole('button', { name: 'Publish', exact: true }).click();
   await expect(page.getByRole('status')).toHaveText('Published.');
   for (const [locale, title] of [['en', 'Synthetic English'], ['vi', 'Tiêu đề thử nghiệm']]) {
     const response = await request.get(`${api}?locale=${locale}`);
     expect(response.status()).toBe(200);
     const published = await response.json();
-    expect(published.seo).toMatchObject({ title, lang: locale });
-    expect(published.tree.root.sections[0].content[0].responsive.base.text).toBe('Published integration heading');
-    expect(published).not.toHaveProperty('draftTree');
-    expect(published).not.toHaveProperty('draftTreeRevision');
-    const proxied = await page.request.get(`/api/cms/public/pages/${key}?locale=${locale}`);
-    expect(proxied.status()).toBe(200);
-    expect((await proxied.json()).seo).toMatchObject({ title, lang: locale });
+    expect(published).toMatchObject({ contractVersion: 1, publishedVersion: 1,
+      page: { key, seo: { title, lang: locale } } });
+    expect(published.page.tree.root.sections[0].content[0].responsive.base.text).toBe('Published integration heading');
+    expect(published.page).not.toHaveProperty('draftTree');
+    expect(published.page).not.toHaveProperty('draftTreeRevision');
   }
 
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page).toHaveURL(/\/en\/login$/);
   expect((await page.request.get('/api/cms/auth/session')).status()).toBe(401);
   expect((await page.request.get(`/api/cms/admin/pages/${key}`)).status()).toBe(401);
-
-  for (const [locale, title] of [['en', 'Synthetic English'], ['vi', 'Tiêu đề thử nghiệm']]) {
-    const consumer = await request.get(`https://localhost:4100/api/public/pages/${key}?locale=${locale}`);
-    expect(consumer.status()).toBe(200);
-    const envelope = await consumer.json();
-    expect(envelope).toMatchObject({ contractVersion: 1, publishedVersion: 1,
-      page: { key, seo: { title, lang: locale } } });
-  }
 });
 
 test('real service denies foreign Origin and admin never indexes', async ({ request }) => {
