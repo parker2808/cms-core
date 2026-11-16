@@ -10,6 +10,18 @@ on:
 permissions:
   contents: read
 jobs:
+  consumer-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @parker2808/cms-api exec node --import tsx --test test/consumer-gate.test.ts
   real-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 25

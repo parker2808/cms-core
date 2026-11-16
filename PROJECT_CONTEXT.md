@@ -25,4 +25,5 @@
   enabling real Page writes or provisioning an admin site.
 - The B2+B3 integration draft stacks both source branches and exercises only
   synthetic data in a disposable CI database. Its Playwright route checks are
-  separate from B3's mock gate; B0 and production rollout remain blocked.
+  separate from B3's mock gate. The lil.p versioned public reader contract and
+  nested Markdown media references are explicit gates; B0 and production rollout remain blocked.

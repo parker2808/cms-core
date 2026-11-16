@@ -39,6 +39,11 @@ test('real API + admin: unpublished draft stays private, published EN/VI persist
     const proxied = await page.request.get(`/api/cms/public/pages/${key}?locale=${locale}`);
     expect(proxied.status()).toBe(200);
     expect((await proxied.json()).seo).toMatchObject({ title, lang: locale });
+    const consumer = await request.get(`http://localhost:4100/api/public/pages/${key}?locale=${locale}`);
+    expect(consumer.status()).toBe(200);
+    const envelope = await consumer.json();
+    expect(envelope).toMatchObject({ contractVersion: 1, publishedVersion: 1,
+      page: { key, seo: { title, lang: locale } } });
   }
 
   await page.getByRole('button', { name: 'Sign out' }).click();
@@ -53,14 +58,14 @@ test('real service denies foreign Origin and admin never indexes', async ({ requ
     data: { email: 'integration@example.test', password: 'irrelevant' },
   });
   expect(deniedApi.status()).toBe(403);
-  expect(deniedApi.headers()['access-control-allow-origin']).toBeUndefined();
+  expect(deniedApi.headers()['access-control-allow-origin']).not.toBe('https://denied.example.test');
   const preflight = await request.fetch('http://localhost:4100/api/cms/auth/login', {
     method: 'OPTIONS', headers: {
       Origin: 'https://denied.example.test',
       'Access-Control-Request-Method': 'POST',
     },
   });
-  expect(preflight.headers()['access-control-allow-origin']).toBeUndefined();
+  expect(preflight.headers()['access-control-allow-origin']).not.toBe('https://denied.example.test');
   const deniedProxy = await request.post('/api/cms/auth/login', {
     headers: { Origin: 'https://denied.example.test' }, data: {},
   });

@@ -20,3 +20,5 @@
   substitute a starter tree and overwrite those blocks; fail closed until
   migration has been reviewed. Require both persisted locale SEO titles before
   publish and preserve unsaved changes across in-flight saves.
+- 2026-11-16: Check the exact consumer route and versioned envelope alongside
+  the publisher flow; also inspect localized Markdown for media references before publish.

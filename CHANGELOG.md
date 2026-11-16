@@ -4,6 +4,7 @@
 
 - Add a draft B2+B3 disposable-MySQL integration gate for built admin/API,
   synthetic Page lifecycle, EN/VI public snapshots, CORS and noindex checks.
+- Gate the versioned lil.p public reader envelope and nested Markdown media references.
 - Draft isolated Next 16 CMS admin with EN/VI, light/dark, core tree editing,
   host-only CMS Page proxy and mock-backed unit/axe/keyboard CI. No deployment.
 - B3 draft admin: prevent implicit legacy-tree overwrite, handle concurrent
