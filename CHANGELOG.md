@@ -7,6 +7,8 @@
 - B3 draft admin: prevent implicit legacy-tree overwrite, handle concurrent
   saves safely, save required bilingual SEO titles via CAS, and SSR locale lang.
 - Align the admin proxy allowlist with B2's version restore route.
+- Align the draft editor and mock tree with B2's hero/page-header/prose subset;
+  reject core starter blocks before save or publish.
 - Reject recognized media URLs embedded in localized Markdown or nested Page JSON before export/import; retain the separate asset-retention gate.
 - Add draft SELECT-only consistent Page snapshot bundle and idempotent target import with checksums, tested only against synthetic disposable MySQL.
 - Draft Page migration kit: strict three-table schema and unresolved author/media checks, plus synthetic import verification in an ephemeral MySQL CI service. No production migration runner.
