@@ -39,17 +39,20 @@ test('real API + admin: unpublished draft stays private, published EN/VI persist
     const proxied = await page.request.get(`/api/cms/public/pages/${key}?locale=${locale}`);
     expect(proxied.status()).toBe(200);
     expect((await proxied.json()).seo).toMatchObject({ title, lang: locale });
-    const consumer = await request.get(`https://localhost:4100/api/public/pages/${key}?locale=${locale}`);
-    expect(consumer.status()).toBe(200);
-    const envelope = await consumer.json();
-    expect(envelope).toMatchObject({ contractVersion: 1, publishedVersion: 1,
-      page: { key, seo: { title, lang: locale } } });
   }
 
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page).toHaveURL(/\/en\/login$/);
   expect((await page.request.get('/api/cms/auth/session')).status()).toBe(401);
   expect((await page.request.get(`/api/cms/admin/pages/${key}`)).status()).toBe(401);
+
+  for (const [locale, title] of [['en', 'Synthetic English'], ['vi', 'Tiêu đề thử nghiệm']]) {
+    const consumer = await request.get(`https://localhost:4100/api/public/pages/${key}?locale=${locale}`);
+    expect(consumer.status()).toBe(200);
+    const envelope = await consumer.json();
+    expect(envelope).toMatchObject({ contractVersion: 1, publishedVersion: 1,
+      page: { key, seo: { title, lang: locale } } });
+  }
 });
 
 test('real service denies foreign Origin and admin never indexes', async ({ request }) => {
