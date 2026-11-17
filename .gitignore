@@ -2,4 +2,11 @@ node_modules/
 dist/
 apps/api/src/generated/
 apps/api/coverage/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+test-results/
+playwright-report/
+graphify-out/*
+!graphify-out/GRAPH_REPORT.md
 *.tgz

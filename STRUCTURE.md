@@ -6,13 +6,17 @@
   auth/session, host tree subset, route contract and disposable-MySQL tests. No deployment.
 - `fixtures/public-pages/`: versioned EN/VI tree and legacy published DTOs shared
   with the lil.p public reader contract gate.
-- `apps/admin/`: B3 admin workspace (placeholder until its own PR).
+- `apps/admin/`: isolated Next 16 B3 draft (login, EN/VI editor, host-only
+  block registry, CAS SEO/tree editor, same-origin security proxy,
+  mock-backed tests). No B2
+  production integration or deploy.
 - `docs/`: implementation context and decisions.
 - `render.yaml`, `.dockerignore`, `apps/api/Dockerfile`: inactive Free API
   Blueprint and Docker build/start contract; migration remains a one-off gate.
 - `apps/admin/vercel.json`: Next.js and noindex headers; the B3 application
   owns its authenticated same-origin API proxy and environment configuration.
-- `.github/workflows/deploy-config.yml`: schema and header checks, not a deploy.
+- `.github/workflows/deploy-config.yml`: schema/header checks and a parallel
+  disposable-MySQL Docker smoke job against a pinned B2 head, not a deploy.
 - `scripts/migrate-cms-once.mjs`: manual, locked one-off Prisma migration runner
   for the sole approved operator host; never called by service startup or CI.
 

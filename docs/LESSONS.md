@@ -7,8 +7,25 @@
   runtime connections must check explicit new CMS target identity.
 - 2026-11-16: Publish Page DTOs and tree components against the public host's
   strict reader and block registry, with shared EN/VI fixtures for both formats.
+- 2026-11-16: Keep a draft admin's API credentials and CMS mutations behind a
+  same-origin, allowlisted proxy with canonical Origin + CSRF checks, host-only
+  cookies and no-store. An isolated mock gate proves UI/security wiring, not
+  integration with the separate B2 service or approval to deploy.
+- 2026-11-16: When forwarding a login response, append the upstream session
+  Set-Cookie after setting the admin CSRF cookie; NextResponse.cookies.set can
+  replace manually appended headers. Test the subsequent authenticated GET,
+  then save/publish against the API's distinct acknowledgement DTOs.
+- 2026-11-16: A null CMS draft tree can coexist with legacy blocks. Never
+  substitute a starter tree and overwrite those blocks; fail closed until
+  migration has been reviewed. Require both persisted locale SEO titles before
+  publish and preserve unsaved changes across in-flight saves.
 - 2026-11-16: Render Free cannot use `preDeployCommand`; schema-checked IaC
   must not silently trigger database migrations at startup. Keep a separately
   approved single-host, locked migration gate and disable auto-deploy until verified.
 - 2026-11-16: Direct Vercel rewrites to an API would bypass the admin route's
   Origin/CSRF and cookie checks; use the protected server-side proxy instead.
+- 2026-11-16: Core tree validation also recognizes starter blocks when a host
+  registry is passed; enforce the API's host component allowlist separately.
+- 2026-11-16: A schema-valid Blueprint does not prove its Docker image works;
+  pin the reviewed API head and exercise build, migration, Page read and health
+  with disposable MySQL before any service is created.
