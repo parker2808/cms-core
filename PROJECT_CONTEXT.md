@@ -21,7 +21,8 @@
   integration, author provenance and media retention remain review gates.
   No infrastructure provisioning, deployment or production migration is granted.
 - The Page content migration PR stacks on B2. Its checksummed bundle, host
-  content gate and target verifier are proven only with disposable databases;
+  content gate (including legacy props and runtime block allowlist) and target
+  verifier are proven only with disposable databases;
   a real import remains gated on author/media policy and separate approval.
 - B3 admin targets main after the skeleton #5 merge. Mock-only security/unit + sharded browser
   coverage must not be represented as B2 integration. Host block definitions

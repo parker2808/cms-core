@@ -7,7 +7,8 @@
 - `fixtures/public-pages/`: versioned EN/VI tree and legacy published DTOs shared
   with the lil.p public reader contract gate.
 - `tools/migrate/`: read-only Page exporter, private checksummed bundle,
-  idempotent target importer and post-import verifier with disposable DB tests.
+  host-registry legacy content gate, runtime block allowlist check, idempotent
+  target importer and post-import verifier with disposable DB tests.
 - `apps/admin/`: isolated Next 16 B3 draft (login, EN/VI editor, host-only
   block registry, CAS SEO/tree editor, same-origin security proxy,
   mock-backed tests). No B2

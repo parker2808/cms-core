@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { assertTargetContent } from './content.mjs';
+import { assertRuntimeBlockTypes, assertTargetContent } from './content.mjs';
 import { syntheticSnapshot } from './fixture.mjs';
 
 test('maps the source fixture to host tree and legacy Page formats without changing bytes', () => {
@@ -25,5 +25,21 @@ test('rejects starter tree components and unrenderable published versions', () =
 test('rejects legacy blocks outside the host registry', () => {
   const snapshot = syntheticSnapshot();
   snapshot.page_version[0].snapshot.blocks[0].type = 'heading';
+  assert.throws(() => assertTargetContent(snapshot), /Legacy block is not valid/);
+});
+
+test('rejects legacy props that the host cannot render and disabled runtime types', () => {
+  for (const table of ['page_version', 'page_block']) {
+    const snapshot = syntheticSnapshot();
+    const value = table === 'page_version' ? snapshot.page_version[0].snapshot.blocks[0]
+      : snapshot.page_block[0];
+    value.props = { bad: true };
+    assert.throws(() => assertTargetContent(snapshot), /Legacy block is not valid/);
+  }
+  const snapshot = syntheticSnapshot();
+  assert.throws(() => assertRuntimeBlockTypes(snapshot, 'hero'), /disabled by CMS_BLOCK_TYPES/);
+  assert.throws(() => assertRuntimeBlockTypes(snapshot, ''), /disabled by CMS_BLOCK_TYPES/);
+  assert.doesNotThrow(() => assertRuntimeBlockTypes(snapshot, 'prose'));
+  snapshot.page_block[0].layout = 'THREE';
   assert.throws(() => assertTargetContent(snapshot), /Legacy block is not valid/);
 });

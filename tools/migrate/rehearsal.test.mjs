@@ -14,6 +14,7 @@ import { verifySnapshots } from './verify.mjs';
 const enabled = process.env.CI === 'true' && process.env.CMS_MIGRATION_REHEARSAL === '1';
 
 test('imports the three Page tables into an isolated MySQL database and verifies their rows', { skip: !enabled }, async () => {
+  process.env.CMS_BLOCK_TYPES = 'prose';
   const { createConnection } = await import('mysql2/promise');
   const suffix = randomBytes(6).toString('hex');
   const sourceDatabase = `cms_source_fixture_${suffix}`;

@@ -4,6 +4,8 @@
 
 - Rehearse the one-time Page export/import/verify path against a SELECT-only
   source fixture and B2 target schema, with host content validation and drift checks.
+- Reject legacy block props or layouts that the public host cannot render, and
+  require import/verify `CMS_BLOCK_TYPES` to include published legacy types.
 - Align the B2 public Page route/envelope and host tree subset with lil.p's
   strict reader; add shared EN/VI fixtures and reject nested unmapped media.
 - Draft isolated Next 16 CMS admin with EN/VI, light/dark, core tree editing,

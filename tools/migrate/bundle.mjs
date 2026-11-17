@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { assertTargetContent } from './content.mjs';
+import { assertRuntimeBlockTypes, assertTargetContent } from './content.mjs';
 import { pageExportTables } from './inventory.mjs';
 import { bundleVersion, pageColumns } from './schema.mjs';
 import { canonical, verifySnapshots } from './verify.mjs';
@@ -211,6 +211,7 @@ export async function readTargetSnapshot(connection) {
 
 export async function verifyImportedBundle(connection, directory) {
   const source = await readBundle(directory);
+  assertRuntimeBlockTypes(source);
   await connection.query('START TRANSACTION WITH CONSISTENT SNAPSHOT');
   try {
     const target = await readTargetSnapshot(connection);
@@ -244,6 +245,7 @@ async function insertRows(connection, table, rows, omitPublishedPointer = false)
 export async function importSnapshot(connection, snapshot) {
   if (!verifySnapshots(snapshot, snapshot).ok) throw new TypeError('Invalid import snapshot');
   assertTargetContent(snapshot);
+  assertRuntimeBlockTypes(snapshot);
   await connection.beginTransaction();
   try {
     await assertDatabaseColumns(connection);
