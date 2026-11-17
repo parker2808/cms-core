@@ -16,6 +16,16 @@
   install; its packed export and exact file-list assertions must still pass.
 - The B2 API PR will add disposable-database CI and source-independent auth.
   No infrastructure provisioning, deployment or production migration is granted.
+- B3 admin targets main after the skeleton #5 merge. Mock-only security/unit + sharded browser
+  coverage must not be represented as B2 integration. Host block definitions
+  belong in `apps/admin`, and its proxy fails closed without explicit origins.
+  Null draft trees remain read-only to preserve legacy blocks; bilingual SEO
+  titles and tree revisions use separate CAS writes. B2 auth/CAS response
+  contracts need an exact-head integration review before
+  enabling real Page writes or provisioning an admin site.
+- B3's draft editor now accepts only B2's hero/page-header/prose host subset;
+  page-header and prose text have EN/VI fields, while hero props stay read-only.
+  Core's starter blocks require an explicit B3 allowlist check before writes.
 - Render's Blueprint schema CI check is only structural validation; it is not
   evidence that the B2 image builds, the B3 app is secure or Free is available.
 - The manual migration script guards one approved host with an atomic lock and
