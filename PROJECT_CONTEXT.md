@@ -25,9 +25,9 @@
   belong in `apps/admin`, and its proxy fails closed without explicit origins.
   Null draft trees remain read-only to preserve legacy blocks; bilingual SEO
   titles and tree revisions use separate CAS writes. B2 auth/CAS response
-  contracts need an exact-head integration review before
-  enabling real Page writes or provisioning an admin site.
-- The B2+B3 integration draft stacks both source branches and exercises only
+  contracts are checked by the exact-head integration gate before any
+  approval to enable real Page writes or provision an admin site.
+- The B2+B3 integration gate runs on current main and exercises only
   synthetic data in a disposable CI database. Its Playwright route checks are
   separate from B3's mock gate. The lil.p versioned public reader contract and
   nested Markdown media references are explicit gates; B0 and production rollout remain blocked.

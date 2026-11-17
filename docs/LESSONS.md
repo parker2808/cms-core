@@ -5,6 +5,8 @@
 - 2026-11-16: Align B2 routes with the B3 same-origin mock before freezing DTOs;
   Prisma client generation must not require a live DB, while migration and
   runtime connections must check explicit new CMS target identity.
+- 2026-11-16: Publish Page DTOs and tree components against the public host's
+  strict reader and block registry, with shared EN/VI fixtures for both formats.
 - 2026-11-16: Keep a draft admin's API credentials and CMS mutations behind a
   same-origin, allowlisted proxy with canonical Origin + CSRF checks, host-only
   cookies and no-store. An isolated mock gate proves UI/security wiring, not
@@ -29,8 +31,6 @@
   retrying a publish test against the same seeded database.
 - 2026-11-16: Keep the admin editor's component registry aligned with the API's
   public host registry; a successful mock save does not prove a real API save.
-- 2026-11-16: Publish Page DTOs and tree components against the public host's
-  strict reader and block registry, with shared EN/VI fixtures for both formats.
 - 2026-11-16: Render Free cannot use `preDeployCommand`; schema-checked IaC
   must not silently trigger database migrations at startup. Keep a separately
   approved single-host, locked migration gate and disable auto-deploy until verified.
