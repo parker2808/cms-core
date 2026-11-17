@@ -21,3 +21,6 @@
   Origin/CSRF and cookie checks; use the protected server-side proxy instead.
 - 2026-11-16: Core tree validation also recognizes starter blocks when a host
   registry is passed; enforce the API's host component allowlist separately.
+- 2026-11-16: A schema-valid Blueprint does not prove its Docker image works;
+  pin the reviewed API head and exercise build, migration, Page read and health
+  with disposable MySQL before any service is created.

@@ -30,3 +30,6 @@
   evidence that the B2 image builds, the B3 app is secure or Free is available.
 - The manual migration script guards one approved host with an atomic lock and
   checks CMS target identity; operators must exclude runners on other hosts.
+- The deploy-config CI pins B2 source and tests the image against disposable
+  MySQL; its health route is `/api/cms/health`. Service creation still needs
+  the separate operator go, Free quota check and target-only identity proof.
