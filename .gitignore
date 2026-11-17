@@ -1,5 +1,7 @@
 node_modules/
 dist/
+apps/api/src/generated/
+apps/api/coverage/
 .next/
 next-env.d.ts
 *.tsbuildinfo
