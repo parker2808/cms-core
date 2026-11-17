@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { assertTargetContent } from './content.mjs';
 import { pageExportTables } from './inventory.mjs';
 import { bundleVersion, pageColumns } from './schema.mjs';
 import { canonical, verifySnapshots } from './verify.mjs';
@@ -88,6 +89,7 @@ export async function readSourceSnapshot(connection) {
       }
     }
     if (!verifySnapshots(snapshot, snapshot).ok) throw new TypeError('Invalid source snapshot');
+    assertTargetContent(snapshot);
     return { snapshot, snapshotMarker: snapshotMarker.toISOString() };
   } finally {
     await connection.query('ROLLBACK');
@@ -123,6 +125,7 @@ export async function writeBundle(snapshot, destination, sourceCommit, snapshotM
     if (error.code !== 'ENOENT') throw error;
   }
   if (!verifySnapshots(snapshot, snapshot).ok) throw new TypeError('Invalid source snapshot');
+  assertTargetContent(snapshot);
   const temporary = await mkdtemp(path.join(path.dirname(path.resolve(destination)), '.cms-page-'));
   try {
     await mkdir(temporary, { recursive: true, mode: 0o700 });
@@ -191,7 +194,36 @@ export async function readBundle(directory) {
   if (!verifySnapshots(snapshot, snapshot).ok || publishedChecksum(snapshot) !== manifest.publishedTreeSha256) {
     throw new TypeError('Invalid bundle integrity');
   }
+  assertTargetContent(snapshot);
   return snapshot;
+}
+
+export async function readTargetSnapshot(connection) {
+  await assertDatabaseColumns(connection);
+  const snapshot = emptySnapshot();
+  for (const table of pageExportTables) {
+    const [rows] = await connection.execute(`SELECT * FROM \`${table}\` ORDER BY id LIMIT ${maximumRows + 1}`);
+    if (rows.length > maximumRows) throw new TypeError('Target row limit exceeded');
+    snapshot[table] = normalize(rows);
+  }
+  return snapshot;
+}
+
+export async function verifyImportedBundle(connection, directory) {
+  const source = await readBundle(directory);
+  await connection.query('START TRANSACTION WITH CONSISTENT SNAPSHOT');
+  try {
+    const target = await readTargetSnapshot(connection);
+    const report = verifySnapshots(source, target);
+    if (!report.ok || pageExportTables.some((table) =>
+      sha256(target[table].map((row) => `${canonical(row)}\n`).join('')) !==
+      sha256(source[table].map((row) => `${canonical(row)}\n`).join('')))) {
+      throw new TypeError('Target counts or checksums differ from bundle');
+    }
+    return report;
+  } finally {
+    await connection.query('ROLLBACK');
+  }
 }
 
 function sqlValue(key, value) {
@@ -211,15 +243,11 @@ async function insertRows(connection, table, rows, omitPublishedPointer = false)
 
 export async function importSnapshot(connection, snapshot) {
   if (!verifySnapshots(snapshot, snapshot).ok) throw new TypeError('Invalid import snapshot');
+  assertTargetContent(snapshot);
   await connection.beginTransaction();
   try {
     await assertDatabaseColumns(connection);
-    const existing = emptySnapshot();
-    for (const table of pageExportTables) {
-      const [rows] = await connection.execute(`SELECT * FROM \`${table}\` ORDER BY id LIMIT ${maximumRows + 1}`);
-      if (rows.length > maximumRows) throw new TypeError('Target row limit exceeded');
-      existing[table] = normalize(rows);
-    }
+    const existing = await readTargetSnapshot(connection);
     const existingCount = pageExportTables.reduce((sum, table) => sum + existing[table].length, 0);
     if (existingCount) {
       if (!verifySnapshots(snapshot, existing).ok) throw new TypeError('Target is not identical to bundle');
@@ -234,12 +262,7 @@ export async function importSnapshot(connection, snapshot) {
         await connection.execute('UPDATE page SET publishedVersionId = ? WHERE id = ?', [row.publishedVersionId, row.id]);
       }
     }
-    const target = emptySnapshot();
-    for (const table of pageExportTables) {
-      const [rows] = await connection.execute(`SELECT * FROM \`${table}\` ORDER BY id LIMIT ${maximumRows + 1}`);
-      if (rows.length > maximumRows) throw new TypeError('Target row limit exceeded');
-      target[table] = normalize(rows);
-    }
+    const target = await readTargetSnapshot(connection);
     if (!verifySnapshots(snapshot, target).ok) throw new TypeError('Target import verification failed');
     await connection.commit();
     return { alreadyImported: false };

@@ -13,6 +13,10 @@ The B2 API is developed in a separate draft PR under `apps/api`. Its versioned
 `/api/public/pages/:key` DTO, isolated database guard, shared EN/VI fixtures,
 and disposable-DB test boundary are in
 [`apps/api/README.md`](./apps/api/README.md); B3 remains mock-only until review.
+The Page migration runner under `tools/migrate/` exports only the three source
+Page tables through a SELECT-only identity into a private checksummed bundle,
+then imports and verifies against the isolated CMS schema. Its CI rehearsal
+uses disposable MySQL databases; no real import or cutover is authorized.
 The deploy-config CI also builds the Dockerfile against the pinned reviewed B2 API head and runs a disposable-MySQL migration, Page read test and health probe. This is pre-provisioning evidence only; the runbook lists the gated apply sequence.
 
 This is the private, standalone `0.1.0` package. Pull requests and `main` run

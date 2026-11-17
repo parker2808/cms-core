@@ -6,6 +6,8 @@
   auth/session, host tree subset, route contract and disposable-MySQL tests. No deployment.
 - `fixtures/public-pages/`: versioned EN/VI tree and legacy published DTOs shared
   with the lil.p public reader contract gate.
+- `tools/migrate/`: read-only Page exporter, private checksummed bundle,
+  idempotent target importer and post-import verifier with disposable DB tests.
 - `apps/admin/`: B3 admin workspace (placeholder until its own PR).
 - `docs/`: implementation context and decisions.
 - `render.yaml`, `.dockerignore`, `apps/api/Dockerfile`: inactive Free API

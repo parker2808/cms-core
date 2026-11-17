@@ -7,6 +7,8 @@
   runtime connections must check explicit new CMS target identity.
 - 2026-11-16: Publish Page DTOs and tree components against the public host's
   strict reader and block registry, with shared EN/VI fixtures for both formats.
+- 2026-11-17: Prove Page migration with a SELECT-only fixture user and the
+  actual target migration SQL; verify a rerun and drift after import.
 - 2026-11-16: Render Free cannot use `preDeployCommand`; schema-checked IaC
   must not silently trigger database migrations at startup. Keep a separately
   approved single-host, locked migration gate and disable auto-deploy until verified.

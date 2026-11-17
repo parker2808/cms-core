@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Rehearse the one-time Page export/import/verify path against a SELECT-only
+  source fixture and B2 target schema, with host content validation and drift checks.
 - Align the B2 public Page route/envelope and host tree subset with lil.p's
   strict reader; add shared EN/VI fixtures and reject nested unmapped media.
 - Reject recognized media URLs embedded in localized Markdown or nested Page JSON before export/import; retain the separate asset-retention gate.

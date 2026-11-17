@@ -26,8 +26,10 @@ test('compares all approved page tables and published trees without exposing row
 test('normalizes JSON object key order but not values', () => {
   const source = snapshot();
   const target = cloneSnapshot(source);
-  target.page_version[0].snapshot = { nodes: [{ kind: 'heading' }] };
-  target.page[0].draftTree = { nodes: [{ kind: 'heading', width: 0.5 }] };
+  target.page_version[0].snapshot = Object.fromEntries(
+    Object.entries(target.page_version[0].snapshot).reverse());
+  target.page[0].draftTree = Object.fromEntries(
+    Object.entries(target.page[0].draftTree).reverse());
   target.page_version[0] = Object.fromEntries(Object.entries(target.page_version[0]).reverse());
   assert.equal(verifySnapshots(source, target).ok, true);
 });
@@ -77,9 +79,9 @@ test('rejects incomplete or extra columns and unresolved author/media policies',
   source.page_version[0].createdById = 7;
   assert.throws(() => verifySnapshots(source, snapshot()), /Unresolved author identity mapping/);
   source.page_version[0].createdById = null;
-  source.page[0].draftTree.nodes[0].props = { imageId: 3 };
+  source.page[0].draftTree.root.sections[0].content[1].responsive.base.body.en = '![x](/api/public/media/3)';
   assert.throws(() => verifySnapshots(source, snapshot()), /Unresolved embedded media reference/);
-  delete source.page[0].draftTree.nodes[0].props;
+  source.page[0].draftTree.root.sections[0].content[1].responsive.base.body.en = 'English body';
   source.page_block[0].props = { nested: [{ mediaId: 3 }] };
   assert.throws(() => verifySnapshots(source, snapshot()), /Unresolved embedded media reference/);
 });
@@ -87,12 +89,12 @@ test('rejects incomplete or extra columns and unresolved author/media policies',
 test('rejects media URLs inside localized Markdown, links and nested strings', () => {
   const cases = [
     (source) => {
-      source.page[0].draftTree.nodes[0].props = { body: { vi: '![ảnh](/api/public/media/synthetic.png)' } };
+      source.page[0].draftTree.root.sections[0].content[1].responsive.base.body.vi =
+        '![ảnh](/api/public/media/synthetic.png)';
     },
     (source) => {
-      source.page_version[0].snapshot.nodes[0].props = {
-        body: { en: '[asset](https://example.test/api/public/media/synthetic.png?w=640)' },
-      };
+      source.page_version[0].snapshot.blocks[0].props.body.en =
+        '[asset](https://example.test/api/public/media/synthetic.png?w=640)';
     },
     (source) => {
       source.page_block[0].props = { body: { en: 'See /api/public/media/synthetic.png for details' } };

@@ -30,6 +30,8 @@ jobs:
           node-version: '22'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Build shared tree contract for the migration content gate
+        run: pnpm build
       - name: Disposable Page import rehearsal
         env:
           CMS_MIGRATION_REHEARSAL: '1'

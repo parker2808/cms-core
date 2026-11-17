@@ -20,6 +20,9 @@
   EN/VI tree and legacy snapshots. Host rendering and exact-head cross-repo
   integration, author provenance and media retention remain review gates.
   No infrastructure provisioning, deployment or production migration is granted.
+- The Page content migration PR stacks on B2. Its checksummed bundle, host
+  content gate and target verifier are proven only with disposable databases;
+  a real import remains gated on author/media policy and separate approval.
 - Render's Blueprint schema CI check is only structural validation; it is not
   evidence that the B2 image builds, the B3 app is secure or Free is available.
 - The manual migration script guards one approved host with an atomic lock and
