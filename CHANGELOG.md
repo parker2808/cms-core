@@ -6,6 +6,7 @@
   synthetic Page lifecycle, EN/VI public snapshots, CORS and noindex checks.
 - Gate the versioned lil.p public reader envelope and nested Markdown media references.
 - Serve CI's production-built admin and API over ephemeral local HTTPS for the real browser gate.
+- 2026-11-18: Document Parker's task-scoped full decision authority in project guidance and README; all existing gates remain mandatory.
 - Align the B2 public Page route/envelope and host tree subset with lil.p's
   strict reader; add shared EN/VI fixtures and reject nested unmapped media.
 - Draft isolated Next 16 CMS admin with EN/VI, light/dark, core tree editing,
