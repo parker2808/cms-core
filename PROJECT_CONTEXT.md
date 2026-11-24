@@ -4,10 +4,14 @@
 
 When Parker assigns a task with “có toàn quyền quyết định” to a Grok Bot assistant or the Parker Telegram bot, it may assign T3 coding and review, choose next steps, coordinate bots and threads, merge, deploy, and re-test that task without asking again.
 At task start, check required permissions and access; ask Parker once, immediately, for exactly what is missing.
-Every existing gate and ban remains mandatory: green CI or the required local gate, review with no P0–P2 findings, privacy, PR #50 backups/rollback/startup logs, 08:00–23:00 ICT merges/deploys, pinned T3 threads, interview-senior-fe PR #27, no paid runners, same-PR README/help updates, and quiet hours. See [COMMON_RULES §3](https://github.com/parker2808/ai-memory/blob/main/rules/COMMON_RULES.md#3-merging-absolute).
+Every existing gate and ban remains mandatory: green CI or the required local gate, review with no P0–P2 findings, privacy, PR #50 backups/rollback/startup logs, pinned T3 threads, interview-senior-fe PR #27, no paid runners, and same-PR README/help updates. The 19 Nov 2026 rule permits work, merges, deployments, and Parker-facing messages 24/7 under those safeguards. See [COMMON_RULES §3](https://github.com/parker2808/ai-memory/blob/main/rules/COMMON_RULES.md#3-merging-absolute).
 
 ## 7. Active work and ownership
 
+- The 24 Nov 2026 Claude Code setup adds `AGENTS.md` as the canonical rules,
+  `AGENT_RULES.md` as a pointer, `CLAUDE.md` as an entry point, and guarded
+  `.claude/settings.json`. It changes no runtime behavior. Open PRs #9 and #12
+  remain separate work.
 - B2 develops the private `apps/api` workspace with isolated Page tables and
   new admin sessions. `apps/admin` is the separate B3 workspace; the root
   remains the C2 release artifact with unchanged exports.
@@ -19,6 +23,8 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 
 ## 9. Verification and handoff
 
+- The setup branch runs the root release gate locally and records any CI-only
+  disposable-database or browser checks that are unavailable locally.
 - Run the existing standalone release gate unchanged with a frozen workspace
   install; its packed export and exact file-list assertions must still pass.
 - The B2 API PR adds disposable-database CI and source-independent auth.

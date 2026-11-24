@@ -7,6 +7,12 @@ exports or deployment behavior change in the workspace skeleton.
 
 ## Agent rules
 
+Start with [AGENTS.md](AGENTS.md), the canonical repository rules, and use
+[CLAUDE.md](CLAUDE.md) for the Claude Code entry point. The checked-in
+`.claude/settings.json` permits routine reads and local checks while blocking
+secret paths and sensitive Git or production commands. It does not authorize
+merges, deployments, or database access.
+
 Full decision authority is task-scoped and applies only when Parker assigns it; see [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md#full-decision-authority).
 Existing review, privacy, CI, and deployment gates still apply.
 
