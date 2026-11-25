@@ -6,11 +6,11 @@ import { adminOrigin, allowedRequest, apiOrigin, permittedPath, safeCookie } fro
 
 const { Request } = globalThis;
 
-test('only CMS Page/admin/auth and published Page paths can be proxied', () => {
+test('only CMS Page/admin/auth paths can be proxied', () => {
   assert.equal(permittedPath(['admin', 'pages', 'home', 'draft']), 'admin/pages/home/draft');
-  assert.equal(permittedPath(['public', 'pages', 'home']), 'public/pages/home');
   assert.equal(permittedPath(['admin', 'pages', 'home', 'versions']), 'admin/pages/home/versions');
   assert.equal(permittedPath(['admin', 'pages', 'home', 'versions', '12', 'restore']), 'admin/pages/home/versions/12/restore');
+  assert.equal(permittedPath(['public', 'pages', 'home']), null);
   for (const path of [['public', 'pages', '..'], ['public', 'pages', 'home', 'draft'], ['admin', 'users'], ['admin', 'pages', '..'], ['admin', 'pages', 'home', 'draft', 'extra'], ['admin', 'pages', 'home%2fsecret'], ['admin', 'pages', 'home', 'restore'], ['admin', 'pages', 'home', 'preview'], ['admin', 'pages', 'home', 'versions', '12']])
     assert.equal(permittedPath(path), null);
 });

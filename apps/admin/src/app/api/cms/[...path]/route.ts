@@ -11,8 +11,6 @@ async function proxy(request: NextRequest, context: Context) {
   const origin = adminOrigin(request);
   const upstream = apiOrigin();
   if (!path) return NextResponse.json({ error: 'Not found' }, { status: 404, headers });
-  if (path.startsWith('public/') && request.method !== 'GET')
-    return NextResponse.json({ error: 'Not found' }, { status: 404, headers });
   if (!origin || !upstream) return NextResponse.json({ error: 'Unavailable' }, { status: 503, headers });
   if (!allowedRequest(request, origin, request.cookies.get('cms_csrf')?.value))
     return NextResponse.json({ error: 'Forbidden' }, { status: 403, headers });

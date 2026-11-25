@@ -53,7 +53,8 @@ tree through the API, then runs `playwright.integration.config.ts` against the
 built admin and its same-origin proxy. This gate checks that draft edits remain
 private until publish, EN/VI public reads reflect the published snapshot,
 logout revokes the session, foreign Origin is rejected and admin responses
-have noindex headers. It also checks the versioned lil.p reader response at
-`/api/public/pages/:key` and rejects nested Markdown media references before
+have noindex headers. The versioned lil.p public reader is checked at the API
+origin (`/api/public/pages/:key`, not through the admin `/api/cms` proxy).
+Consumer-contract unit tests reject nested Markdown media references before
 publish. The separate mock-only admin gate remains unchanged.
 Passing this gate does not authorize production deployment, import, or B0/C3.
