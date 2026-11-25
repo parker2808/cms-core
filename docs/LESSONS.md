@@ -41,3 +41,4 @@
 - 2026-11-16: A schema-valid Blueprint does not prove its Docker image works;
   pin the reviewed API head and exercise build, migration, Page read and health
   with disposable MySQL before any service is created.
+- 25 Nov 2026: Claude Code permission denies must not blanket-block `~/.t3/**` (T3 worktrees live there) and must allow feature-branch pushes while denying `main`, force and deploy; match secret file names, not directory names.

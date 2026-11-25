@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 25 Nov 2026: Add canonical agent rules, a Claude Code entry point and guarded
+  permissions (feature-branch pushes allowed; `main`, force and deploy denied;
+  secret reads denied without blocking `~/.t3/worktrees`), with the current 24/7
+  operating rule. Docs and config only; no runtime change.
 - Add a draft B2+B3 disposable-MySQL integration gate for built admin/API,
   synthetic Page lifecycle, EN/VI public snapshots, CORS and noindex checks.
 - Gate the versioned lil.p public reader envelope and nested Markdown media references.
