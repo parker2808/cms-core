@@ -58,7 +58,9 @@ const hostBlocks = {
 };
 const seo = z.strictObject({ seoTitleEn: z.string().nullable(), seoTitleVi: z.string().nullable(),
   seoDescriptionEn: z.string().nullable(), seoDescriptionVi: z.string().nullable() });
-const block = z.strictObject({ type: z.string(), key: z.string().min(1),
+const blockType = z.string().regex(/^[a-z][a-z0-9-]*$/).max(48);
+const blockKey = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(48);
+const block = z.strictObject({ type: blockType, key: blockKey,
   schemaVersion: z.number().int().positive(), props: z.record(z.string(), z.json()),
   layout: z.enum(['ONE', 'TWO', 'THREE', 'FOUR', 'SPLIT_8_4', 'SPLIT_4_8', 'SPLIT_7_5']),
   surface: z.enum(['PLAIN', 'BAND']), sortOrder: z.number().int(), isVisible: z.boolean() });

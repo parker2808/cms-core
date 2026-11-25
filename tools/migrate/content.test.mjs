@@ -28,6 +28,18 @@ test('rejects legacy blocks outside the host registry', () => {
   assert.throws(() => assertTargetContent(snapshot), /Legacy block is not valid/);
 });
 
+test('rejects legacy block keys the public API reader would reject', () => {
+  const reject = /Legacy block is not valid|Unsupported Page version snapshot/;
+  for (const key of ['heroMain', 'body_1']) {
+    const versionSnapshot = syntheticSnapshot();
+    versionSnapshot.page_version[0].snapshot.blocks[0].key = key;
+    assert.throws(() => assertTargetContent(versionSnapshot), reject);
+    const blockRow = syntheticSnapshot();
+    blockRow.page_block[0].key = key;
+    assert.throws(() => assertTargetContent(blockRow), /Legacy block is not valid/);
+  }
+});
+
 test('rejects legacy props that the host cannot render and disabled runtime types', () => {
   for (const table of ['page_version', 'page_block']) {
     const snapshot = syntheticSnapshot();
