@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- 25 Nov 2026: Add canonical agent rules, a Claude Code entry point and guarded
+  permissions (feature-branch pushes allowed; `main`, force and deploy denied;
+  secret reads denied without blocking `~/.t3/worktrees`), with the current 24/7
+  operating rule. Docs and config only; no runtime change.
+- 2026-11-18: Document Parker's task-scoped full decision authority in project guidance and README; all existing gates remain mandatory.
 - Rehearse the one-time Page export/import/verify path against a SELECT-only
   source fixture and B2 target schema, with host content validation and drift checks.
 - Reject legacy block props or layouts that the public host cannot render, and
