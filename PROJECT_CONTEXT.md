@@ -8,12 +8,15 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 
 ## 7. Active work and ownership
 
+- 26 Nov 2026 extraction track: draft PRs #9 (integration gate) and #12 (Page
+  migration rehearsal) synced to `main`; lil.p C3 consumer switch is a separate
+  draft PR that pins release `v0.1.0`. Hands-off on those PRs was lifted by
+  Parker (26 Nov 04:56 ICT). Merge/deploy/P2 still need Parker's Dev note.
 - The 25 Nov 2026 Claude Code setup (branch `chore/claude-code-setup-25nov`,
   superseding the 24 Nov attempt) adds `AGENTS.md` as the canonical rules,
   `AGENT_RULES.md` as a pointer, `CLAUDE.md` as an entry point, and guarded
-  `.claude/settings.json`. It changes no runtime behavior. Open PRs #9 and #12
-  remain separate work. Process rule (Parker, 24 Nov 2026): hands-on fixes follow
-  the standard process; Cursor via T3 writes code and Claude only plans and
+  `.claude/settings.json`. It changes no runtime behavior. Process rule
+  (Parker, 24 Nov 2026): Cursor via T3 writes code and Claude only plans and
   reviews. This setup batch is a one-time exception written by Claude.
 - B2 develops the private `apps/api` workspace with isolated Page tables and
   new admin sessions. `apps/admin` is the separate B3 workspace; the root

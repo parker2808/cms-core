@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 26 Nov 2026: Note that lil.p C3 pins the private `v0.1.0` release tarball as a
+  separate consumer PR; no runtime or package export change in this repo.
 - 25 Nov 2026: Add canonical agent rules, a Claude Code entry point and guarded
   permissions (feature-branch pushes allowed; `main`, force and deploy denied;
   secret reads denied without blocking `~/.t3/worktrees`), with the current 24/7

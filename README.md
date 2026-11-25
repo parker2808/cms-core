@@ -33,8 +33,9 @@ This is the private, standalone `0.1.0` package. Pull requests and `main` run
 dependency-boundary gate, package tests, exact 26-file tarball allowlist,
 installed ESM/CJS subpath and rejected-root checks, and a redacted retained-history
 Gitleaks scan. A private GitHub Release tarball is the distribution artifact;
-the package is not published to a public registry. The host applications are not
-switched to this artifact by this release.
+the package is not published to a public registry. The lil.p C3 consumer switch
+(draft PR pinning `vendor/cms-core/parker2808-cms-core-0.1.0.tgz`) is tracked
+separately and is not a production cutover or Page-read migration.
 
 The [draft Page-only data migration kit](tools/migrate/README.md) inventories the host schema, provides a fail-closed verifier for recognized embedded media URLs (including Markdown) and stages a SELECT-only snapshot/export and target-only import runner. Its only database test uses disposable CI MySQL with synthetic rows; it has no production cutover authorization.
 
