@@ -36,3 +36,21 @@ authority. Shared rules, including merge and production gates, are in
 - Merging and production deployment require the gates, reviews, and scoped
   approvals in COMMON_RULES §3. Never push to `main` directly. No time-of-day
   restriction applies; the remaining safeguards apply around the clock.
+
+## Skills
+
+Load repo-local skills from `.claude/skills/<name>/SKILL.md` when the task
+matches their descriptions. They wrap existing docs and scripts; they do not
+grant authority beyond `AGENTS.md`.
+
+| Skill | When |
+| --- | --- |
+| `cms-local-gate` | Before PR or handoff: frozen install, typecheck, lint, deps, test, build, admin unit checks |
+| `cms-migrate-once` | Explaining the one-off Prisma migration runner (operators only; agents never run it) |
+| `cms-packed-exports` | Changing `package.json` exports, tsup config, or packed tarball assertions |
+| `cms-stack-conventions` | Work in `apps/admin`, `apps/api`, or `src/`; which shared core skill names to load |
+
+Shared core skills (by name only, from the rules repo): `local-gate-first`,
+`secrets-hygiene`, `db-migration-safety`, `react-next-conventions`,
+`nextjs-best-practices`, `nestjs-best-practices`, `prisma-best-practices`,
+`web-api-security-review`, `ui-before-after-evidence`.

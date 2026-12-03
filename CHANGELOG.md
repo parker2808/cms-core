@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 4 Dec 2026: Front-door README, docs index, Claude permissions moved to
+  `docs/claude-setup.md`, and repo-local skills for gate, migration, packed
+  exports, and stack conventions. Docs and skills only; no runtime change.
+
 - 25 Nov 2026: Add canonical agent rules, a Claude Code entry point and guarded
   permissions (feature-branch pushes allowed; `main`, force and deploy denied;
   secret reads denied without blocking `~/.t3/worktrees`), with the current 24/7
