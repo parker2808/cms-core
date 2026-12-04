@@ -39,9 +39,11 @@ authority. Shared rules, including merge and production gates, are in
 
 ## Skills
 
-Load repo-local skills from `.claude/skills/<name>/SKILL.md` when the task
-matches their descriptions. They wrap existing docs and scripts; they do not
-grant authority beyond `AGENTS.md`.
+- **Repo-local skills:** `.agents/skills/<name>/SKILL.md` (Agent Skills standard). `.claude/skills` is a **relative symlink** to `../.agents/skills` for Claude Code only; do not treat it as a second canonical tree.
+- **Core skills (user-level):** `~/.agents/skills` (installed from private ai-memory via `scripts/install-skills.sh` when Parker approves). `~/.claude/skills` and `~/.cursor/skills` should point at the same tree (symlink or copy per [agent-neutral-skills runbook](https://github.com/parker2808/ai-memory/blob/main/docs/runbooks/agent-neutral-skills.md)).
+- **How to load:** When your agent has a skill loader, use it when a skill description matches the task. Otherwise open the `SKILL.md` path directly.
+- **Authority:** Skills never override `AGENTS.md`, [COMMON_RULES §3](https://github.com/parker2808/ai-memory/blob/main/rules/COMMON_RULES.md#3-merging-absolute), or repo gates; skills are not authority or proof of live state.
+- **CLAUDE.md:** Points to `AGENTS.md` only; keep Claude-specific permissions there, not duplicate Skills wording.
 
 | Skill | When |
 | --- | --- |

@@ -22,4 +22,4 @@ the sibling setup PRs) was written by Claude per Parker, 24 Nov 2026 at 22:22
 and 23:21 ICT. The exception ends when that batch is done.
 
 Claude Code permissions and worktree rules: [`docs/claude-setup.md`](docs/claude-setup.md).
-Repository-local skills: [`.claude/skills/`](.claude/skills/).
+Repo-local and core skills: see [`AGENTS.md`](AGENTS.md) § Skills.
