@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 5 Dec 2026: Claude Code permissions ask before Edit/Write under `.agents/**` (same as `.claude/**`); README and project context point skills path at `.agents/skills/`. Permissions and docs only; no runtime change.
+
 - 4 Dec 2026: Agent-neutral skills layout (`.agents/skills`, `.claude/skills` symlink, `AGENTS.md` Skills section). Docs and skills paths only; no runtime change.
 
 - 4 Dec 2026: Front-door README, docs index, Claude permissions moved to
