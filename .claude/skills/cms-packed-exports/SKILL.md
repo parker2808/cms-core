@@ -1,0 +1,43 @@
+---
+name: cms-packed-exports
+description: >-
+  How pnpm test validates packed @parker2808/cms-core tarballs: pnpm pack, 26-file
+  allowlist, installed ESM/CJS subpaths. Use when changing package.json exports or tsup.
+---
+
+# CMS packed exports
+
+The standalone library ships as a **private tarball**, not a public registry
+publish. CI and `pnpm test` enforce the same shape.
+
+## What `pnpm test` does (root package)
+
+From [package.json](../../../package.json):
+
+1. `pnpm build` — `tsup` then `node scripts/measure-cms-core.mjs` (gzip budgets).
+2. `node --test test/*.test.mjs scripts/*.test.mjs tools/migrate/*.test.mjs`
+
+Packed export coverage lives in
+[scripts/packed-exports.test.mjs](../../../scripts/packed-exports.test.mjs).
+
+## Checks to expect after export changes
+
+| Check | Location |
+| --- | --- |
+| `pnpm pack` produces one `.tgz` | `packed-exports.test.mjs` |
+| Exactly **26** paths under `package/` | same |
+| Only `package.json`, `README.md`, `LICENSE`, and `dist/**` (+ `react/server.*`) | regex allowlist in test |
+| Installed consumer resolves each export subpath (ESM + CJS) | same |
+| No unexpected root export | `package.json` has no `"."` export |
+
+## When you change `exports`, `files`, or tsup
+
+1. Update [package.json](../../../package.json) `exports` / `typesVersions` / `sideEffects`.
+2. Align the repo tsup config (root build script) with new entry files.
+3. If the tarball file count or paths change, update the **26-file** assertion and regex in `packed-exports.test.mjs` in the **same PR** with reviewer justification.
+4. Run `pnpm test` (or at minimum `node --test scripts/packed-exports.test.mjs` after `pnpm build`).
+
+## `files` field
+
+Root `files`: `dist/**`, `README.md`, `LICENSE` only — workspace apps must not
+enter the packed artifact ([docs/LESSONS.md](../../../docs/LESSONS.md)).
