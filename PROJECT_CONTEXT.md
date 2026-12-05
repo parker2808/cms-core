@@ -40,6 +40,10 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 - Deployment configuration is staged but inactive: Render Free auto-deploy is off, Vercel
   admin uses the B3 guarded proxy, and production migration is blocked until a reviewed
   single-runner task and target-only identity proof.
+- CMS API **sender** for signed publish invalidation (`revalidate_delivery` outbox plus
+  in-process worker) is implemented on the stacked B2 webhook branch; lil.p **receiver**
+  (B5, durable cross-instance delivery on Vercel) remains pending. Enabling
+  `REVALIDATE_WEBHOOK_SECRET` and `CMS_REVALIDATE_URL` is not a production step in this PR.
 
 ## 9. Verification and handoff
 
@@ -52,7 +56,9 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   route/DTO is in `apps/api/README.md`; four public fixtures cover EN/VI tree and legacy
   snapshots. Host rendering and exact-head cross-repo integration remain review gates.
   The 5 Dec 2026 author and media policy is recorded; the audit record and verifier
-  allowlist are not implemented. No infrastructure provisioning, deployment or
+  allowlist are not implemented. Signed revalidate **sender** tests (unit plus
+  disposable MySQL) prove outbox enqueue and retry semantics; lil.p receiver acceptance
+  (B5) is still out of scope here. No infrastructure provisioning, deployment or
   production migration is granted.
 - The Page content migration PR stacks on B2. Its checksummed bundle, host content gate
   (including legacy props and runtime block allowlist) and target verifier are proven only

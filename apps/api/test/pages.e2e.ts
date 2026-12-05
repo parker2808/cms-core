@@ -63,6 +63,7 @@ before(async () => {
 
 after(async () => {
   await app?.close();
+  await database?.revalidateDelivery.deleteMany({ where: { pageKey: key } });
   await database?.page.deleteMany({ where: { key: key.toUpperCase() } });
   await database?.adminUser.deleteMany({ where: { email: 'fixture@example.test' } });
   await database?.$disconnect();
@@ -93,6 +94,10 @@ test('authenticated Page CAS, immutable publish and public snapshot boundary', a
   const published = await request(`/admin/pages/${key}/publish`, 'POST', { expectedRevision: '2' });
   assert.equal(published.status, 201);
   assert.deepEqual(await published.json(), { key, version: 1, revision: '3' });
+  const delivery = await database.revalidateDelivery.findFirst({ where: { pageKey: key } });
+  assert.ok(delivery);
+  assert.equal(delivery?.version, 1);
+  assert.equal(delivery?.state, 'pending');
   const publicPage = await fetch(`${origin}/api/public/pages/${key}?locale=vi`);
   assert.equal(publicPage.status, 200);
   const publicDto = await publicPage.json() as Record<string, unknown>;

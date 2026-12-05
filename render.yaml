@@ -27,3 +27,5 @@ services:
         sync: false
       - key: REVALIDATE_WEBHOOK_SECRET
         sync: false
+      - key: CMS_REVALIDATE_URL
+        sync: false

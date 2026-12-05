@@ -117,3 +117,31 @@ model VersionActor {
 
   @@map("cms_version_actor")
 }
+
+enum RevalidateDeliveryState {
+  pending
+  in_progress
+  completed
+  failed
+  dead
+
+  @@map("revalidate_delivery_state")
+}
+
+model RevalidateDelivery {
+  id            String                  @id @default(uuid()) @db.VarChar(36)
+  deliveryId    String                  @unique @db.VarChar(36)
+  pageKey       String                  @db.VarChar(64)
+  version       Int
+  signedAt      Int
+  state         RevalidateDeliveryState @default(pending)
+  attempts      Int                     @default(0)
+  nextAttemptAt DateTime                @default(now())
+  leaseUntil    DateTime?
+  lastStatus    Int?
+  createdAt     DateTime                @default(now())
+  updatedAt     DateTime                @updatedAt
+
+  @@index([state, nextAttemptAt, leaseUntil])
+  @@map("revalidate_delivery")
+}
