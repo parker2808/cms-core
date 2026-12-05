@@ -15,10 +15,22 @@
   Set-Cookie after setting the admin CSRF cookie; NextResponse.cookies.set can
   replace manually appended headers. Test the subsequent authenticated GET,
   then save/publish against the API's distinct acknowledgement DTOs.
+- 2026-11-16: Exercise draft/public isolation through a real API and built
+  same-origin admin proxy; a mock-only browser suite cannot prove that the
+  persisted snapshot is unpublished before publish or visible in both locales.
 - 2026-11-16: A null CMS draft tree can coexist with legacy blocks. Never
   substitute a starter tree and overwrite those blocks; fail closed until
   migration has been reviewed. Require both persisted locale SEO titles before
   publish and preserve unsaved changes across in-flight saves.
+- 2026-11-16: Check the exact consumer route and versioned envelope alongside
+  the publisher flow; also inspect localized Markdown for media references before publish.
+- 2026-11-16: A production-built Next app enforces HTTPS at its origin guard;
+  serve the build with direct ephemeral local TLS for browser integration so
+  Next sees the correct request scheme, instead of weakening that guard.
+- 2026-11-16: Use exact button names in stateful browser flows and avoid
+  retrying a publish test against the same seeded database.
+- 2026-11-16: Keep the admin editor's component registry aligned with the API's
+  public host registry; a successful mock save does not prove a real API save.
 - 2026-11-16: Render Free cannot use `preDeployCommand`; schema-checked IaC
   must not silently trigger database migrations at startup. Keep a separately
   approved single-host, locked migration gate and disable auto-deploy until verified.

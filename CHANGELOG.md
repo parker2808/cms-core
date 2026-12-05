@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 5 Dec 2026: Sync `test/cms-b2-b3-integration` with `main` (agent docs/skills, front-door README); widen B2+B3 integration workflow path filters; refresh `PROJECT_CONTEXT.md` ownership for PRs #9 and #12.
+
 - 5 Dec 2026: Claude Code permissions ask before Edit/Write under `.agents/**` (same as `.claude/**`); README and project context point skills path at `.agents/skills/`. Permissions and docs only; no runtime change.
 
 - 4 Dec 2026: Agent-neutral skills layout (`.agents/skills`, `.claude/skills` symlink, `AGENTS.md` Skills section). Docs and skills paths only; no runtime change.
@@ -15,29 +17,52 @@
   secret reads denied without blocking `~/.t3/worktrees`), with the current 24/7
   operating rule. Docs and config only; no runtime change.
 
+- 26 Nov 2026: Drop the broken admin proxy allowlist for public Page routes; public
+  reads use the API origin directly in integration tests.
+
+- 16 Nov 2026: Add a draft B2+B3 disposable-MySQL integration gate for built admin/API,
+  synthetic Page lifecycle, EN/VI public snapshots, CORS and noindex checks.
+
+- 16 Nov 2026: Gate the versioned lil.p public reader envelope and nested Markdown media references.
+
+- 16 Nov 2026: Serve CI's production-built admin and API over ephemeral local HTTPS for the real browser gate.
+
 - 2026-11-18: Document Parker's task-scoped full decision authority in project guidance and README; all existing gates remain mandatory.
 
 - Align the B2 public Page route/envelope and host tree subset with lil.p's
   strict reader; add shared EN/VI fixtures and reject nested unmapped media.
+
 - Draft isolated Next 16 CMS admin with EN/VI, light/dark, core tree editing,
   host-only CMS Page proxy and mock-backed unit/axe/keyboard CI. No deployment.
+
 - B3 draft admin: prevent implicit legacy-tree overwrite, handle concurrent
   saves safely, save required bilingual SEO titles via CAS, and SSR locale lang.
+
 - Align the admin proxy allowlist with B2's version restore route.
+
 - Align the draft editor and mock tree with B2's hero/page-header/prose subset;
   reject core starter blocks before save or publish.
+
 - Reject recognized media URLs embedded in localized Markdown or nested Page JSON before export/import; retain the separate asset-retention gate.
+
 - Add draft SELECT-only consistent Page snapshot bundle and idempotent target import with checksums, tested only against synthetic disposable MySQL.
+
 - Draft Page migration kit: strict three-table schema and unresolved author/media checks, plus synthetic import verification in an ephemeral MySQL CI service. No production migration runner.
+
 - Stage inactive Free Render/Docker and Vercel admin configuration, with
   schema-only CI validation and explicit one-off migration/security gates.
+
 - Document proposed free-tier independent CMS provisioning, Page-only cutover and signed published-content consumer contract; no infrastructure or runtime change.
+
 - Specify durable cross-instance webhook delivery completion and retry gates; no runtime change.
+
 - Add private API/admin workspace placeholders without changing the root library
   exports or standalone release gate.
 
 ## 0.1.0
 
 - First private standalone extraction of the reviewed cms-core package from lil.p main `5ea13342e0e530399771586aed7d99a73986cc0d`.
+
 - Add frozen-install CI gates for types, lint, dependency boundary, tests, packed subpaths and full retained-history secret scan.
+
 - The package remains `UNLICENSED`, private and without a root export; no public registry publication or lil.p consumer switch is part of this release.

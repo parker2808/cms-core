@@ -43,3 +43,18 @@ outside this draft's scope.
 Run `pnpm --filter @parker2808/cms-core build`, then
 `pnpm --filter @parker2808/cms-admin typecheck`, `test`, `build` and
 `test:e2e` (browser install required). CI shards the mock-only browser gate.
+
+## Real API integration gate (draft)
+
+The `B2 B3 real integration` Actions job starts the built API and admin against
+an isolated `cms_ci` MySQL service. The production build serves local HTTPS
+directly; the API uses an ephemeral HTTPS test proxy. It seeds a synthetic user and unpublished
+tree through the API, then runs `playwright.integration.config.ts` against the
+built admin and its same-origin proxy. This gate checks that draft edits remain
+private until publish, EN/VI public reads reflect the published snapshot,
+logout revokes the session, foreign Origin is rejected and admin responses
+have noindex headers. The versioned lil.p public reader is checked at the API
+origin (`/api/public/pages/:key`, not through the admin `/api/cms` proxy).
+Consumer-contract unit tests reject nested Markdown media references before
+publish. The separate mock-only admin gate remains unchanged.
+Passing this gate does not authorize production deployment, import, or B0/C3.

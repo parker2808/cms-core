@@ -8,16 +8,18 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 
 ## 7. Active work and ownership
 
-- Branch `docs/agent-presentation-skills` (T3 worktree `skills-rollout`) reshapes
-  README/CLAUDE presentation, adds `docs/README.md` and four `.agents/skills/` kits.
-  Open PRs #9 and #12 stay out of scope. Docs only until reviewed and merged.
-- The 25 Nov 2026 Claude Code setup (branch `chore/claude-code-setup-25nov`,
-  superseding the 24 Nov attempt) adds `AGENTS.md` as the canonical rules,
-  `AGENT_RULES.md` as a pointer, `CLAUDE.md` as an entry point, and guarded
-  `.claude/settings.json`. It changes no runtime behavior. Open PRs #9 and #12
-  remain separate work. Process rule (Parker, 24 Nov 2026): hands-on fixes follow
-  the standard process; Cursor via T3 writes code and Claude only plans and
-  reviews. This setup batch is a one-time exception written by Claude.
+- `main` carries the front-door README, `docs/README.md`, four `.agents/skills/`
+  kits, `AGENTS.md`, `CLAUDE.md`, and `docs/claude-setup.md` (agent presentation
+  and Claude Code setup merged Dec 2026). Docs and permissions only; no runtime
+  behavior change. Process rule (Parker, 24 Nov 2026): hands-on fixes follow the
+  standard process; Cursor via T3 writes code and Claude only plans and reviews.
+- Open draft PR #9 (`test/cms-b2-b3-integration`) owns the B2+B3 disposable-MySQL
+  integration workflow, consumer contract tests, and built admin/API HTTPS gate.
+  [AGENTS.md](AGENTS.md) still forbids unassigned agents from touching open PRs #9
+  and #12; Parker explicitly assigned T3 work on those PRs on 26 Nov and 5 Dec 2026.
+- Open PR #12 (`feat/cms-page-content-migration`) remains separate stacked work on
+  Page content migration; the same [AGENTS.md](AGENTS.md) rule and explicit
+  assignment dates apply when Parker scopes T3 to it.
 - B2 develops the private `apps/api` workspace with isolated Page tables and
   new admin sessions. `apps/admin` is the separate B3 workspace; the root
   remains the C2 release artifact with unchanged exports.
@@ -45,8 +47,14 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   belong in `apps/admin`, and its proxy fails closed without explicit origins.
   Null draft trees remain read-only to preserve legacy blocks; bilingual SEO
   titles and tree revisions use separate CAS writes. B2 auth/CAS response
-  contracts need an exact-head integration review before
-  enabling real Page writes or provisioning an admin site.
+  contracts are checked by the exact-head integration gate before any
+  approval to enable real Page writes or provision an admin site.
+- The B2+B3 integration gate runs on current main and exercises only
+  synthetic data in a disposable CI database. Its Playwright route checks are
+  separate from B3's mock gate. The lil.p versioned public reader contract and
+  nested Markdown media references are explicit gates; B0 and production rollout remain blocked.
+  The built admin is reached through ephemeral HTTPS in CI so its production
+  origin policy remains strict while exercising the real login and proxy.
 - B3's draft editor now accepts only B2's hero/page-header/prose host subset;
   page-header and prose text have EN/VI fields, while hero props stay read-only.
   Core's starter blocks require an explicit B3 allowlist check before writes.

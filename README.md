@@ -29,6 +29,12 @@ pnpm test
 pnpm build
 ```
 
+The draft B2+B3 integration gate exercises the production-built admin and API
+over local HTTPS with disposable MySQL, synthetic EN/VI Page publish/read,
+denied origins and noindex checks. It does not authorize production rollout.
+See `.github/workflows/b2-b3-integration.yml` and [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md).
+Release gate and package distribution detail: [docs/agent-rules.md](docs/agent-rules.md).
+
 Admin checks (also required before handoff per [AGENTS.md](AGENTS.md)):
 
 ```sh
