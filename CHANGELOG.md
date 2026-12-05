@@ -6,6 +6,12 @@
   outbox, transactional enqueue on publish, in-process lease/retry worker, and
   disposable-MySQL plus loopback unit tests. Receiver remains lil.p B5; no production step.
 
+- 5 Dec 2026: Attribute non-null `createdById` and recognized-media-URL rejection to the offline migration runner. The API README keeps the existing unmapped-media draft-tree rule.
+
+- 5 Dec 2026: Record Parker's final P2 policy (nullable `createdById` with audit provenance, external Cloudinary/lil.p media URLs, age-encrypted Mac-local bundles, Parker's Mac as sole migration runner). This change does not add the audit record, verifier allowlist, or encryption. Production import and export stay blocked. Review fixes restore Parker's explicit approval for merge, deploy, and P2 production steps.
+
+- 5 Dec 2026: Align P2 prep runbook and plan with merged B1–B3, integration gate #9, migration rehearsal #12, and lil.p C3 pin. The author/media policy in this change is not a merged B0.
+
 - 5 Dec 2026: Drop stale B2/B3 lifecycle "draft" wording in STRUCTURE and app READMEs; pre-production and integration-gate facts only.
 
 - 5 Dec 2026: README notes lil.p C3 consumer pin (`77a1350`); docs only.

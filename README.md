@@ -33,7 +33,12 @@ Page tables through a SELECT-only identity into a private checksummed bundle,
 then imports and verifies against the isolated CMS schema. Its CI rehearsal
 uses disposable MySQL databases. Import/verify reject legacy props the public
 host cannot render and require `CMS_BLOCK_TYPES` to cover published legacy
-types; no real import or cutover is authorized.
+types. The 5 Dec 2026 policy leaves target `createdById` null and keeps Cloudinary
+and lil.p media URLs as external references. Age encryption and Parker's Mac as
+the only migration runner are recorded in the plan and runbook. This change
+does not implement them. The current runner still rejects non-null `createdById`
+and recognized media URLs and writes unencrypted NDJSON. No real import or
+cutover is authorized.
 The deploy-config CI also builds the Dockerfile against the pinned reviewed B2 API head and runs a disposable-MySQL migration, Page read test and health probe. This is pre-provisioning evidence only; the runbook lists the gated apply sequence.
 
 Private release `0.1.0` ships as a GitHub Release tarball, not a public registry

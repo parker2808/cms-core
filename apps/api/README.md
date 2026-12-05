@@ -33,8 +33,10 @@ missing CSRF is 403. Public reads do not include draft or session data. The
 four EN/VI tree/legacy examples are in `fixtures/public-pages/`. B2 accepts the
 `hero`, `page-header` and `prose` tree subset of lil.p's host registry; starter
 `heading`/`paragraph` components are rejected on draft write and publication.
-Nested localized Markdown with unmapped media is rejected. B0 must approve
-lossless author provenance and media asset retention before any import. B3 keeps
+Nested localized Markdown with unmapped media is rejected. The 5 Dec 2026
+author and media policy is recorded. Rejection of non-null `createdById` and
+recognized media URLs belongs to the offline migration runner until the
+audit-record and verifier PRs land. No import is authorized. B3 keeps
 mock-backed unit and browser CI separate; the B2+B3 integration gate exercises
 this route set against disposable MySQL. These shapes are not a frozen cross-app contract.
 

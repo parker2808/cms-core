@@ -8,15 +8,25 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 
 ## 7. Active work and ownership
 
-- `main` at `f4874dfa55eed55402bc67766f63aec1abc5b858` includes squash-merged PR #9
+- `main` at `43211a611712aa1c44e32326bdf3122f68b34868` (#19) includes squash-merged PR #9
   (`e945670`, B2+B3 disposable-MySQL integration workflow, consumer contract tests, and built
   admin/API HTTPS gate) and merged PR #12 (Page content migration rehearsal). The front-door
   README, `docs/README.md`, four `.agents/skills/` kits, `AGENTS.md`, `CLAUDE.md`, and
   `docs/claude-setup.md` are on `main`. Process rule (Parker, 24 Nov 2026): hands-on fixes
   follow the standard process; Cursor via T3 writes code and Claude only plans and reviews.
 - [AGENTS.md](AGENTS.md) still forbids unassigned agents from touching cms-core PRs #9 and #12
-  unless Parker assigns that work explicitly. Merge, deploy, and P2 database steps still need
-  Parker's explicit approval; P2 has not started.
+  unless Parker assigns that work explicitly. Merge, deploy, and P2 production and database steps
+  still need Parker's explicit approval. A coordinator written go is additional and does not
+  replace that approval. **P2 production has not started**. Parker recorded final P2 **policy**
+  (5 Dec 2026, 20:18 ICT):
+  (a) target `PageVersion.createdById` nullable and null on import with original author id in a
+  protected audit record—no `User`/password/PII export; (b) Cloudinary and lil.p media URLs stay
+  external references without copying; (c) raw export bundles **age**-encrypted, key only on
+  Parker's Mac, 0700 directory outside Git, deleted 30 days after verified import; (d) **Parker's
+  Mac** is the sole approved Prisma migration runner host. This change does **not** implement
+  the audit record or column, verifier allowlist change, or age encrypt/decrypt; the offline runner still
+  rejects non-null `createdById` and recognized media URLs and writes unencrypted NDJSON. Recording
+  policy does not unblock import, export, provisioning, or lil.p Page-write freeze.
 - lil.p merged C3 (`77a1350`, 5 Dec 2026): removes in-repo `packages/cms-core`, pins
   `vendor/cms-core/parker2808-cms-core-0.1.0.tgz` (`v0.1.0`, SHA-256 checked). Consumer switch
   only — not a production cutover or Page-read migration.
@@ -44,16 +54,17 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   packed export and exact file-list assertions must still pass.
 - The B2 API PR adds disposable-database CI and source-independent auth. The browser
   route/DTO is in `apps/api/README.md`; four public fixtures cover EN/VI tree and legacy
-  snapshots. Host rendering and exact-head cross-repo integration, author provenance and
-  media retention remain review gates. Signed revalidate **sender** tests (unit plus
+  snapshots. Host rendering and exact-head cross-repo integration remain review gates.
+  The 5 Dec 2026 author and media policy is recorded; the audit record and verifier
+  allowlist are not implemented. Signed revalidate **sender** tests (unit plus
   disposable MySQL) prove outbox enqueue and retry semantics; lil.p receiver acceptance
   (B5) is still out of scope here. No infrastructure provisioning, deployment or
   production migration is granted.
 - The Page content migration PR stacks on B2. Its checksummed bundle, host content gate
   (including legacy props and runtime block allowlist) and target verifier are proven only
-  with disposable databases; a real import remains gated on author/media policy and separate
-  approval.
-- B3 admin targets main after the skeleton #5 merge. Mock-only security/unit + sharded browser
+  with disposable databases; author/media **policy** is recorded (5 Dec 2026) but a real import
+  remains gated on implementation PRs, exact-head review, and separate production approval.
+- B3 admin is on main (merged #7, after skeleton #5). Mock-only security/unit + sharded browser
   coverage must not be represented as B2 integration. Host block definitions belong in
   `apps/admin`, and its proxy fails closed without explicit origins. Null draft trees remain
   read-only to preserve legacy blocks; bilingual SEO titles and tree revisions use separate
@@ -62,7 +73,8 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 - The B2+B3 integration gate runs on current main and exercises only synthetic data in a
   disposable CI database. Its Playwright route checks are separate from B3's mock gate. The
   lil.p versioned public reader contract and nested Markdown media references are explicit
-  gates; B0 and production rollout remain blocked. The built admin is reached through
+  gates. The 5 Dec 2026 author/media policy is recorded in this change and is not a merged
+  B0 milestone; production rollout remains blocked. The built admin is reached through
   ephemeral HTTPS in CI so its production origin policy remains strict while exercising the
   real login and proxy.
 - B3's draft editor now accepts only B2's hero/page-header/prose host subset; page-header and
