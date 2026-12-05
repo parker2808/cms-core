@@ -2,10 +2,10 @@
 
 ## Unreleased
 
-<<<<<<< HEAD
+- 5 Dec 2026: Document package-only scope — README, STRUCTURE, PROJECT_CONTEXT, AGENTS, lessons, and archived Goal B plans; repo-local skills point at `src/` only. Record that the Vercel project `lil-p-admin` may still be linked here and is obsolete pending Parker's decision (no agent deletion).
+
 - 5 Dec 2026: Document package-only scope — README, STRUCTURE, PROJECT_CONTEXT, AGENTS, lessons, and archived Goal B plans; repo-local skills point at `src/` only.
-=======
->>>>>>> origin/main
+
 - 5 Dec 2026: Remove Goal B pre-production apps, Page migration tooling, deploy/migration CI, and related fixtures; `@parker2808/cms-core` library only.
 
 - 5 Dec 2026: Page migration import leaves target `createdById` null, stores the source author id in `PageVersion.importSourceCreatedById` (no user FK, not in public DTOs), and allows lil.p `/api/public/media/` and Cloudinary upload URL strings while still rejecting embedded media id properties and broken Cloudinary links. Expand-only Prisma migration; production import stays blocked.
