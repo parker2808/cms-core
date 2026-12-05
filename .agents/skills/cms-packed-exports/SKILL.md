@@ -15,7 +15,7 @@ publish. CI and `pnpm test` enforce the same shape.
 From [package.json](../../../package.json):
 
 1. `pnpm build` — `tsup` then `node scripts/measure-cms-core.mjs` (gzip budgets).
-2. `node --test test/*.test.mjs scripts/*.test.mjs tools/migrate/*.test.mjs`
+2. `node --test test/*.test.mjs scripts/*.test.mjs`
 
 Packed export coverage lives in
 [scripts/packed-exports.test.mjs](../../../scripts/packed-exports.test.mjs).
@@ -39,5 +39,5 @@ Packed export coverage lives in
 
 ## `files` field
 
-Root `files`: `dist/**`, `README.md`, `LICENSE` only — workspace apps must not
-enter the packed artifact ([docs/LESSONS.md](../../../docs/LESSONS.md)).
+Root `files`: `dist/**`, `README.md`, `LICENSE` only — only library artifacts
+enter the packed tarball ([docs/LESSONS.md](../../../docs/LESSONS.md)).

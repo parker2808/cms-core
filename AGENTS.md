@@ -10,8 +10,6 @@ authority. Shared rules, including merge and production gates, are in
 
 - Work in the assigned T3 worktree and task branch. One task = one branch = one
   pull request. Preserve dirty and untracked work; do not edit other worktrees.
-- Do not touch the work for open cms-core PRs #9 and #12 unless Parker assigns
-  that work explicitly.
 - Never read, print, or commit secrets or personal information. In particular,
   never read `~/.config/cms-core/db.env` or any `.env` file. Use synthetic data
   and a disposable database for database tests; never connect to the real CMS.
@@ -25,11 +23,9 @@ authority. Shared rules, including merge and production gates, are in
   `pnpm check:deps`, `pnpm test` (which builds and checks the packed exports),
   and `pnpm build` for an explicit build result. Run `git diff --check` and a
   secrets/personal-information scan of the diff. Report each command's result.
-- Every pull request also runs the admin typecheck, unit tests, and two browser
-  shards, plus a Page migration rehearsal against disposable MySQL. The API
-  database job runs when its workflow paths change. Run applicable jobs and
-  report any job that cannot run locally with the exact reason. Do not
-  substitute a real database.
+- Pull requests run `.github/workflows/release-gate.yml` (root package only). The
+  optional Gitleaks retained-history job needs full `fetch-depth: 0` and is
+  often skipped locally; report it NOT RUN with reason when applicable.
 - Commit with a conventional message. Before a pull request or handoff,
   verify a clean worktree and report the branch, commit, checks, environment,
   thread, provider/model, and next step with the current ICT time.
@@ -47,10 +43,9 @@ authority. Shared rules, including merge and production gates, are in
 
 | Skill | When |
 | --- | --- |
-| `cms-local-gate` | Before PR or handoff: frozen install, typecheck, lint, deps, test, build, admin unit checks |
-| `cms-migrate-once` | Explaining the one-off Prisma migration runner (operators only; agents never run it) |
+| `cms-local-gate` | Before PR or handoff: frozen install, typecheck, lint, deps, test, build |
 | `cms-packed-exports` | Changing `package.json` exports, tsup config, or packed tarball assertions |
-| `cms-stack-conventions` | Work in `apps/admin`, `apps/api`, or `src/`; which shared core skill names to load |
+| `cms-stack-conventions` | Work in `src/`; which shared core skill names to load for library APIs |
 
 Shared core skills (by name only, from the rules repo): `local-gate-first`,
 `secrets-hygiene`, `db-migration-safety`, `react-next-conventions`,

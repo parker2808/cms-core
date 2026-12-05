@@ -44,7 +44,7 @@ Optional theme import: [docs/neutral-default-theme.md](docs/neutral-default-them
 | Long agent, CI, and package narrative | [docs/agent-rules.md](docs/agent-rules.md) |
 | Docs index (plans, runbooks, specs, lessons) | [docs/README.md](docs/README.md) |
 | Claude permission profile | [docs/claude-setup.md](docs/claude-setup.md) |
-| Repo-local skills (gate, migrate, exports, stack) | `.agents/skills/*/SKILL.md` |
+| Repo-local skills (gate, exports, stack) | `.agents/skills/*/SKILL.md` |
 | Active work and ownership | [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) |
 
 Cursor via T3 writes code; Claude plans and reviews only ([CLAUDE.md](CLAUDE.md)).

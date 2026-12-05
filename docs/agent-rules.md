@@ -11,15 +11,7 @@ Claude only plans and reviews (see `CLAUDE.md`).
 Full decision authority is task-scoped and applies only when Parker assigns it; see [PROJECT_CONTEXT.md](../PROJECT_CONTEXT.md#full-decision-authority).
 Existing review, privacy, CI, and deployment gates still apply.
 
-The [independent admin-site plan](./plans/admin-site.md) is a proposed Goal B architecture, not a deployment or data-migration authorization.
-Its [provisioning and Page-only rollout runbook](./runbooks/admin-site-rollout.md) and [published-Page consumer contract](./specs/admin-site-consumer-cutover.md) are proposals, not executable production authorization.
-`render.yaml` and `apps/api/Dockerfile` describe a Free, **disabled-auto-deploy** CMS API; `apps/admin/vercel.json` provides framework/noindex headers. CI schema-checks the Blueprint. These files do not provision a service or run migrations. After B2 lands and receives a separate go, `scripts/migrate-cms-once.mjs` is the manual, single-host locked Prisma migration command. B2/B3 must land and be reviewed before any deployment; the protected B3 proxy, rather than an external Vercel rewrite, forwards admin requests. See the runbook's deploy configuration and STOP gates.
-
-The B2 API is developed in a separate draft PR under `apps/api`. Its versioned
-`/api/public/pages/:key` DTO, isolated database guard, shared EN/VI fixtures,
-and disposable-DB test boundary are in
-[`apps/api/README.md`](../apps/api/README.md); B3 remains mock-only until review.
-The deploy-config CI also builds the Dockerfile against the pinned reviewed B2 API head and runs a disposable-MySQL migration, Page read test and health probe. This is pre-provisioning evidence only; the runbook lists the gated apply sequence.
+**Goal B dropped (5 Dec 2026):** Independent CMS API, admin site, Page migration, and deploy Blueprints are out of scope for this repository. Historical proposals live under [docs/archive/](./archive/); they reference paths (`apps/api`, `apps/admin`, `tools/migrate`, `render.yaml`) that are **not** in the tree. Content management, API routes, and databases remain in lil.p.
 
 This is the private, standalone `0.1.0` package. Pull requests and `main` run
 `.github/workflows/release-gate.yml` with a frozen install, typecheck, lint,
@@ -28,8 +20,6 @@ installed ESM/CJS subpath and rejected-root checks, and a redacted retained-hist
 Gitleaks scan. A private GitHub Release tarball is the distribution artifact;
 the package is not published to a public registry. The host applications are not
 switched to this artifact by this release.
-
-The [draft Page-only data migration kit](../tools/migrate/README.md) inventories the host schema, provides a fail-closed verifier for recognized embedded media URLs (including Markdown) and stages a SELECT-only snapshot/export and target-only import runner. Its only database test uses disposable CI MySQL with synthetic rows; it has no production cutover authorization.
 
 `@parker2808/cms-core` exports independently built ESM/CJS subpaths:
 `./contracts`, `./engine`, `./react`, and `./react/server`. B4 provides generic Zod
