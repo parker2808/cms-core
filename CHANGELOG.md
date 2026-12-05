@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 5 Dec 2026: Remove Goal B pre-production apps, Page migration tooling, deploy/migration CI, and related fixtures; `@parker2808/cms-core` library only.
+
 - 5 Dec 2026: Page migration import leaves target `createdById` null, stores the source author id in `PageVersion.importSourceCreatedById` (no user FK, not in public DTOs), and allows lil.p `/api/public/media/` and Cloudinary upload URL strings while still rejecting embedded media id properties and broken Cloudinary links. Expand-only Prisma migration; production import stays blocked.
 
 - 5 Dec 2026: Age identity files may use the age-keygen comment header. The rollout runbook now matches armored bundle payloads.
