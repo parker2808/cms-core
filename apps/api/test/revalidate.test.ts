@@ -35,8 +35,8 @@ test('signature matches independent HMAC over exact body bytes', () => {
 });
 
 test('revalidate sender config stays off unless both env names are set', () => {
-  const env = { REVALIDATE_WEBHOOK_SECRET: 'x' } as NodeJS.ProcessEnv;
-  assert.throws(() => readRevalidateSenderConfig(env), /both REVALIDATE_WEBHOOK_SECRET/);
+  assert.equal(readRevalidateSenderConfig({ REVALIDATE_WEBHOOK_SECRET: 'x' } as NodeJS.ProcessEnv), null);
+  assert.equal(readRevalidateSenderConfig({ CMS_REVALIDATE_URL: 'https://example.test/hook' } as NodeJS.ProcessEnv), null);
   assert.equal(readRevalidateSenderConfig({} as NodeJS.ProcessEnv), null);
 });
 
@@ -44,10 +44,17 @@ test('revalidate sender rejects non-loopback http URLs', () => {
   assert.throws(() => readRevalidateSenderConfig({
     REVALIDATE_WEBHOOK_SECRET: 'secret',
     CMS_REVALIDATE_URL: 'http://example.test/revalidate',
+    NODE_ENV: 'test',
+  }), /HTTPS outside loopback/);
+  assert.throws(() => readRevalidateSenderConfig({
+    REVALIDATE_WEBHOOK_SECRET: 'secret',
+    CMS_REVALIDATE_URL: 'http://127.0.0.1:9/revalidate',
+    NODE_ENV: 'production',
   }), /HTTPS outside loopback/);
   const config = readRevalidateSenderConfig({
     REVALIDATE_WEBHOOK_SECRET: 'secret',
     CMS_REVALIDATE_URL: 'http://127.0.0.1:9/revalidate',
+    NODE_ENV: 'test',
   });
   assert.ok(config);
 });
@@ -83,26 +90,29 @@ type MemoryRow = {
   createdAt: Date;
 };
 
+function claimable(row: MemoryRow, now: Date): boolean {
+  if (row.nextAttemptAt > now) return false;
+  if (row.state === 'pending' || row.state === 'failed') {
+    return !row.leaseUntil || row.leaseUntil < now;
+  }
+  return row.state === 'in_progress' && row.leaseUntil !== null && row.leaseUntil < now;
+}
+
 function memoryDatabase(rows: MemoryRow[], pages: Map<string, { version: number | null }>) {
   return {
     revalidateDelivery: {
-      findFirst: async (_query: { where: Record<string, unknown>; orderBy: unknown }) => {
-        void _query.orderBy;
-        const now = new Date();
-        const match = rows.find((row) => {
-          if (!['pending', 'failed'].includes(row.state)) return false;
-          if (row.nextAttemptAt > now) return false;
-          if (row.leaseUntil && row.leaseUntil >= now) return false;
-          return true;
-        });
-        return match ?? null;
+      findFirst: async (query: { where: { nextAttemptAt: { lte: Date } }; orderBy: unknown }) => {
+        void query.orderBy;
+        const now = query.where.nextAttemptAt.lte;
+        return rows.find((row) => claimable(row, now)) ?? null;
       },
-      updateMany: async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
-        const row = rows.find((item) => item.id === (where as { id: string }).id);
-        if (!row) return { count: 0 };
-        if (!['pending', 'failed'].includes(row.state)) return { count: 0 };
-        const lease = row.leaseUntil;
-        if (lease && lease >= new Date()) return { count: 0 };
+      updateMany: async ({ where, data }: {
+        where: { id: string; nextAttemptAt: { lte: Date } };
+        data: Record<string, unknown>;
+      }) => {
+        const now = where.nextAttemptAt.lte;
+        const row = rows.find((item) => item.id === where.id);
+        if (!row || !claimable(row, now)) return { count: 0 };
         Object.assign(row, data);
         return { count: 1 };
       },
@@ -145,6 +155,70 @@ test('only one worker claims a delivery lease', async () => {
   ]);
   const claimed = [first, second].filter(Boolean);
   assert.equal(claimed.length, 1);
+});
+
+test('expired in-progress lease is reclaimed and counts as an attempt', async () => {
+  const now = new Date('2026-12-05T12:00:00.000Z');
+  const row: MemoryRow = {
+    id: 'row-expired',
+    deliveryId: randomUUID(),
+    pageKey: 'home',
+    version: 1,
+    signedAt: 100,
+    state: 'in_progress',
+    attempts: 2,
+    nextAttemptAt: new Date(0),
+    leaseUntil: new Date(now.getTime() - 1_000),
+    lastStatus: null,
+    createdAt: new Date(0),
+  };
+  const database = memoryDatabase([row], new Map([['HOME', { version: 1 }]]));
+  const claimed = await claimNextDelivery(database as never, now);
+  assert.ok(claimed);
+  assert.equal(row.state, 'in_progress');
+  assert.equal(row.attempts, 3);
+});
+
+test('reclaim at the attempt cap dead-letters without sending', async () => {
+  const now = new Date('2026-12-05T12:00:00.000Z');
+  const row: MemoryRow = {
+    id: 'row-cap',
+    deliveryId: randomUUID(),
+    pageKey: 'home',
+    version: 1,
+    signedAt: 100,
+    state: 'in_progress',
+    attempts: REVALIDATE_MAX_ATTEMPTS - 1,
+    nextAttemptAt: new Date(0),
+    leaseUntil: new Date(now.getTime() - 1_000),
+    lastStatus: null,
+    createdAt: new Date(0),
+  };
+  const database = memoryDatabase([row], new Map([['HOME', { version: 1 }]]));
+  const claimed = await claimNextDelivery(database as never, now);
+  assert.equal(claimed, null);
+  assert.equal(row.state, 'dead');
+  assert.equal(row.attempts, REVALIDATE_MAX_ATTEMPTS);
+});
+
+test('a future nextAttemptAt is not claimed', async () => {
+  const now = new Date('2026-12-05T12:00:00.000Z');
+  const row: MemoryRow = {
+    id: 'row-later',
+    deliveryId: randomUUID(),
+    pageKey: 'home',
+    version: 1,
+    signedAt: 100,
+    state: 'failed',
+    attempts: 1,
+    nextAttemptAt: new Date(now.getTime() + 60_000),
+    leaseUntil: null,
+    lastStatus: 500,
+    createdAt: new Date(0),
+  };
+  const database = memoryDatabase([row], new Map());
+  assert.equal(await claimNextDelivery(database as never, now), null);
+  assert.equal(row.state, 'failed');
 });
 
 test('timestamp window expiry issues a new delivery id', async () => {
@@ -259,7 +333,9 @@ test('retryable responses schedule another attempt with backoff', async () => {
 test('dead-letter path uses fixed redacted logs only', async () => {
   const logs: string[] = [];
   const original = console.error;
-  console.error = (...args: unknown[]) => { logs.push(args.map(String).join(' ')); };
+  console.error = (...args: unknown[]) => {
+    logs.push(args.map((arg) => typeof arg === 'string' ? arg : JSON.stringify(arg)).join(' '));
+  };
   try {
     const server = http.createServer((_request, response) => {
       response.statusCode = 400;

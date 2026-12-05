@@ -30,12 +30,10 @@ export function apiConfig(environment: NodeJS.ProcessEnv = process.env) {
     if (parsed.search || parsed.hash) {
       throw new Error('CMS_REVALIDATE_URL must not include query or fragment');
     }
-    if (parsed.protocol === 'http:' &&
-        !['localhost', '127.0.0.1'].includes(parsed.hostname)) {
+    const loopbackTest = environment.NODE_ENV === 'test' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopbackTest)) {
       throw new Error('CMS_REVALIDATE_URL must use HTTPS outside loopback tests');
-    }
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      throw new Error('CMS_REVALIDATE_URL must be http or https');
     }
   }
   return { databaseUrl, adminOrigin, mediaOrigins };

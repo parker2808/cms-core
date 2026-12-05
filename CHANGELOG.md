@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 5 Dec 2026: Revalidate sender reclaims expired in-progress leases, stays off when only one webhook env name is set, refuses non-test loopback HTTP, and does not follow redirects.
+
 - 5 Dec 2026: CMS API durable signed revalidate webhook sender with `revalidate_delivery`
   outbox, transactional enqueue on publish, in-process lease/retry worker, and
   disposable-MySQL plus loopback unit tests. Receiver remains lil.p B5; no production step.

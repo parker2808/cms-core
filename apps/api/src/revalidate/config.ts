@@ -5,14 +5,16 @@ export type RevalidateSenderConfig = {
   secret: Buffer;
 };
 
+function loopbackHttpAllowed(environment: NodeJS.ProcessEnv, hostname: string): boolean {
+  return environment.NODE_ENV === 'test' &&
+    (hostname === 'localhost' || hostname === '127.0.0.1');
+}
+
 export function readRevalidateSenderConfig(environment: NodeJS.ProcessEnv = process.env):
   RevalidateSenderConfig | null {
   const secretRaw = environment.REVALIDATE_WEBHOOK_SECRET;
   const urlRaw = environment.CMS_REVALIDATE_URL;
-  if (!secretRaw && !urlRaw) return null;
-  if (!secretRaw || !urlRaw) {
-    throw new Error('Revalidate webhook requires both REVALIDATE_WEBHOOK_SECRET and CMS_REVALIDATE_URL');
-  }
+  if (!secretRaw || !urlRaw) return null;
   if (!secretRaw.trim()) throw new Error('Revalidate webhook secret must be non-empty');
   let targetUrl: URL;
   try {
@@ -20,12 +22,9 @@ export function readRevalidateSenderConfig(environment: NodeJS.ProcessEnv = proc
   } catch {
     throw new Error('CMS_REVALIDATE_URL must be an absolute URL');
   }
-  if (targetUrl.protocol === 'http:' &&
-      !['localhost', '127.0.0.1'].includes(targetUrl.hostname)) {
+  if (targetUrl.protocol !== 'https:' &&
+      !(targetUrl.protocol === 'http:' && loopbackHttpAllowed(environment, targetUrl.hostname))) {
     throw new Error('CMS_REVALIDATE_URL must use HTTPS outside loopback tests');
-  }
-  if (targetUrl.protocol !== 'https:' && targetUrl.protocol !== 'http:') {
-    throw new Error('CMS_REVALIDATE_URL must be http or https');
   }
   if (targetUrl.search || targetUrl.hash) {
     throw new Error('CMS_REVALIDATE_URL must not include query or fragment');

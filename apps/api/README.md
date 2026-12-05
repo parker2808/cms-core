@@ -45,10 +45,10 @@ this route set against disposable MySQL. These shapes are not a frozen cross-app
 After a committed publish, the API records a durable `revalidate_delivery` outbox
 row in the same database transaction as the published-pointer update. An in-process
 sender (off unless **both** `REVALIDATE_WEBHOOK_SECRET` and `CMS_REVALIDATE_URL` are
-set) POSTs signed UTF-8 JSON `{key,version,timestamp,deliveryId}` to the configured
+set; a missing name does not stop the API) POSTs signed UTF-8 JSON `{key,version,timestamp,deliveryId}` to the configured
 absolute URL with header `x-cms-signature: sha256=<hex>` (HMAC-SHA256 over the exact
-raw body bytes). `CMS_REVALIDATE_URL` must be HTTPS in production; loopback `http` is
-allowed only in tests. Retries use bounded exponential backoff; identical bodies are
+raw body bytes) and does not follow redirects. `CMS_REVALIDATE_URL` must be HTTPS in production; loopback `http` is
+allowed only when `NODE_ENV` is `test`. An expired in-progress lease is claimed again and counts toward the attempt cap. Retries use bounded exponential backoff; identical bodies are
 retried only within a 300-second timestamp window, then reconciled against the current
 published pointer with a fresh `deliveryId`. Fixed redacted logs only; no secret,
 signature, body, or response payload in logs.

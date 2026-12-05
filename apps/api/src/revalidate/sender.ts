@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { Database } from '../database.js';
-import type { RevalidateDelivery } from '../generated/prisma/client.js';
+import { type RevalidateDelivery, RevalidateDeliveryState } from '../generated/prisma/client.js';
 import { buildRevalidateBody } from './body.js';
 import { type RevalidateSenderConfig, validateRevalidatePageKey, validateRevalidateVersion } from './config.js';
 import { SIGNATURE_HEADER, signRevalidateBody } from './sign.js';
@@ -30,7 +30,20 @@ function jitteredBackoffMs(attempt: number): number {
 }
 
 function isRetryableStatus(status: number): boolean {
-  return status === 409 || status === 429 || status >= 500;
+  return status === 409 || status === 429 || status >= 500 || (status >= 300 && status < 400);
+}
+
+function claimWhere(now: Date) {
+  return {
+    nextAttemptAt: { lte: now },
+    OR: [
+      {
+        state: { in: [RevalidateDeliveryState.pending, RevalidateDeliveryState.failed] },
+        OR: [{ leaseUntil: null }, { leaseUntil: { lt: now } }],
+      },
+      { state: RevalidateDeliveryState.in_progress, leaseUntil: { lt: now } },
+    ],
+  };
 }
 
 export async function reconcileDeliveryPayload(
@@ -59,23 +72,33 @@ export async function reconcileDeliveryPayload(
 }
 
 export async function claimNextDelivery(database: Database, now: Date): Promise<RevalidateDelivery | null> {
+  const due = claimWhere(now);
   const candidate = await database.revalidateDelivery.findFirst({
-    where: {
-      state: { in: ['pending', 'failed'] },
-      nextAttemptAt: { lte: now },
-      OR: [{ leaseUntil: null }, { leaseUntil: { lt: now } }],
-    },
+    where: due,
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
   if (!candidate) return null;
   const leaseUntil = new Date(now.getTime() + REVALIDATE_LEASE_MS);
+  const reclaimed = candidate.state === 'in_progress';
+  const attempts = reclaimed ? candidate.attempts + 1 : candidate.attempts;
+  if (reclaimed && attempts >= REVALIDATE_MAX_ATTEMPTS) {
+    const dead = await database.revalidateDelivery.updateMany({
+      where: { id: candidate.id, state: 'in_progress', leaseUntil: { lt: now }, nextAttemptAt: { lte: now } },
+      data: { state: 'dead', leaseUntil: null, attempts },
+    });
+    if (dead.count === 1) {
+      console.error(LOG_REVALIDATE_DEAD, {
+        pageKey: candidate.pageKey,
+        deliveryId: candidate.deliveryId,
+        attempts,
+        lastStatus: candidate.lastStatus,
+      });
+    }
+    return null;
+  }
   const claimed = await database.revalidateDelivery.updateMany({
-    where: {
-      id: candidate.id,
-      state: { in: ['pending', 'failed'] },
-      OR: [{ leaseUntil: null }, { leaseUntil: { lt: now } }],
-    },
-    data: { state: 'in_progress', leaseUntil },
+    where: { id: candidate.id, ...due },
+    data: { state: 'in_progress', leaseUntil, ...(reclaimed ? { attempts } : {}) },
   });
   if (claimed.count !== 1) return null;
   return database.revalidateDelivery.findUnique({ where: { id: candidate.id } });
@@ -126,6 +149,7 @@ export async function deliverRevalidateRow(
   try {
     const response = await deps.fetchImpl(config.targetUrl, {
       method: 'POST',
+      redirect: 'manual',
       headers: {
         'content-type': 'application/json',
         [SIGNATURE_HEADER]: signature,
@@ -150,7 +174,7 @@ export async function deliverRevalidateRow(
   }
 
   if (!isRetryableStatus(status) && status !== 0) {
-    await markDead(database, row.id, row.pageKey, row.deliveryId, row.attempts + 1, status);
+    await markDead(database, row.id, row.pageKey, deliveryId, row.attempts + 1, status);
     return;
   }
 
@@ -200,13 +224,18 @@ export async function runRevalidateSenderTick(
   try {
     await deliverRevalidateRow(database, config, row, deps);
   } catch {
+    const attempts = row.attempts + 1;
+    if (attempts >= REVALIDATE_MAX_ATTEMPTS) {
+      await markDead(database, row.id, row.pageKey, row.deliveryId, attempts, null);
+      return;
+    }
     await database.revalidateDelivery.update({
       where: { id: row.id },
       data: {
         state: 'failed',
         leaseUntil: null,
-        attempts: row.attempts + 1,
-        nextAttemptAt: new Date(deps.now() * 1000 + jitteredBackoffMs(row.attempts + 1)),
+        attempts,
+        nextAttemptAt: new Date(deps.now() * 1000 + jitteredBackoffMs(attempts)),
       },
     });
   }
