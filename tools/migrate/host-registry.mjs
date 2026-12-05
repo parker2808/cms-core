@@ -1,5 +1,6 @@
-import canonicalKeys from '../../fixtures/public-host-registry-keys.json' with { type: 'json' };
 import { z } from 'zod';
+
+import canonicalKeys from '../../fixtures/public-host-registry-keys.json' with { type: 'json' };
 
 const localized = (max) => z.object({
   en: z.string().min(1).max(max), vi: z.string().max(max).optional(),

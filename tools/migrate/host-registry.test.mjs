@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import canonicalKeys from '../../fixtures/public-host-registry-keys.json' with { type: 'json' };
-
 import { hostBlocks, hostRegistry } from './host-registry.mjs';
+
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '../..');
 
 function registryKeysFromSource(source, exportName) {
   const marker = `export const ${exportName}`;
@@ -31,8 +34,8 @@ test('migration registries match the pinned public-host key manifest', () => {
 });
 
 test('B2 API and admin tree registries match the migration hostRegistry keys', () => {
-  const api = readFileSync(new URL('../../apps/api/src/host-tree.ts', import.meta.url), 'utf8');
-  const admin = readFileSync(new URL('../../apps/admin/src/lib/blocks.ts', import.meta.url), 'utf8');
+  const api = readFileSync(join(repoRoot, 'apps/api/src/host-tree.ts'), 'utf8');
+  const admin = readFileSync(join(repoRoot, 'apps/admin/src/lib/blocks.ts'), 'utf8');
   const apiKeys = registryKeysFromSource(api, 'hostTreeRegistry');
   const adminKeys = registryKeysFromSource(admin, 'hostBlocks');
   const migrateKeys = Object.keys(hostRegistry).sort();
