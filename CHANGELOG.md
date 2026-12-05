@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 5 Dec 2026: CMS API durable signed revalidate webhook sender with `revalidate_delivery`
+  outbox, transactional enqueue on publish, in-process lease/retry worker, and
+  disposable-MySQL plus loopback unit tests. Receiver remains lil.p B5; no production step.
+
 - 5 Dec 2026: Drop stale B2/B3 lifecycle "draft" wording in STRUCTURE and app READMEs; pre-production and integration-gate facts only.
 
 - 5 Dec 2026: README notes lil.p C3 consumer pin (`77a1350`); docs only.

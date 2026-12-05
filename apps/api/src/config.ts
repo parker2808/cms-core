@@ -19,5 +19,24 @@ export function apiConfig(environment: NodeJS.ProcessEnv = process.env) {
       }
       return origin;
     });
+  const revalidateUrl = environment.CMS_REVALIDATE_URL;
+  if (revalidateUrl) {
+    let parsed: URL;
+    try {
+      parsed = new URL(revalidateUrl);
+    } catch {
+      throw new Error('CMS_REVALIDATE_URL must be an absolute URL');
+    }
+    if (parsed.search || parsed.hash) {
+      throw new Error('CMS_REVALIDATE_URL must not include query or fragment');
+    }
+    if (parsed.protocol === 'http:' &&
+        !['localhost', '127.0.0.1'].includes(parsed.hostname)) {
+      throw new Error('CMS_REVALIDATE_URL must use HTTPS outside loopback tests');
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error('CMS_REVALIDATE_URL must be http or https');
+    }
+  }
   return { databaseUrl, adminOrigin, mediaOrigins };
 }

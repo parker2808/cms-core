@@ -12,6 +12,7 @@ import { Database } from './database.js';
 import { BlockSurface, LayoutPreset, Prisma } from './generated/prisma/client.js';
 import { assertHostTreeComponents, hostTreeRegistry } from './host-tree.js';
 import { assertMediaReferences } from './media-policy.js';
+import { enqueueRevalidateDelivery } from './revalidate/outbox.js';
 
 const pageKey = z.string().min(1).max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
 const revision = z.string().regex(/^(0|[1-9][0-9]*)$/).refine((value) => BigInt(value) <= 9223372036854775807n);
@@ -210,6 +211,7 @@ export class PagesService {
       await tx.page.update({ where: { id: page.id }, data: {
         publishedVersionId: created.id, publishedAt: new Date(),
       } });
+      await enqueueRevalidateDelivery(tx, { pageKey: key.toLowerCase(), version: created.version });
       return { key: key.toLowerCase(), version: created.version,
         revision: (page.draftTreeRevision + 1n).toString() };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });

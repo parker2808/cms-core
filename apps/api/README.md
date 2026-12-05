@@ -38,6 +38,19 @@ lossless author provenance and media asset retention before any import. B3 keeps
 mock-backed unit and browser CI separate; the B2+B3 integration gate exercises
 this route set against disposable MySQL. These shapes are not a frozen cross-app contract.
 
+## Signed publish invalidation (sender)
+
+After a committed publish, the API records a durable `revalidate_delivery` outbox
+row in the same database transaction as the published-pointer update. An in-process
+sender (off unless **both** `REVALIDATE_WEBHOOK_SECRET` and `CMS_REVALIDATE_URL` are
+set) POSTs signed UTF-8 JSON `{key,version,timestamp,deliveryId}` to the configured
+absolute URL with header `x-cms-signature: sha256=<hex>` (HMAC-SHA256 over the exact
+raw body bytes). `CMS_REVALIDATE_URL` must be HTTPS in production; loopback `http` is
+allowed only in tests. Retries use bounded exponential backoff; identical bodies are
+retried only within a 300-second timestamp window, then reconciled against the current
+published pointer with a fresh `deliveryId`. Fixed redacted logs only; no secret,
+signature, body, or response payload in logs.
+
 ## Local verification
 
 `pnpm --filter @parker2808/cms-api typecheck` and `test` require no database.

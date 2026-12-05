@@ -3,7 +3,8 @@
 - `src/`, `test/`, `scripts/`: unchanged standalone `@parker2808/cms-core`
   library and its release/packed-export checks.
 - `apps/api/`: B2 isolated Page API (pre-production), target-only Prisma schema/migrations,
-  auth/session, host tree subset, route contract and disposable-MySQL tests. No deployment.
+  auth/session, host tree subset, signed revalidate outbox sender (`src/revalidate/`),
+  route contract and disposable-MySQL tests. No deployment.
 - `apps/admin/`: pre-production isolated Next 16 B3 (login, EN/VI editor, host-only block registry,
   CAS SEO/tree editor, same-origin security proxy, mock-backed tests). The separate B2+B3
   integration gate uses a disposable database and does not deploy.

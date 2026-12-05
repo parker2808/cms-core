@@ -1,5 +1,8 @@
 # Lessons
 
+- 2026-12-05: Enqueue signed-revalidate outbox rows in the publish transaction; reconcile
+  against the published pointer before send so a delayed delivery never targets an older
+  version than the CMS authoritative pointer.
 - 2026-11-16: Keep the release-gated root package in place when adding pnpm
   application workspaces; app placeholders must not enter its packed artifact.
 - 2026-11-16: Align B2 routes with the B3 same-origin mock before freezing DTOs;
