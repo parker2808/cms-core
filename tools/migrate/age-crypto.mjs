@@ -14,11 +14,18 @@ export async function assertAgeIdentityFile(file) {
   }
 }
 
+export function parseAgeIdentity(text) {
+  const secrets = text.split(/\r?\n/).map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith('#'));
+  if (secrets.length !== 1 || !identityPrefix.test(secrets[0])) {
+    throw new TypeError('Unsupported age identity file');
+  }
+  return secrets[0];
+}
+
 export async function readAgeIdentity(file) {
   await assertAgeIdentityFile(file);
-  const identity = (await readFile(file, 'utf8')).trim();
-  if (!identityPrefix.test(identity)) throw new TypeError('Unsupported age identity file');
-  return identity;
+  return parseAgeIdentity(await readFile(file, 'utf8'));
 }
 
 export async function createEphemeralIdentityFile(directory) {
