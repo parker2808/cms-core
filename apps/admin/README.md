@@ -57,4 +57,4 @@ have noindex headers. The versioned lil.p public reader is checked at the API
 origin (`/api/public/pages/:key`, not through the admin `/api/cms` proxy).
 Consumer-contract unit tests reject nested Markdown media references before
 publish. The separate mock-only admin gate remains unchanged.
-Passing this gate does not authorize production deployment, import, or B0/C3.
+Passing this gate does not authorize production deployment, import, or cutover.
