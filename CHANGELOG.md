@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 5 Dec 2026: Merge `main` into PR #12; pin public host legacy block keys, guard
+  migration/API/admin tree registry drift, and trim `CMS_BLOCK_TYPES` parsing in
+  migration and B2 public reader paths.
 - 5 Dec 2026: Claude Code permissions ask before Edit/Write under `.agents/**` (same as `.claude/**`); README and project context point skills path at `.agents/skills/`. Permissions and docs only; no runtime change.
 
 - 4 Dec 2026: Agent-neutral skills layout (`.agents/skills`, `.claude/skills` symlink, `AGENTS.md` Skills section). Docs and skills paths only; no runtime change.

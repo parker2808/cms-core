@@ -6,6 +6,8 @@
   auth/session, host tree subset, route contract and disposable-MySQL tests. No deployment.
 - `fixtures/public-pages/`: versioned EN/VI tree and legacy published DTOs shared
   with the lil.p public reader contract gate.
+- `fixtures/public-host-registry-keys.json`: pinned tree-component and legacy block
+  type lists shared with the migration host-registry gate and drift tests.
 - `tools/migrate/`: read-only Page exporter, private checksummed bundle,
   host-registry legacy content gate, runtime block allowlist check, idempotent
   target importer and post-import verifier with disposable DB tests.

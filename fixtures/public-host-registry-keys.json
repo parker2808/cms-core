@@ -1,0 +1,25 @@
+{
+  "treeComponents": ["hero", "page-header", "prose"],
+  "legacyBlocks": [
+    "about-intro",
+    "case-grid",
+    "contact-form",
+    "cta-band",
+    "cv-download",
+    "domain-grid",
+    "education-list",
+    "featured-case",
+    "hero",
+    "notes-browser",
+    "page-header",
+    "post-list",
+    "principle-list",
+    "process",
+    "projects-browser",
+    "prose",
+    "skill-groups",
+    "stat-band",
+    "tech-marquee",
+    "timeline"
+  ]
+}

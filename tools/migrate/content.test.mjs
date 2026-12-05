@@ -52,6 +52,7 @@ test('rejects legacy props that the host cannot render and disabled runtime type
   assert.throws(() => assertRuntimeBlockTypes(snapshot, 'hero'), /disabled by CMS_BLOCK_TYPES/);
   assert.throws(() => assertRuntimeBlockTypes(snapshot, ''), /disabled by CMS_BLOCK_TYPES/);
   assert.doesNotThrow(() => assertRuntimeBlockTypes(snapshot, 'prose'));
+  assert.doesNotThrow(() => assertRuntimeBlockTypes(snapshot, ' prose , hero '));
   snapshot.page_block[0].layout = 'THREE';
   assert.throws(() => assertTargetContent(snapshot), /Legacy block is not valid/);
 });

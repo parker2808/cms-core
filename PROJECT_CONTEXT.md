@@ -8,9 +8,16 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 
 ## 7. Active work and ownership
 
+- `AGENTS.md` still forbids touching open PRs #9 and #12 unless Parker assigns that
+  work explicitly. Parker assigned PR #12 Page content migration work on 26 Nov 2026
+  and 5 Dec 2026 (main sync, registry drift guard, and `CMS_BLOCK_TYPES` trimming).
+- Branch `feat/cms-page-content-migration` (PR #12) stacks on B2 after merging current
+  `main` (agent rules, `.agents/skills/`, `docs/claude-setup.md`, README front door,
+  and v0.1.0 release notes). Host legacy block keys are pinned in
+  `fixtures/public-host-registry-keys.json` and checked against B2/admin tree registries.
 - Branch `docs/agent-presentation-skills` (T3 worktree `skills-rollout`) reshapes
   README/CLAUDE presentation, adds `docs/README.md` and four `.agents/skills/` kits.
-  Open PRs #9 and #12 stay out of scope. Docs only until reviewed and merged.
+  Open PRs #9 and #12 stay out of scope unless Parker assigns. Docs only until reviewed.
 - The 25 Nov 2026 Claude Code setup (branch `chore/claude-code-setup-25nov`,
   superseding the 24 Nov attempt) adds `AGENTS.md` as the canonical rules,
   `AGENT_RULES.md` as a pointer, `CLAUDE.md` as an entry point, and guarded
