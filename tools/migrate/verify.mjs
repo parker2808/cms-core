@@ -1,22 +1,52 @@
 import { createHash } from 'node:crypto';
 
 import { pageExportTables } from './inventory.mjs';
-import { pageColumns } from './schema.mjs';
+import { sourcePageColumns, targetPageColumns } from './schema.mjs';
 
 const mediaReference = /^(?:mediaId|mediaIds|imageId|imageIds|assetId|assetIds|coverId|avatarId|resume(?:En|Vi)?Id|imageUrl|mediaUrl|assetUrl|publicId)$/i;
-const embeddedMediaUrl = /\/api\/public\/media\/|https?:\/\/res\.cloudinary\.com\/[^/\s<>"'`)\]]+\/(?:image|video|raw)\/upload\//i;
+const lilpPublicMediaPath = /\/api\/public\/media\//i;
+const cloudinaryUploadUrl =
+  /https?:\/\/res\.cloudinary\.com\/[^/\s<>"'`)\]]+\/(?:image|video|raw)\/upload\//i;
+const cloudinaryHostMention = /\bres\.cloudinary\.com\b/i;
 const requiredColumns = Object.freeze({
   page: ['key', 'locale', 'createdAt', 'updatedAt', 'draftTreeRevision'],
   page_version: ['pageId', 'version', 'snapshot', 'createdAt'],
   page_block: ['pageId', 'type', 'key', 'schemaVersion', 'props', 'layout', 'surface', 'sortOrder', 'isVisible', 'createdAt', 'updatedAt'],
 });
 
+export function toImportTargetVersionRow(sourceRow) {
+  return {
+    ...sourceRow,
+    createdById: null,
+    importSourceCreatedById: sourceRow.createdById,
+  };
+}
+
+export function isTargetPageVersionSnapshot(rows) {
+  return rows.some((row) => Object.hasOwn(row, 'importSourceCreatedById'));
+}
+
+function isAllowedEmbeddedMediaString(value) {
+  return lilpPublicMediaPath.test(value) || cloudinaryUploadUrl.test(value);
+}
+
+function assertEmbeddedMediaString(value) {
+  if (isAllowedEmbeddedMediaString(value)) return;
+  if (cloudinaryHostMention.test(value)) {
+    throw new TypeError('Broken embedded media reference');
+  }
+}
+
 function assertNoUnresolvedMedia(value) {
-  if (typeof value === 'string' && embeddedMediaUrl.test(value)) {
-    throw new TypeError('Unresolved embedded media reference');
-  } else if (Array.isArray(value)) {
+  if (typeof value === 'string') {
+    assertEmbeddedMediaString(value);
+    return;
+  }
+  if (Array.isArray(value)) {
     for (const item of value) assertNoUnresolvedMedia(item);
-  } else if (value && typeof value === 'object') {
+    return;
+  }
+  if (value && typeof value === 'object') {
     for (const [key, item] of Object.entries(value)) {
       if (mediaReference.test(key) && item !== null && item !== '' && (!Array.isArray(item) || item.length)) {
         throw new TypeError('Unresolved embedded media reference');
@@ -26,8 +56,8 @@ function assertNoUnresolvedMedia(value) {
   }
 }
 
-function assertRowContract(table, row) {
-  const expected = pageColumns[table];
+function assertRowContract(table, row, shape) {
+  const expected = shape === 'target' ? targetPageColumns[table] : sourcePageColumns[table];
   if (Object.keys(row).length !== expected.length || expected.some((column) => !Object.hasOwn(row, column))) {
     throw new TypeError(`Invalid column schema in ${table}`);
   }
@@ -38,8 +68,15 @@ function assertRowContract(table, row) {
   if (table === 'page' && (typeof row.draftTreeRevision !== 'string' || !/^(0|[1-9]\d*)$/.test(row.draftTreeRevision))) {
     throw new TypeError('Invalid draft tree revision');
   }
-  if (table === 'page_version' && row.createdById !== null) {
-    throw new TypeError('Unresolved author identity mapping');
+  if (table === 'page_version' && shape === 'source' && Object.hasOwn(row, 'importSourceCreatedById')) {
+    throw new TypeError('Invalid column schema in page_version');
+  }
+  if (table === 'page_version' && shape === 'target') {
+    if (row.createdById !== null) throw new TypeError('Imported target must leave createdById null');
+    const auditId = row.importSourceCreatedById;
+    if (auditId !== null && (!Number.isSafeInteger(auditId) || auditId <= 0)) {
+      throw new TypeError('Invalid import provenance column in page_version');
+    }
   }
   for (const column of table === 'page' ? ['draftTree'] : table === 'page_version' ? ['snapshot'] : ['props']) {
     assertNoUnresolvedMedia(row[column]);
@@ -71,14 +108,14 @@ function digest(value) {
   return createHash('sha256').update(canonical(value)).digest('hex');
 }
 
-function indexRows(table, rows) {
+function indexRows(table, rows, shape) {
   if (!Array.isArray(rows)) throw new TypeError(`Missing snapshot table: ${table}`);
   const indexed = new Map();
   for (const row of rows) {
     if (row === null || typeof row !== 'object' || Array.isArray(row)) {
       throw new TypeError(`Invalid snapshot row in ${table}`);
     }
-    assertRowContract(table, row);
+    assertRowContract(table, row, shape);
     const keys = ['id'];
     if (keys.some((key) => row[key] === null || row[key] === undefined)) {
       throw new TypeError(`Missing row identity in ${table}`);
@@ -121,20 +158,30 @@ export function verifySnapshots(source, target) {
       throw new TypeError('Unapproved export table');
     }
   }
+  const targetImportedVersions = isTargetPageVersionSnapshot(target.page_version);
   const sourceIndexes = new Map();
   const targetIndexes = new Map();
   const tables = {};
   let ok = true;
 
   for (const table of pageExportTables) {
-    const sourceRows = indexRows(table, source[table]);
-    const targetRows = indexRows(table, target[table]);
+    const sourceShape = 'source';
+    const targetShape = table === 'page_version' && targetImportedVersions ? 'target' : 'source';
+    const sourceRows = indexRows(table, source[table], sourceShape);
+    const targetRows = indexRows(table, target[table], targetShape);
     sourceIndexes.set(table, sourceRows);
     targetIndexes.set(table, targetRows);
     const identities = new Set([...sourceRows.keys(), ...targetRows.keys()]);
     let mismatches = 0;
     for (const identity of identities) {
-      if (sourceRows.get(identity)?.hash !== targetRows.get(identity)?.hash) mismatches++;
+      const sourceEntry = sourceRows.get(identity);
+      const targetEntry = targetRows.get(identity);
+      let sourceHash = sourceEntry?.hash;
+      let targetHash = targetEntry?.hash;
+      if (table === 'page_version' && targetImportedVersions && sourceEntry?.row) {
+        sourceHash = digest(toImportTargetVersionRow(sourceEntry.row));
+      }
+      if (sourceHash !== targetHash) mismatches++;
     }
     tables[table] = { sourceCount: sourceRows.size, targetCount: targetRows.size, mismatches };
     if (mismatches) ok = false;

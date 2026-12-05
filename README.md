@@ -37,7 +37,9 @@ types. The 5 Dec 2026 policy leaves target `createdById` null and keeps Cloudina
 and lil.p media URLs as external references. The runner age-encrypts bundle table
 payloads on disk (identity file path only; manifest checksums stay over plaintext in
 memory). Parker's Mac remains the sole approved migration runner per the plan and
-runbook. The runner still rejects non-null `createdById` and recognized media URLs.
+runbook. Import maps non-null source `createdById` into
+`importSourceCreatedById` with a null target FK, and the verifier allowlists lil.p
+`/api/public/media/` and Cloudinary upload URLs without copying assets.
 No real import or cutover is authorized.
 The deploy-config CI also builds the Dockerfile against the pinned reviewed B2 API head and runs a disposable-MySQL migration, Page read test and health probe. This is pre-provisioning evidence only; the runbook lists the gated apply sequence.
 

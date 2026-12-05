@@ -5,8 +5,8 @@ import path from 'node:path';
 import { decryptArmored, encryptPlaintext } from './age-crypto.mjs';
 import { assertRuntimeBlockTypes, assertTargetContent } from './content.mjs';
 import { pageExportTables } from './inventory.mjs';
-import { bundleVersion, pageColumns, payloadEncryption } from './schema.mjs';
-import { canonical, verifySnapshots } from './verify.mjs';
+import { bundleVersion, pageColumns, payloadEncryption, sourcePageColumns, targetPageColumns } from './schema.mjs';
+import { canonical, toImportTargetVersionRow, verifySnapshots } from './verify.mjs';
 
 const format = 'cms-page-ndjson';
 const schemaSha256 = sha256(canonical(pageColumns));
@@ -45,8 +45,8 @@ function publishedChecksum(snapshot) {
     .map((page) => `${page.id}:${sha256(canonical(versions.get(page.publishedVersionId)?.snapshot))}\n`).join(''));
 }
 
-function assertColumns(table, columns) {
-  const expected = pageColumns[table];
+function assertColumns(table, columns, columnsByTable = sourcePageColumns) {
+  const expected = columnsByTable[table];
   if (columns.length !== expected.length || expected.some((column) => !columns.includes(column))) {
     throw new TypeError(`Unexpected database schema: ${table}`);
   }
@@ -64,11 +64,11 @@ async function sourceSelect(connection, statement, params = []) {
   return rows;
 }
 
-export async function assertDatabaseColumns(connection, select = sourceSelect) {
+export async function assertDatabaseColumns(connection, columnsByTable = sourcePageColumns, select = sourceSelect) {
   for (const table of pageExportTables) {
     const rows = await select(connection,
       'SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION', [table]);
-    assertColumns(table, rows.map((row) => row.COLUMN_NAME));
+    assertColumns(table, rows.map((row) => row.COLUMN_NAME), columnsByTable);
   }
 }
 
@@ -81,13 +81,14 @@ export async function readSourceSnapshot(connection) {
   try {
     const [{ snapshotMarker }] = await sourceSelect(connection, 'SELECT CURRENT_TIMESTAMP(3) AS snapshotMarker');
     if (!(snapshotMarker instanceof Date)) throw new TypeError('Missing snapshot marker');
-    await assertDatabaseColumns(connection);
+    await assertDatabaseColumns(connection, sourcePageColumns);
     const snapshot = emptySnapshot();
     for (const table of pageExportTables) {
+      const columnList = sourcePageColumns[table].map((key) => `\`${key}\``).join(', ');
       let lastId = 0;
       while (true) {
         const rows = normalize(await sourceSelect(connection,
-          `SELECT * FROM \`${table}\` WHERE id > ? ORDER BY id LIMIT ?`, [lastId, 500]));
+          `SELECT ${columnList} FROM \`${table}\` WHERE id > ? ORDER BY id LIMIT ?`, [lastId, 500]));
         snapshot[table].push(...rows);
         if (snapshot[table].length > maximumRows) throw new TypeError('Snapshot row limit exceeded');
         if (rows.length < 500) break;
@@ -219,8 +220,13 @@ export async function readBundle(directory, ageIdentityFile) {
   return snapshot;
 }
 
+function importRow(table, row) {
+  if (table === 'page_version') return toImportTargetVersionRow(row);
+  return row;
+}
+
 export async function readTargetSnapshot(connection) {
-  await assertDatabaseColumns(connection);
+  await assertDatabaseColumns(connection, targetPageColumns);
   const snapshot = emptySnapshot();
   for (const table of pageExportTables) {
     const [rows] = await connection.execute(`SELECT * FROM \`${table}\` ORDER BY id LIMIT ${maximumRows + 1}`);
@@ -237,9 +243,14 @@ export async function verifyImportedBundle(connection, directory, ageIdentityFil
   try {
     const target = await readTargetSnapshot(connection);
     const report = verifySnapshots(source, target);
-    if (!report.ok || pageExportTables.some((table) =>
-      sha256(target[table].map((row) => `${canonical(row)}\n`).join('')) !==
-      sha256(source[table].map((row) => `${canonical(row)}\n`).join('')))) {
+    const tableBytesMatch = pageExportTables.every((table) => {
+      const expected = table === 'page_version'
+        ? source[table].map((row) => `${canonical(toImportTargetVersionRow(row))}\n`).join('')
+        : source[table].map((row) => `${canonical(row)}\n`).join('');
+      const actual = target[table].map((row) => `${canonical(row)}\n`).join('');
+      return sha256(actual) === sha256(expected);
+    });
+    if (!report.ok || !tableBytesMatch) {
       throw new TypeError('Target counts or checksums differ from bundle');
     }
     return report;
@@ -256,10 +267,11 @@ function sqlValue(key, value) {
 }
 
 async function insertRows(connection, table, rows, omitPublishedPointer = false) {
-  const columns = pageColumns[table];
+  const columns = targetPageColumns[table];
   const sql = `INSERT INTO \`${table}\` (${columns.map((key) => `\`${key}\``).join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`;
   for (const row of rows) {
-    await connection.execute(sql, columns.map((key) => sqlValue(key, omitPublishedPointer && key === 'publishedVersionId' ? null : row[key])));
+    const imported = importRow(table, row);
+    await connection.execute(sql, columns.map((key) => sqlValue(key, omitPublishedPointer && key === 'publishedVersionId' ? null : imported[key])));
   }
 }
 
@@ -269,7 +281,7 @@ export async function importSnapshot(connection, snapshot) {
   assertRuntimeBlockTypes(snapshot);
   await connection.beginTransaction();
   try {
-    await assertDatabaseColumns(connection);
+    await assertDatabaseColumns(connection, targetPageColumns);
     const existing = await readTargetSnapshot(connection);
     const existingCount = pageExportTables.reduce((sum, table) => sum + existing[table].length, 0);
     if (existingCount) {

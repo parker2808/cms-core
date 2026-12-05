@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { syntheticSnapshot } from './fixture.mjs';
-import { verifySnapshots } from './verify.mjs';
+import { toImportTargetVersionRow, verifySnapshots } from './verify.mjs';
 
 const snapshot = syntheticSnapshot;
 
@@ -62,7 +62,7 @@ test('rejects orphan blocks and unpublished versions', () => {
   assert.throws(() => verifySnapshots(source, snapshot()), /Invalid page reference in page_version/);
 });
 
-test('rejects incomplete or extra columns and unresolved author/media policies', () => {
+test('rejects incomplete or extra columns and unresolved embedded media ids', () => {
   const source = snapshot();
   delete source.page[0].seoTitleVi;
   assert.throws(() => verifySnapshots(source, snapshot()), /Invalid column schema in page/);
@@ -76,17 +76,25 @@ test('rejects incomplete or extra columns and unresolved author/media policies',
   source.page[0].draftTreeRevision = 1;
   assert.throws(() => verifySnapshots(source, snapshot()), /Invalid draft tree revision/);
   source.page[0].draftTreeRevision = '1';
-  source.page_version[0].createdById = 7;
-  assert.throws(() => verifySnapshots(source, snapshot()), /Unresolved author identity mapping/);
-  source.page_version[0].createdById = null;
-  source.page[0].draftTree.root.sections[0].content[1].responsive.base.body.en = '![x](/api/public/media/3)';
-  assert.throws(() => verifySnapshots(source, snapshot()), /Unresolved embedded media reference/);
-  source.page[0].draftTree.root.sections[0].content[1].responsive.base.body.en = 'English body';
   source.page_block[0].props = { nested: [{ mediaId: 3 }] };
   assert.throws(() => verifySnapshots(source, snapshot()), /Unresolved embedded media reference/);
 });
 
-test('rejects media URLs inside localized Markdown, links and nested strings', () => {
+test('accepts non-null source createdById and maps it onto target audit column', () => {
+  const source = snapshot();
+  source.page_version[0].createdById = 7;
+  assert.equal(verifySnapshots(source, cloneSnapshot(source)).ok, true);
+  const target = cloneSnapshot(source);
+  target.page_version[0] = toImportTargetVersionRow(target.page_version[0]);
+  assert.equal(verifySnapshots(source, target).ok, true);
+  target.page_version[0].importSourceCreatedById = 8;
+  assert.equal(verifySnapshots(source, target).ok, false);
+  target.page_version[0].importSourceCreatedById = 7;
+  target.page_version[0].createdById = 9;
+  assert.throws(() => verifySnapshots(source, target), /Imported target must leave createdById null/);
+});
+
+test('allows Cloudinary and lil.p media URL strings but rejects broken cloudinary links', () => {
   const cases = [
     (source) => {
       source.page[0].draftTree.root.sections[0].content[1].responsive.base.body.vi =
@@ -106,12 +114,15 @@ test('rejects media URLs inside localized Markdown, links and nested strings', (
   for (const putMediaInSnapshot of cases) {
     const source = snapshot();
     putMediaInSnapshot(source);
-    assert.throws(() => verifySnapshots(source, snapshot()), /Unresolved embedded media reference/);
+    assert.equal(verifySnapshots(source, cloneSnapshot(source)).ok, true);
   }
 
   const source = snapshot();
   source.page_block[0].props = { body: { en: '[ordinary link](https://example.test/about)' } };
   assert.equal(verifySnapshots(source, cloneSnapshot(source)).ok, true);
+
+  source.page_block[0].props = { body: { en: 'https://res.cloudinary.com/synthetic/image/broken.png' } };
+  assert.throws(() => verifySnapshots(source, cloneSnapshot(source)), /Broken embedded media reference/);
 });
 
 test('fails closed if the export tries to include users or other unapproved data', () => {
