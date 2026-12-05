@@ -4,8 +4,10 @@ on:
     paths:
       - 'apps/api/**'
       - 'apps/admin/**'
-      - 'src/tree/**'
+      - 'src/**'
+      - 'package.json'
       - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
       - '.github/workflows/b2-b3-integration.yml'
 permissions:
   contents: read
