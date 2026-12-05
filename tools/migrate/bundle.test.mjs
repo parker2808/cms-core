@@ -74,7 +74,9 @@ test('source snapshot uses one consistent transaction and always rolls it back',
   assert.deepEqual(await readSourceSnapshot(connection), { snapshot: fixture, snapshotMarker: marker });
   assert.equal(calls[1], 'START TRANSACTION WITH CONSISTENT SNAPSHOT');
   assert.equal(calls.at(-1), 'ROLLBACK');
-  assert.equal(calls.filter((statement) => statement.startsWith('SELECT *')).length, 3);
+  assert.equal(calls.filter((statement) => statement.includes('FROM `page`')).length +
+    calls.filter((statement) => statement.includes('FROM `page_version`')).length +
+    calls.filter((statement) => statement.includes('FROM `page_block`')).length, 3);
   connection.execute = async () => { throw new TypeError('source unavailable'); };
   await assert.rejects(readSourceSnapshot(connection), /source unavailable/);
   assert.equal(calls.at(-1), 'ROLLBACK');
