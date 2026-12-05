@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- 5 Dec 2026: Document package-only scope — README, STRUCTURE, PROJECT_CONTEXT, AGENTS, lessons, and archived Goal B plans; repo-local skills point at `src/` only. Record that the Vercel project `lil-p-admin` may still be linked here and is obsolete pending Parker's decision (no agent deletion).
+- 5 Dec 2026: State Parker's four P2 migration policies are moot in cms-core because Goal B Page migration was dropped: nullable `createdById` with audit provenance, external Cloudinary/lil.p media URLs, age-encrypted Mac-local bundles, and Parker's Mac as sole migration runner. Docs only; historical Unreleased bullets unchanged.
 
-- 5 Dec 2026: Document package-only scope — README, STRUCTURE, PROJECT_CONTEXT, AGENTS, lessons, and archived Goal B plans; repo-local skills point at `src/` only.
+- 5 Dec 2026: Document package-only scope — README, STRUCTURE, PROJECT_CONTEXT, AGENTS, lessons, and archived Goal B plans; repo-local skills point at `src/` only. Record that the Vercel project `lil-p-admin` may still be linked here and is obsolete pending Parker's decision (no agent deletion).
 
 - 5 Dec 2026: Remove Goal B pre-production apps, Page migration tooling, deploy/migration CI, and related fixtures; `@parker2808/cms-core` library only.
 

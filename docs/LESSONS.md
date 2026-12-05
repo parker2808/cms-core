@@ -1,6 +1,6 @@
 # Lessons
 
-- 2026-12-05 (Parker, 21:49 ICT): **Package-only scope.** cms-core is `@parker2808/cms-core` only (UI, tree renderer/editor, contracts, theme). Content management, API, admin, and database stay in lil.p. Goal B — independent CMS API, admin site, new database, and Page migration — is dropped from this repo; do not reintroduce `apps/*`, `tools/migrate`, or deploy Blueprints here without an explicit new decision.
+- 2026-12-05 (Parker, 21:49 ICT): **Package-only scope.** cms-core is `@parker2808/cms-core` only (UI, tree renderer/editor, contracts, theme). Content management, API, admin, and database stay in lil.p. Goal B — independent CMS API, admin site, new database, and Page migration — is dropped from this repo; do not reintroduce `apps/*`, `tools/migrate`, or deploy Blueprints here without an explicit new decision. With Goal B dropped, four recorded 5 Dec P2 policies are **moot** here: nullable `createdById` with audit provenance on import, external Cloudinary and lil.p media URLs, age-encrypted Mac-local bundles, and Parker's Mac as the sole migration runner.
 - 2026-12-05: Enqueue signed-revalidate outbox rows in the publish transaction; reconcile
   against the published pointer before send so a delayed delivery never targets an older
   version than the CMS authoritative pointer.
