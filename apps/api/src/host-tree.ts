@@ -2,8 +2,8 @@ import { BadRequestException } from '@nestjs/common';
 import type { ComponentRegistry, TreeDocument, TreeNode } from '@parker2808/cms-core/tree';
 import { z } from 'zod';
 
-// The B2 publication subset of lil.p HOST_TREE_REGISTRY. Keep these prop
-// shapes and H1 roles in sync with packages/contracts/src/blocks/definitions.
+// The B2 publication subset of lil.p HOST_TREE_REGISTRY. Keep component keys in
+// sync with tools/migrate/host-registry.mjs and fixtures/public-host-registry-keys.json.
 const localized = (max?: number) => z.object({
   en: z.string().min(1).max(max ?? 10000), vi: z.string().max(max ?? 10000).optional(),
 });

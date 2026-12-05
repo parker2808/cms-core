@@ -7,6 +7,8 @@
   runtime connections must check explicit new CMS target identity.
 - 2026-11-16: Publish Page DTOs and tree components against the public host's
   strict reader and block registry, with shared EN/VI fixtures for both formats.
+- 2026-11-17: Prove Page migration with a SELECT-only fixture user and the
+  actual target migration SQL; verify a rerun and drift after import.
 - 2026-11-16: Keep a draft admin's API credentials and CMS mutations behind a
   same-origin, allowlisted proxy with canonical Origin + CSRF checks, host-only
   cookies and no-store. An isolated mock gate proves UI/security wiring, not
