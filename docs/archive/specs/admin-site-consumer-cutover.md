@@ -1,3 +1,5 @@
+> **Historical:** Goal B (independent CMS API, admin site, and Page migration) was dropped 5 Dec 2026. Paths such as `apps/api`, `apps/admin`, `tools/migrate`, and `render.yaml` are no longer in cms-core; content management stays in lil.p.
+
 # Goal B: published Page consumer and cutover contract (proposal)
 
 The separate CMS API is the source of truth for **Page** versions/drafts after the authorized Page-only cut. lil.p continues owning non-Page profile/CV, projects, posts, navigation, taxonomy, media metadata and visitor data until separate migrations. The lil.p B4 adapter may be developed with a **default-off** source flag and mocked contract tests before any production switch. This spec aligns with [the rollout runbook](../runbooks/admin-site-rollout.md); endpoint names are contracts to implement, not existing cms-core routes.

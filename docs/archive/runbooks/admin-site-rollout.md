@@ -1,3 +1,5 @@
+> **Historical:** Goal B (independent CMS API, admin site, and Page migration) was dropped 5 Dec 2026. Paths such as `apps/api`, `apps/admin`, `tools/migrate`, and `render.yaml` are no longer in cms-core; content management stays in lil.p.
+
 # Independent CMS admin: provisioning and Page-only cutover
 
 **Plan, not a production command authorization.** Implements [Goal B](../plans/admin-site.md) with B1–B3, integration gate #9, and migration rehearsal #12 merged on reviewed exact-head `main`. The 5 Dec 2026 author/media policy is recorded in this change and is not a merged B0. B4 onward and each production step still require Parker's explicit approval; a coordinator written go is additional and does not replace it. At each numbered production step the coordinator writes a step-specific go in the thread after exact-head CI, independent review with no P0–P2 and rollback readiness. Only 1125a5b3 merges. Parker performs dashboard/account-only work; a green docs PR alone never starts a rollout. Do not create resources, export content, migrate or deploy while using this runbook to review the plan.
