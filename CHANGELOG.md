@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 5 Dec 2026: Page migration import leaves target `createdById` null, stores the source author id in `PageVersion.importSourceCreatedById` (no user FK, not in public DTOs), and allows lil.p `/api/public/media/` and Cloudinary upload URL strings while still rejecting embedded media id properties and broken Cloudinary links. Expand-only Prisma migration; production import stays blocked.
+
 - 5 Dec 2026: Age identity files may use the age-keygen comment header. The rollout runbook now matches armored bundle payloads.
 
 - 5 Dec 2026: Page migration bundle table payloads are age-armored on disk (`age-encryption` via `--age-identity-file`); manifest SHA-256 checksums still cover canonical plaintext rows in memory. Failed decrypt fails closed. Operator deletes bundles 30 days after verified import (documented only). Production import and export stay blocked.

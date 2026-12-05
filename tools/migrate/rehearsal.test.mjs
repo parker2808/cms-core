@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -82,9 +82,11 @@ test('imports the three Page tables into an isolated MySQL database and verifies
     const imported = await readBundle(bundlePath, identityFile);
     targetConnection = await createConnection({ host: '127.0.0.1', user: 'root',
       database: targetDatabase, timezone: 'Z', multipleStatements: true });
-    const migration = await readFile(new URL('../../apps/api/prisma/migrations/20261116193500_init_cms_target/migration.sql',
-      import.meta.url), 'utf8');
-    await targetConnection.query(migration);
+    const migrationsDir = new URL('../../apps/api/prisma/migrations/', import.meta.url);
+    for (const entry of (await readdir(migrationsDir)).sort()) {
+      const migration = await readFile(new URL(`${entry}/migration.sql`, migrationsDir), 'utf8');
+      await targetConnection.query(migration);
+    }
     assert.deepEqual(await importSnapshot(targetConnection, imported), { alreadyImported: false });
     assert.deepEqual(await importSnapshot(targetConnection, imported), { alreadyImported: true });
     assert.equal((await verifyImportedBundle(targetConnection, bundlePath, identityFile)).ok, true);

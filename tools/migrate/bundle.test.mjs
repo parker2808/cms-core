@@ -30,15 +30,13 @@ test('writes only approved sorted tables with matching manifest and rejects corr
   }
 });
 
-test('fails closed on unresolved author and media before writing any bundle', async () => {
+test('fails closed on unresolved embedded media ids before writing any bundle', async () => {
   const parent = await mkdtemp(path.join(os.tmpdir(), 'cms-page-fixture-'));
   try {
     const identityFile = await createEphemeralIdentityFile(parent);
     const fixture = syntheticSnapshot();
     fixture.page_version[0].createdById = 7;
-    await assert.rejects(writeBundle(fixture, path.join(parent, 'bundle'), sourceCommit, marker, identityFile),
-      /Unresolved author/);
-    fixture.page_version[0].createdById = null;
+    await writeBundle(fixture, path.join(parent, 'bundle-author'), sourceCommit, marker, identityFile);
     fixture.page_block[0].props.mediaId = 8;
     await assert.rejects(writeBundle(fixture, path.join(parent, 'bundle'), sourceCommit, marker, identityFile),
       /Unresolved embedded media/);
@@ -76,7 +74,9 @@ test('source snapshot uses one consistent transaction and always rolls it back',
   assert.deepEqual(await readSourceSnapshot(connection), { snapshot: fixture, snapshotMarker: marker });
   assert.equal(calls[1], 'START TRANSACTION WITH CONSISTENT SNAPSHOT');
   assert.equal(calls.at(-1), 'ROLLBACK');
-  assert.equal(calls.filter((statement) => statement.startsWith('SELECT *')).length, 3);
+  assert.equal(calls.filter((statement) => statement.includes('FROM `page`')).length +
+    calls.filter((statement) => statement.includes('FROM `page_version`')).length +
+    calls.filter((statement) => statement.includes('FROM `page_block`')).length, 3);
   connection.execute = async () => { throw new TypeError('source unavailable'); };
   await assert.rejects(readSourceSnapshot(connection), /source unavailable/);
   assert.equal(calls.at(-1), 'ROLLBACK');

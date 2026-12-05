@@ -54,9 +54,10 @@ model PageVersion {
   page        Page     @relation("PageVersions", fields: [pageId], references: [id], onDelete: Cascade)
   version     Int
   snapshot    Json
-  note        String?  @db.VarChar(200)
-  createdById Int?
-  createdAt   DateTime @default(now())
+  note                     String?  @db.VarChar(200)
+  createdById              Int?
+  importSourceCreatedById  Int?
+  createdAt                DateTime @default(now())
   publishedOn Page?    @relation("PublishedVersion")
   actor       VersionActor?
 

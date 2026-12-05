@@ -25,9 +25,10 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   Parker's Mac, 0700 directory outside Git, deleted 30 days after verified import; (d) **Parker's
   Mac** is the sole approved Prisma migration runner host. `feat/migrate-age-bundle` adds offline
   age armored encrypt/decrypt for Page migration bundle table payloads (identity file path only;
-  manifest plaintext checksums in memory). It does **not** add the audit record or column or
-  verifier allowlist change; the offline runner still rejects non-null `createdById` and recognized
-  media URLs. Recording policy does not unblock import, export, provisioning, or lil.p Page-write freeze.
+  manifest plaintext checksums in memory). `feat/migrate-provenance-verifier` adds target
+  `PageVersion.importSourceCreatedById`, null-on-import `createdById`, and the Cloudinary/lil.p
+  media URL allowlist in `tools/migrate` (synthetic fixtures only). Recording or merging policy
+  does not unblock import, export, provisioning, or lil.p Page-write freeze.
 - lil.p merged C3 (`77a1350`, 5 Dec 2026): removes in-repo `packages/cms-core`, pins
   `vendor/cms-core/parker2808-cms-core-0.1.0.tgz` (`v0.1.0`, SHA-256 checked). Consumer switch
   only — not a production cutover or Page-read migration.
@@ -56,8 +57,8 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 - The B2 API PR adds disposable-database CI and source-independent auth. The browser
   route/DTO is in `apps/api/README.md`; four public fixtures cover EN/VI tree and legacy
   snapshots. Host rendering and exact-head cross-repo integration remain review gates.
-  The 5 Dec 2026 author and media policy is recorded; the audit record and verifier
-  allowlist are not implemented. Signed revalidate **sender** tests (unit plus
+  The 5 Dec 2026 author and media policy is recorded; provenance audit column and verifier
+  allowlist ship in the migration runner branch above (not production-approved). Signed revalidate **sender** tests (unit plus
   disposable MySQL) prove outbox enqueue and retry semantics; lil.p receiver acceptance
   (B5) is still out of scope here. No infrastructure provisioning, deployment or
   production migration is granted.
