@@ -33,14 +33,7 @@ The draft B2+B3 integration gate exercises the production-built admin and API
 over local HTTPS with disposable MySQL, synthetic EN/VI Page publish/read,
 denied origins and noindex checks. It does not authorize production rollout.
 See `.github/workflows/b2-b3-integration.yml` and [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md).
-
-This is the private, standalone `0.1.0` package. Pull requests and `main` run
-`.github/workflows/release-gate.yml` with a frozen install, typecheck, lint,
-dependency-boundary gate, package tests, exact 26-file tarball allowlist,
-installed ESM/CJS subpath and rejected-root checks, and a redacted retained-history
-Gitleaks scan. A private GitHub Release tarball is the distribution artifact;
-the package is not published to a public registry. The host applications are not
-switched to this artifact by this release.
+Release gate and package distribution detail: [docs/agent-rules.md](docs/agent-rules.md).
 
 Admin checks (also required before handoff per [AGENTS.md](AGENTS.md)):
 

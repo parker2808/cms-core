@@ -8,8 +8,8 @@ separate CMS API. There is no deployment or production connection in this PR.
 
 Set `ADMIN_ORIGIN` and `CMS_API_ORIGIN` **server-side only**; production requires
 both HTTPS origins. Never use `NEXT_PUBLIC_*` for these values. Missing or
-mismatched origins fail closed. `/api/cms/*` allowlists auth, CMS Page admin and
-GET-only public Page routes, forwards a host-only CMS session cookie, rejects mismatched
+mismatched origins fail closed. `/api/cms/*` allowlists auth and CMS Page admin
+routes only, forwards a host-only CMS session cookie, rejects mismatched
 Origin and CSRF token on writes, denies upstream redirects and strips upstream
 cookie Domain attributes. Login obtains the API's CSRF token and stores it in a
 host-only HttpOnly cookie. No authenticated or preview response is cached.

@@ -15,10 +15,11 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   standard process; Cursor via T3 writes code and Claude only plans and reviews.
 - Open draft PR #9 (`test/cms-b2-b3-integration`) owns the B2+B3 disposable-MySQL
   integration workflow, consumer contract tests, and built admin/API HTTPS gate.
-  Parker assigned explicit T3 work on PRs #9 and #12 on 26 Nov and 5 Dec 2026;
-  until then `AGENTS.md` kept those PRs hands-off for unassigned agents.
+  [AGENTS.md](AGENTS.md) still forbids unassigned agents from touching open PRs #9
+  and #12; Parker explicitly assigned T3 work on those PRs on 26 Nov and 5 Dec 2026.
 - Open PR #12 (`feat/cms-page-content-migration`) remains separate stacked work on
-  Page content migration; same assignment dates apply when Parker scopes T3 to it.
+  Page content migration; the same [AGENTS.md](AGENTS.md) rule and explicit
+  assignment dates apply when Parker scopes T3 to it.
 - B2 develops the private `apps/api` workspace with isolated Page tables and
   new admin sessions. `apps/admin` is the separate B3 workspace; the root
   remains the C2 release artifact with unchanged exports.
