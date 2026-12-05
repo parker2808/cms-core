@@ -7,6 +7,7 @@ import { z } from 'zod';
 
 import type { AuthenticatedRequest } from './auth.js';
 import { SessionGuard } from './auth.js';
+import { parseCmsBlockTypes } from './cms-block-types.js';
 import { Database } from './database.js';
 import { BlockSurface, LayoutPreset, Prisma } from './generated/prisma/client.js';
 import { assertHostTreeComponents, hostTreeRegistry } from './host-tree.js';
@@ -145,7 +146,7 @@ export class PagesService {
         new Set(body.blocks.map((block) => block.key)).size !== body.blocks.length) {
       throw new BadRequestException('Duplicate block identity');
     }
-    const allowed = new Set((process.env.CMS_BLOCK_TYPES ?? '').split(',').filter(Boolean));
+    const allowed = parseCmsBlockTypes(process.env.CMS_BLOCK_TYPES);
     if (body.blocks.some((block) => !allowed.has(block.type))) throw new BadRequestException('Unknown block type');
     await assertMediaReferences(body.blocks);
     await this.database.$transaction(async (tx) => {
@@ -186,7 +187,7 @@ export class PagesService {
         assertHostTreeComponents(tree.value);
         snapshot = { format: 'tree', snapshotVersion: 1, seo: publishedSeo, tree: tree.value };
       } else {
-        const allowed = new Set((process.env.CMS_BLOCK_TYPES ?? '').split(',').filter(Boolean));
+        const allowed = parseCmsBlockTypes(process.env.CMS_BLOCK_TYPES);
         if (!page.blocks.length || page.blocks.some((block) => !allowed.has(block.type))) {
           throw new BadRequestException('Unvalidated draft blocks');
         }
@@ -271,7 +272,7 @@ export class PagesService {
     const parsed = z.strictObject({ seo, blocks: z.array(blockInput.omit({ id: true })) })
       .safeParse(page.publishedVersion.snapshot);
     if (!parsed.success) throw new NotFoundException();
-    const allowed = new Set((process.env.CMS_BLOCK_TYPES ?? '').split(',').filter(Boolean));
+    const allowed = parseCmsBlockTypes(process.env.CMS_BLOCK_TYPES);
     return { contractVersion: 1, publishedVersion: page.publishedVersion.version,
       page: { key, seo: localizedSeo(parsed.data, lang),
       blocks: parsed.data.blocks.filter((block) => block.isVisible && allowed.has(block.type))

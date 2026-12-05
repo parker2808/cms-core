@@ -2,12 +2,12 @@ import { lstat, readFile } from 'node:fs/promises';
 import process from 'node:process';
 import { URL } from 'node:url';
 
-import { importSnapshot, readBundle, readSourceSnapshot, writeBundle } from './bundle.mjs';
+import { importSnapshot, readBundle, readSourceSnapshot, verifyImportedBundle, writeBundle } from './bundle.mjs';
 
 function argumentsFor(command, args) {
   const allowed = command === 'export'
     ? ['--source-connection-file', '--source-commit', '--out']
-    : command === 'import' ? ['--target-connection-file', '--bundle'] : [];
+    : ['import', 'verify'].includes(command) ? ['--target-connection-file', '--bundle'] : [];
   if (args.length !== allowed.length * 2) throw new TypeError('Invalid migration arguments');
   const options = new Map();
   for (let index = 0; index < args.length; index += 2) {
@@ -19,7 +19,7 @@ function argumentsFor(command, args) {
   return options;
 }
 
-async function connectFromFile(file) {
+async function connectFromFile(file, target = false) {
   const stat = await lstat(file);
   if (!stat.isFile() || (stat.mode & 0o077) !== 0 || stat.uid !== process.getuid()) {
     throw new TypeError('Connection file must be owner-only (0600)');
@@ -29,12 +29,17 @@ async function connectFromFile(file) {
     connectionUrl.hash || (connectionUrl.search && connectionUrl.search !== '?sslaccept=strict')) {
     throw new TypeError('Unsupported connection configuration');
   }
+  const databaseName = decodeURIComponent(connectionUrl.pathname.slice(1));
+  if (target && (!/^cms_[a-z0-9_]+$/i.test(databaseName) ||
+    databaseName !== process.env.CMS_DATABASE_NAME)) {
+    throw new TypeError('Target CMS database identity mismatch');
+  }
   const { createConnection } = await import('mysql2/promise');
   const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(connectionUrl.hostname);
   return createConnection({
     host: connectionUrl.hostname, port: Number(connectionUrl.port || 3306),
     user: decodeURIComponent(connectionUrl.username), password: decodeURIComponent(connectionUrl.password),
-    database: decodeURIComponent(connectionUrl.pathname.slice(1)),
+    database: databaseName,
     supportBigNumbers: true, bigNumberStrings: true, timezone: 'Z',
     ...(isLocal ? {} : { ssl: { rejectUnauthorized: true } }),
   });
@@ -51,11 +56,12 @@ async function main() {
     } finally {
       await connection.end();
     }
-  } else {
+  } else if (command === 'import' || command === 'verify') {
     const snapshot = await readBundle(options.get('--bundle'));
-    const connection = await connectFromFile(options.get('--target-connection-file'));
+    const connection = await connectFromFile(options.get('--target-connection-file'), true);
     try {
-      await importSnapshot(connection, snapshot);
+      if (command === 'import') await importSnapshot(connection, snapshot);
+      else await verifyImportedBundle(connection, options.get('--bundle'));
     } finally {
       await connection.end();
     }

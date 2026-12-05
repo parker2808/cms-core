@@ -1,7 +1,7 @@
 import { type ComponentRegistry, readTree, type TreeDocument, type TreeNode } from '@parker2808/cms-core/tree';
 import { z } from 'zod';
 
-// Match the B2 publication subset of lil.p's host registry.
+// Match tools/migrate/host-registry.mjs and fixtures/public-host-registry-keys.json.
 function localized(max = 10000) {
   return z.object({ en: z.string().min(1).max(max), vi: z.string().max(max).optional() });
 }

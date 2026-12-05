@@ -8,52 +8,64 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 
 ## 7. Active work and ownership
 
-- 26 Nov 2026 extraction track: draft PRs #9 (integration gate) and #12 (Page
-  migration rehearsal) synced to `main`; lil.p C3 consumer switch is a separate
-  draft PR that pins release `v0.1.0`. Hands-off on those PRs was lifted by
-  Parker (26 Nov 04:56 ICT). Merge/deploy/P2 still need Parker's Dev note.
-- The 25 Nov 2026 Claude Code setup (branch `chore/claude-code-setup-25nov`,
-  superseding the 24 Nov attempt) adds `AGENTS.md` as the canonical rules,
-  `AGENT_RULES.md` as a pointer, `CLAUDE.md` as an entry point, and guarded
-  `.claude/settings.json`. It changes no runtime behavior. Process rule
-  (Parker, 24 Nov 2026): Cursor via T3 writes code and Claude only plans and
-  reviews. This setup batch is a one-time exception written by Claude.
-- B2 develops the private `apps/api` workspace with isolated Page tables and
-  new admin sessions. `apps/admin` is the separate B3 workspace; the root
-  remains the C2 release artifact with unchanged exports.
-- B2 API implementation and B3 admin implementation are separate, stacked PRs.
-  Neither may connect to the lil.p database or copy existing user credentials.
-- Deployment configuration is staged but inactive: Render Free auto-deploy is
-  off, Vercel admin uses the B3 guarded proxy, and production migration is
-  blocked until a reviewed single-runner task and target-only identity proof.
+- `main` at `f4874dfa55eed55402bc67766f63aec1abc5b858` includes squash-merged PR #9
+  (`e945670`, B2+B3 disposable-MySQL integration workflow, consumer contract tests, and built
+  admin/API HTTPS gate) and merged PR #12 (Page content migration rehearsal). The front-door
+  README, `docs/README.md`, four `.agents/skills/` kits, `AGENTS.md`, `CLAUDE.md`, and
+  `docs/claude-setup.md` are on `main`. Process rule (Parker, 24 Nov 2026): hands-on fixes
+  follow the standard process; Cursor via T3 writes code and Claude only plans and reviews.
+- [AGENTS.md](AGENTS.md) still forbids unassigned agents from touching cms-core PRs #9 and #12
+  unless Parker assigns that work explicitly. Merge, deploy, and P2 database steps still need
+  Parker's explicit approval; P2 has not started.
+- lil.p merged C3 (`77a1350`, 5 Dec 2026): removes in-repo `packages/cms-core`, pins
+  `vendor/cms-core/parker2808-cms-core-0.1.0.tgz` (`v0.1.0`, SHA-256 checked). Consumer switch
+  only — not a production cutover or Page-read migration.
+- Host legacy block keys are pinned in `fixtures/public-host-registry-keys.json` and checked
+  against B2/admin tree registries.
+- B2 develops the private `apps/api` workspace with isolated Page tables and new admin
+  sessions. `apps/admin` is the separate B3 workspace; the root remains the C2 release
+  artifact with unchanged exports.
+- B2 API implementation and B3 admin implementation are separate, stacked PRs. Neither may
+  connect to the lil.p database or copy existing user credentials.
+- Deployment configuration is staged but inactive: Render Free auto-deploy is off, Vercel
+  admin uses the B3 guarded proxy, and production migration is blocked until a reviewed
+  single-runner task and target-only identity proof.
 
 ## 9. Verification and handoff
 
-- The setup branch runs the root release gate and the admin typecheck/unit tests
-  locally. The admin browser shards, the optional `CMS_THEME_BROWSER` /
-  `CMS_TREE_BROWSER` browser tests and the disposable-MySQL jobs are CI-only and
-  are recorded as not run locally.
-- Run the existing standalone release gate unchanged with a frozen workspace
-  install; its packed export and exact file-list assertions must still pass.
-- The B2 API PR adds disposable-database CI and source-independent auth.
-  The browser route/DTO is in `apps/api/README.md`; four public fixtures cover
-  EN/VI tree and legacy snapshots. Host rendering and exact-head cross-repo
-  integration, author provenance and media retention remain review gates.
-  No infrastructure provisioning, deployment or production migration is granted.
+- The setup branch runs the root release gate and the admin typecheck/unit tests locally.
+  The admin browser shards, the optional `CMS_THEME_BROWSER` / `CMS_TREE_BROWSER` browser
+  tests and the disposable-MySQL jobs are CI-only and are recorded as not run locally.
+- Run the existing standalone release gate unchanged with a frozen workspace install; its
+  packed export and exact file-list assertions must still pass.
+- The B2 API PR adds disposable-database CI and source-independent auth. The browser
+  route/DTO is in `apps/api/README.md`; four public fixtures cover EN/VI tree and legacy
+  snapshots. Host rendering and exact-head cross-repo integration, author provenance and
+  media retention remain review gates. No infrastructure provisioning, deployment or
+  production migration is granted.
+- The Page content migration PR stacks on B2. Its checksummed bundle, host content gate
+  (including legacy props and runtime block allowlist) and target verifier are proven only
+  with disposable databases; a real import remains gated on author/media policy and separate
+  approval.
 - B3 admin targets main after the skeleton #5 merge. Mock-only security/unit + sharded browser
-  coverage must not be represented as B2 integration. Host block definitions
-  belong in `apps/admin`, and its proxy fails closed without explicit origins.
-  Null draft trees remain read-only to preserve legacy blocks; bilingual SEO
-  titles and tree revisions use separate CAS writes. B2 auth/CAS response
-  contracts need an exact-head integration review before
-  enabling real Page writes or provisioning an admin site.
-- B3's draft editor now accepts only B2's hero/page-header/prose host subset;
-  page-header and prose text have EN/VI fields, while hero props stay read-only.
-  Core's starter blocks require an explicit B3 allowlist check before writes.
-- Render's Blueprint schema CI check is only structural validation; it is not
-  evidence that the B2 image builds, the B3 app is secure or Free is available.
-- The manual migration script guards one approved host with an atomic lock and
-  checks CMS target identity; operators must exclude runners on other hosts.
-- The deploy-config CI pins B2 source and tests the image against disposable
-  MySQL; its health route is `/api/cms/health`. Service creation still needs
-  the separate operator go, Free quota check and target-only identity proof.
+  coverage must not be represented as B2 integration. Host block definitions belong in
+  `apps/admin`, and its proxy fails closed without explicit origins. Null draft trees remain
+  read-only to preserve legacy blocks; bilingual SEO titles and tree revisions use separate
+  CAS writes. B2 auth/CAS response contracts are checked by the exact-head integration gate
+  before any approval to enable real Page writes or provision an admin site.
+- The B2+B3 integration gate runs on current main and exercises only synthetic data in a
+  disposable CI database. Its Playwright route checks are separate from B3's mock gate. The
+  lil.p versioned public reader contract and nested Markdown media references are explicit
+  gates; B0 and production rollout remain blocked. The built admin is reached through
+  ephemeral HTTPS in CI so its production origin policy remains strict while exercising the
+  real login and proxy.
+- B3's draft editor now accepts only B2's hero/page-header/prose host subset; page-header and
+  prose text have EN/VI fields, while hero props stay read-only. Core's starter blocks require
+  an explicit B3 allowlist check before writes.
+- Render's Blueprint schema CI check is only structural validation; it is not evidence that
+  the B2 image builds, the B3 app is secure or Free is available.
+- The manual migration script guards one approved host with an atomic lock and checks CMS
+  target identity; operators must exclude runners on other hosts.
+- The deploy-config CI pins B2 source and tests the image against disposable MySQL; its
+  health route is `/api/cms/health`. Service creation still needs the separate operator go,
+  Free quota check and target-only identity proof.
