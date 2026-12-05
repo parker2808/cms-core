@@ -9,7 +9,7 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 ## 7. Active work and ownership
 
 - Branch `docs/agent-presentation-skills` (T3 worktree `skills-rollout`) reshapes
-  README/CLAUDE presentation, adds `docs/README.md` and four `.claude/skills/` kits.
+  README/CLAUDE presentation, adds `docs/README.md` and four `.agents/skills/` kits.
   Open PRs #9 and #12 stay out of scope. Docs only until reviewed and merged.
 - The 25 Nov 2026 Claude Code setup (branch `chore/claude-code-setup-25nov`,
   superseding the 24 Nov attempt) adds `AGENTS.md` as the canonical rules,

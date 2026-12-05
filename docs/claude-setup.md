@@ -32,7 +32,7 @@
   in those commands is denied.
 - Deploys (`vercel --prod`, `render deploy`, `launchctl kickstart/restart/...`) are
   denied; other `vercel`, `render` and `launchctl` use, browser e2e
-  (`test:e2e`, `playwright`) and edits to `.claude/**` ask first.
+  (`test:e2e`, `playwright`), edits to `.claude/**` and edits to `.agents/**` ask first.
 - Trade-off: `Read(~/.t3/userdata/**)` also blocks T3 chat attachments in
   `~/.t3/userdata/attachments`. Deny wins over allow, so there is no carve-out; paste
   the needed content or copy it into the worktree instead.
