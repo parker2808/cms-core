@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 5 Dec 2026: Align P2 prep runbook and plan with merged B0–B3, integration gate #9, migration rehearsal #12, and lil.p C3 pin; migration kit README lifecycle wording only.
+
 - 5 Dec 2026: Drop stale B2/B3 lifecycle "draft" wording in STRUCTURE and app READMEs; pre-production and integration-gate facts only.
 
 - 5 Dec 2026: README notes lil.p C3 consumer pin (`77a1350`); docs only.
