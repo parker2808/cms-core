@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 5 Dec 2026: README notes lil.p C3 consumer pin (`77a1350`); docs only.
+
 - 5 Dec 2026: Merge `origin/main` into PR #12 after squash-merge of integration gate
   (#9 at `e945670`); pin public host legacy block keys, guard migration/API/admin tree
   registry drift, and trim `CMS_BLOCK_TYPES` parsing in migration and B2 public reader paths.

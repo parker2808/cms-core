@@ -8,19 +8,19 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 
 ## 7. Active work and ownership
 
-- `main` at `e945670fdc15bc5fbca31eba85018d4d845f6269` includes squash-merged PR #9 (B2+B3
-  disposable-MySQL integration workflow, consumer contract tests, and built admin/API HTTPS
-  gate). The front-door README, `docs/README.md`, four `.agents/skills/` kits, `AGENTS.md`,
-  `CLAUDE.md`, and `docs/claude-setup.md` are on `main`. Process rule (Parker, 24 Nov 2026):
-  hands-on fixes follow the standard process; Cursor via T3 writes code and Claude only plans
-  and reviews.
-- [AGENTS.md](AGENTS.md) still forbids unassigned agents from touching PRs #9 and #12 unless
-  Parker assigns that work explicitly. Parker assigned T3 work on PR #9 (integration gate) on
-  26 Nov and 5 Dec 2026 before its merge; Parker assigned PR #12 Page content migration work
-  on 26 Nov 2026 and 5 Dec 2026 (main sync, registry drift guard, and `CMS_BLOCK_TYPES`
-  trimming).
-- Open PR #12 (`feat/cms-page-content-migration`) stacks on B2 after merging current `main`.
-  Host legacy block keys are pinned in `fixtures/public-host-registry-keys.json` and checked
+- `main` at `f4874dfa55eed55402bc67766f63aec1abc5b858` includes squash-merged PR #9
+  (`e945670`, B2+B3 disposable-MySQL integration workflow, consumer contract tests, and built
+  admin/API HTTPS gate) and merged PR #12 (Page content migration rehearsal). The front-door
+  README, `docs/README.md`, four `.agents/skills/` kits, `AGENTS.md`, `CLAUDE.md`, and
+  `docs/claude-setup.md` are on `main`. Process rule (Parker, 24 Nov 2026): hands-on fixes
+  follow the standard process; Cursor via T3 writes code and Claude only plans and reviews.
+- [AGENTS.md](AGENTS.md) still forbids unassigned agents from touching cms-core PRs #9 and #12
+  unless Parker assigns that work explicitly. Merge, deploy, and P2 database steps still need
+  Parker's explicit approval; P2 has not started.
+- lil.p merged C3 (`77a1350`, 5 Dec 2026): removes in-repo `packages/cms-core`, pins
+  `vendor/cms-core/parker2808-cms-core-0.1.0.tgz` (`v0.1.0`, SHA-256 checked). Consumer switch
+  only — not a production cutover or Page-read migration.
+- Host legacy block keys are pinned in `fixtures/public-host-registry-keys.json` and checked
   against B2/admin tree registries.
 - B2 develops the private `apps/api` workspace with isolated Page tables and new admin
   sessions. `apps/admin` is the separate B3 workspace; the root remains the C2 release
