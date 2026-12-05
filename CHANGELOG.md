@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 5 Dec 2026: Record Parker's final P2 policy (nullable `createdById` with audit provenance, external Cloudinary/lil.p media URLs, age-encrypted Mac-local bundles, Parker's Mac as sole migration runner); docs only—no audit column, verifier, or encryption in this branch; production import/export still blocked.
+
 - 5 Dec 2026: Align P2 prep runbook and plan with merged B0–B3, integration gate #9, migration rehearsal #12, and lil.p C3 pin; migration kit README lifecycle wording only.
 
 - 5 Dec 2026: Drop stale B2/B3 lifecycle "draft" wording in STRUCTURE and app READMEs; pre-production and integration-gate facts only.

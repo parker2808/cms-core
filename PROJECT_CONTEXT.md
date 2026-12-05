@@ -15,8 +15,17 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   `docs/claude-setup.md` are on `main`. Process rule (Parker, 24 Nov 2026): hands-on fixes
   follow the standard process; Cursor via T3 writes code and Claude only plans and reviews.
 - [AGENTS.md](AGENTS.md) still forbids unassigned agents from touching cms-core PRs #9 and #12
-  unless Parker assigns that work explicitly. Merge, deploy, and P2 database steps still need
-  Parker's explicit approval; P2 has not started.
+  unless Parker assigns that work explicitly. Merge, deploy, and P2 production steps still need
+  the coordinator's separate written go; **P2 production has not started**. Parker recorded final
+  P2 **policy** (5 Dec 2026, 20:18 ICT) in docs on branch `docs/p2-prep-runbook-parity`:
+  (a) target `PageVersion.createdById` nullable and null on import with original author id in a
+  protected audit record—no `User`/password/PII export; (b) Cloudinary and lil.p media URLs stay
+  external references without copying; (c) raw export bundles **age**-encrypted, key only on
+  Parker's Mac, 0700 directory outside Git, deleted 30 days after verified import; (d) **Parker's
+  Mac** is the sole approved Prisma migration runner host. That docs branch does **not** implement
+  the audit column, verifier allowlist change, or age encrypt/decrypt; the offline runner still
+  rejects non-null `createdById` and recognized media URLs and writes unencrypted NDJSON. Recording
+  policy does not unblock import, export, provisioning, or lil.p Page-write freeze.
 - lil.p merged C3 (`77a1350`, 5 Dec 2026): removes in-repo `packages/cms-core`, pins
   `vendor/cms-core/parker2808-cms-core-0.1.0.tgz` (`v0.1.0`, SHA-256 checked). Consumer switch
   only — not a production cutover or Page-read migration.
@@ -45,8 +54,8 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   production migration is granted.
 - The Page content migration PR stacks on B2. Its checksummed bundle, host content gate
   (including legacy props and runtime block allowlist) and target verifier are proven only
-  with disposable databases; a real import remains gated on author/media policy and separate
-  approval.
+  with disposable databases; author/media **policy** is recorded (5 Dec 2026) but a real import
+  remains gated on implementation PRs, exact-head review, and separate production approval.
 - B3 admin targets main after the skeleton #5 merge. Mock-only security/unit + sharded browser
   coverage must not be represented as B2 integration. Host block definitions belong in
   `apps/admin`, and its proxy fails closed without explicit origins. Null draft trees remain
