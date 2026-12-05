@@ -2,10 +2,7 @@
 
 ## Unreleased
 
-- 5 Dec 2026: Note that lil.p merged C3 (`77a1350`) pins the private `v0.1.0` release
-  tarball (`vendor/cms-core/parker2808-cms-core-0.1.0.tgz`, SHA-256 checked); consumer
-  switch only in lil.p — no runtime or package export change in this repo; not a production
-  cutover or Page-read migration.
+- 5 Dec 2026: README notes lil.p C3 consumer pin (`77a1350`); docs only.
 
 - 5 Dec 2026: Merge `origin/main` into PR #12 after squash-merge of integration gate
   (#9 at `e945670`); pin public host legacy block keys, guard migration/API/admin tree
