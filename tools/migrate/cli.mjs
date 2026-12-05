@@ -6,8 +6,9 @@ import { importSnapshot, readBundle, readSourceSnapshot, verifyImportedBundle, w
 
 function argumentsFor(command, args) {
   const allowed = command === 'export'
-    ? ['--source-connection-file', '--source-commit', '--out']
-    : ['import', 'verify'].includes(command) ? ['--target-connection-file', '--bundle'] : [];
+    ? ['--source-connection-file', '--source-commit', '--out', '--age-identity-file']
+    : ['import', 'verify'].includes(command)
+      ? ['--target-connection-file', '--bundle', '--age-identity-file'] : [];
   if (args.length !== allowed.length * 2) throw new TypeError('Invalid migration arguments');
   const options = new Map();
   for (let index = 0; index < args.length; index += 2) {
@@ -52,16 +53,18 @@ async function main() {
     const connection = await connectFromFile(options.get('--source-connection-file'));
     try {
       const { snapshot, snapshotMarker } = await readSourceSnapshot(connection);
-      await writeBundle(snapshot, options.get('--out'), options.get('--source-commit'), snapshotMarker);
+      await writeBundle(snapshot, options.get('--out'), options.get('--source-commit'), snapshotMarker,
+        options.get('--age-identity-file'));
     } finally {
       await connection.end();
     }
   } else if (command === 'import' || command === 'verify') {
-    const snapshot = await readBundle(options.get('--bundle'));
+    const ageIdentityFile = options.get('--age-identity-file');
+    const snapshot = await readBundle(options.get('--bundle'), ageIdentityFile);
     const connection = await connectFromFile(options.get('--target-connection-file'), true);
     try {
       if (command === 'import') await importSnapshot(connection, snapshot);
-      else await verifyImportedBundle(connection, options.get('--bundle'));
+      else await verifyImportedBundle(connection, options.get('--bundle'), ageIdentityFile);
     } finally {
       await connection.end();
     }

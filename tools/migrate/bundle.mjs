@@ -2,13 +2,22 @@ import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { decryptArmored, encryptPlaintext } from './age-crypto.mjs';
 import { assertRuntimeBlockTypes, assertTargetContent } from './content.mjs';
 import { pageExportTables } from './inventory.mjs';
-import { bundleVersion, pageColumns } from './schema.mjs';
+import { bundleVersion, pageColumns, payloadEncryption } from './schema.mjs';
 import { canonical, verifySnapshots } from './verify.mjs';
 
 const format = 'cms-page-ndjson';
 const schemaSha256 = sha256(canonical(pageColumns));
+
+function encryptedTableFile(table) {
+  return `${table}.ndjson.age`;
+}
+
+function expectedBundleFiles() {
+  return ['manifest.json', ...pageExportTables.map((table) => encryptedTableFile(table))].sort();
+}
 const jsonColumns = new Set(['draftTree', 'snapshot', 'props']);
 const dateColumns = new Set(['publishedAt', 'createdAt', 'updatedAt']);
 const maximumRows = 100000;
@@ -111,7 +120,10 @@ async function assertOutsideRepos(destination) {
   }
 }
 
-export async function writeBundle(snapshot, destination, sourceCommit, snapshotMarker) {
+export async function writeBundle(snapshot, destination, sourceCommit, snapshotMarker, ageIdentityFile) {
+  if (typeof ageIdentityFile !== 'string' || !ageIdentityFile) {
+    throw new TypeError('Missing age identity file');
+  }
   if (!/^[a-f0-9]{40}$/.test(sourceCommit)) throw new TypeError('Source commit must be a full SHA');
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(snapshotMarker)) {
     throw new TypeError('Missing consistent snapshot timestamp');
@@ -133,11 +145,12 @@ export async function writeBundle(snapshot, destination, sourceCommit, snapshotM
     for (const table of pageExportTables) {
       const rows = snapshot[table];
       const bytes = rows.map((row) => `${canonical(row)}\n`).join('');
-      const file = `${table}.ndjson`;
-      await writeFile(path.join(temporary, file), bytes, { mode: 0o600, flag: 'wx' });
+      const file = encryptedTableFile(table);
+      const armored = await encryptPlaintext(bytes, ageIdentityFile);
+      await writeFile(path.join(temporary, file), armored, { mode: 0o600, flag: 'wx' });
       tables[table] = { file, count: rows.length, sha256: sha256(bytes) };
     }
-    const manifest = { format, version: bundleVersion, sourceCommit, schemaSha256,
+    const manifest = { format, version: bundleVersion, payloadEncryption, sourceCommit, schemaSha256,
       snapshotMethod: 'repeatable-read-consistent-transaction', snapshotMarker,
       tables, publishedTreeSha256: publishedChecksum(snapshot) };
     await writeFile(path.join(temporary, 'manifest.json'), `${canonical(manifest)}\n`, { mode: 0o600, flag: 'wx' });
@@ -149,14 +162,17 @@ export async function writeBundle(snapshot, destination, sourceCommit, snapshotM
   }
 }
 
-export async function readBundle(directory) {
+export async function readBundle(directory, ageIdentityFile) {
+  if (typeof ageIdentityFile !== 'string' || !ageIdentityFile) {
+    throw new TypeError('Missing age identity file');
+  }
   await assertOutsideRepos(directory);
   const directoryStat = await lstat(directory);
   if (!directoryStat.isDirectory() || (directoryStat.mode & 0o077) !== 0) {
     throw new TypeError('Bundle must be a private directory');
   }
   const names = (await readdir(directory)).sort();
-  if (canonical(names) !== canonical(['manifest.json', ...pageExportTables.map((table) => `${table}.ndjson`)].sort())) {
+  if (canonical(names) !== canonical(expectedBundleFiles())) {
     throw new TypeError('Unexpected bundle files');
   }
   for (const name of names) {
@@ -166,8 +182,8 @@ export async function readBundle(directory) {
     }
   }
   const manifest = JSON.parse(await readFile(path.join(directory, 'manifest.json'), 'utf8'));
-  if (manifest.format !== format || manifest.version !== bundleVersion || manifest.schemaSha256 !== schemaSha256 ||
-    manifest.snapshotMethod !== 'repeatable-read-consistent-transaction' ||
+  if (manifest.format !== format || manifest.version !== bundleVersion || manifest.payloadEncryption !== payloadEncryption ||
+    manifest.schemaSha256 !== schemaSha256 || manifest.snapshotMethod !== 'repeatable-read-consistent-transaction' ||
     !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(manifest.snapshotMarker) ||
     !/^[a-f0-9]{40}$/.test(manifest.sourceCommit) || !/^[a-f0-9]{64}$/.test(manifest.publishedTreeSha256) ||
     canonical(Object.keys(manifest.tables).sort()) !== canonical([...pageExportTables].sort())) {
@@ -175,11 +191,16 @@ export async function readBundle(directory) {
   }
   const snapshot = emptySnapshot();
   for (const table of pageExportTables) {
-    const file = `${table}.ndjson`;
+    const file = encryptedTableFile(table);
     const metadata = manifest.tables[table];
     if (metadata.file !== file || !Number.isSafeInteger(metadata.count) || metadata.count < 0 ||
       !/^[a-f0-9]{64}$/.test(metadata.sha256)) throw new TypeError('Invalid bundle table manifest');
-    const bytes = await readFile(path.join(directory, file), 'utf8');
+    let bytes;
+    try {
+      bytes = await decryptArmored(await readFile(path.join(directory, file), 'utf8'), ageIdentityFile);
+    } catch {
+      throw new TypeError('Bundle decryption failed');
+    }
     if (sha256(bytes) !== metadata.sha256) throw new TypeError('Bundle checksum mismatch');
     const lines = bytes === '' ? [] : bytes.endsWith('\n') ? bytes.slice(0, -1).split('\n') : [];
     if (lines.length !== metadata.count || lines.length > maximumRows) throw new TypeError('Bundle row count mismatch');
@@ -209,8 +230,8 @@ export async function readTargetSnapshot(connection) {
   return snapshot;
 }
 
-export async function verifyImportedBundle(connection, directory) {
-  const source = await readBundle(directory);
+export async function verifyImportedBundle(connection, directory, ageIdentityFile) {
+  const source = await readBundle(directory, ageIdentityFile);
   assertRuntimeBlockTypes(source);
   await connection.query('START TRANSACTION WITH CONSISTENT SNAPSHOT');
   try {

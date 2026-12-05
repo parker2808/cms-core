@@ -1,5 +1,7 @@
 export const bundleVersion = 1;
 
+export const payloadEncryption = 'age-armor-v1';
+
 export const pageColumns = Object.freeze({
   page: Object.freeze([
     'id', 'key', 'title', 'locale', 'seoTitleEn', 'seoTitleVi',

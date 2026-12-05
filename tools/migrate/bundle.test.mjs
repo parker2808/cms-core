@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
+import { createEphemeralIdentityFile } from './age-crypto.mjs';
 import { assertSelectStatement, readBundle, readSourceSnapshot, writeBundle } from './bundle.mjs';
 import { syntheticSnapshot } from './fixture.mjs';
 
@@ -14,13 +15,16 @@ test('writes only approved sorted tables with matching manifest and rejects corr
   const parent = await mkdtemp(path.join(os.tmpdir(), 'cms-page-fixture-'));
   const destination = path.join(parent, 'bundle');
   try {
+    const identityFile = await createEphemeralIdentityFile(parent);
     const fixture = syntheticSnapshot();
-    const report = await writeBundle(fixture, destination, sourceCommit, marker);
+    const report = await writeBundle(fixture, destination, sourceCommit, marker, identityFile);
     assert.deepEqual(report.tables, { page: 1, page_version: 1, page_block: 1 });
-    assert.deepEqual(await readBundle(destination), fixture);
-    await assert.rejects(writeBundle(fixture, destination, sourceCommit, marker), /already exists/);
-    await writeFile(path.join(destination, 'page.ndjson'), `${await readFile(path.join(destination, 'page.ndjson'), 'utf8')} `);
-    await assert.rejects(readBundle(destination), /checksum mismatch/);
+    assert.deepEqual(await readBundle(destination, identityFile), fixture);
+    await assert.rejects(writeBundle(fixture, destination, sourceCommit, marker, identityFile), /already exists/);
+    const armored = await readFile(path.join(destination, 'page.ndjson.age'), 'utf8');
+    const corrupted = armored.replace(/AGE ENCRYPTED/, 'AGE ENCRYPTDD');
+    await writeFile(path.join(destination, 'page.ndjson.age'), corrupted);
+    await assert.rejects(readBundle(destination, identityFile), /checksum mismatch|Bundle decryption failed/);
   } finally {
     await rm(parent, { recursive: true, force: true });
   }
@@ -29,12 +33,15 @@ test('writes only approved sorted tables with matching manifest and rejects corr
 test('fails closed on unresolved author and media before writing any bundle', async () => {
   const parent = await mkdtemp(path.join(os.tmpdir(), 'cms-page-fixture-'));
   try {
+    const identityFile = await createEphemeralIdentityFile(parent);
     const fixture = syntheticSnapshot();
     fixture.page_version[0].createdById = 7;
-    await assert.rejects(writeBundle(fixture, path.join(parent, 'bundle'), sourceCommit, marker), /Unresolved author/);
+    await assert.rejects(writeBundle(fixture, path.join(parent, 'bundle'), sourceCommit, marker, identityFile),
+      /Unresolved author/);
     fixture.page_version[0].createdById = null;
     fixture.page_block[0].props.mediaId = 8;
-    await assert.rejects(writeBundle(fixture, path.join(parent, 'bundle'), sourceCommit, marker), /Unresolved embedded media/);
+    await assert.rejects(writeBundle(fixture, path.join(parent, 'bundle'), sourceCommit, marker, identityFile),
+      /Unresolved embedded media/);
   } finally {
     await rm(parent, { recursive: true, force: true });
   }
