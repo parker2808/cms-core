@@ -1,11 +1,11 @@
-# CMS API (B2 draft)
+# CMS API (B2, pre-production)
 
 NestJS/Prisma 7 API for a **new, isolated** CMS database. This is not a deployed
 service and is not authorized to connect to, migrate, or copy any lil.p database.
 Only `CMS_DATABASE_URL` whose database name exactly matches `CMS_DATABASE_NAME`
 and begins with `cms_` is accepted. Never use a production URL in local tests.
 
-## Browser contract (draft until disposable-DB CI and independent review)
+## Browser contract (pre-production; disposable-DB CI and B2+B3 integration gate)
 
 Admin/auth prefix: `/api/cms`; public Page route: `/api/public/pages`.
 Admin routes require a new CMS session cookie;
@@ -34,8 +34,9 @@ four EN/VI tree/legacy examples are in `fixtures/public-pages/`. B2 accepts the
 `hero`, `page-header` and `prose` tree subset of lil.p's host registry; starter
 `heading`/`paragraph` components are rejected on draft write and publication.
 Nested localized Markdown with unmapped media is rejected. B0 must approve
-lossless author provenance and media asset retention before any import. Keep B3
-mock-only until this contract is reviewed.
+lossless author provenance and media asset retention before any import. B3 keeps
+mock-backed unit and browser CI separate; the B2+B3 integration gate exercises
+this route set against disposable MySQL. These shapes are not a frozen cross-app contract.
 
 ## Local verification
 

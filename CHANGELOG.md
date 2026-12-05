@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 5 Dec 2026: Drop stale B2/B3 lifecycle "draft" wording in STRUCTURE and app READMEs; pre-production and integration-gate facts only.
+
 - 5 Dec 2026: README notes lil.p C3 consumer pin (`77a1350`); docs only.
 
 - 5 Dec 2026: Merge `origin/main` into PR #12 after squash-merge of integration gate
