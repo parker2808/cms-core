@@ -7,6 +7,7 @@ import process from 'node:process';
 import { test } from 'node:test';
 import { URL } from 'node:url';
 
+import { createEphemeralIdentityFile } from './age-crypto.mjs';
 import { importSnapshot, readBundle, readSourceSnapshot, verifyImportedBundle, writeBundle } from './bundle.mjs';
 import { syntheticSnapshot } from './fixture.mjs';
 import { verifySnapshots } from './verify.mjs';
@@ -75,9 +76,10 @@ test('imports the three Page tables into an isolated MySQL database and verifies
     await assert.rejects(readerConnection.query('UPDATE page SET title = title'));
     const { snapshot: exported, snapshotMarker } = await readSourceSnapshot(readerConnection);
     assert.equal(verifySnapshots(source, exported).ok, true);
+    const identityFile = await createEphemeralIdentityFile(bundleParent);
     const bundlePath = path.join(bundleParent, 'bundle');
-    await writeBundle(exported, bundlePath, 'a'.repeat(40), snapshotMarker);
-    const imported = await readBundle(bundlePath);
+    await writeBundle(exported, bundlePath, 'a'.repeat(40), snapshotMarker, identityFile);
+    const imported = await readBundle(bundlePath, identityFile);
     targetConnection = await createConnection({ host: '127.0.0.1', user: 'root',
       database: targetDatabase, timezone: 'Z', multipleStatements: true });
     const migration = await readFile(new URL('../../apps/api/prisma/migrations/20261116193500_init_cms_target/migration.sql',
@@ -85,7 +87,7 @@ test('imports the three Page tables into an isolated MySQL database and verifies
     await targetConnection.query(migration);
     assert.deepEqual(await importSnapshot(targetConnection, imported), { alreadyImported: false });
     assert.deepEqual(await importSnapshot(targetConnection, imported), { alreadyImported: true });
-    assert.equal((await verifyImportedBundle(targetConnection, bundlePath)).ok, true);
+    assert.equal((await verifyImportedBundle(targetConnection, bundlePath, identityFile)).ok, true);
 
     const [pages] = await targetConnection.query('SELECT * FROM page ORDER BY id');
     const [versions] = await targetConnection.query('SELECT * FROM page_version ORDER BY id');
@@ -102,7 +104,7 @@ test('imports the three Page tables into an isolated MySQL database and verifies
     assert.equal(verifySnapshots(source, target).ok, true);
     await targetConnection.execute('UPDATE page_block SET sortOrder = 2 WHERE id = ?', [block.id]);
     await assert.rejects(importSnapshot(targetConnection, imported), /Target is not identical/);
-    await assert.rejects(verifyImportedBundle(targetConnection, bundlePath), /counts or checksums differ/);
+    await assert.rejects(verifyImportedBundle(targetConnection, bundlePath, identityFile), /counts or checksums differ/);
     const [modifiedBlocks] = await targetConnection.query('SELECT * FROM page_block ORDER BY id');
     assert.equal(verifySnapshots(source, { ...target, page_block: normalize(modifiedBlocks) }).tables.page_block.mismatches, 1);
   } finally {

@@ -23,10 +23,11 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   protected audit record—no `User`/password/PII export; (b) Cloudinary and lil.p media URLs stay
   external references without copying; (c) raw export bundles **age**-encrypted, key only on
   Parker's Mac, 0700 directory outside Git, deleted 30 days after verified import; (d) **Parker's
-  Mac** is the sole approved Prisma migration runner host. This change does **not** implement
-  the audit record or column, verifier allowlist change, or age encrypt/decrypt; the offline runner still
-  rejects non-null `createdById` and recognized media URLs and writes unencrypted NDJSON. Recording
-  policy does not unblock import, export, provisioning, or lil.p Page-write freeze.
+  Mac** is the sole approved Prisma migration runner host. `feat/migrate-age-bundle` adds offline
+  age armored encrypt/decrypt for Page migration bundle table payloads (identity file path only;
+  manifest plaintext checksums in memory). It does **not** add the audit record or column or
+  verifier allowlist change; the offline runner still rejects non-null `createdById` and recognized
+  media URLs. Recording policy does not unblock import, export, provisioning, or lil.p Page-write freeze.
 - lil.p merged C3 (`77a1350`, 5 Dec 2026): removes in-repo `packages/cms-core`, pins
   `vendor/cms-core/parker2808-cms-core-0.1.0.tgz` (`v0.1.0`, SHA-256 checked). Consumer switch
   only — not a production cutover or Page-read migration.

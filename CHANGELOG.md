@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 5 Dec 2026: Age identity files may use the age-keygen comment header. The rollout runbook now matches armored bundle payloads.
+
+- 5 Dec 2026: Page migration bundle table payloads are age-armored on disk (`age-encryption` via `--age-identity-file`); manifest SHA-256 checksums still cover canonical plaintext rows in memory. Failed decrypt fails closed. Operator deletes bundles 30 days after verified import (documented only). Production import and export stay blocked.
+
 - 5 Dec 2026: Revalidate sender reclaims expired in-progress leases, stays off when only one webhook env name is set, refuses non-test loopback HTTP, and does not follow redirects.
 
 - 5 Dec 2026: CMS API durable signed revalidate webhook sender with `revalidate_delivery`
