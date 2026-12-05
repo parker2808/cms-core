@@ -172,6 +172,8 @@
     "ask": [
       "Edit(.claude/**)",
       "Write(.claude/**)",
+      "Edit(.agents/**)",
+      "Write(.agents/**)",
       "Bash(vercel*)",
       "Bash(render*)",
       "Bash(launchctl*)",

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- 5 Dec 2026: Claude Code permissions ask before Edit/Write under `.agents/**` (same as `.claude/**`); README and project context point skills path at `.agents/skills/`. Permissions and docs only; no runtime change.
+
+- 4 Dec 2026: Agent-neutral skills layout (`.agents/skills`, `.claude/skills` symlink, `AGENTS.md` Skills section). Docs and skills paths only; no runtime change.
+
+- 4 Dec 2026: Front-door README, docs index, Claude permissions moved to
+  `docs/claude-setup.md`, and repo-local skills for gate, migration, packed
+  exports, and stack conventions. Docs and skills only; no runtime change.
+
 - 25 Nov 2026: Add canonical agent rules, a Claude Code entry point and guarded
   permissions (feature-branch pushes allowed; `main`, force and deploy denied;
   secret reads denied without blocking `~/.t3/worktrees`), with the current 24/7
