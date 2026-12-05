@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 5 Dec 2026: Sync `test/cms-b2-b3-integration` with `main` (agent docs/skills, front-door README); widen B2+B3 integration workflow path filters; refresh `PROJECT_CONTEXT.md` ownership for PRs #9 and #12.
+
 - 5 Dec 2026: Claude Code permissions ask before Edit/Write under `.agents/**` (same as `.claude/**`); README and project context point skills path at `.agents/skills/`. Permissions and docs only; no runtime change.
 
 - 4 Dec 2026: Agent-neutral skills layout (`.agents/skills`, `.claude/skills` symlink, `AGENTS.md` Skills section). Docs and skills paths only; no runtime change.

@@ -8,16 +8,17 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 
 ## 7. Active work and ownership
 
-- Branch `docs/agent-presentation-skills` (T3 worktree `skills-rollout`) reshapes
-  README/CLAUDE presentation, adds `docs/README.md` and four `.agents/skills/` kits.
-  Open PRs #9 and #12 stay out of scope. Docs only until reviewed and merged.
-- The 25 Nov 2026 Claude Code setup (branch `chore/claude-code-setup-25nov`,
-  superseding the 24 Nov attempt) adds `AGENTS.md` as the canonical rules,
-  `AGENT_RULES.md` as a pointer, `CLAUDE.md` as an entry point, and guarded
-  `.claude/settings.json`. It changes no runtime behavior. Open PRs #9 and #12
-  remain separate work. Process rule (Parker, 24 Nov 2026): hands-on fixes follow
-  the standard process; Cursor via T3 writes code and Claude only plans and
-  reviews. This setup batch is a one-time exception written by Claude.
+- `main` carries the front-door README, `docs/README.md`, four `.agents/skills/`
+  kits, `AGENTS.md`, `CLAUDE.md`, and `docs/claude-setup.md` (agent presentation
+  and Claude Code setup merged Dec 2026). Docs and permissions only; no runtime
+  behavior change. Process rule (Parker, 24 Nov 2026): hands-on fixes follow the
+  standard process; Cursor via T3 writes code and Claude only plans and reviews.
+- Open draft PR #9 (`test/cms-b2-b3-integration`) owns the B2+B3 disposable-MySQL
+  integration workflow, consumer contract tests, and built admin/API HTTPS gate.
+  Parker assigned explicit T3 work on PRs #9 and #12 on 26 Nov and 5 Dec 2026;
+  until then `AGENTS.md` kept those PRs hands-off for unassigned agents.
+- Open PR #12 (`feat/cms-page-content-migration`) remains separate stacked work on
+  Page content migration; same assignment dates apply when Parker scopes T3 to it.
 - B2 develops the private `apps/api` workspace with isolated Page tables and
   new admin sessions. `apps/admin` is the separate B3 workspace; the root
   remains the C2 release artifact with unchanged exports.
