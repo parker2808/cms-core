@@ -49,7 +49,12 @@ export function prepareSlotsForRender(
   const duplicate = findDuplicateSlotNames(slotNodes);
   if (duplicate) return { ok: false, code: 'DUPLICATE_SLOT' };
   for (const slot of slotNodes) {
-    if (slot.required && !Object.hasOwn(safe.value, slot.name)) {
+    if (!slot.required) continue;
+    if (!Object.hasOwn(safe.value, slot.name)) {
+      return { ok: false, code: 'MISSING_REQUIRED_SLOT', nodeId: slot.nodeId };
+    }
+    const value = safe.value[slot.name];
+    if (value === null || value === undefined) {
       return { ok: false, code: 'MISSING_REQUIRED_SLOT', nodeId: slot.nodeId };
     }
   }

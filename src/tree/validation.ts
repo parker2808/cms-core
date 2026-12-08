@@ -28,6 +28,8 @@ export type TreeResult<Value> =
 export type ComponentRegistration = { props: z.ZodType; role?: 'h1' | 'required' | 'optional' };
 export type ComponentRegistry = Readonly<Record<string, ComponentRegistration>>;
 
+const SLOT_BREAKPOINT_IDENTITY_KEYS = ['name', 'required', 'providesH1'] as const;
+
 const layoutSchemas: Record<string, z.ZodType> = {
   page: z.strictObject({}),
   section: z.strictObject({}),
@@ -203,6 +205,17 @@ export function readTree(
           const url = node.componentType === 'button' ? resolved.href : resolved.src;
           if (typeof url !== 'string' || !safeUrl(url))
             return { code: 'INVALID_PROPS', nodeId: node.id };
+        }
+      }
+      if (node.type === 'component' && node.componentType === 'slot') {
+        for (const breakpoint of ['mobile', 'tablet', 'desktop'] as const) {
+          const override = props[breakpoint];
+          if (
+            override &&
+            SLOT_BREAKPOINT_IDENTITY_KEYS.some((key) => Object.hasOwn(override, key))
+          ) {
+            return { code: 'INVALID_PROPS', nodeId: node.id };
+          }
         }
       }
     }

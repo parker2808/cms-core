@@ -14,7 +14,7 @@ export const pageHeaderBlock = defineBlock({
   props: pageHeaderPropsSchema,
   defaults: {
     eyebrow: emptyLocalized,
-    title: { en: 'Title', vi: 'Tiêu đề' },
+    title: { en: 'Title', vi: 'Title' },
     intro: emptyLocalized,
   },
   pages: [],
@@ -39,7 +39,7 @@ export const ctaBandBlock = defineBlock({
   version: 1,
   props: ctaBandPropsSchema,
   defaults: {
-    title: { en: 'Get in touch', vi: 'Liên hệ' },
+    title: { en: 'Get in touch', vi: 'Get in touch' },
     intro: emptyLocalized,
     showEmail: false,
     showSocial: false,

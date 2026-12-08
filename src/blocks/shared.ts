@@ -10,11 +10,12 @@ export const localizedTextRequiredSchema = z.strictObject({
   vi: z.string().min(1).max(500),
 });
 
+export const FORBIDDEN_SLOT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 export const slotNameSchema = z
   .string()
-  .regex(/^[a-z][a-z0-9-]{1,31}$/, 'P7-R4 slot name');
-
-export const FORBIDDEN_SLOT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+  .regex(/^[a-z][a-z0-9-]{1,31}$/, 'P7-R4 slot name')
+  .refine((name) => !FORBIDDEN_SLOT_KEYS.has(name), 'P7-R4 forbidden slot name');
 
 export function isForbiddenMapKey(key: string): boolean {
   return FORBIDDEN_SLOT_KEYS.has(key);

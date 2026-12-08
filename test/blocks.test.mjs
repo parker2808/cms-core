@@ -6,10 +6,12 @@ import { URL } from 'node:url';
 
 import {
   assertSafeSlotsMap,
+  ctaBandPropsSchema,
   genericComponentRegistry,
   mergeComponentRegistry,
   pageHeaderPropsSchema,
   renderTree as prepareRenderTree,
+  slotNameSchema,
   slotPropsSchema,
 } from '@parker2808/cms-core/blocks';
 import { renderTree } from '@parker2808/cms-core/react/server';
@@ -26,6 +28,16 @@ const heading = {
   type: 'component',
   componentType: 'heading',
   responsive: responsive({ text: 'Hello', level: 1 }),
+};
+const pageHeader = {
+  id: 'ph',
+  type: 'component',
+  componentType: 'page-header',
+  responsive: responsive({
+    eyebrow: { en: '', vi: '' },
+    title: { en: 'Page title', vi: 'Page title' },
+    intro: { en: '', vi: '' },
+  }),
 };
 const slotNode = (name, extras = {}) => ({
   id: `slot-${name}`,
@@ -84,6 +96,12 @@ test('P5-T3 slot and block schemas reject prototype keys and unknown fields', ()
   );
 });
 
+test('P5-T3 slotNameSchema rejects forbidden map keys', () => {
+  for (const name of ['constructor', 'prototype', '__proto__']) {
+    assert.equal(slotNameSchema.safeParse(name).success, false, name);
+  }
+});
+
 test('P7-R4 slot name validation and P7-E3 duplicate slot names', () => {
   const badName = slotNode('Bad_Name');
   failCode(() => readTree(page([heading, badName]), registry), 'INVALID_PROPS');
@@ -92,12 +110,61 @@ test('P7-R4 slot name validation and P7-E3 duplicate slot names', () => {
   failCode(() => validateTreeForPublish(dup, registry), 'DUPLICATE_SLOT');
 });
 
-test('P7-R7 P7.3 providesH1 counts toward exactly one h1 (0, 1, 2, nested)', () => {
+test('readTree rejects responsive overrides of slot identity fields', () => {
+  const mobileA = slotNode('slot-a');
+  mobileA.responsive.tablet = { name: 'shared-name' };
+  const mobileB = { ...slotNode('slot-b'), id: 'slot-b' };
+  mobileB.responsive.tablet = { name: 'shared-name' };
+  failCode(() => readTree(page([heading, mobileA]), registry), 'INVALID_PROPS');
+  failCode(() => readTree(page([heading, mobileA, mobileB]), registry), 'INVALID_PROPS');
+  const requiredRename = slotNode('hero', { required: true });
+  requiredRename.responsive.tablet = { required: false };
+  failCode(() => readTree(page([heading, requiredRename]), registry), 'INVALID_PROPS');
+});
+
+test('P7-R7 providesH1 counts toward exactly one h1 including nested slot in layout', () => {
   const empty = { ...page(), root: { ...page().root, sections: [] } };
   failCode(() => validateTreeForPublish(empty, registry), 'HEADING_RULE');
   assert.equal(validateTreeForPublish(page([heading]), registry).ok, true);
   const slotH1 = page([slotNode('hero', { providesH1: true })]);
   assert.equal(validateTreeForPublish(slotH1, registry).ok, true);
+  const nestedSlotH1 = {
+    schemaVersion: 1,
+    root: {
+      id: 'page',
+      type: 'page',
+      responsive: responsive(),
+      sections: [
+        {
+          id: 'section',
+          type: 'section',
+          responsive: responsive(),
+          content: [
+            {
+              id: 'row',
+              type: 'row',
+              responsive: responsive(),
+              columns: [
+                {
+                  id: 'col',
+                  type: 'column',
+                  responsive: responsive({ span: 1 }),
+                  content: [slotNode('hero', { providesH1: true })],
+                },
+                {
+                  id: 'col2',
+                  type: 'column',
+                  responsive: responsive({ span: 1 }),
+                  content: [],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  };
+  assert.equal(validateTreeForPublish(nestedSlotH1, registry).ok, true);
   failCode(
     () => validateTreeForPublish(page([heading, slotNode('hero', { providesH1: true })]), registry),
     'HEADING_RULE',
@@ -113,6 +180,12 @@ test('P7-R7 P7.3 providesH1 counts toward exactly one h1 (0, 1, 2, nested)', () 
       ),
     'HEADING_RULE',
   );
+});
+
+test('page-header registry role h1 aligns publish checks with schema-only block', () => {
+  assert.equal(registry['page-header'].role, 'h1');
+  assert.equal(validateTreeForPublish(page([pageHeader]), registry).ok, true);
+  failCode(() => validateTreeForPublish(page([pageHeader, heading]), registry), 'HEADING_RULE');
 });
 
 test('UNKNOWN_TYPE for unregistered generic block without registry merge', () => {
@@ -135,6 +208,14 @@ test('prepare renderTree fails closed on missing required slot and unknown slots
     slotNode('footer', { required: false }),
   ]);
   failCode(() => prepareRenderTree(needsSlot, { registry }), 'MISSING_REQUIRED_SLOT');
+  failCode(
+    () => prepareRenderTree(needsSlot, { registry, slots: { contact: null } }),
+    'MISSING_REQUIRED_SLOT',
+  );
+  failCode(
+    () => prepareRenderTree(needsSlot, { registry, slots: { contact: undefined } }),
+    'MISSING_REQUIRED_SLOT',
+  );
   assert.equal(
     prepareRenderTree(needsSlot, { registry, slots: { contact: 'filled', footer: null } }).ok,
     true,
@@ -143,18 +224,7 @@ test('prepare renderTree fails closed on missing required slot and unknown slots
 });
 
 test('react renderTree resolves slot placeholders without dangerouslySetInnerHTML', () => {
-  const tree = page([
-    heading,
-    slotNode('body', { required: true }),
-    {
-      id: 'prose-1',
-      type: 'component',
-      componentType: 'prose',
-      responsive: responsive({
-        markdown: { en: '<script>x</script>', vi: '' },
-      }),
-    },
-  ]);
+  const tree = page([heading, slotNode('body', { required: true })]);
   const labels = { unsupported: 'Unsupported' };
   const slotContent = createElement('p', null, 'From project');
   const result = renderTree({
@@ -167,20 +237,72 @@ test('react renderTree resolves slot placeholders without dangerouslySetInnerHTM
   const html = renderToStaticMarkup(result.content);
   assert.match(html, /From project/);
   assert.match(html, /data-slot-name="body"/);
-  assert.match(html, /&lt;script&gt;x&lt;\/script&gt;/);
   assert.doesNotMatch(html, /dangerouslySetInnerHTML/);
 });
 
-test('P5-R9 cta-band schema has no email or social URL fields', () => {
-  const keys = Object.keys(
-    z.strictObject({
-      title: z.object({ en: z.string(), vi: z.string() }),
-      intro: z.object({ en: z.string(), vi: z.string() }),
-      showEmail: z.boolean(),
-      showSocial: z.boolean(),
-    }).shape,
-  );
+test('react renderTree fails closed on slot map errors with warning content', () => {
+  const tree = page([
+    heading,
+    slotNode('contact', { required: true }),
+    slotNode('footer'),
+  ]);
+  const labels = { unsupported: 'Tree unsupported' };
+  const base = { input: tree, createElement, labels };
+
+  const missing = renderTree({ ...base });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.code, 'MISSING_REQUIRED_SLOT');
+  assert.equal(renderToStaticMarkup(missing.content), '<aside role="status" class="cms-tree__warning">Tree unsupported</aside>');
+
+  const invalidMap = renderTree({ ...base, slots: null });
+  assert.equal(invalidMap.ok, false);
+  assert.equal(invalidMap.code, 'INVALID_SLOTS_MAP');
+
+  const dup = page([heading, slotNode('dup'), { ...slotNode('dup'), id: 'slot-2' }]);
+  const duplicate = renderTree({ ...base, input: dup, slots: { dup: 'x' } });
+  assert.equal(duplicate.ok, false);
+  assert.equal(duplicate.code, 'DUPLICATE_SLOT');
+});
+
+test('react renderTree renders each slot once when minHeight has breakpoint overrides', () => {
+  const body = slotNode('body', { minHeight: 'md' });
+  body.responsive.tablet = { minHeight: 'lg' };
+  const tree = page([heading, body]);
+  const result = renderTree({
+    input: tree,
+    createElement,
+    labels: { unsupported: 'Unsupported' },
+    slots: { body: createElement('span', null, 'Once') },
+  });
+  assert.equal(result.ok, true);
+  const html = renderToStaticMarkup(result.content);
+  assert.equal((html.match(/data-slot-name="body"/g) ?? []).length, 1);
+  assert.doesNotMatch(html, /cms-tree__variant--tablet/);
+});
+
+test('P5-R9 ctaBandPropsSchema has no email or social URL fields', () => {
+  const keys = Object.keys(ctaBandPropsSchema.shape);
   assert.deepEqual(keys.sort(), ['intro', 'showEmail', 'showSocial', 'title']);
+  assert.equal(
+    ctaBandPropsSchema.safeParse({
+      title: { en: 'T', vi: 'T' },
+      intro: { en: '', vi: '' },
+      showEmail: true,
+      showSocial: false,
+      email: 'a@b.c',
+    }).success,
+    false,
+  );
+  assert.equal(
+    ctaBandPropsSchema.safeParse({
+      title: { en: 'T', vi: 'T' },
+      intro: { en: '', vi: '' },
+      showEmail: false,
+      showSocial: true,
+      socialUrl: 'https://example.com',
+    }).success,
+    false,
+  );
 });
 
 test('oversize markdown strings fail closed', () => {

@@ -38,6 +38,7 @@ test('allows local modules, peers, built output and package self-references', ()
 
 test('blocks sources do not import react', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const reactImport = /(?:import|export)\s[^'"]*['"]react(?:\/|['"])/;
   const files = [
     join(root, 'src/blocks.ts'),
     join(root, 'src/blocks/shared.ts'),
@@ -48,10 +49,8 @@ test('blocks sources do not import react', () => {
     join(root, 'src/blocks/render-tree.ts'),
   ];
   for (const file of files) {
-    const failures = scanSource(readFileSync(file, 'utf8'), file, root).filter((line) =>
-      /react/.test(line),
-    );
-    assert.deepEqual(failures, [], file);
+    const source = readFileSync(file, 'utf8');
+    assert.doesNotMatch(source, reactImport, file);
   }
 });
 

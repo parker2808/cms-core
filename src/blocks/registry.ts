@@ -11,7 +11,10 @@ export const GENERIC_BLOCK_TYPES = [
 export type GenericBlockType = (typeof GENERIC_BLOCK_TYPES)[number];
 
 export const genericComponentRegistry: ComponentRegistry = Object.fromEntries(
-  Object.entries(genericBlockPropSchemas).map(([type, props]) => [type, { props, role: 'optional' }]),
+  Object.entries(genericBlockPropSchemas).map(([type, props]) => [
+    type,
+    { props, role: type === 'page-header' ? 'h1' : 'optional' },
+  ]),
 );
 
 export function mergeComponentRegistry(

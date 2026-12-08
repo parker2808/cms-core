@@ -35,7 +35,11 @@ Key `./release` symbols: `ReleaseEnvelope`, `readRelease`, `TOKEN_SCHEMA`, `reso
 Generic blocks on `./blocks` (schema-only, React-free): `page-header`, `prose`, `cta-band`,
 and `slot` (ADR-29). Exports include zod prop schemas, `defineBlock` metadata,
 `genericComponentRegistry`, pure `renderTree(tree, { registry, slots })`, and slot map
-guards. The `prose` Markdown renderer and EN/VI field labels are deferred to S1d.
+guards (`FORBIDDEN_SLOT_KEYS`, `assertSafeSlotsMap`). Slot render errors:
+`DUPLICATE_SLOT`, `MISSING_REQUIRED_SLOT`, and `INVALID_SLOTS_MAP`. React
+`renderTree` accepts optional `slots` and renders `slot` nodes only (generic blocks
+stay schema-only until the host renderer). Required slots need an own map key with a
+non-null value. The `prose` Markdown renderer and EN/VI field labels are deferred to S1d.
 
 Deep export and gate detail: [docs/agent-rules.md](docs/agent-rules.md).
 

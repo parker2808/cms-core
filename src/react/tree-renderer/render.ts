@@ -91,12 +91,32 @@ function responsiveContent<Node>(
   );
 }
 
+function slotContent<Node>(node: ComponentNode, options: TreeRenderOptions<Node>): Node {
+  const props = resolveResponsive(node.responsive, 'mobile');
+  const slotName = String(props.name);
+  const slots = options.slots;
+  const content =
+    slots && Object.hasOwn(slots, slotName) ? slots[slotName] : undefined;
+  const minHeight = String(props.minHeight);
+  return options.createElement(
+    'div',
+    {
+      className: `cms-tree__slot cms-tree__slot--${minHeight}`,
+      'data-slot-name': slotName,
+    },
+    content ?? null,
+  );
+}
+
 function renderComponent<Node>(
   node: ComponentNode,
   options: TreeRenderOptions<Node>,
 ): Node | Node[] {
   if (node.componentType === 'heading') {
     return headingContent(node, options);
+  }
+  if (node.componentType === 'slot') {
+    return slotContent(node, options);
   }
   return responsiveContent(node, options, (props) => {
     const custom = options.components?.[node.componentType];
@@ -128,52 +148,6 @@ function renderComponent<Node>(
           className: `cms-tree__spacer cms-tree__spacer--${props.size}`,
           'aria-hidden': true,
         });
-      case 'slot': {
-        const slotName = String(props.name);
-        const content = options.slots?.[slotName];
-        const minHeight = String(props.minHeight);
-        return options.createElement(
-          'div',
-          {
-            className: `cms-tree__slot cms-tree__slot--${minHeight}`,
-            'data-slot-name': slotName,
-          },
-          content ?? null,
-        );
-      }
-      case 'page-header': {
-        const title =
-          props.title && typeof props.title === 'object' && 'en' in props.title
-            ? String((props.title as { en: string }).en)
-            : '';
-        return options.createElement(
-          'header',
-          { className: 'cms-tree__page-header' },
-          options.createElement('h1', { className: 'cms-tree__page-header-title' }, title),
-        );
-      }
-      case 'prose': {
-        const markdown =
-          props.markdown && typeof props.markdown === 'object' && 'en' in props.markdown
-            ? String((props.markdown as { en: string }).en)
-            : '';
-        return options.createElement(
-          'div',
-          { className: 'cms-tree__prose cms-tree__prose--schema-only' },
-          markdown,
-        );
-      }
-      case 'cta-band': {
-        const title =
-          props.title && typeof props.title === 'object' && 'en' in props.title
-            ? String((props.title as { en: string }).en)
-            : '';
-        return options.createElement(
-          'section',
-          { className: 'cms-tree__cta-band' },
-          options.createElement('h2', null, title),
-        );
-      }
       default:
         throw new Error('UNKNOWN_COMPONENT');
     }
@@ -266,14 +240,13 @@ export function renderTree<Node>(options: TreeRenderOptions<Node>): TreeRenderRe
       content: warning,
     };
   }
-  const renderOptions =
-    options.slots === undefined
-      ? options
-      : {
-          ...options,
-          slots: options.slots as Record<string, Node | null | undefined>,
-          registry,
-        };
+  const renderOptions: TreeRenderOptions<Node> = {
+    ...options,
+    registry,
+    ...(options.slots !== undefined
+      ? { slots: slotPrep.slots as Record<string, Node | null | undefined> }
+      : {}),
+  };
   if (options.components?.heading) {
     return { ok: false, code: 'RENDER_FAILED', input: options.input, content: warning };
   }
