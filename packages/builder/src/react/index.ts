@@ -29,4 +29,16 @@ export type {
   ListVersionsFn,
 } from './ports';
 export { PropertiesPanel, type PropertiesPanelProps } from './PropertiesPanel';
+export {
+  BuilderShell,
+  BuilderShellCanvas,
+  BuilderShellInspector,
+  BuilderShellLayers,
+  BuilderShellLayout,
+  BuilderShellPalette,
+  BuilderShellRoot,
+  builderNodeLabels,
+  type BuilderMount,
+  type BuilderShellProps,
+} from './shell/BuilderShell';
 export { defaultUiKit } from './ui/default-ui-kit';

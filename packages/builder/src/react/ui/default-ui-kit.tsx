@@ -269,6 +269,7 @@ function useModalDialog(
   const triggerRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   const modalActiveRef = useRef(false);
+  const closeOnceRef = useRef(false);
 
   onCloseRef.current = onClose;
 
@@ -278,9 +279,11 @@ function useModalDialog(
       if (!open) modalActiveRef.current = false;
       return;
     }
+    const activeDialog = dialog;
 
     const opening = !modalActiveRef.current;
     if (opening) {
+      closeOnceRef.current = false;
       triggerRef.current =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
       if (typeof dialog.showModal === 'function') dialog.showModal();
@@ -288,21 +291,46 @@ function useModalDialog(
       modalActiveRef.current = true;
     }
 
+    function requestClose() {
+      if (closeOnceRef.current) return;
+      closeOnceRef.current = true;
+      onCloseRef.current();
+    }
     function handleCancel(event: Event) {
       event.preventDefault();
-      onCloseRef.current();
+      requestClose();
     }
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onCloseRef.current();
+        requestClose();
+      }
+    }
+    function handleTabTrap(event: KeyboardEvent) {
+      if (event.key !== 'Tab' || !activeDialog.open) return;
+      const items = Array.from(
+        activeDialog.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex="0"]',
+        ),
+      );
+      const first = items[0];
+      const last = items.at(-1);
+      if (!first || !last) return;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
       }
     }
     dialog.addEventListener('cancel', handleCancel);
     dialog.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('keydown', handleTabTrap, true);
     return () => {
       dialog.removeEventListener('cancel', handleCancel);
       dialog.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('keydown', handleTabTrap, true);
       if (!modalActiveRef.current) return;
       if (typeof dialog.close === 'function') dialog.close();
       else dialog.removeAttribute('open');
@@ -344,13 +372,26 @@ export function DefaultSheetTrigger({ children }: BuilderSheetTriggerProps) {
   );
 }
 
-export function DefaultSheetContent({ children, className }: BuilderSheetContentProps) {
+export function DefaultSheetContent({
+  children,
+  className,
+  'aria-label': ariaLabel,
+  onKeyDown,
+  onKeyDownCapture,
+}: BuilderSheetContentProps) {
   const ctx = useSheetContext();
   const ref = useRef<HTMLDialogElement>(null);
   useModalDialog(ctx.open, () => ctx.setOpen(false), ref);
   if (!ctx.open) return null;
   return (
-    <dialog ref={ref} className={join('cms-builder-sheet', className)} aria-modal="true">
+    <dialog
+      ref={ref}
+      className={join('cms-builder-sheet', className)}
+      aria-modal="true"
+      aria-label={ariaLabel}
+      onKeyDown={onKeyDown}
+      onKeyDownCapture={onKeyDownCapture}
+    >
       {children}
     </dialog>
   );

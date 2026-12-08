@@ -185,6 +185,54 @@ it('does not close and reopen the AlertDialog when a parent re-renders', () => {
   showModalSpy.mockRestore();
 });
 
+it('calls onOpenChange once when Escape closes the default Sheet', () => {
+  const onOpenChange = vi.fn();
+  function Demo() {
+    const [open, setOpen] = useState(true);
+    return (
+      <Sheet
+        open={open}
+        onOpenChange={(next) => {
+          onOpenChange(next);
+          setOpen(next);
+        }}
+      >
+        <SheetContent aria-label="Properties">
+          <SheetTitle>Properties</SheetTitle>
+        </SheetContent>
+      </Sheet>
+    );
+  }
+  render(<Demo />);
+  fireEvent.keyDown(screen.getByRole('dialog', { name: 'Properties' }), { key: 'Escape' });
+  expect(onOpenChange).toHaveBeenCalledTimes(1);
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+});
+
+it('calls onOpenChange once when Escape closes the default AlertDialog', () => {
+  const onOpenChange = vi.fn();
+  function Demo() {
+    const [open, setOpen] = useState(true);
+    return (
+      <AlertDialog
+        open={open}
+        onOpenChange={(next) => {
+          onOpenChange(next);
+          setOpen(next);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogTitle>Restore draft</AlertDialogTitle>
+        </AlertDialogContent>
+      </AlertDialog>
+    );
+  }
+  render(<Demo />);
+  fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Escape' });
+  expect(onOpenChange).toHaveBeenCalledTimes(1);
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+});
+
 it('closes the default Select on Escape and outside click', () => {
   render(
     <div>

@@ -1,15 +1,15 @@
 # @parker2808/cms-builder
 
 Private workspace package for shared Studio builder logic and React UI. B1 ships pure logic on
-`./core` with host ports. B2a adds the `./react` compound UI entry with `PropertiesPanel` and
-host replaceable ports.
+`./core` with host ports. B2a adds the `./react` provider, ports, and `PropertiesPanel`. B2b adds
+compound `BuilderShell` layout parts and shell styles; hosts still replace kit slots and messages.
 
 ## Entry
 
 | Subpath | Role |
 | --- | --- |
 | `./core` | Canvas model and commands, history adapter, layers keyboard, properties editor model, palette catalog, autosave recovery and transport (all host-injected ports) |
-| `./react` | `BuilderProvider`, default UI kit (nine host components per plan Grok 2026-12-09; 21 `BuilderUiKit` slots in `ports.ts`), i18n and block meta ports, `PropertiesPanel` |
+| `./react` | `BuilderProvider`, `BuilderShell` and compound shell parts, default UI kit (nine host components per plan Grok 2026-12-09; 21 `BuilderUiKit` slots in `ports.ts`), i18n and block meta ports, `PropertiesPanel` |
 | `./react/styles.css` | Builder-only `--builder-*` token defaults (`cms-builder-` classes) |
 
 ## Ports
