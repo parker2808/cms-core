@@ -2,7 +2,7 @@
 
 Status: PROPOSAL, not approved. Part 4 of 10. Index: [00-tong-quan.md](00-tong-quan.md). Open questions: [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md).
 
-Revision notes. 8 Dec 2026: round-1 review fixes (F1 to F14).
+Revision notes. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14).
 
 ## 1. Summary and scope
 
@@ -153,7 +153,7 @@ No new actions. Routes sit behind Part 2 `defineRoute` (session, per-session CSR
 - Header "Theme tokens"; scope tabs: Shared (active), "lil.p (override)"; button "Import from CSS". Owner edits shared; editors see shared read-only.
 - Group chips with counts: color (14), typography (6), spacing (8), radius (4), shadow (3), motion (4). A group with contrast errors shows a dot.
 - Table for group color. Columns: Token, Light, Dark, Source (package or shared), Contrast, reset action. Rows: `color.text #1f1f1f / #f2f2f2 / shared / 13.1:1`; `color.surface #ffffff / #161616 / package / -`; `color.accent #4a6cf7 / (uses light) / shared / 3.4:1 UI passes`; `color.accent-text #e0e6ff / (uses light) / shared / 1.9:1 blocks publish`. Edit cells by type: color (hex or oklch), length with unit, font from a list, duration in ms. No URL input.
-- Preview card: Part 8 iframe fed by postMessage (no API calls); toggles Light, Dark, widths 390, 768, 1440; sample heading, paragraph, button, card using the tokens being edited. Status chip "Draft saved r37"; buttons Undo, Redo, "Review & publish".
+- Preview card: Part 8 iframe fed by postMessage (no API calls); toggles Light, Dark, widths 390, 768, 1440; sample heading, paragraph, button, card using the tokens being edited. Status chip "Draft saved r37"; buttons Undo, Redo, "Review & publish" (owner only; disabled for an editor or a viewer with chip "owner only").
 - States: no changes (all tokens follow the package; edit one to begin); invalid value (error under the field, not stored); 409 (token changed in another tab: keep mine, reload, export file); editor (shared read-only, "Needs owner permission", switch to your project tab to override); orphan token (greyed, not released, Drop).
 - Modal Import from CSS: paste a `--builder-*` block; Studio only accepts names in the token set and previews before writing to draft. Sample `:root{ --builder-color-accent:#4a6cf7; --brand-x: red; }` shows chips "accepted 1" and "ignored 1: --brand-x". The route is `POST /api/studio/tokens/:scope/import` with body `{ css }`. Buttons Write to shared draft (audit `draft.import`), Cancel.
 

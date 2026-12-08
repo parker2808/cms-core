@@ -2,7 +2,7 @@
 
 Status: PROPOSAL, not approved. Part 9 of 10. Index: [00-tong-quan.md](00-tong-quan.md). Open questions: [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md).
 
-Revision notes. 8 Dec 2026: round-1 review fixes (F1 to F14).
+Revision notes. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14).
 
 ## 1. Summary and scope
 
@@ -31,7 +31,7 @@ Figure (proposed): project server (`createDeliveryClient`) -> Delivery v1 (token
 | ID | Topic | Proposal |
 |---|---|---|
 | P9-R3 | Envelope content | Shared items plus that project's own items; pages already fragment-expanded and sample data stripped; no user ids, drafts or internal fields. Includes the image host allowlist for CSP (P5-R8) |
-| P9-R4 | ETag | Strong. It is the checksum of items whose `scope` is `shared` or this project key, plus the channel name. It does not include the release `seq`. A publish that does not change those items leaves the ETag unchanged (P3-E14). Matching `If-None-Match` returns 304 with no body |
+| P9-R4 | ETag | Strong. Publish computes the per-project content checksum once per (release, project) and stores it on `ReleaseProjectChecksum` (`releaseId`, `projectKey`, `checksum`), a new expand table (Part 8). The checksum covers items whose `scope` is `shared` or this project key. Delivery reads that stored checksum for 304 and does not load item bodies. The ETag is that checksum plus the channel name. It does not include the release `seq`. A publish that does not change those items leaves the ETag unchanged (P3-E14). Matching `If-None-Match` returns 304 with no body |
 | P9-R5 | Cache | `Cache-Control: private, no-cache`: CDN keeps nothing. The project caches for 60 s, then sends a conditional GET. 304 is cheap |
 | P9-R6 | Ordering | Client never accepts a lower `seq` or `channelRevision` than the copy it holds, unless the channel was just rolled back (revision rose): prevents replay of old versions |
 | P9-R7 | API version | `/v1` in the URL; additive changes are compatible; removing a field ships `/v2` while `/v1` stays with a `Sunset` header |

@@ -2,7 +2,7 @@
 
 Status: PROPOSAL, not approved. Part 7 of 10. Index: [00-tong-quan.md](00-tong-quan.md). Open questions: [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md).
 
-Revision notes. 8 Dec 2026: round-1 review fixes (F1 to F14).
+Revision notes. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14).
 
 ## 1. Summary and scope
 
@@ -136,7 +136,7 @@ export const PageDoc = z.object({
 - Modal Create page: pageKey (`pricing`; kebab-case, max 64, immutable), Start from chips "Blank page" or "Duplicate: home"; buttons Create, Cancel.
 
 **WF-7.2 Page composer** (`/projects/lil-p/pages/home`)
-- Header "home · lil.p"; width toggles 390, 768, 1440; buttons Settings and "Review & publish" (Part 8). `packages/builder` composer with a Studio adapter; HTML5 drag-drop plus keyboard (K).
+- Header "home · lil.p"; width toggles 390, 768, 1440; buttons Settings and "Review & publish" (Part 8, owner only; disabled for an editor or a viewer with chip "owner only"). `packages/builder` composer with a Studio adapter; HTML5 drag-drop plus keyboard (K).
 - Tree: page > section(page-header) > section > slot `projects-list` (required) > section(prose) > section > slot `contact` > section(cta-band). Palette: section, row, heading, button, slot, prose (enabled base components, enabled generic blocks, slot; Fragments in phase 2). No lil.p project blocks (U).
 - Canvas: slots render as dotted frames with sample text (e.g. "Projects list from lil.p"); Studio does not know real content.
 - Properties for a slot (per breakpoint: base then overrides mobile, tablet, desktop; a dot marks overrides with a clear button): `name` (`projects-list`), Required (yes), Provides h1 (no), Reserved height (md), Sample EN, VI.

@@ -4,6 +4,8 @@ Status: PROPOSAL, not approved. Part 1 of 10 of the cms-core Studio v2 plan set.
 
 Item status vocabulary: **decided** (owner decision recorded), **default pending** (proposed default in use, owner has not confirmed), **proposed** (design text, not yet reviewed).
 
+Revision notes. 8 Dec 2026: round-2 review fixes (R1 to R6).
+
 ## 1. Summary
 
 - **P1-R1** Dependency direction is one-way: lil.p depends on cms-core. cms-core (root package, `packages/builder`, `apps/studio`) never imports, copies at runtime, or depends on lil.p code. (decided, t46u)
@@ -34,7 +36,7 @@ Revision notes. 8 Dec 2026: round-1 review fixes (F1 to F14). rev4 (8 Dec 2026):
 | R | CI jobs with path filter; local gate still mandatory | decided | Add jobs to the workflow; local gate unchanged |
 | S | Migrations run automatically on deploy | decided | `prisma migrate deploy` in production build only; safety in ADR-09 |
 | T | `packages/builder` workspace package | decided | Replaces H; lil.p and Studio both import it |
-| U | No: Studio does not know project-specific blocks | decided | Studio edits base components and generic blocks only; see section 11 |
+| U | No: Studio does not know project-specific blocks | decided | Studio edits base components and generic blocks only; see section 10 |
 | V | Three generic blocks now, two boundaries later | decided | `page-header`, `prose`, `cta-band` move to cms-core; `hero`, `contact-form` revisited later |
 
 Questions still open in Part 1 (all default pending): A, B, C, W. See [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md). Questions D, E, F moved to Part 3. Wireframe WF-1.1 (app shell) is proposed.
@@ -45,7 +47,7 @@ Questions still open in Part 1 (all default pending): A, B, C, W. See [11-cau-ho
 |---|---|
 | Theme tokens, component config, composite fragments, page templates, default SEO | Real content (posts, projects, images) and the content API |
 | Immutable releases, channels, rollback, diff, usage | Media upload (Cloudinary and external URLs stay project-owned) |
-| Projects and channels, delivery API for projects | Changing lil.p admin beyond switching the builder to the cms-core package (section 10; each PR needs owner approval) |
+| Projects and channels, delivery API for projects | Changing lil.p admin beyond switching the builder to the cms-core package (section 9; each PR needs owner approval) |
 | Moving builder and generic blocks from lil.p to cms-core | cms-core or Studio depending on lil.p code (never) |
 | Owner sign-in, audit log (Part 2) | Many users and role-based access (Part 2 leaves room only) |
 | Iframe preview, schema checks, publish gate | WYSIWYG (J), creating components in code (A), editing project-specific blocks (U), paid services |
@@ -58,7 +60,7 @@ Questions still open in Part 1 (all default pending): A, B, C, W. See [11-cau-ho
 | 4 | Theme tokens | Studio uses `theme.css` as the base |
 | 5 | Components | Base components and generic blocks only (U, ADR-03) |
 | 6 | Composite fragments | Fragment is a scoped JSON doc |
-| 7 | Pages | Package tree, named slots for project content (section 11) |
+| 7 | Pages | Package tree, named slots for project content (section 10) |
 | 8 | Draft, preview, diff, publish, rollback | Immutable release, compare-and-swap, outbox |
 | 9 | Delivery API | Pull plus ETag, webhook only refreshes |
 | 10 | Infrastructure and operations | New Vercel project, TiDB, auto migrations on production deploy (S, ADR-09) |
@@ -279,20 +281,20 @@ Format: context, decision, alternatives, trade-off. Status **decided** carries t
 - **ADR-06 (proposed) Thin route handlers; framework-independent logic in `server/`.** Context: L chose route handlers on Vercel. Decision: routes only authenticate, parse, call a service, map errors; services use `engine` ports. Alternatives: separate Nest service like lil.p API (extra service, cold start on free tier); Render free (hung before, no `preDeployCommand`). Trade-off: discipline required to keep logic out of routes.
 - **ADR-07 (decided T) Builder moves into cms-core `packages/builder`; lil.p and Studio share it.** Context: builder in lil.p is 3511 lines of code and 810 of CSS; owner required lil.p to reuse cms-core packages (t46u), decided T (t47u). Decision: workspace package `packages/builder` (entries `core` and `react`); host coupling becomes ports (registry, transport, i18n, UI kit). Registry is a parameter: Studio passes generic blocks, lil.p adds its own. lil.p then imports this package and drops its copy. Alternatives: root subpath `./builder` (gzip budget impact); builder only in `apps/studio` (old H, void). Trade-off: one more package and tarball flow; one builder remains.
 - **ADR-08 (proposed) DB stores zod-validated JSON docs, not normalized props.** Decision: relations only for pointers, lookup keys and indexes; config content is JSON plus checksum, validated by package zod on write and read. Alternatives: tables per component type and prop (DB migration on every schema change). Trade-off: limited querying inside JSON, offset by the derived `ComponentUsage` index.
-- **ADR-09 (decided S) Studio DB migrations auto-run on production deploy, expand-only.** Context: owner chose auto-run on deploy (replacing "Mac only"). Risk: TiDB has no transactional DDL, so a failed migration can leave the DB half-applied. Agents may not touch real DBs. On GitHub Free, required checks are enforced only while the repo is public. Decision: (1) `prisma migrate deploy` only when `VERCEL_ENV=production` and `VERCEL_GIT_COMMIT_REF=main`, after the Part 10 classifier. (2) Previews never migrate and have no production DB URL. `next build` does not open the DB. (3) DB URL only as a Vercel Production env var. (4) Only expand SQL under `prisma/migrations` auto-runs. The classifier allows CREATE TABLE, ADD nullable or defaulted COLUMN, CREATE INDEX, and ADD FOREIGN KEY with the validation note in Part 10. It blocks DROP, RENAME, MODIFY or CHANGE COLUMN type, ALTER ... NOT NULL without a default, TRUNCATE, DELETE and UPDATE. Unparseable SQL fails closed. (5) Contract SQL lives in `prisma/manual/` and is applied by the owner with `prisma db execute` then `prisma migrate resolve --applied`, after an export. (6) A failed migration fails the build. The owner follows the P3009 runbook. Agents never resolve it. (7) Local gate and CI apply migrations on a TiDB container from empty and from the previous `main` schema. Alternatives: Mac-only runner. Auto-run every statement. Trade-off: production deploy can change the schema. Expand-only keeps the previous version runnable. The in-build guard remains if required checks stop being enforced.
+- **ADR-09 (decided S) Studio DB migrations auto-run on production deploy, expand-only.** Context: owner chose auto-run on deploy (replacing "Mac only"). Risk: TiDB has no transactional DDL, so a failed migration can leave the DB half-applied. Agents may not touch real DBs. On GitHub Free, required checks are enforced only while the repo is public. Decision: (1) `prisma migrate deploy` only when `VERCEL_ENV=production` and `VERCEL_GIT_COMMIT_REF=main`, after the Part 10 classifier. (2) Previews never migrate and have no production DB URL. `next build` does not open the DB. (3) DB URL only as a Vercel Production env var. (4) Only expand SQL under `prisma/migrations` auto-runs. The classifier allows CREATE TABLE, ADD nullable or defaulted COLUMN, CREATE INDEX, and ADD FOREIGN KEY only with `-- fk-check: empty` (Part 10). A foreign key on a populated table goes to `prisma/manual/`. It blocks DROP, RENAME, MODIFY or CHANGE COLUMN type, ALTER ... NOT NULL without a default, TRUNCATE, DELETE and UPDATE. Unparseable SQL fails closed. (5) Contract SQL lives in `prisma/manual/` and is applied by the owner with `prisma db execute` then `prisma migrate resolve --applied`, after an export. (6) A failed migration fails the build. The owner follows the P3009 runbook. Agents never resolve it. (7) Local gate and CI apply migrations on a TiDB container from empty and from the previous `main` schema. Alternatives: Mac-only runner. Auto-run every statement. Trade-off: production deploy can change the schema. Expand-only keeps the previous version runnable. The in-build guard remains if required checks stop being enforced.
 
 ## 14. Wireframe WF-1.1: app shell (proposed, not human-approved)
 
 Scope: shell and navigation only. Other screens have wireframes in their parts. Sample numbers are illustrative.
 
-**Global top bar** (all screens): project selector ("Preview as: lil.p" or "no override"), pending-changes button ("3 unpublished changes", opens the pending list), "Review & publish" (Part 8), nav map, owner account menu (sign out, session; Part 2). Sidebar: Dashboard, Projects, Tokens, Components, Fragments, Pages, Releases, Audit, Settings. At 430 px the sidebar becomes a horizontally scrolling row; tables scroll inside their frame; primary button stays within thumb reach; minimum tap height 44 px.
+**Global top bar** (all screens): project selector ("Preview as: lil.p" or "no override"), pending-changes button ("3 unpublished changes", opens the pending list), "Review & publish" (Part 8, owner only; disabled for an editor or a viewer with chip "owner only"), nav map, owner account menu (sign out, session; Part 2). Sidebar: Dashboard, Projects, Tokens, Components, Fragments, Pages, Releases, Audit, Settings. At 430 px the sidebar becomes a horizontally scrolling row; tables scroll inside their frame; primary button stays within thumb reach; minimum tap height 44 px.
 
 Screen `shell`: Dashboard.
 - Regions: 3 summary cards, projects table, recent activity. No edit forms.
 - Cards: Current release (latest) `r12`, 3 Dec, 41 items [Open releases]; Unpublished changes `3` (2 components, 1 page) [Open list]; Last revalidate `OK` lil.p 3 Dec 21:10 [Details].
 - Projects table columns: Project, Channel · policy, Release in use, Package, Revalidate. Rows: `lil.p | production · latest | r12 | v0.1.0 | OK`; `(second project) | production · pinned | r11 | v0.1.0 | OK`.
 - Recent activity chips: publish r12 (3 Dec 21:09); draft button: variant edit (yesterday); rollback r10 from r11 (28 Nov).
-- Pending modal: lists 3 items (component button variants; component cta-band defaults; page home SEO EN); actions [Review & publish] [Close].
+- Pending modal: lists 3 items (component button variants; component cta-band defaults; page home SEO EN); actions [Review & publish, owner only] [Close]. An editor or a viewer sees the button disabled with chip "owner only".
 
 Screen `nav`: navigation map table (Route | Screen | Part):
 

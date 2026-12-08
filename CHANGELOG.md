@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 8 Dec 2026: Revise the Studio v2 plans after round-2 review. Role and status fields are zod-checked strings. The daily housekeeping route requires `CRON_SECRET`. Proposals only. No code, database, Vercel, or deploy change.
 - 8 Dec 2026: Revise the Studio v2 plans after round-1 review. S0 stays docs-only. Expand migrations are classified in CI and in the Production build. Proposals only. No code, database, Vercel, or deploy change.
 - 8 Dec 2026: Add the Studio v2 plan set under `docs/plans/studio-v2/` as Markdown written for AI review (overview, parts 1 to 10, open questions with defaults, README). Proposals only and not approved; no code, database, Vercel, or deploy change. The package-only scope below stays in force until Parker approves the S0 docs change.
 

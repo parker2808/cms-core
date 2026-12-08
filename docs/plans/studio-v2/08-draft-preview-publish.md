@@ -2,7 +2,7 @@
 
 Status: PROPOSAL, not approved. Part 8 of 10. Index: [00-tong-quan.md](00-tong-quan.md). Open questions: [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md).
 
-Revision notes. 8 Dec 2026: round-1 review fixes (F1 to F14).
+Revision notes. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14).
 
 ## 1. Summary and scope
 
@@ -15,7 +15,7 @@ Revision notes. 8 Dec 2026: round-1 review fixes (F1 to F14).
 | One shared draft, compare-and-swap `revision` | question B (default pending) | No branches; two editors on one item meet 409 |
 | `latest` channels follow, `pinned` hold | question E (default pending), Part 3 | Publish moves latest channels in the same transaction |
 | Archived project: channels frozen, drafts not released | P3.2 (default pending) | Publish skips items of archived projects |
-| Only owner publishes and rolls back | decided (Part 2, `release.*`) | Editor can view Review but not publish |
+| Only owner publishes and rolls back | decided (Part 2, `release.*`) | Review is owner only in v1 (P8-R24). Editors and viewers have no access |
 | Per-session CSRF token on all writes | decided P2.6 | Publish and rollback go through `defineRoute` |
 
 | In scope | Out of scope |
@@ -94,6 +94,14 @@ model Release {                             // append-only
   createdById String
   createdAt   DateTime @default(now())
   items       ReleaseItem[]
+  projectChecksums ReleaseProjectChecksum[]
+}
+model ReleaseProjectChecksum {              // written once per (release, project) at publish (P9-R4)
+  releaseId  String
+  projectKey String @db.VarChar(40)
+  checksum   String @db.VarChar(64)         // sha256 of items whose scope is shared or this project
+  release    Release @relation(fields: [releaseId], references: [id])
+  @@id([releaseId, projectKey])
 }
 model ReleaseItem {                         // append-only
   releaseId    String
@@ -105,8 +113,10 @@ model ReleaseItem {                         // append-only
   @@index([blobChecksum])
 }
 // Outbox: defined in Part 9 (same transaction as publish).
-// Channel.releaseId foreign key: added in this migration once Release exists.
-// ADD FOREIGN KEY on a table that may already have rows follows Part 10 (-- fk-check: empty or verified).
+// Channel.releaseId foreign key: added in this S5 migration, which also creates Release.
+// Channel rows may already exist. The FK is empty: releaseId is null on every row until the first publish.
+// A non-null releaseId before Release exists cannot occur.
+// The migration asserts the nulls with a guard query comment. Auto-run only with -- fk-check: empty (Part 10).
 ```
 
 ```text
@@ -116,7 +126,8 @@ Publish (one transaction; unique Release.seq and compare-and-swap; retry once on
  3. expandFragments (Part 6), strip sample (Part 7), validate everything: zod, readTree, validateTreeForPublish, policy,
     SEO in two languages, contrastReport per active project (Part 4), sizes (doc 256 KiB, release 1 MiB)
  4. upsert ItemBlob; create Release (seq = max + 1, protected by unique) and ReleaseItem for EVERY published item (full snapshot)
- 5. move Channel latest of active projects (Part 3), write ChannelMove, Outbox (Part 9), AuditLog release.publish
+ 5. for each project in the release, write ReleaseProjectChecksum once (sha256 of items whose scope is shared or that project key). Delivery reads this row for 304 and does not load item bodies (P9-R4)
+ 6. move Channel latest of active projects (Part 3), write ChannelMove, Outbox (Part 9), AuditLog release.publish
 
 GET  /api/studio/drafts?changed=1                 -> changes vs the latest release
 POST /api/studio/drafts/:kind/:scope/:key/revert   { expectedRevision }  -> back to the latest release's version
@@ -174,12 +185,12 @@ Channel rollback = POST /api/studio/projects/:key/channels/:name/move { toReleas
 ## 9. Wireframes (proposed, not human-approved)
 
 **WF-8.1 Review and publish** (`/review`)
-- Header "Review and publish"; chip "draft r37". No publish button in editors; all publishes go through here.
+- Header "Review and publish"; chip "draft r37". Review is owner only in v1 (P8-R24). Editors and viewers do not open this screen. All publishes go through here.
 - Card Changes (4): table Item | Scope | Revert: `tokens/default` shared; `component/button` shared; `tokens/default` lil-p; `page/home` lil-p. Publish is all-at-once (P8.2).
 - Card Diff for `component/button` (canonical JSON): Field | Before (r12) | After: `variants.primary.tone` accent -> brand; `defaults.label.vi` "Liên hệ" -> "Liên hệ ngay"; `variants.subtle` (absent) -> added. Toggle Before, After, Side by side; before and after preview images.
 - Card Checks: schema pass; h1 pass; "SEO VI missing in page/about: blocks"; "lil.p contrast 2.1:1: blocks"; "lil.p declares 0.1.0, needs 0.2.0: warning". Blocking errors lock Publish with a text reason; warnings still allow publish.
 - Card Impact: lil-p production (latest) r12 -> r13; lil-p staging (pinned) stays r11; site-hai production (pinned) stays r11. Optional release notes ("Change tone of button; lil.p tokens."). Buttons "Publish r13", "Back to editing".
-- States: 0 changes ("Nothing to publish"); 409 (draft changed after opening Review: reload); publishing (button locked "Publishing"; clicking again creates no second release); editor (view only).
+- States: 0 changes ("Nothing to publish"); 409 (draft changed after opening Review: reload); publishing (button locked "Publishing"; clicking again creates no second release); editor and viewer: no access to Review (owner only in v1, P8-R24).
 - Modal Confirm: "Publish r13? Creates immutable release r13 and moves these live channels: lil-p production." The dialog names every live channel that will move (P3.1). Buttons Publish (audit `release.publish`), Cancel.
 
 **WF-8.2 Release history** (`/releases`)

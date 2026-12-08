@@ -2,7 +2,7 @@
 
 Status: PROPOSAL, not approved, except items marked **decided**. This plan set is written for an AI reviewer (Claude), in English. It supersedes the earlier HTML versions of the same files.
 
-Revision notes. 8 Dec 2026: round-1 review fixes (F1 to F14).
+Revision notes. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14).
 
 ## 1. How to review (for Claude)
 
@@ -14,7 +14,7 @@ Read this file first, then Parts 1 to 10 and [11-cau-hoi-can-chot.md](11-cau-hoi
 2. **Free-tier feasibility**: everything must run on Vercel Hobby, TiDB Serverless free, GitHub free, with no paid service, no reliable cron, no Redis. Flag any item that needs a paid tier and propose a free alternative.
 3. **Security**: authentication and authorization (Part 2 `can()` matrix and every route), CSRF token on all writes, Origin checks, hashed IPs and pepper rotation, token and secret storage, SSRF in webhooks, CSS and Markdown injection (Parts 4, 5), IDOR across projects (Parts 3, 7), iframe sandboxing (Part 8).
 4. **Migration safety on TiDB**: expand then contract, no DDL rollback, auto-run only for expand migrations, foreign keys and relation mode on TiDB free, JSON column and transaction size limits, order of migrations across Parts 2, 3, 8, 9, 10.
-5. **Cross-part consistency**: IDs, names, permission actions, env var names, route paths, table names, ADR numbers, error codes, and step order S0 to S11 must agree across all parts (for example `project.manage`, `channel.manage`, `delivery.manage`, `ops.read`, `ops.export`; `STUDIO_OWNER_GITHUB_ID`, `STUDIO_OWNER_RESET`, `STUDIO_ORIGIN`, `AUDIT_IP_PEPPER_*`, `WEBHOOK_KEY_<n>`, `WEBHOOK_KEY_CURRENT`).
+5. **Cross-part consistency**: IDs, names, permission actions, env var names, route paths, table names, ADR numbers, error codes, and step order S0 to S11 must agree across all parts (for example `project.manage`, `channel.manage`, `delivery.manage`, `ops.read`, `ops.export`; `STUDIO_OWNER_GITHUB_ID`, `STUDIO_OWNER_RESET`, `STUDIO_ORIGIN`, `AUDIT_IP_PEPPER_*`, `WEBHOOK_KEY_<n>`, `WEBHOOK_KEY_CURRENT`, `CRON_SECRET`).
 6. **Gaps and contradictions**: missing edge cases, unclear ownership, requirements without tests, defaults that are unsafe or unrealistic.
 7. **Defaults**: for each of the 45 questions in file 11, say whether you agree with the default, give your own recommendation if it differs, and a one-line reason.
 
@@ -103,7 +103,7 @@ Full table with alternatives and notes: [11-cau-hoi-can-chot.md](11-cau-hoi-can-
 | P5.1 | 5 | Markdown pipeline? | remark and rehype with strict rehype-sanitize, no raw HTML, in a server-only entry (`./react/server` or `./blocks/server`). Relative links start with `/` and the next character is not `/` or `\` |
 | P5.2 | 5 | Variant and size limits? | Max 12 variants; sizes sm, md, lg toggleable |
 | P5.3 | 5 | Project override depth for components? | Values of defaults and existing variants only |
-| P5.4 | 5 | Image sources? | `https` URLs to allowlisted hosts; no upload |
+| P5.4 | 5 | Image sources? | Only `https` URLs to allowlisted hosts. The allowlist is a per-project Studio setting under `project.manage`, shipped in the envelope, and it feeds CSP `img-src`. Studio does not upload |
 | P5.5 | 5 | Component state preview? | default, focus, disabled by forced-state classes |
 | P6.1 | 6 | Fragments in release? | Expanded to plain nodes at publish |
 | P6.2 | 6 | Nested fragments? | No in v1; cycle check retained |

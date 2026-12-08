@@ -2,7 +2,7 @@
 
 Status: PROPOSAL, not approved. Part 10 of 10. Index: [00-tong-quan.md](00-tong-quan.md). Open questions: [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md).
 
-Revision notes. 8 Dec 2026: round-1 review fixes (F1 to F14).
+Revision notes. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14).
 
 ## 1. Summary and scope
 
@@ -40,6 +40,7 @@ STUDIO_OWNER_GITHUB_ID       // numeric id of the owner (Part 2, P2.2, P2-R12)
 STUDIO_OWNER_RESET           // set to 1 only for one owner sign-in, then remove (Part 2)
 STUDIO_ORIGIN                // Origin check for CSRF (Part 2)
 AUDIT_IP_PEPPER_<n>, AUDIT_IP_PEPPER_CURRENT   // versioned IP HMAC (Part 2, P2.7, P2.9)
+CRON_SECRET                  // Bearer for GET /api/cron/housekeeping (Part 2 P2-R64). Vercel Production only, secret
 WEBHOOK_KEY_<n>, WEBHOOK_KEY_CURRENT   // webhook secret encryption (Part 9, ADR-39)
 // Preview deployment: no auth variables (P2.8, decided) and never the Production DATABASE_URL
 ```
@@ -77,10 +78,10 @@ Branch rule settings for `main`: require a pull request before merging. Require 
 Classifier (`scripts/check-migrations.mjs`), same script in CI and in the Vercel Production build:
 
 - Input is the set of new migration directories under `prisma/migrations` versus the PR base (or, in the Vercel build, every pending migration `prisma migrate deploy` would apply).
-- Allowed expand statements: `CREATE TABLE`, `ADD` of a nullable column or a column with a default, `CREATE INDEX`, `ADD FOREIGN KEY` only with a validation note. The note is a SQL comment `-- fk-check: empty` or `-- fk-check: verified` in that migration. `empty` means the referenced table has no rows yet. `verified` means the author checked existing rows. The TiDB job that applies the migration on the previous `main` schema is the check that fails when rows violate the constraint. The Channel to Release foreign key (Part 3, added in the Part 8 migration) uses this rule.
-- Blocked statements: `DROP`, `RENAME`, `MODIFY` or `CHANGE` of a column type, `ALTER` that sets `NOT NULL` without a default, `TRUNCATE`, `DELETE`, and `UPDATE` data migrations.
-- Unparseable SQL fails the script. There is no allow-by-default path.
-- Fixtures, one file per rule, live next to the script and run in unit tests: each allowed statement passes, each blocked statement fails, a missing `-- fk-check` comment fails, and a file that is not valid SQL fails.
+- Allowed expand statements: `CREATE TABLE`, `ADD` of a nullable column or a column with a default, `CREATE INDEX`, `ADD FOREIGN KEY` auto-runs only with `-- fk-check: empty`. `empty` means both tables are created in the same release, or are provably empty. The CI TiDB job applies migrations on fixture data only. It does not hold Production rows, so it cannot detect orphan rows in Production. Any foreign key on a populated table goes to `prisma/manual/`, where the owner first runs a read-only orphan query and records the result in the PR. The Channel to Release foreign key is the `empty` case (Parts 3 and 8). Release and the FK land in the same S5 migration, and `releaseId` is null on every Channel row until the first publish. The migration asserts that with a guard query comment.
+- Blocked statements: `DROP`, `RENAME`, `MODIFY` or `CHANGE` of a column type, `ALTER` that sets `NOT NULL` without a default, `TRUNCATE`, `DELETE`, and `UPDATE` data migrations. Studio uses no DB enums; `MODIFY` stays blocked.
+- Unparseable SQL fails the script. There is no allow-by-default path. Any `-- fk-check` note other than `empty` fails.
+- Fixtures, one file per rule, live next to the script and run in unit tests: each allowed statement passes, each blocked statement fails, a missing `-- fk-check` comment fails, a note other than `empty` fails, and a file that is not valid SQL fails.
 
 Defense in depth:
 
@@ -148,7 +149,7 @@ GET /api/studio/ops/export/manifest   -> { exportedAt, schemaVersion, files: [{ 
 | P10-R10 | Vercel Hobby quota | Track function invocations via sharded `OpsCounter` (`name#0` to `name#7`), written in `after()`. Warn at 70%. In S2, check whether Vercel Firewall rate-limit rules exist on Hobby and use them if they are free | No paid alerting |
 | P10-R11 | TiDB free quota | Estimate size by table; warn at 70%. Verify the free quota in S2 | Releases are never auto-deleted |
 | P10-R12 | DB connections | One Prisma client per instance. In S2, spike the TiDB serverless HTTP driver adapter against a small TCP pool, including the publish transaction | Avoid exhaustion when functions scale out |
-| P10-R13 | Counting | Sharded counters `name#0` to `name#7`, written in `after()`, not on the request path before the response. A daily Hobby cron deletes expired `Session`, old `RateLimitBucket` and `AuditIp` past retention, next to the opportunistic deletes. Correct if the cron never runs | Replaces Redis and a metrics service |
+| P10-R13 | Counting | Sharded counters `name#0` to `name#7`, written in `after()`, not on the request path before the response. `GET /api/cron/housekeeping` (P2-R64, P10-R28) deletes expired `Session`, old `RateLimitBucket`, `AuditIp` past retention, and `OpsError` beyond N. Correct if the cron never runs | Replaces Redis and a metrics service |
 | P10-R14 | Load testing | k6 smoke per large PR locally; load before lil.p goes live | Never load-test production |
 
 ## 5. Platform security
@@ -165,7 +166,8 @@ GET /api/studio/ops/export/manifest   -> { exportedAt, schemaVersion, files: [{ 
 
 - **P10-R20 Log**: one JSON line per request with `rid`; never tokens, cookies, secrets, raw IPs, draft content. Hobby runtime log retention is short (verify the window in S2). Log Drains are a paid feature. Logs are not the monitoring source.
 - **P10-R21 Health**: `/api/health` for DB and migrations; no error detail leak. The Studio proxy matcher excludes this path (Part 2 P2-R30).
-- **P10-R22 Monitoring**: Operations screen reads `OpsCounter` histogram buckets for an approximate p95 and a capped `OpsError` table (last N errors, no secrets, no raw IP) for incidents. A GitHub Actions scheduled workflow runs every 6 hours, calls `/api/health`, and fails the job so GitHub emails the owner. Minute cost is `(24 / 6)` runs per day times the days in the month times the measured job duration. Measure the job in S2. Do not record a guessed number. On a public repo those minutes are free. On a private repo they use the monthly free budget (P10.2).
+- **P10-R28 Cron auth**: `GET /api/cron/housekeeping` is the daily Vercel Hobby cron. It accepts only `Authorization: Bearer <CRON_SECRET>`, compared with `timingSafeEqual`, otherwise 401. Deletes are bounded and idempotent: expired `Session`, old `RateLimitBucket`, `AuditIp` past retention, and `OpsError` beyond N. It is not behind `defineRoute`. `check-routes` allowlists it, and a test rejects a missing or wrong secret. It is excluded from the P2-R30 proxy matcher. `CRON_SECRET` is a Vercel Production secret.
+- **P10-R22 Monitoring**: Operations screen reads `OpsCounter` histogram buckets for an approximate p95 and a capped `OpsError` table (last N errors, no secrets, no raw IP) for incidents. A GitHub Actions scheduled workflow runs every 6 hours, calls `/api/health`, and fails the job so GitHub emails the owner. Minute cost is `(24 / 6)` runs per day times the days in the month times the measured job duration. Measure the job in S2. Do not record a guessed number. On a public repo those minutes are free. On a private repo they use the monthly free budget (P10.2). GitHub disables a scheduled workflow in a public repo after 60 days without repository activity. The owner re-enables it. The Operations screen shows the date of the last successful scheduled check if available.
 - **P10-R23 DB down**: Studio shows "Studio unavailable". Sign-in and session lookup need the DB and fail closed. Delivery returns 503 `UNAVAILABLE`. Projects keep their last good copy or bundled snapshot.
 - **P10-R24 Bad release**: roll back the channel first (Part 8, one action), fix afterwards.
 - **P10-R25 Bad deploy**: promote the previous deployment on Vercel (owner does it); no hot fixes.
@@ -198,18 +200,18 @@ GET /api/studio/ops/export/manifest   -> { exportedAt, schemaVersion, files: [{ 
 | P10-T1 | A Preview deployment points at the Production DB | high | DB variable declared only for Production; CI checks the environment name; Preview has sign-in off (P2.8) |
 | P10-T2 | Secret leaks into logs or the export file | high | No-log list; test that the export has no sensitive fields |
 | P10-T3 | Destructive migration | high | Classifier in CI and in the Production build. Contract SQL only in `prisma/manual/`. Export before the owner applies it |
-| P10-T8 | Hobby used for a commercial product, or a private repo deployed from an organization account | high | S2 records the check. Hobby is for non-commercial use. Hobby deploys a private repo only from a personal account |
-| P10-T9 | Preview build fails because `next build` opens the DB and `DATABASE_URL` is absent | mid | `next build` does not touch the DB. Dynamic routes only. Migrate runs only for Production `main` |
 | P10-T4 | Free quota exhausted mid-month | mid | Count and warn at 70%; delivery has cheap 304; projects have a snapshot |
 | P10-T5 | Export file exposed on the owner's machine | mid | No secrets in the file; owner keeps it in a private folder |
 | P10-T6 | Vulnerable dependency | mid | Weekly audit, updates by PR |
 | P10-T7 | Two Production builds migrate at once | low | `prisma migrate deploy` lock; expand migrations are safe to rerun |
+| P10-T8 | Hobby used for a commercial product, or a private repo deployed from an organization account | high | S2 records the check. Hobby is for non-commercial use. Hobby deploys a private repo only from a personal account |
+| P10-T9 | Preview build fails because `next build` opens the DB and `DATABASE_URL` is absent | mid | `next build` does not touch the DB. Dynamic routes only. Migrate runs only for Production `main` |
 
 ## 10. Wireframe (proposed, not human-approved)
 
 **WF-10.1 Operations** (`/ops`)
 - Header "Operations"; owner only (`ops.read`); button "Export data". Counters live in the DB per day; no paid service.
-- Card Status (from `/api/health` and Outbox): chips "DB ok", "Migrations match", "Version a1b2c3d", "Webhook failures: 1".
+- Card Status (from `/api/health` and Outbox): chips "DB ok", "Migrations match", "Version a1b2c3d", "Webhook failures: 1", "Last scheduled check: 8 Dec 02:00" when that date is available (P10-R22).
 - Card Delivery, 7 days: table Day | 200 | 304 | 4xx | 5xx | approx p95 (ms). Rows: 8 Dec 412, 9 840, 3, 0, 210; 7 Dec 380, 9 102, 0, 0, 190; 6 Dec 401, 8 760, 12, 1, 260. Approximate p95 comes from `OpsCounter` buckets `delivery.ms.lt100`, `lt300`, `lt1000`, `ge1000`. Recent errors come from `OpsError`. Thresholds are proposals.
 - Card TiDB size (estimate): ItemBlob 1 240 rows about 18 MB; AuditLog 22 000 rows about 9 MB; Release 13 rows small. Never auto-delete releases or audit; cleanup only with owner approval; warn at 70% of the free quota (proposed).
 - Card Last export: "1 Dec 21:00 (7 days ago)", chip "due this week" (reminder after 7 days, P10.1).

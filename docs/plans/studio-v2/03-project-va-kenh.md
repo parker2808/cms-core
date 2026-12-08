@@ -6,13 +6,13 @@ Status: PROPOSAL, not approved. Part 3 of 10. Index: [00-tong-quan.md](00-tong-q
 
 A project in Studio is a consuming app (for example lil.p). A channel is a named pointer to an immutable release. Shared data and project overrides stack in layers. Studio stores only what it owns: a project does not push anything into Studio, so Studio **does not know** which package version a project runs or which project-specific blocks it has.
 
-Revision notes. 8 Dec 2026: round-1 review fixes (F1 to F14). rev2 (8 Dec 2026): questions D, E, F, P3.1 to P3.4 marked default pending; D is interpreted as "override = project-scoped item with the same (kind, key) as a shared item; read-only on the Project screen, edited on each item's screen"; P3.4 links to Part 9 (project self-reports package version via header, P9.3, display only).
+Revision notes. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14). rev2 (8 Dec 2026): questions D, E, F, P3.1 to P3.4 marked default pending; D is interpreted as "override = project-scoped item with the same (kind, key) as a shared item; read-only on the Project screen, edited on each item's screen"; P3.4 links to Part 9 (project self-reports package version via header, P9.3, display only).
 
-Inherited decisions: one shared release line with scoped items (N) so a project has only a **pointer** (Channel) into the shared line; Studio does not know project blocks and nothing is pushed (U, O void) so overrides in project code are invisible and the package version is typed by the owner; releases immutable, only `Channel.releaseId` and `Draft` mutable, publish is one transaction moving pointers (Part 1); migrations auto-run expand-only (S) so every Part 3 table is new (order vs Parts 2 and 8 in section 11); two-tier roles with owner editing shared and publishing, editors editing project-scoped drafts (Part 2); one shared draft with compare-and-swap `revision` (default of B) so two people editing one project draft meet 409.
+Inherited decisions: one shared release line with scoped items (N) so a project has only a **pointer** (Channel) into the shared line; Studio does not know project blocks and nothing is pushed (U, O void) so overrides in project code are invisible and the package version is typed by the owner; releases immutable, only `Channel.releaseId` and `Draft` mutable, publish is one transaction moving pointers (Part 1); migrations auto-run expand-only (S) so every Part 3 table is new (order vs Parts 2 and 8 in section 10); two-tier roles with owner editing shared and publishing, editors editing project-scoped drafts (Part 2); one shared draft with compare-and-swap `revision` (default of B) so two people editing one project draft meet 409.
 
 | ID | Question | Default (pending) |
 |---|---|---|
-| D | How are project overrides shown in Studio? An override is a project-scoped item with the **same (kind, key)** as a shared item (section 5) | **Read-only on the Project screen**: list and compare with shared; edit on each item's own screen subject to permissions; overrides in project code are not shown |
+| D | How are project overrides shown in Studio? An override is a project-scoped item with the **same (kind, key)** as a shared item (section 4) | **Read-only on the Project screen**: list and compare with shared; edit on each item's own screen subject to permissions; overrides in project code are not shown |
 | E | After publish, how does a channel get the new release? | A `latest` channel **moves automatically** inside the publish transaction; a `pinned` channel **stays** until the owner moves it |
 | F | Is there a special `candidate` channel? | **Later if needed**: v1 has plain channels only (free name, max 5), no separate candidate flow |
 
@@ -112,7 +112,7 @@ Reuses all Part 2 mechanics: every route goes through `defineRoute` (session, Or
 | `GET /api/studio/projects` | `project.read` | Filter by assigned projects in the query itself; cursor pagination |
 | `POST /api/studio/projects` | `project.manage` | Validate key (format, reserved, unique); create channel `production`; audit `project.create` |
 | `GET /api/studio/projects/:key` | `project.read` | 404 if not allowed to see |
-| `PATCH /api/studio/projects/:key` | `project.manage` | Only `name`, `note`, `packageVersion`; strict zod rejects `key`, `status`; audit `project.update` |
+| `PATCH /api/studio/projects/:key` | `project.manage` | Only `name`, `note`, `packageVersion`, `imageHosts`; strict zod rejects `key` and `status`; audit `project.update`. `imageHosts` is an array of lowercase hostnames, max 20, no wildcards, no ports, no paths |
 | `POST /api/studio/projects/:key/archive`, `.../restore` | `project.manage` | Body carries the key to confirm archive; audit `project.archive`, `project.restore` |
 | `GET /api/studio/projects/:key/channels` | `project.read` | Includes distance to latest and recent history |
 | `POST /api/studio/projects/:key/channels` | `channel.manage` | Slug name, max 5; audit `channel.create` |
@@ -128,9 +128,8 @@ For shape review, **not executed**. The three tables are all **new** so the migr
 
 ```prisma
 // SKETCH, not runnable. Names and types are fixed when the migration is written in S2.
-enum ProjectStatus { active archived }
-enum ChannelPolicy { latest pinned }
-enum MoveReason    { create publish manual rollback policy }
+// No DB enums. ProjectStatus, ChannelPolicy and MoveReason are zod unions on String columns.
+// Adding a value is a zod change, no migration.
 
 model Project {
   id String @id @default(cuid())
@@ -138,7 +137,8 @@ model Project {
   name String @db.VarChar(80)
   note String? @db.VarChar(300)
   packageVersion String? @db.VarChar(40)    // typed fallback; reported version is shown first
-  status ProjectStatus @default(active)
+  imageHosts Json                           // zod: lowercase hostnames, max 20, no wildcards, no ports, no paths
+  status String @default("active") @db.VarChar(16) // zod: active | archived
   createdAt DateTime @default(now())
   createdById String?
   archivedAt DateTime?
@@ -153,7 +153,7 @@ model Channel {
   id String @id @default(cuid())
   projectId String
   name String @db.VarChar(30)               // "production", "staging"
-  policy ChannelPolicy @default(latest)
+  policy String @default("latest") @db.VarChar(16) // zod: latest | pinned
   releaseId String?                          // pointer; null = no release yet
   revision Int @default(1)                   // compare-and-swap for every change
   sortOrder Int @default(0)
@@ -176,7 +176,7 @@ model ChannelMove {                          // history, append-only
   channelName String @db.VarChar(30)
   fromRelease String?
   toRelease String?
-  reason MoveReason
+  reason String @db.VarChar(16)                   // zod: create | publish | manual | rollback | policy
   actorId String?                            // Member.id (Part 2); null if system
   auditId String?
   @@index([projectKey, channelName, at])
@@ -191,7 +191,7 @@ model ChannelMove {                          // history, append-only
 | Unique keys | `Project.key` unique; `(projectId, name)` unique on `Channel` |
 | Indexes | `Channel.releaseId` (find channels using a release), `Channel.policy` (publish finds latest channels), `ChannelMove (projectKey, channelName, at)` for the history screen |
 | Compare-and-swap | `Channel.revision` like `Draft.revision` of Part 1; update `WHERE revision = ?` |
-| No FK to Release initially | `Release` belongs to Part 8. `releaseId` is created first **without a foreign key**; the FK is added in Part 8's migration once Release exists. That `ADD FOREIGN KEY` is an expand statement only with the `-- fk-check` note in Part 10, because the table may already hold rows |
+| No FK to Release initially | `Release` belongs to Part 8. `releaseId` is created first without a foreign key. Release and the FK land in the same S5 migration. Channel rows may already exist. The case is `empty` because `releaseId` is null on every row until the first publish. A non-null `releaseId` before Release exists cannot occur. The migration asserts the nulls with a guard query comment. `ADD FOREIGN KEY` auto-runs only with `-- fk-check: empty` (Part 10) |
 | Part 2 foreign key | `ProjectMember.projectId` references `Project.id`. If Part 2 migrates first, the column has no FK; Part 3's migration adds it (table still empty so safe); may be the same S2 run |
 | `ChannelMove` has no FKs | Stores `projectKey` and `channelName` as a snapshot so history survives channel deletion |
 | Real FKs or not | Depends on the TiDB free check in S2 (as in Part 2); fallback `relationMode = prisma` with indexes |
@@ -250,6 +250,7 @@ Three grey screens with fake data: WF-3.1 Project list, WF-3.2 Project settings,
 **WF-3.2 Project settings** (`/projects/lil-p/settings`)
 - Only the owner edits; editor and viewer see everything read-only with locked fields and the text "Needs owner permission".
 - Card General: Display name (editable), Key (disabled; "cannot change: the key is the scope of items in releases and part of the delivery address; no sensitive data in keys"), Note, Package version (reported version first, typed value as fallback; warning only).
+- Card Image hosts: the owner edits `imageHosts` (lowercase hostnames, max 20, no wildcards, no ports, no paths). Editors and viewers see the list read-only. Save uses `PATCH /api/studio/projects/:key` and writes audit `project.update`.
 - Card Project overrides (read-only; D): table Item | Differs from shared | Last edited | Action. Rows: component `button`, 2 fields (default variant, corner radius), 3 Dec by editor, "Open in Components" (project mode); page `home`, project-owned (no shared version), 2 Dec by owner, "Open in Pages"; component `hero-card`, chip "Orphan" (shared version is gone), 20 Nov, "View". Footnote: read from the current draft, not from a release. Overrides in project code are unknown to Studio and not listed.
 - Card Danger zone (owner only; no Delete in v1): "Archive project" stops new releases but keeps serving the current ones. Archived projects show an "Archived" banner on every screen and a Restore button. Modal Archive: explains frozen channels, still served, drafts hidden and excluded from new releases, key never reused, restorable; input "type the key to confirm"; button Archive (audit `project.archive`).
 
@@ -265,6 +266,7 @@ Three grey screens with fake data: WF-3.1 Project list, WF-3.2 Project settings,
 | Type | What is checked | When |
 |---|---|---|
 | Unit | Key format and reserved words; channel name; pointer-move function by policy; `can()` for `project.manage` and `channel.manage` | local gate |
+| Unit | `imageHosts` zod is strict: lowercase hostnames, max 20, rejects a wildcard, an IP literal, and a path | local gate |
 | Integration (disposable DB) | Create project with channel; publish moves exactly the latest channels and skips pinned and archived; manual move with right and wrong `revision`; migration from empty | local gate and path-filtered CI |
 | Concurrency | Publish and manual move in parallel: no silent overwrite; two editors on one draft | local gate |
 | Route contract | Route x (anonymous, viewer, editor, owner) equals the section 5 matrix; Part 2 `check-routes` | local gate |

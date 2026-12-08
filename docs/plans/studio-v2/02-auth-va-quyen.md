@@ -14,7 +14,7 @@ Item status vocabulary: **decided**, **default pending**, **proposed**.
 - **P2-R6** Audit is append-only, written in the same transaction as the action, with a **peppered HMAC IP** in a separate table.
 - **P2-R7** Delivery read tokens were deferred here; Part 9 now designs them. O is void so there is no write token.
 
-Revision notes. 8 Dec 2026: round-1 review fixes (F1 to F14). rev3 (8 Dec): P2.9 marked default pending (90 days, rotate pepper every 12 months or on suspected leak); delivery token design now in [Part 9](09-delivery-api.md). rev2 (t48u, 8 Dec): P2.1 to P2.8 recorded; P2.6 and P2.7 differ from the proposed defaults; ADR-10 and ADR-13 became decided; ADR-14 (CSRF token) and ADR-15 (hashed IP) added; schema adds `Session.csrfHash` and `AuditIp`; threats T6, T9, T12 changed and T19, T20 added.
+Revision notes. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14). rev3 (8 Dec): P2.9 marked default pending (90 days, rotate pepper every 12 months or on suspected leak); delivery token design now in [Part 9](09-delivery-api.md). rev2 (t48u, 8 Dec): P2.1 to P2.8 recorded; P2.6 and P2.7 differ from the proposed defaults; ADR-10 and ADR-13 became decided; ADR-14 (CSRF token) and ADR-15 (hashed IP) added; schema adds `Session.csrfHash` and `AuditIp`; threats T6, T9, T12 changed and T19, T20 added.
 
 ## 2. Decisions and scope
 
@@ -45,7 +45,7 @@ Inherited decisions: Studio is `apps/studio` (Next.js 16, Vercel Hobby), own TiD
 | 3 Projects and channels | `Project.id` for `ProjectMember` | `can()` with `projectId` |
 | 8 Publish and rollback | Release entity; audit written in the same transaction | `release.publish`, `release.rollback`, `AuditLog.append` |
 | 9 Delivery | How a project authenticates reads | Separate wrapper, no session; `delivery.manage` is owner-only |
-| 10 Infrastructure | Env vars, OAuth App, audit backup, full CSP | Env var list and manual owner steps (section 14) |
+| 10 Infrastructure | Env vars, OAuth App, audit backup, full CSP | Env var list and manual owner steps (section 13) |
 
 ## 3. Sign-in flow and allowlist
 
@@ -97,7 +97,7 @@ Workspace roles: `owner`, `member`. Project roles: `editor`, `viewer` via `Proje
 
 - **P2-R15** `can(actor, action, resource)` is a pure function: no DB reads, default deny, table-tested (role x action x resource kind). The Members screen **draws its matrix from this function** so UI and real permissions cannot diverge.
 - **P2-R16** Invariants: at least one active owner always remains (checked in a transaction when demoting, disabling, deleting). A member cannot change their own role. Only owner changes roles. Every change is audited.
-- **P2-R17** Extension: adding a role is one matrix row plus a test group, no schema change (small enum; appending a value is an expand change).
+- **P2-R17** Extension: adding a role is a zod change on the `String` column, one matrix row, and a test group. No migration. Studio stores no DB enums (Part 10).
 - **P2-R18** v1 has a single owner: the Add member button is hidden by default (decided P2.3). Model, `can()` and tests exist from day one.
 
 ```ts
@@ -131,12 +131,12 @@ DB-stored sessions (not stateless JWT) so the owner can revoke a session or memb
 |---|---|---|---|
 | P2-R19 | Storage | `Session` table; cookie holds only a random token; DB stores **sha256 hash** | A leaked DB cannot replay tokens; revoke by deleting the row |
 | P2-R20 | Cookie name and flags | `__Host-studio.session` in production; `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`. Plain name on local http | `__Host-` forces host-only and Secure; JS cannot read; Lax blocks cross-site POST |
-| P2-R21 | CSRF token | Second cookie `__Host-studio.csrf` (HttpOnly, Secure, SameSite=Lax, Path=/, same lifetime); DB stores only `Session.csrfHash` | Section 8 (decided P2.6) |
+| P2-R21 | CSRF token | Second cookie `__Host-studio.csrf` (HttpOnly, Secure, SameSite=Lax, Path=/, same lifetime); DB stores only `Session.csrfHash` | Section 7 (decided P2.6) |
 | P2-R22 | Lifetime | 7 days sliding (refresh at most every 12 h) and **30 days absolute cap** from `createdAt` (decided P2.5) | Single-person tool: convenient without immortal sessions |
 | P2-R23 | Per request | One joined query: Session, User, Member and assigned projects; **memoized per request** via React `cache()`; `disabled` or expired state is 401 | Revocation immediate; target at most +30 ms p95 (proposed, unmeasured) |
 | P2-R24 | Revocation | Disabling or removing a member deletes all their `Session` rows in the **same transaction**. Owner has "sign out other devices" | No ghost-session window |
 | P2-R25 | Expired-session cleanup | Delete at most 100 expired rows on each sign-in, and the same delete from the daily Hobby cron (Part 10). The design stays correct if the cron never runs | Do not depend on cron for correctness |
-| P2-R26 | Not stored in `Session` | No IP (IP exists only in `AuditIp` as HMAC, section 9), no GitHub token; only a coarse device label such as "Chrome on macOS" | Less personal data (T12) |
+| P2-R26 | Not stored in `Session` | No IP (IP exists only in `AuditIp` as HMAC, section 8), no GitHub token; only a coarse device label such as "Chrome on macOS" | Less personal data (T12) |
 | P2-R27 | Secret | `AUTH_SECRET` only in the Vercel Production env; never `NEXT_PUBLIC_`; never logged | `secrets-hygiene`. Sessions are in the DB so rotating the secret should only break in-flight sign-ins (verify in S2) |
 
 ## 6. Route handler and server action protection
@@ -149,15 +149,16 @@ Figure (proposed). Every request to `/api/studio/*` passes one wrapper `defineRo
 |---|---|---|
 | P2-R28 | Wrapper `defineRoute({ action, input, handler })` for every `app/api/studio/**/route.ts`; `defineAction` for server actions | Fixed order: requestId, session (401), Origin and CSRF token for write methods (403), strict zod parse rejecting unknown fields (422), `can()` with the resource derived from input (403, or 404 if the project may not be seen), call service, map errors without stack traces |
 | P2-R29 | Services take `actor` as a mandatory first parameter | The type blocks calling a service without an actor; no service reads the session implicitly |
-| P2-R30 | `proxy.ts` only redirects cookie-less visitors to `/login` for UI pages | Not a security boundary. Matcher excludes `_next`, `/api/auth`, `/api/delivery`, `/api/health`, `/login`, `/denied`. No Prisma calls here |
+| P2-R30 | `proxy.ts` only redirects cookie-less visitors to `/login` for UI pages | Not a security boundary. Matcher excludes `_next`, `/api/auth`, `/api/delivery`, `/api/health`, `/api/cron`, `/login`, `/denied`. No Prisma calls here |
 | P2-R31 | Layouts and server components read the session to render | UI never decides permissions; a disabled button is convenience only, the server still checks |
 | P2-R32 | Status codes: 401 not signed in or dead session; 403 lacks permission for something they know exists; 404 when the project may not be seen | No existence leaks; generic messages, details only in audit and logs |
 | P2-R33 | Authenticated responses carry `Cache-Control: no-store` | CDN and bfcache do not keep session data |
 | P2-R34 | `/preview/*` (iframe) also needs a session | Not an unauthenticated read path; `frame-ancestors 'self'` |
-| P2-R35 | **`check-routes` script in the gate** lists every Studio route and server action and fails if one does not use the wrapper | Forgetting to protect a new route turns the gate red |
+| P2-R35 | **`check-routes` script in the gate** lists every Studio route and server action and fails if one does not use the wrapper. `GET /api/cron/housekeeping` is the explicit allowlist exception (P2-R64) | Forgetting to protect a new route turns the gate red |
 | P2-R36 | **Contract test:** (route, method) x (anonymous, viewer, editor, owner) must equal the full matrix above, including `project.manage`, `channel.manage`, `ops.read` and `ops.export`. Includes the two-project release test (P8-R24) and the scope-resolution test (P2-R63) for token import, `GET /api/studio/tokens?scope=`, `GET /api/studio/components/:type?scope=` and `GET /api/studio/fragments?scope=` | Catches a wrapper that is present but declares the wrong action, and a release response that leaks another project |
 | P2-R37 | Delivery API does not use this wrapper and **ignores cookies**; conversely a delivery token cannot call `/api/studio/*` | Two surfaces, two credential types (Part 9) |
 | P2-R63 | Scope or project in the path or query is resolved to a project id, then `can()`, then 404 if that project is not visible. Scope and project are never taken from the body | Shared rule for Parts 4, 5 and 6. `shared` is not a project id. It is the shared scope and uses `draft.edit.shared` or `project.read` as the route says |
+| P2-R64 | `GET /api/cron/housekeeping` is the daily Vercel Hobby cron. It is not behind `defineRoute`. It accepts only `Authorization: Bearer <CRON_SECRET>`, compared with `timingSafeEqual`, otherwise 401. Deletes are bounded and idempotent: expired `Session`, old `RateLimitBucket`, `AuditIp` past retention, and `OpsError` beyond N. `check-routes` allowlists this route. A test rejects a missing or wrong secret. The route is excluded from the P2-R30 proxy matcher | Gate test. Correctness does not depend on the cron running (P2-R25, P2-R57) |
 
 ## 7. CSRF and response headers
 
@@ -255,9 +256,8 @@ Sketch for shape review, **not executed**. Every table is **new**, so the first 
 
 ```prisma
 // SKETCH, not runnable. Names and types are fixed when the migration is written in S2.
-enum WorkspaceRole { owner member }
-enum ProjectRole   { editor viewer }
-enum MemberStatus  { active disabled }
+// No DB enums. WorkspaceRole, ProjectRole and MemberStatus are zod unions on String columns.
+// Adding a value is a zod change, no migration.
 
 // Auth library adapter tables (little data)
 model User {
@@ -299,8 +299,8 @@ model Member {                                // allowlist keyed by numeric id
   id String @id @default(cuid())
   githubId String @unique @db.VarChar(20)
   login String @db.VarChar(64)               // display only, refreshed at sign-in
-  role WorkspaceRole @default(member)
-  status MemberStatus @default(active)
+  role String @default("member") @db.VarChar(16)   // zod: owner | member
+  status String @default("active") @db.VarChar(16) // zod: active | disabled
   userId String? @unique                      // linked at first sign-in
   addedById String?
   createdAt DateTime @default(now())
@@ -313,7 +313,7 @@ model Member {                                // allowlist keyed by numeric id
 model ProjectMember {                         // per-project role (Part 3 defines Project)
   memberId String
   projectId String
-  role ProjectRole
+  role String @db.VarChar(16)                     // zod: editor | viewer
   createdAt DateTime @default(now())
   member Member @relation(fields: [memberId], references: [id], onDelete: Cascade)
   @@id([memberId, projectId])
@@ -359,7 +359,7 @@ model RateLimitBucket {                       // DB writes only after an auth-fa
 | Auth library tables | `User`, `Account`, `Session` in adapter form. Wrap the adapter so `Session` stores a token hash and `linkAccount` drops the GitHub token. `VerificationToken` is not needed (no email sign-in) |
 | Changes from t48u | `Session.csrfHash` (section 7) and table `AuditIp` (section 8). Both are new columns or tables so migrations stay expand |
 | Foreign keys | Real foreign keys if TiDB free supports them stably; otherwise `relationMode = prisma` with the indexes above. **Verify in S2** |
-| Enums | Appending a value is expand; renaming or removing a value is a destructive migration (question W) |
+| Enums | Studio uses no DB enums. These columns are `String @db.VarChar`. Adding a value is a zod change, no migration. Renaming or removing a value is an application change (question W) |
 | Indexes | `Member.githubId` unique (hot sign-in path); `Session.tokenHash` unique (hot per-request path); four `AuditLog` indexes for the section 8 filters; `AuditIp.at` for retention cleanup |
 | Sample data | Only clearly fake data (`@owner-demo`), local DB and tests only; never seed real people |
 | `Project` | Defined in Part 3; `ProjectMember.projectId` references it |
@@ -413,7 +413,7 @@ Three grey screens; data is fake. Approval state: WF-2.1, WF-2.2, WF-2.3 are all
 
 **WF-2.2 Access denied** (`/denied`, 403)
 - Heading "This account has not been granted access". Same sentence for every reason (not in list, disabled, no project) so strangers cannot probe membership; real reason only in audit. Body: "You are signed in to GitHub as @github-name-demo. This account is not in Studio's list. Ask the owner to add you." Actions: sign out, retry.
-- In-app 403 (signed-in member lacking permission): disabled buttons carry a text reason, not only dimming. Example: a viewer sees "Review & publish" disabled with chip "needs owner permission"; opening the URL directly shows a 403 page inside the shell: "You can view (viewer) in project lil.p. Publish needs owner permission." with button "Back to Dashboard".
+- In-app 403 (signed-in member lacking permission): disabled buttons carry a text reason, not only dimming. Example: an editor or a viewer sees "Review & publish" disabled with chip "owner only"; opening the URL directly shows a 403 page inside the shell: "You can view (viewer) in project lil.p. Publish needs owner permission." with button "Back to Dashboard". Review is owner only in v1 (P8-R24).
 - Other states: session revoked mid-work (next call 401: banner "Session was revoked", unsaved changes kept locally, no auto-retry, button "Back to sign-in"); member with no project (enters Studio, empty project list: "You are not assigned to any project. Ask the owner."); invalid CSRF token (banner "Request rejected because the security session changed. Reload and retry. Unsaved changes kept locally."; the client first auto-refreshes the token and retries once, banner only if the second attempt fails; no blame, no lost draft); permission lost mid-way (every route of that project returns 404, UI goes to Dashboard with a notice).
 
 **WF-2.3 Members and permissions** (`/settings/members`, owner only)
@@ -434,6 +434,7 @@ Three grey screens; data is fake. Approval state: WF-2.1, WF-2.2, WF-2.3 are all
 | Hashed IP (P2.7) | Same IP and pepper give same HMAC; different `keyVer` differs; IPv6 truncated to /64; no raw IP in DB, logs or `meta`; retention cleanup | local gate |
 | Security | Cross-site POST, missing Origin, GET with side effects, disabled member's session, DB down means deny, odd return address | local gate |
 | Owner recovery | Sign-in with `STUDIO_OWNER_GITHUB_ID` creates or keeps an active owner. `STUDIO_OWNER_RESET=1` disables other owners and deletes their sessions in one transaction and writes audit | local gate, disposable DB |
+| Cron auth | `GET /api/cron/housekeeping` with a missing or wrong secret returns 401. A matching `CRON_SECRET` runs only the bounded deletes (P2-R64) | local gate |
 | Integration | Sign-in, revoke, add and disable member on a disposable DB; migration from empty | local gate and path-filtered CI |
 | E2E (Playwright) | Sign-in flow with a **test-only fake sign-in**, flag-enabled and **refusing to run if `VERCEL_ENV` is set**; screenshots of the 3 wireframe screens at 1280 and 430 px | on a locally run production build |
 | UI | Min 44 px buttons, `:focus-visible`, errors with `aria-live`, narrow screens scroll inside table frames | `web-interface-review` |
@@ -446,6 +447,7 @@ Three grey screens; data is fake. Approval state: WF-2.1, WF-2.2, WF-2.3 are all
 | `STUDIO_OWNER_GITHUB_ID` | Vercel, Production | no | numeric owner id. A matching sign-in is always an active owner |
 | `STUDIO_OWNER_RESET` | Vercel, Production | no | Set to `1` for one owner sign-in, then remove. Disables other owners and deletes their sessions |
 | `AUDIT_IP_PEPPER_<n>`, `AUDIT_IP_PEPPER_CURRENT` | Vercel, Production only | pepper yes, CURRENT no | random at least 32 bytes, versioned (section 8); not on previews |
+| `CRON_SECRET` | Vercel, Production only | yes | Bearer secret for `GET /api/cron/housekeeping` (P2-R64). Not on previews |
 | DB connection URL | Vercel, Production | yes | Part 10; never in repo, logs or previews |
 
 - **P2-R60** Manual owner steps (agents never see values): create the GitHub OAuth App with callback `STUDIO_ORIGIN/api/auth/callback/github`; paste values into Vercel Production. Previews do not have these variables (decided P2.8).
