@@ -54,7 +54,7 @@ export function BuilderVersionActions({
   const [refresh, setRefresh] = useState(0);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const historyRef = useRef<HTMLButtonElement>(null);
-  const restoreTriggerRef = useRef<HTMLButtonElement>(null);
+  const restoreTriggerRef = useRef<HTMLButtonElement | null>(null);
   const listVersionsRef = useRef(listVersions);
   listVersionsRef.current = listVersions;
 
@@ -117,7 +117,7 @@ export function BuilderVersionActions({
             {t('versions.history')}
           </Button>
         </SheetTrigger>
-        <SheetContent className="cms-builder-version-sheet" aria-label={t('versions.history')}>
+        <SheetContent aria-label={t('versions.history')}>
           <SheetTitle>{t('versions.history')}</SheetTitle>
           {loading && <p role="status">{t('versions.loading')}</p>}
           {error && !loading && (
@@ -196,6 +196,7 @@ export function BuilderVersionActions({
                 if (!pending) {
                   setRestoreVersion(null);
                   setRestoreFailed(false);
+                  restoreTriggerRef.current?.focus();
                 }
               }}
             >
@@ -210,6 +211,7 @@ export function BuilderVersionActions({
                   if (success) {
                     setRestoreVersion(null);
                     setOpen(false);
+                    historyRef.current?.focus();
                   } else setRestoreFailed(true);
                 });
               }}

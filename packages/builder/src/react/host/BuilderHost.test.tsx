@@ -28,10 +28,7 @@ it('publishes only the acknowledged tree revision and refreshes it before furthe
   await screen.findByText('Draft saved');
   fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
   await screen.findByText('Published · draft is ready for further edits');
-  expect(draft.publish).toHaveBeenCalled();
-  const publishCall = vi.mocked(draft.publish).mock.calls[0];
-  expect(publishCall?.[0]).toBe('ideas');
-  expect(publishCall?.[1]).toBe('8');
+  expect(draft.publish).toHaveBeenCalledWith('ideas', '8', undefined);
   expect(draft.load).toHaveBeenCalledTimes(3);
 });
 
@@ -156,7 +153,14 @@ it('announces a localized restore failure inside the active VI confirmation', as
 
 it('owns composition and undo/redo without saving local-only studies', async () => {
   const draft = createHostTestDraft();
-  render(<BuilderHost pageKey="home" userId={10} ports={createHostTestPorts({ draft })} />);
+  render(
+    <BuilderHost
+      pageKey="study"
+      userId={10}
+      localStudy
+      ports={createHostTestPorts({ draft })}
+    />,
+  );
   const palette = screen.getByRole('complementary', { name: 'Components' });
   fireEvent.click(within(palette).getByRole('button', { name: 'Section' }));
   expect(document.querySelectorAll('[data-node-type="section"]')).toHaveLength(1);
@@ -356,4 +360,92 @@ it('hides publish and restore when capability flags are false', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Version history' }));
   await screen.findByText('Version 1');
   expect(screen.queryByRole('button', { name: 'Restore draft 1' })).toBeNull();
+});
+
+it('does not save, activate, or apply recovery when canEdit is false', async () => {
+  const draft = createHostTestDraft();
+  vi.mocked(draft.load).mockResolvedValue({ mode: 'tree', revision: '8', tree: emptyTree });
+  const recovered = {
+    ...emptyTree,
+    root: {
+      ...emptyTree.root,
+      sections: [{ id: 's1', type: 'section', responsive: { base: {} }, content: [] }],
+    },
+  };
+  localStorage.setItem(
+    'cms-builder-recovery:10:ideas',
+    JSON.stringify({ at: Date.now(), tree: recovered }),
+  );
+  render(
+    <BuilderHost
+      pageKey="ideas"
+      userId={10}
+      ports={createHostTestPorts({
+        draft,
+        permissions: { canEdit: false, canPublish: false, canRestore: false },
+      })}
+    />,
+  );
+  await screen.findByText('Draft saved');
+  const recovery = await screen.findByRole('region', { name: 'Restore local edits' });
+  expect(within(recovery).queryByRole('button', { name: 'Restore local edits' })).toBeNull();
+  fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Redo' }));
+  expect(draft.save).not.toHaveBeenCalled();
+  expect(draft.activate).not.toHaveBeenCalled();
+  expect(document.querySelectorAll('[data-node-type="section"]')).toHaveLength(0);
+});
+
+it('still allows navigation and selection when canEdit is false', async () => {
+  const draft = createHostTestDraft();
+  vi.mocked(draft.load).mockResolvedValue({ mode: 'tree', revision: '8', tree: emptyTree });
+  render(
+    <BuilderHost
+      pageKey="ideas"
+      userId={10}
+      ports={createHostTestPorts({
+        draft,
+        permissions: { canEdit: false, canPublish: true, canRestore: true },
+      })}
+    />,
+  );
+  await screen.findByText('Draft saved');
+  const palette = screen.getByRole('complementary', { name: 'Components' });
+  expect(within(palette).getByRole('button', { name: /Section/ })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  const layers = screen.getByRole('tree', { name: 'Layers' });
+  const pageNode = within(layers).getByRole('treeitem', { name: /Page/ });
+  expect(pageNode).toHaveAttribute('aria-selected', 'true');
+  expect(layers).toBeVisible();
+});
+
+it('returns focus to the history trigger after a successful restore', async () => {
+  const draft = createHostTestDraft();
+  vi.mocked(draft.load).mockResolvedValue({ mode: 'tree', revision: '8', tree: emptyTree });
+  vi.mocked(draft.restore).mockResolvedValue({ mode: 'tree', revision: '9', tree: emptyTree });
+  const listVersions = vi.fn(async () => [
+    { version: 2, publishedAt: '2026-11-15T00:00:00Z' },
+  ]);
+  render(
+    <BuilderHost
+      pageKey="ideas"
+      userId={10}
+      ports={createHostTestPorts({ draft, listVersions })}
+    />,
+  );
+  await screen.findByText('Draft saved');
+  const history = screen.getByRole('button', { name: 'Version history' });
+  history.focus();
+  fireEvent.click(history);
+  const restoreRow = await screen.findByRole('button', { name: 'Restore draft 2' });
+  restoreRow.focus();
+  fireEvent.click(restoreRow);
+  fireEvent.click(
+    within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Restore draft' }),
+  );
+  await screen.findByText('Version restored to draft · publish separately to make it public');
+  await waitFor(() => expect(document.activeElement).toBe(history));
 });

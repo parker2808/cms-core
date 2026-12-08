@@ -48,8 +48,7 @@ number, it falls back to the raw `value` string.
 `BuilderHost` owns the editing session for one page: loads the active draft through `draft.load`,
 debounced autosave with expected revision, local recovery, undo and redo, and publish or restore via
 `BuilderVersionActions`. Pass `userId` for recovery keys and `BuilderHostInputPorts` (include `draft`; the host fills
-`DraftTransport` internally). Use `localStudy` or `pageKey`
-`home` for local-only composition without remote I/O.
+`DraftTransport` internally). Pass `localStudy={true}` for local-only composition without remote I/O.
 
 | Port | Role |
 | --- | --- |
@@ -61,7 +60,7 @@ debounced autosave with expected revision, local recovery, undo and redo, and pu
 | `recoveryStorage` | Persist local recovery (for example `localStorage`) |
 | `listVersions` | Published version list for the history sheet |
 | `permissions.canPublish` / `canRestore` | Show publish or restore controls |
-| `permissions.canEdit` | Gate mutations (navigation and history stay available when false) |
+| `permissions.canEdit` | Gate mutations, undo, redo, recovery apply, and activate (navigation and selection stay available when false) |
 
 ## BuilderShell composition
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useRef } from 'react';
 
 import { BuilderProvider } from '../context/builder-context';
 import type { BuilderHostInputPorts, BuilderHostPorts } from '../ports';
@@ -15,27 +15,31 @@ export type BuilderHostProps = {
   pageKey: string;
   userId: number;
   ports: BuilderHostInputPorts;
-  /** Skip remote load and autosave (default when `pageKey` is `home`). */
+  /** Skip remote load and autosave; default false. */
   localStudy?: boolean;
 };
 
-export function BuilderHost({ pageKey, userId, ports: inputPorts, localStudy }: BuilderHostProps) {
-  const study = localStudy ?? pageKey === 'home';
-  const { i18n } = inputPorts;
+export function BuilderHost({ pageKey, userId, ports: inputPorts, localStudy = false }: BuilderHostProps) {
+  const { i18n, permissions, ui } = inputPorts;
   const session = useBuilderHostSession({
     pageKey,
     userId,
     inputPorts,
-    localStudy: study,
+    localStudy,
     t: i18n.t,
   });
 
-  const ports: BuilderHostPorts = useMemo(
-    () => ({ ...inputPorts, transport: session.transport }),
-    [inputPorts, session.transport],
-  );
+  const portsRef = useRef<BuilderHostPorts | null>(null);
+  if (!portsRef.current) {
+    portsRef.current = { ...inputPorts, transport: session.transport };
+  } else {
+    Object.assign(portsRef.current, inputPorts);
+    portsRef.current.transport = session.transport;
+  }
+  const ports = portsRef.current;
 
-  const { Button } = inputPorts.ui;
+  const { Button } = ui;
+  const { canEdit } = permissions;
 
   if (session.mode === 'loading') {
     return (
@@ -60,7 +64,7 @@ export function BuilderHost({ pageKey, userId, ports: inputPorts, localStudy }: 
             status: session.versionMessage ?? session.shownStatus,
             versionPending: session.versionPending || session.versionBlocked,
             versionControls:
-              !study ? (
+              !localStudy ? (
                 <BuilderVersionActions
                   pageKey={pageKey}
                   canPublish={session.canPublishVersion}
@@ -77,7 +81,7 @@ export function BuilderHost({ pageKey, userId, ports: inputPorts, localStudy }: 
                   type="button"
                   variant="outline"
                   onClick={() => session.travel('undo')}
-                  disabled={!session.historySize.past}
+                  disabled={!canEdit || !session.historySize.past}
                   aria-label={i18n.t('host.undo')}
                 >
                   {i18n.t('host.undo')}
@@ -86,12 +90,12 @@ export function BuilderHost({ pageKey, userId, ports: inputPorts, localStudy }: 
                   type="button"
                   variant="outline"
                   onClick={() => session.travel('redo')}
-                  disabled={!session.historySize.future}
+                  disabled={!canEdit || !session.historySize.future}
                   aria-label={i18n.t('host.redo')}
                 >
                   {i18n.t('host.redo')}
                 </Button>
-                {session.mode === 'legacy' && (
+                {canEdit && session.mode === 'legacy' && (
                   <Button type="button" onClick={() => void session.activate()}>
                     {i18n.t('host.activate')}
                   </Button>
@@ -123,9 +127,11 @@ export function BuilderHost({ pageKey, userId, ports: inputPorts, localStudy }: 
           className="cms-builder-host-recovery"
         >
           <p>{i18n.t('host.dirty')}</p>
-          <Button type="button" onClick={() => session.applyRecovery(session.recovery!)}>
-            {i18n.t('host.restoreLocal')}
-          </Button>
+          {canEdit ? (
+            <Button type="button" onClick={() => session.applyRecovery(session.recovery!)}>
+              {i18n.t('host.restoreLocal')}
+            </Button>
+          ) : null}
           <Button type="button" variant="outline" onClick={session.dismissRecovery}>
             {i18n.t('host.dismissRecovery')}
           </Button>

@@ -35,6 +35,21 @@ const empty: TreeDocument = {
   root: { id: 'page', type: 'page', responsive: { base: {} }, sections: [] },
 };
 
+function initialHistory(localStudy: boolean, bootstrap?: BuilderDraftSnapshot) {
+  if (localStudy) return createTreeHistory(empty, 'page');
+  if (bootstrap?.tree) return createTreeHistory(bootstrap.tree, 'page');
+  return createTreeHistory(empty, 'page');
+}
+
+function initialMode(
+  localStudy: boolean,
+  bootstrap: BuilderDraftSnapshot | undefined,
+): 'local' | 'loading' | 'active' {
+  if (localStudy) return 'local';
+  if (bootstrap?.tree) return 'active';
+  return 'loading';
+}
+
 function useLatestRef<T>(value: T) {
   const ref = useRef(value);
   ref.current = value;
@@ -55,17 +70,29 @@ export function useBuilderHostSession({
   t: BuilderTranslate;
 }) {
   const portsRef = useLatestRef(inputPorts);
+  const pageKeyRef = useLatestRef(pageKey);
   const registryRef = useLatestRef(inputPorts.blockMeta.registry);
   const registry = registryRef.current;
-  const recoveryStorage = inputPorts.recoveryStorage;
+  const recoveryStorageRef = useLatestRef(inputPorts.recoveryStorage);
   const key = recoveryKey(userId, pageKey);
+  const bootstrapDraft = inputPorts.bootstrapDraft;
+  const bootstrapSnapshot =
+    bootstrapDraft?.mode === 'tree' && bootstrapDraft.tree
+      ? { tree: bootstrapDraft.tree, revision: bootstrapDraft.revision }
+      : undefined;
 
-  const history = useRef<TreeHistory>(createTreeHistory(empty, 'page'));
+  const history = useRef<TreeHistory>(initialHistory(localStudy, bootstrapSnapshot));
   const [propertyDrafts] = useState(() => new Map<string, PropertyDraft>());
-  const [state, setState] = useState({ document: empty, selectedId: 'page' });
-  const [historySize, setHistorySize] = useState({ past: 0, future: 0 });
+  const [state, setState] = useState({
+    document: history.current.document,
+    selectedId: history.current.selectedId ?? 'page',
+  });
+  const [historySize, setHistorySize] = useState({
+    past: history.current.past.length,
+    future: history.current.future.length,
+  });
   const [mode, setMode] = useState<'local' | 'loading' | 'legacy' | 'active' | 'unavailable'>(() =>
-    localStudy ? 'local' : 'loading',
+    initialMode(localStudy, bootstrapSnapshot),
   );
   const [status, setStatus] = useState<AutosaveState['status']>('saved');
   const online = useSyncExternalStore(subscribeOnline, readOnline, () => true);
@@ -80,27 +107,23 @@ export function useBuilderHostSession({
   const [versionMessage, setVersionMessage] = useState<string | null>(null);
   const versionInFlight = useRef(false);
 
-  const transportRef = useRef<DraftTransport>({
-    save: async () => ({ tree: empty, revision: '0' }),
-    read: async () => ({ tree: empty, revision: '0' }),
-  });
-  transportRef.current = {
+  const transport = useRef<DraftTransport>({
     save: ({ tree, expectedRevision }) =>
       saveBuilderDraft(
-        pageKey,
+        pageKeyRef.current,
         tree,
         expectedRevision,
         portsRef.current.draft.save,
         registryRef.current,
       ),
     read: () =>
-      readActiveBuilderDraft(pageKey, portsRef.current.draft.load, registryRef.current),
-  };
+      readActiveBuilderDraft(pageKeyRef.current, portsRef.current.draft.load, registryRef.current),
+  }).current;
 
   const createAutosave = useCallback((draft: BuilderDraftSnapshot) => {
     return new DraftAutosave(
       draft,
-      transportRef.current,
+      transport,
       {
         schedule: (callback, delay) => setTimeout(callback, delay),
         cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
@@ -118,7 +141,18 @@ export function useBuilderHostSession({
   useEffect(() => {
     let cancelled = false;
     if (localStudy) return;
-    const { draft, recoveryStorage: storage } = portsRef.current;
+    const { draft, recoveryStorage: storage, bootstrapDraft: bootstrap } = portsRef.current;
+    if (bootstrap?.mode === 'tree' && bootstrap.tree) {
+      recoveryBaseline.current = history.current.document;
+      autosave.current = createAutosave({ tree: bootstrap.tree, revision: bootstrap.revision });
+      const stored = readRecovery(key, registry, storage);
+      if (stored && JSON.stringify(stored) !== JSON.stringify(bootstrap.tree)) setRecovery(stored);
+      return () => {
+        cancelled = true;
+        autosave.current?.dispose();
+        autosave.current = null;
+      };
+    }
     void draft
       .load(pageKey)
       .then((response) => {
@@ -156,24 +190,25 @@ export function useBuilderHostSession({
         snapshot.status === 'saved' &&
         JSON.stringify(snapshot.local) === JSON.stringify(history.current.document)
       ) {
-        clearRecovery(key, recoveryStorage);
+        clearRecovery(key, recoveryStorageRef.current);
         setRecoveryFailed(false);
       }
     }, 250);
     return () => window.clearInterval(interval);
-  }, [key, mode, recovery, recoveryStorage]);
+  }, [key, mode, recovery]);
 
   const changed = useCallback(
     (next: TreeHistory) => {
       present(next);
       setVersionMessage(null);
-      if (!localStudy) {
-        setRecoveryFailed(recovery ? true : !writeRecovery(key, next.document, registry, recoveryStorage));
+      if (!localStudy && portsRef.current.permissions.canEdit) {
+        const storage = recoveryStorageRef.current;
+        setRecoveryFailed(recovery ? true : !writeRecovery(key, next.document, registry, storage));
         autosave.current?.edit(next.document);
         setStatus(autosave.current?.state.status ?? 'dirty');
       }
     },
-    [key, localStudy, present, recovery, recoveryStorage, registry],
+    [key, localStudy, present, recovery, registry],
   );
 
   useEffect(() => {
@@ -188,6 +223,9 @@ export function useBuilderHostSession({
 
   const onDispatch = useCallback(
     (command: BuilderCommand): CompositionResult => {
+      if (!portsRef.current.permissions.canEdit && command.type !== 'select') {
+        return { ok: false, document: history.current.document, reason: 'INVALID_TREE' };
+      }
       if ((versionInFlight.current || versionBlocked) && command.type !== 'select')
         return { ok: false, document: history.current.document, reason: 'INVALID_TREE' };
       const update = commitComposition(history.current, command, registry);
@@ -202,6 +240,7 @@ export function useBuilderHostSession({
 
   const onEdit = useCallback(
     (operation: TreeOperation, typing?: boolean) => {
+      if (!portsRef.current.permissions.canEdit) return 'INVALID_TREE';
       if (versionInFlight.current || versionBlocked) return 'INVALID_TREE';
       const update = commitProperty(history.current, operation, registry, typing);
       if (!update.error && update.history !== history.current) changed(update.history);
@@ -216,6 +255,7 @@ export function useBuilderHostSession({
 
   const travel = useCallback(
     (direction: 'undo' | 'redo') => {
+      if (!portsRef.current.permissions.canEdit) return;
       if (versionInFlight.current || versionBlocked) return;
       const next =
         direction === 'undo' ? undoTreeHistory(history.current) : redoTreeHistory(history.current);
@@ -226,6 +266,7 @@ export function useBuilderHostSession({
 
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
+      if (!portsRef.current.permissions.canEdit) return;
       if (!(event.metaKey || event.ctrlKey) || editableTarget(event.target)) return;
       const keyName = event.key.toLowerCase();
       if (keyName === 'z' || keyName === 'y') {
@@ -238,6 +279,7 @@ export function useBuilderHostSession({
   }, [travel]);
 
   const activate = useCallback(async () => {
+    if (!portsRef.current.permissions.canEdit) return;
     try {
       const { draft, recoveryStorage: storage } = portsRef.current;
       const remote = await draft.load(pageKey);
@@ -276,6 +318,7 @@ export function useBuilderHostSession({
   }, []);
 
   const retry = useCallback(async () => {
+    if (!portsRef.current.permissions.canEdit) return;
     const controller = autosave.current;
     if (!controller) return;
     const remote = await controller.review();
@@ -300,6 +343,7 @@ export function useBuilderHostSession({
   }, [pageKey]);
 
   const reload = useCallback(() => {
+    if (!portsRef.current.permissions.canEdit) return;
     const controller = autosave.current;
     if (
       !controller?.state.remote?.tree ||
@@ -307,11 +351,11 @@ export function useBuilderHostSession({
     )
       return;
     present(createTreeHistory(controller.state.local, 'page'));
-    clearRecovery(key, recoveryStorage);
+    clearRecovery(key, recoveryStorageRef.current);
     setStatus('saved');
     setReviewOpen(false);
     setRemoteAvailable(false);
-  }, [key, present, recoveryStorage]);
+  }, [key, present]);
 
   const { permissions } = inputPorts;
 
@@ -411,7 +455,7 @@ export function useBuilderHostSession({
             present(createTreeHistory(empty, 'page'));
             setMode('legacy');
           } else throw new Error('Invalid restored draft');
-          clearRecovery(key, recoveryStorage);
+          clearRecovery(key, recoveryStorageRef.current);
           setRecoveryFailed(false);
           setVersionMessage(t('host.restored'));
         }
@@ -443,7 +487,6 @@ export function useBuilderHostSession({
       permissions.canPublish,
       permissions.canRestore,
       present,
-      recoveryStorage,
       t,
       verifiedRevision,
     ],
@@ -478,20 +521,22 @@ export function useBuilderHostSession({
 
   const applyRecovery = useCallback(
     (tree: TreeDocument) => {
+      if (!portsRef.current.permissions.canEdit) return;
       changed(createTreeHistory(tree, 'page'));
-      setRecoveryFailed(!writeRecovery(key, tree, registry, recoveryStorage));
+      setRecoveryFailed(!writeRecovery(key, tree, registry, recoveryStorageRef.current));
       setRecovery(undefined);
     },
-    [changed, key, recoveryStorage, registry],
+    [changed, key, registry],
   );
 
   const dismissRecovery = useCallback(() => {
     setRecovery(undefined);
+    const storage = recoveryStorageRef.current;
     if (JSON.stringify(history.current.document) === JSON.stringify(recoveryBaseline.current)) {
-      clearRecovery(key, recoveryStorage);
+      clearRecovery(key, storage);
       setRecoveryFailed(false);
-    } else setRecoveryFailed(!writeRecovery(key, history.current.document, registry, recoveryStorage));
-  }, [key, recoveryStorage, registry]);
+    } else setRecoveryFailed(!writeRecovery(key, history.current.document, registry, storage));
+  }, [key, registry]);
 
   const closeReview = useCallback(() => {
     setReviewOpen(false);
@@ -512,7 +557,7 @@ export function useBuilderHostSession({
     reviewOpen,
     remoteAvailable,
     status,
-    transport: transportRef.current,
+    transport,
     onDispatch,
     onEdit,
     onEndTyping,

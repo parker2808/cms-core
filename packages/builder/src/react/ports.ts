@@ -10,6 +10,7 @@ import type {
 
 import type {
   ActivateBuilderDraft,
+  BuilderDraftResponse,
   LoadBuilderDraft,
   PublishBuilderDraft,
   RestoreBuilderVersion,
@@ -280,6 +281,11 @@ export type BuilderHostPorts = {
   listVersions?: ListVersionsFn;
 };
 
-export type BuilderHostInputPorts = Omit<BuilderHostPorts, 'transport'>;
+export type BuilderHostInputPorts = Omit<BuilderHostPorts, 'transport'> & {
+  /** Optional tree snapshot for synchronous SSR or hydration without waiting on `draft.load`. */
+  bootstrapDraft?: BuilderDraftResponse;
+};
+
+export type { BuilderDraftResponse };
 
 export type { BuilderPorts, DraftTransport, RecoveryStorage };
