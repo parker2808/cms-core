@@ -1,10 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, type Mock, vi } from 'vitest';
 
-import type { ListVersionsFn } from '../ports';
-
 import type { BuilderState } from '../../core/canvas/commands';
 import { BuilderProvider } from '../context/builder-context';
+import type { ListVersionsFn } from '../ports';
 import { BuilderShellHostProvider } from '../shell/shell-host-context';
 import { createHostTestDraft, createHostTestPorts } from '../test/host-test-ports';
 import { BuilderVersionActions } from './BuilderVersionActions';
