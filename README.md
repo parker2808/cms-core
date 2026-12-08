@@ -34,8 +34,9 @@ Key `./release` symbols: `ReleaseEnvelope`, `readRelease`, `TOKEN_SCHEMA`, `reso
 
 Studio field labels (P5-R3): `STUDIO_FIELD_LABELS` maps each of the 10 `STUDIO_COMPONENTS`
 types to prop field paths with `{ en, vi }` strings. `getStudioLabel(type, fieldPath, locale)`
-returns the label, falls back from unknown locales to `en`, and returns the path when a field
-is missing. Vietnamese text lives only in those label values; use this map with
+returns the label, matches locales by base language (case-insensitive, including region tags
+like `vi-VN`), falls back unknown locales to `en`, returns the path for unknown components or
+fields, and returns the path when a field is missing. Vietnamese text lives only in those label values; use this map with
 `schemaToFields` from `./react` via `labelFor: (path) => getStudioLabel(type, path, locale)`.
 
 Generic blocks on `./blocks` (schema-only, React-free): `page-header`, `prose`, `cta-band`,
@@ -52,6 +53,9 @@ exports `renderProseMarkdown` for the `prose` block using pinned `unified`, `rem
 `remark-rehype`, `rehype-sanitize`, `rehype-stringify`, and `unist-util-visit`. Browser entries
 do not import those packages. Prose markdown allows `h2` through `h4` only: `h1` and `h5` or
 deeper headings render as plain text without heading tags.
+`normalizeProseHref` keeps only `https:` URLs or root-relative paths whose path segments
+are ASCII after decoding; percent-encoded non-ASCII segments such as `/li%C3%AAn` are
+rejected, same as literal non-ASCII in `https` paths.
 
 Deep export and gate detail: [docs/agent-rules.md](docs/agent-rules.md).
 

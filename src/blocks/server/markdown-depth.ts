@@ -1,6 +1,8 @@
 import { PROSE_MARKDOWN_MAX_DEPTH, ProseRenderError } from './constants';
 
-const LIST_BLOCKQUOTE_PAIR = /^[-*+]\s+>\s+/;
+const MARKER_RUN_CHAR_LIMIT = 2001;
+const LIST_BLOCKQUOTE_PAIR = /^(?:[-*+]\s+>\s+|\d+[.)]\s+>\s+)/;
+const BLOCKQUOTE_LIST_PAIR = /^>\s+(?:[-*+]\s+|\d+[.)]\s+)/;
 const LIST_ITEM_PREFIX = /^(?:-\s+|\*\s+|\+\s+|\d+[.)]\s+)/;
 
 function blockquoteDepth(line: string): number {
@@ -12,9 +14,13 @@ function blockquoteDepth(line: string): number {
 function listBlockquoteChainDepth(line: string): number {
   let rest = line.trimStart();
   let pairs = 0;
-  while (LIST_BLOCKQUOTE_PAIR.test(rest)) {
+  while (LIST_BLOCKQUOTE_PAIR.test(rest) || BLOCKQUOTE_LIST_PAIR.test(rest)) {
     pairs += 1;
-    rest = rest.replace(LIST_BLOCKQUOTE_PAIR, '');
+    if (LIST_BLOCKQUOTE_PAIR.test(rest)) {
+      rest = rest.replace(LIST_BLOCKQUOTE_PAIR, '');
+    } else {
+      rest = rest.replace(BLOCKQUOTE_LIST_PAIR, '');
+    }
   }
   return pairs * 2;
 }
@@ -22,11 +28,15 @@ function listBlockquoteChainDepth(line: string): number {
 function consecutiveListMarkerDepth(line: string): number {
   let rest = line.trimStart();
   let markers = 0;
+  let markerChars = 0;
   while (LIST_ITEM_PREFIX.test(rest)) {
+    const match = LIST_ITEM_PREFIX.exec(rest);
+    if (!match) break;
     markers += 1;
-    rest = rest.replace(LIST_ITEM_PREFIX, '');
+    markerChars += match[0].length;
+    rest = rest.slice(match[0].length);
   }
-  if (markers > 0 && markers * 2 + rest.length > 2001) {
+  if (markers > 0 && markerChars > MARKER_RUN_CHAR_LIMIT) {
     return PROSE_MARKDOWN_MAX_DEPTH + 1;
   }
   return markers;

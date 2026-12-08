@@ -7,6 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { genericBlockPropSchemas } from '@parker2808/cms-core/blocks';
 import { schemaToFields } from '@parker2808/cms-core/react';
 import {
+  assertStudioFieldLabelKeysMatch,
+  assertStudioFieldLabelKeysMatchComponents,
+  assertStudioFieldLabelsComplete,
   getStudioLabel,
   STUDIO_COMPONENTS,
   STUDIO_FIELD_LABELS,
@@ -36,9 +39,11 @@ function collectFieldPaths(type) {
 }
 
 test('P5-R3 every Studio item field has EN and VI labels', () => {
+  assert.doesNotThrow(() => assertStudioFieldLabelKeysMatchComponents());
   for (const type of STUDIO_COMPONENTS) {
     const paths = collectFieldPaths(type);
     const labels = STUDIO_FIELD_LABELS[type];
+    assertStudioFieldLabelsComplete(labels, type, paths);
     for (const path of paths) {
       assert.ok(Object.hasOwn(labels, path), `${type}.${path}`);
       const entry = labels[path];
@@ -58,24 +63,48 @@ test('P5-R3 every Studio item field has EN and VI labels', () => {
 });
 
 test('mutation: completeness guard fails when a label row is removed', () => {
-  function assertLabelsComplete(labels, type) {
-    for (const path of collectFieldPaths(type)) {
-      if (!Object.hasOwn(labels, path)) {
-        throw new Error(`missing ${type}.${path}`);
-      }
-    }
-  }
-  assertLabelsComplete(STUDIO_FIELD_LABELS.button, 'button');
+  const paths = collectFieldPaths('button');
+  assertStudioFieldLabelsComplete(STUDIO_FIELD_LABELS.button, 'button', paths);
   const broken = { ...STUDIO_FIELD_LABELS.button };
   delete broken.label;
-  assert.throws(() => assertLabelsComplete(broken, 'button'), /missing button\.label/);
+  assert.throws(
+    () => assertStudioFieldLabelsComplete(broken, 'button', paths),
+    /missing button\.label/,
+  );
+});
+
+test('mutation: component and label key sets stay aligned both ways', () => {
+  const labelKeys = Object.keys(STUDIO_FIELD_LABELS).sort();
+  const componentKeys = [...STUDIO_COMPONENTS].sort();
+  assert.deepEqual(labelKeys, componentKeys);
+  assert.throws(
+    () =>
+      assertStudioFieldLabelKeysMatch(STUDIO_COMPONENTS, {
+        ...STUDIO_FIELD_LABELS,
+        orphan: { x: { en: 'X', vi: 'X' } },
+      }),
+    /labels without component orphan/,
+  );
+  const missingButton = { ...STUDIO_FIELD_LABELS };
+  delete missingButton.button;
+  assert.throws(
+    () => assertStudioFieldLabelKeysMatch(STUDIO_COMPONENTS, missingButton),
+    /component without labels button/,
+  );
 });
 
 test('P5-R3 getStudioLabel falls back to en and returns field path when missing', () => {
   assert.equal(getStudioLabel('button', 'label', 'en'), 'Label');
   assert.equal(getStudioLabel('button', 'label', 'vi'), 'Nhãn');
+  assert.equal(getStudioLabel('button', 'label', 'VI'), 'Nhãn');
+  assert.equal(getStudioLabel('button', 'label', 'vi-VN'), 'Nhãn');
+  assert.equal(getStudioLabel('button', 'label', 'en-US'), 'Label');
   assert.equal(getStudioLabel('button', 'label', 'fr'), 'Label');
   assert.equal(getStudioLabel('button', 'missing', 'en'), 'missing');
+  assert.equal(getStudioLabel('not-a-component', 'missing', 'en'), 'missing');
+  assert.equal(getStudioLabel('button', '__proto__', 'en'), '__proto__');
+  assert.equal(getStudioLabel('button', 'constructor', 'en'), 'constructor');
+  assert.equal(getStudioLabel('button', 'toString', 'en'), 'toString');
 });
 
 test('P5-R3 label strings stay free of dashes, markup, and template placeholders', () => {
@@ -92,6 +121,11 @@ test('P5-R3 label strings stay free of dashes, markup, and template placeholders
       }
     }
   }
+});
+
+test('P5-R3 page-header and cta-band share VI label for Intro', () => {
+  assert.equal(STUDIO_FIELD_LABELS['page-header'].intro.vi, 'Giới thiệu');
+  assert.equal(STUDIO_FIELD_LABELS['cta-band'].intro.vi, 'Giới thiệu');
 });
 
 test('schemaToFields can build Studio fields from package labels', () => {

@@ -131,6 +131,7 @@ test('normalizeProseHref strips literal bidi on relative paths and rejects encod
 
 test('P5-R7 relative and https paths reject non-ASCII path segments consistently', () => {
   assert.equal(normalizeProseHref('/liên-hệ'), null);
+  assert.equal(normalizeProseHref('/li%C3%AAn'), null);
   assert.equal(normalizeProseHref('/path%20ok'), '/path%20ok');
   assert.equal(normalizeProseHref('https://example.test/liên'), null);
   assert.equal(normalizeProseHref('https://example.test/path%20ok'), 'https://example.test/path%20ok');
@@ -163,10 +164,29 @@ test('P5 limits: list-blockquote chains beyond depth fail closed', () => {
 });
 
 test('P5 limits: long hyphen list marker run fails closed before remark', () => {
-  const run = `${'- '.repeat(2001)}text\n`;
+  const run = `${'- '.repeat(1001)}text\n`;
   assert.throws(() => renderProseMarkdown(run), (error) => {
     return error instanceof ProseRenderError && error.code === 'PROSE_MARKDOWN_TOO_DEEP';
   });
+});
+
+test('S1e fix: single long list item text does not trip marker-run depth guard', () => {
+  const body = 'a'.repeat(4000);
+  for (const prefix of ['- ', '* ', '+ ', '1. ']) {
+    const md = `${prefix}${body}\n`;
+    const html = renderProseMarkdown(md);
+    assert.ok(html.includes(body.slice(0, 200)), prefix);
+  }
+  assert.doesNotThrow(() => renderProseMarkdown(`- ${'a'.repeat(1990)}\n`));
+  assert.doesNotThrow(() => renderProseMarkdown(`- ${'a'.repeat(2000)}\n`));
+});
+
+test('S1e fix: marker-only depth probes reject long runs but not item text alone', () => {
+  assert.doesNotThrow(() => renderProseMarkdown(`- ${'a'.repeat(1990)}\n`));
+  assert.throws(() => renderProseMarkdown(`${'- '.repeat(1001)}x\n`), (error) => {
+    return error instanceof ProseRenderError && error.code === 'PROSE_MARKDOWN_TOO_DEEP';
+  });
+  assert.doesNotThrow(() => renderProseMarkdown(`1. ${'a'.repeat(2000)}\n`));
 });
 
 test('P5 limits: deep asterisk, plus, and ordered list marker runs fail closed', () => {
@@ -182,6 +202,17 @@ test('P5 limits: deep asterisk, plus, and ordered list marker runs fail closed',
 test('P5 limits: list-blockquote chains with asterisk markers fail closed', () => {
   const deep = `${'* > '.repeat(PROSE_MARKDOWN_MAX_DEPTH / 2 + 2)}text\n`;
   assert.throws(() => renderProseMarkdown(deep), (error) => {
+    return error instanceof ProseRenderError && error.code === 'PROSE_MARKDOWN_TOO_DEEP';
+  });
+});
+
+test('S1e fix: ordered list-blockquote marker chains count toward depth guard', () => {
+  const deepOrdered = `${'1. > '.repeat(PROSE_MARKDOWN_MAX_DEPTH / 2 + 2)}text\n`;
+  assert.throws(() => renderProseMarkdown(deepOrdered), (error) => {
+    return error instanceof ProseRenderError && error.code === 'PROSE_MARKDOWN_TOO_DEEP';
+  });
+  const reversed = `${'> 1. '.repeat(PROSE_MARKDOWN_MAX_DEPTH / 2 + 2)}text\n`;
+  assert.throws(() => renderProseMarkdown(reversed), (error) => {
     return error instanceof ProseRenderError && error.code === 'PROSE_MARKDOWN_TOO_DEEP';
   });
 });

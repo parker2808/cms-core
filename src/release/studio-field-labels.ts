@@ -46,27 +46,73 @@ export const STUDIO_FIELD_LABELS = {
   },
   'cta-band': {
     title: { en: 'Title', vi: 'Tiêu đề' },
-    intro: { en: 'Intro', vi: 'Đoạn mở đầu' },
+    intro: { en: 'Intro', vi: 'Giới thiệu' },
     showEmail: { en: 'Show email', vi: 'Hiện email' },
     showSocial: { en: 'Show social links', vi: 'Hiện liên kết mạng xã hội' },
   },
 } as const satisfies StudioFieldLabelMap;
 
-const localeIsVi = (locale: string): locale is 'vi' => locale === 'vi';
+function resolveStudioLabelLocale(locale: string): StudioLabelLocale {
+  const base = locale.trim().split(/[-_]/)[0]?.toLowerCase() ?? '';
+  return base === 'vi' ? 'vi' : 'en';
+}
+
+function labelBucketForComponent(
+  componentType: string,
+): Readonly<Record<string, StudioFieldLabel>> | undefined {
+  if (!Object.prototype.hasOwnProperty.call(STUDIO_FIELD_LABELS, componentType)) {
+    return undefined;
+  }
+  return STUDIO_FIELD_LABELS[componentType as StudioComponentType];
+}
 
 /** Neutral lookup for Studio forms. Missing field returns the path. Unknown locale falls back to `en`. */
 export function getStudioLabel(
-  componentType: StudioComponentType,
+  componentType: string,
   fieldPath: string,
   locale: string,
 ): string {
-  const bucket = STUDIO_FIELD_LABELS[componentType];
-  const entry = Object.prototype.hasOwnProperty.call(bucket, fieldPath)
-    ? bucket[fieldPath as keyof typeof bucket]
-    : undefined;
-  if (!entry) return fieldPath;
-  const loc: StudioLabelLocale = localeIsVi(locale) ? 'vi' : 'en';
+  const bucket = labelBucketForComponent(componentType);
+  if (!bucket) return fieldPath;
+  if (!Object.prototype.hasOwnProperty.call(bucket, fieldPath)) {
+    return fieldPath;
+  }
+  const entry = bucket[fieldPath as keyof typeof bucket] as StudioFieldLabel;
+  const loc = resolveStudioLabelLocale(locale);
   return entry[loc];
+}
+
+export function assertStudioFieldLabelKeysMatch(
+  components: readonly string[],
+  labels: Readonly<Record<string, unknown>>,
+): void {
+  const componentSet = new Set<string>(components);
+  for (const key of Object.keys(labels)) {
+    if (!componentSet.has(key)) {
+      throw new Error(`labels without component ${key}`);
+    }
+  }
+  for (const type of components) {
+    if (!Object.prototype.hasOwnProperty.call(labels, type)) {
+      throw new Error(`component without labels ${type}`);
+    }
+  }
+}
+
+export function assertStudioFieldLabelKeysMatchComponents(): void {
+  assertStudioFieldLabelKeysMatch(STUDIO_COMPONENTS, STUDIO_FIELD_LABELS);
+}
+
+export function assertStudioFieldLabelsComplete(
+  labels: Readonly<Record<string, StudioFieldLabel>>,
+  type: string,
+  fieldPaths: readonly string[],
+): void {
+  for (const path of fieldPaths) {
+    if (!Object.prototype.hasOwnProperty.call(labels, path)) {
+      throw new Error(`missing ${type}.${path}`);
+    }
+  }
 }
 
 export function studioComponentTypes(): readonly StudioComponentType[] {
