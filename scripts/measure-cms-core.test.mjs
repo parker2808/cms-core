@@ -85,6 +85,8 @@ test('measures every built entry and rejects a breached combined cap', () => {
     assert.ok(measure({ sourceDir, distDir, manifest }).sizes.release);
     writeFileSync(join(distDir, 'release.js'), 'import "fs";\n');
     assert.throws(() => measure({ sourceDir, distDir, manifest }), /Unexpected unbundled import in release/);
+    writeFileSync(join(distDir, 'release.js'), 'import "crypto";\n');
+    assert.throws(() => measure({ sourceDir, distDir, manifest }), /Unexpected unbundled import in release/);
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }

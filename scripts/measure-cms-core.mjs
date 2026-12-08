@@ -44,7 +44,6 @@ export function measure({
   if (packageExports['./tree']) entries.push('tree');
   if (packageExports['./react/server']) entries.push('react/server');
   if (packageExports['./release']) entries.push('release');
-  const releaseAllowedPeers = new Set(['zod', 'crypto']);
   const importSpecifiers = (source) => {
     const specifiers = [];
     for (const match of source.matchAll(/import\s*(?:\{[^}]*\}\s*)?from\s*["']([^"']+)["']/g)) {
@@ -60,7 +59,7 @@ export function measure({
     for (const specifier of importSpecifiers(code)) {
       if (name === 'release') {
         const peer = specifier.split('/')[0];
-        if (releaseAllowedPeers.has(peer) || specifier === 'node:crypto') {
+        if (peer === 'zod' || specifier === 'node:crypto') {
           continue;
         }
         throw new Error(`Unexpected unbundled import in release: ${specifier}`);

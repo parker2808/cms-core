@@ -206,6 +206,16 @@ export default defineConfig({
   external: ['react', 'react-dom', 'zod', 'node:crypto'],
   onSuccess: async () => {
     copyFileSync('src/theme/theme.css', 'dist/theme.css');
+    for (const releaseBundle of ['dist/release.js', 'dist/release.cjs']) {
+      const releaseOutput = readFileSync(releaseBundle, 'utf8');
+      writeFileSync(
+        releaseBundle,
+        releaseOutput
+          .replace(/from"crypto"/g, 'from"node:crypto"')
+          .replace(/from "crypto"/g, 'from "node:crypto"')
+          .replace(/require\("crypto"\)/g, 'require("node:crypto")'),
+      );
+    }
     const file = 'dist/react.cjs';
     const output = readFileSync(file, 'utf8');
     if (output.startsWith('"use strict";"use client";')) {

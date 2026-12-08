@@ -16,7 +16,13 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 - lil.p merged C3 (`77a1350`, 5 Dec 2026): removes in-repo `packages/cms-core`, pins `vendor/cms-core/parker2808-cms-core-0.1.0.tgz` (`v0.1.0`, SHA-256 checked). Consumer switch only — not a production cutover.
 - Process rule (Parker, 24 Nov 2026): hands-on fixes follow the standard process; Cursor via T3 writes code and Claude only plans and reviews.
 - Merge, deploy, and production steps still need Parker's explicit approval per [AGENTS.md](AGENTS.md) and COMMON_RULES §3. A coordinator-written go does not replace that approval.
-- **Studio v2 implementation (9 Dec 2026):** S0 scope docs merged at `e4610af`. S1 package contracts are in progress (S1a: `./release` core). S2 through S11 are not dispatched. Plan index and open questions: [docs/plans/studio-v2/README.md](docs/plans/studio-v2/README.md), defaults in [11-cau-hoi-can-chot.md](docs/plans/studio-v2/11-cau-hoi-can-chot.md).
+- **Studio v2 implementation (9 Dec 2026):** S0 scope docs merged at `e4610af`. S1a `./release`
+  core merged at `d084866`. S1b (component config docs, `resolveNodeProps`, delivery client,
+  webhook verify) is in progress on branch `feat/s1b-component-config-delivery`. S1c, S1d, and
+  S2 through S11 are not dispatched. `./release` helpers including `createDeliveryClient` and
+  `verifyWebhook` are server runtime only, not for browser or edge bundles. Plan index and open
+  questions: [docs/plans/studio-v2/README.md](docs/plans/studio-v2/README.md), defaults in
+  [11-cau-hoi-can-chot.md](docs/plans/studio-v2/11-cau-hoi-can-chot.md).
 - Archived Goal B plans and runbooks: [docs/archive/](docs/archive/). They are historical; do not treat them as live tree paths.
 - **Studio Vercel (out of scope for agents):** Studio deploys from a new Vercel project whose Root Directory is `apps/studio` (Parker, 9 Dec 2026). `lil-p-admin` is not reused. Agents still do not change Vercel settings.
 

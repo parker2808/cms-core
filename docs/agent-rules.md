@@ -23,9 +23,10 @@ switched to this artifact by this release.
 
 `@parker2808/cms-core` exports independently built ESM/CJS subpaths:
 `./contracts`, `./engine`, `./tree`, `./react`, `./react/server`, `./release`, and
-`./theme.css`. S1a adds `./release` (Studio v2 phase S1): release envelope parsing,
-token schema and CSS helpers; it stays React-free and targets Node server runtimes
-(`node:crypto` for checksums, not browser or edge bundles). B4 provides generic Zod
+`./theme.css`. S1a and S1b add `./release` (Studio v2 phase S1): release envelope parsing,
+token schema and CSS helpers, component config zod docs, `resolveNodeProps`,
+`createDeliveryClient`, and `verifyWebhook`. It stays React-free and is server runtime only
+(Node.js 22+ per root `engines`, `node:crypto` for checksums; not browser or edge bundles). B4 provides generic Zod
 page/block/locale/snapshot contracts, `defineBlock`, `createRegistry`, and the
 host-keyed page-allowance predicate through `./contracts`. The host keeps all
 20 block definitions and composes its finite block-type schema from them.

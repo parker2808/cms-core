@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- 9 Dec 2026 (S1b): Add component config zod docs (`ComponentConfigDoc`, `ComponentOverrideDoc`,
+  `STUDIO_COMPONENTS`), `resolveNodeProps`, `createDeliveryClient`, and `verifyWebhook` on
+  `./release` (server runtime only). Tighten release bundle import allowlist to `zod` and
+  `node:crypto`. Additive only; no version bump.
+- 9 Dec 2026 (S1b R2): Fail-closed `verifyWebhook`, per-request `timeoutMs` on
+  `createDeliveryClient`, bundled seq floor on cold start, 401/404 fallback warnings, and
+  forbidden prop keys on config parse and merge.
+- 9 Dec 2026 (S1b R3): Discriminating webhook/delivery regression tests, drift boundary cases,
+  README `engines` parity, and call-site note for ignored aborted construction `signal`.
 - 9 Dec 2026 (S1a): Add `./release` subpath with `ReleaseEnvelope`, `readRelease`, `TOKEN_SCHEMA`, `CONTRAST_PAIRS`, `resolveTokens`, `renderTokenCss`, and `contrastReport` (React-free, zod only; Node server runtime via `node:crypto`). Additive export map; no version bump.
 - 9 Dec 2026 (S1a R2): Harden `renderTokenCss` re-validation and CSS denylist; oklch contrast conversion; theme shadow defaults; release bundle import allowlist in `measure-cms-core`.
 
