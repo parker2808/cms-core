@@ -51,7 +51,9 @@ it('finds every host tile by its Vietnamese display name', async () => {
   const palette = screen.getByRole('complementary', { name: 'Thành phần' });
   for (const type of Object.keys(BLOCK_REGISTRY)) {
     const localized = testHostComponentLabelsVi[type];
-    expect(localized).toBeDefined();
+    if (!localized) {
+      throw new Error(`Missing VI label fixture for block type ${type}`);
+    }
     fireEvent.change(within(palette).getByRole('textbox', { name: 'Tìm thành phần' }), {
       target: { value: localized },
     });

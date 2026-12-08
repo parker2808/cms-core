@@ -461,8 +461,9 @@ it('hides the status-bar Retry control when canEdit is false during conflict', a
   );
   await screen.findByText('Conflict · your edits are kept locally');
   const hostActions = document.querySelector('.cms-builder-host-actions');
-  expect(hostActions).toBeTruthy();
-  expect(within(hostActions).getByRole('button', { name: 'Retry' })).toBeVisible();
+  expect(hostActions).toBeInstanceOf(HTMLElement);
+  const actions = hostActions as HTMLElement;
+  expect(within(actions).getByRole('button', { name: 'Retry' })).toBeVisible();
   rerender(
     <BuilderHost
       pageKey="ideas"
@@ -473,10 +474,8 @@ it('hides the status-bar Retry control when canEdit is false during conflict', a
       })}
     />,
   );
-  expect(within(hostActions).queryByRole('button', { name: 'Retry' })).toBeNull();
-  expect(within(hostActions as HTMLElement).queryAllByRole('button', { name: 'Retry' })).toHaveLength(
-    0,
-  );
+  expect(within(actions).queryByRole('button', { name: 'Retry' })).toBeNull();
+  expect(within(actions).queryAllByRole('button', { name: 'Retry' })).toHaveLength(0);
 });
 
 it('hides retry and reload controls for read-only users while review is open', async () => {
