@@ -143,6 +143,15 @@ test('builder package rejects forbidden imports and allows cms-core subpaths', (
     ),
     [],
   );
+  assert.deepEqual(
+    scanSource(
+      "import { BUILDER_CORE_MODULE_ID } from '@parker2808/cms-builder/core';",
+      file,
+      builderRoot,
+      checkBuilderSpecifier,
+    ),
+    [],
+  );
   assert.equal(
     scanSource("import x from '../../apps/web';", file, builderRoot, checkBuilderSpecifier).length,
     1,

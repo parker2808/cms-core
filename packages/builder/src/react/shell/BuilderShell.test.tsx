@@ -1,10 +1,10 @@
 import '../styles.css';
 
+import { type BuilderState,reduceBuilderCommand } from '@parker2808/cms-builder/core';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { type BuilderState,reduceBuilderCommand } from '../../core/canvas/commands';
 import {
   BLOCK_REGISTRY,
   shellMessageOverridesVi,
@@ -51,7 +51,7 @@ it('finds every host tile by its Vietnamese display name', async () => {
   const palette = screen.getByRole('complementary', { name: 'Thành phần' });
   for (const type of Object.keys(BLOCK_REGISTRY)) {
     const localized = testHostComponentLabelsVi[type];
-    if (!localized) continue;
+    expect(localized).toBeDefined();
     fireEvent.change(within(palette).getByRole('textbox', { name: 'Tìm thành phần' }), {
       target: { value: localized },
     });

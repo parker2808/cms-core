@@ -190,7 +190,7 @@ it('does not close and reopen the AlertDialog when a parent re-renders', () => {
   showModalSpy.mockRestore();
 });
 
-it('calls onOpenChange once when Escape closes the default Sheet', () => {
+it('invokes onOpenChange exactly once per Escape on the default Sheet (closeOnceRef guard)', () => {
   const onOpenChange = vi.fn();
   function Demo() {
     const [open, setOpen] = useState(true);
@@ -214,7 +214,7 @@ it('calls onOpenChange once when Escape closes the default Sheet', () => {
   expect(onOpenChange).toHaveBeenCalledWith(false);
 });
 
-it('calls onOpenChange once when Escape closes the default AlertDialog', () => {
+it('invokes onOpenChange exactly once per Escape on the default AlertDialog (closeOnceRef guard)', () => {
   const onOpenChange = vi.fn();
   function Demo() {
     const [open, setOpen] = useState(true);

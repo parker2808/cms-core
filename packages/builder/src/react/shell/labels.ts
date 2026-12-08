@@ -1,6 +1,6 @@
+import type { PaletteKind } from '@parker2808/cms-builder/core';
 import type { TreeNode } from '@parker2808/cms-core/tree';
 
-import type { PaletteKind } from '../../core/palette/catalog';
 import type { BuilderBlockMetaPort, BuilderMessageKey, BuilderTranslate } from '../ports';
 
 const BUILTIN_LABEL_KEYS: Record<string, BuilderMessageKey> = {

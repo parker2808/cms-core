@@ -1,9 +1,9 @@
+import type { BuilderState } from '@parker2808/cms-builder/core';
+import { mergeBuilderRegistry } from '@parker2808/cms-builder/core';
 import { cleanup, render, screen } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import type { BuilderState } from '../core/canvas/commands';
-import { mergeBuilderRegistry } from '../core/properties/registry';
 import { createBlockMetaPort } from './block-meta';
 import { useBuilderPorts, useBuilderState } from './context/builder-context';
 import { PropertiesPanel } from './PropertiesPanel';

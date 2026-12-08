@@ -1,7 +1,7 @@
+import type { PaletteKind } from '@parker2808/cms-builder/core';
+import { children, findNode } from '@parker2808/cms-builder/core';
 import type { CSSProperties, ReactNode } from 'react';
 
-import { children, findNode } from '../../core/canvas/model';
-import type { PaletteKind } from '../../core/palette/catalog';
 import type { ShellState } from './use-shell-state';
 
 function tileIcon(kind: string) {

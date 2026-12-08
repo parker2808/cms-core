@@ -10,6 +10,7 @@ export default defineConfig({
     'react',
     'react-dom',
     'zod',
+    '@parker2808/cms-builder/core',
     '@parker2808/cms-core/tree',
     '@parker2808/cms-core/react',
     '@parker2808/cms-core/contracts',

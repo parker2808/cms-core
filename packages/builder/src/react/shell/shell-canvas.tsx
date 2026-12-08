@@ -1,7 +1,7 @@
+import { children } from '@parker2808/cms-builder/core';
 import type { TreeNode } from '@parker2808/cms-core/tree';
 import type { ReactNode } from 'react';
 
-import { children } from '../../core/canvas/model';
 import type { ShellState } from './use-shell-state';
 
 export function ShellCanvasNode({

@@ -1,9 +1,9 @@
+import type { BuilderState } from '@parker2808/cms-builder/core';
+import type { CompositionResult } from '@parker2808/cms-builder/core';
+import type { BlockCatalog } from '@parker2808/cms-builder/core';
 import type { ComponentRegistry, DraftTransport } from '@parker2808/cms-core/tree';
 import { createContext, type ReactNode, use, useMemo } from 'react';
 
-import type { BuilderState } from '../../core/canvas/commands';
-import type { CompositionResult } from '../../core/canvas/model';
-import type { BlockCatalog } from '../../core/ports';
 import { createBlockMetaPort } from '../block-meta';
 import { BuilderProvider } from '../context/builder-context';
 import { createDefaultTranslate, defaultMessages } from '../messages/default-messages';

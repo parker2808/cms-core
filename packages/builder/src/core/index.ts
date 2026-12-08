@@ -1,5 +1,11 @@
 import type { ComponentRegistry, DraftTransport } from '@parker2808/cms-core/tree';
 
+/** Stable object identity for packed consumers that import both `./core` and `./react`. */
+export const builderCoreSingleton = { id: '@parker2808/cms-builder/core#0' };
+
+/** String marker derived from `builderCoreSingleton` for log-friendly assertions. */
+export const BUILDER_CORE_MODULE_ID = builderCoreSingleton.id;
+
 /** Host-supplied component registry for builder validation (same contract as cms-core `./tree`). */
 export type BuilderRegistry = ComponentRegistry;
 

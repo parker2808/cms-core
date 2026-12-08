@@ -68,6 +68,9 @@ export function checkBuilderSpecifier(specifier, file, packageRoot) {
     return HOST_PREFIX_FAILURE(specifier, file);
   }
   if (specifier.startsWith('@parker2808/')) {
+    if (specifier === '@parker2808/cms-builder/core') {
+      return null;
+    }
     if (!specifier.startsWith('@parker2808/cms-core/')) {
       return HOST_PREFIX_FAILURE(specifier, file);
     }

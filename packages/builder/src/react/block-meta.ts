@@ -1,7 +1,7 @@
+import type { BlockCatalog } from '@parker2808/cms-builder/core';
+import { mergeBuilderRegistry } from '@parker2808/cms-builder/core';
 import type { ComponentRegistry } from '@parker2808/cms-core/tree';
 
-import type { BlockCatalog } from '../core/ports';
-import { mergeBuilderRegistry } from '../core/properties/registry';
 import type { BuilderBlockMetaPort } from './ports';
 
 export type CreateBlockMetaOptions = {

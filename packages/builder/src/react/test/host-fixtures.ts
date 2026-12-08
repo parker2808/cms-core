@@ -1,7 +1,7 @@
+import type { BlockCatalog } from '@parker2808/cms-builder/core';
 import type { ComponentRegistry } from '@parker2808/cms-core/tree';
 
 import { BLOCK_REGISTRY } from '../../../test/fixtures/host-blocks/block-registry.constant';
-import type { BlockCatalog } from '../../core/ports';
 
 export { BLOCK_REGISTRY };
 
@@ -22,29 +22,29 @@ export function testHostRegistry(): ComponentRegistry {
   );
 }
 
-/** Host field-key labels used in tests (not locale-specific; mirrors lil.p next-intl stub). */
-/** Vietnamese display names aligned with lil.p admin.pages.types (palette search tests). */
+/** Host field-key labels used in tests (English keys, not locale-specific). */
+/** Vietnamese display names for palette search tests in BuilderShell.test.tsx. */
 export const testHostComponentLabelsVi: Record<string, string> = {
   hero: 'Đầu trang',
-  pageHeader: 'Tiêu đề trang',
-  ctaBand: 'Dải kêu gọi hành động',
-  statBand: 'Dải chỉ số',
-  techMarquee: 'Dải công nghệ',
-  featuredCase: 'Dự án nổi bật',
-  domainGrid: 'Lưới lĩnh vực',
-  caseGrid: 'Lưới dự án',
+  'page-header': 'Tiêu đề trang',
+  'cta-band': 'Dải kêu gọi hành động',
+  'stat-band': 'Dải chỉ số',
+  'tech-marquee': 'Dải công nghệ',
+  'featured-case': 'Dự án nổi bật',
+  'domain-grid': 'Lưới lĩnh vực',
+  'case-grid': 'Lưới dự án',
   process: 'Quy trình',
-  skillGroups: 'Nhóm kỹ năng',
-  postList: 'Danh sách bài viết',
-  aboutIntro: 'Giới thiệu bản thân',
+  'skill-groups': 'Nhóm kỹ năng',
+  'post-list': 'Danh sách bài viết',
+  'about-intro': 'Giới thiệu bản thân',
   timeline: 'Dòng thời gian',
-  principleList: 'Nguyên tắc',
-  educationList: 'Học vấn',
-  cvDownload: 'Tải CV',
+  'principle-list': 'Nguyên tắc',
+  'education-list': 'Học vấn',
+  'cv-download': 'Tải CV',
   prose: 'Văn bản',
-  projectsBrowser: 'Duyệt dự án',
-  notesBrowser: 'Duyệt ghi chú',
-  contactForm: 'Biểu mẫu liên hệ',
+  'projects-browser': 'Duyệt dự án',
+  'notes-browser': 'Duyệt ghi chú',
+  'contact-form': 'Biểu mẫu liên hệ',
 };
 
 export const shellMessageOverridesVi: Partial<import('../ports').BuilderMessages> = {

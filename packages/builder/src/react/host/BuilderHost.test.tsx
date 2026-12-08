@@ -1,7 +1,7 @@
+import type { BuilderDraftResponse } from '@parker2808/cms-builder/core';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import type { BuilderDraftResponse } from '../../core/autosave/transport';
 import { createDefaultTranslate } from '../messages/default-messages';
 import {
   createHostTestDraft,
@@ -444,6 +444,39 @@ it('does not offer recovery restore when canEdit is false', async () => {
   const recovery = await screen.findByRole('region', { name: 'Restore local edits' });
   expect(within(recovery).queryByRole('button', { name: 'Restore local edits' })).toBeNull();
   expect(document.querySelectorAll('[data-node-type="section"]')).toHaveLength(0);
+});
+
+it('hides the status-bar Retry control when canEdit is false during conflict', async () => {
+  const draft = createHostTestDraft();
+  vi.mocked(draft.load).mockResolvedValue({ mode: 'tree', revision: '8', tree: emptyTree });
+  vi.mocked(draft.save).mockRejectedValue({ status: 409 });
+  const { rerender } = render(
+    <BuilderHost pageKey="ideas" userId={10} ports={createHostTestPorts({ draft })} />,
+  );
+  await screen.findByText('Draft saved');
+  fireEvent.click(
+    within(screen.getByRole('complementary', { name: 'Components' })).getByRole('button', {
+      name: 'Section',
+    }),
+  );
+  await screen.findByText('Conflict · your edits are kept locally');
+  const hostActions = document.querySelector('.cms-builder-host-actions');
+  expect(hostActions).toBeTruthy();
+  expect(within(hostActions).getByRole('button', { name: 'Retry' })).toBeVisible();
+  rerender(
+    <BuilderHost
+      pageKey="ideas"
+      userId={10}
+      ports={createHostTestPorts({
+        draft,
+        permissions: { canEdit: false, canPublish: false, canRestore: false },
+      })}
+    />,
+  );
+  expect(within(hostActions).queryByRole('button', { name: 'Retry' })).toBeNull();
+  expect(within(hostActions as HTMLElement).queryAllByRole('button', { name: 'Retry' })).toHaveLength(
+    0,
+  );
 });
 
 it('hides retry and reload controls for read-only users while review is open', async () => {

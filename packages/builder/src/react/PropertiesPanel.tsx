@@ -1,16 +1,7 @@
 'use client';
 
-import type { SchemaField } from '@parker2808/cms-core/react';
-import {
-  type Breakpoint,
-  resolveResponsive,
-  type TreeNode,
-  type TreeOperation,
-} from '@parker2808/cms-core/tree';
-import { useEffect, useState } from 'react';
-
-import type { BuilderState } from '../core/canvas/commands';
-import { findNode } from '../core/canvas/model';
+import type { BuilderState } from '@parker2808/cms-builder/core';
+import { findNode } from '@parker2808/cms-builder/core';
 import {
   candidateProperty,
   initialValue,
@@ -22,7 +13,16 @@ import {
   schemaAt,
   setAt,
   valueAt,
-} from '../core/properties/editor-model';
+} from '@parker2808/cms-builder/core';
+import type { SchemaField } from '@parker2808/cms-core/react';
+import {
+  type Breakpoint,
+  resolveResponsive,
+  type TreeNode,
+  type TreeOperation,
+} from '@parker2808/cms-core/tree';
+import { useEffect, useState } from 'react';
+
 import {
   type PropertyDraft,
   useBuilderActions,

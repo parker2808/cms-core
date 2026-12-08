@@ -1,7 +1,7 @@
+import type { BuilderState } from '@parker2808/cms-builder/core';
 import type { TreeOperation } from '@parker2808/cms-core/tree';
 import { createContext, type ReactNode, use } from 'react';
 
-import type { BuilderState } from '../../core/canvas/commands';
 import type { BuilderHostPorts } from '../ports';
 
 export type PropertyDraft = {

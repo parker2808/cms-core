@@ -1,7 +1,7 @@
+import type { BuilderState } from '@parker2808/cms-builder/core';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, type Mock, vi } from 'vitest';
 
-import type { BuilderState } from '../../core/canvas/commands';
 import { BuilderProvider } from '../context/builder-context';
 import type {
   BuilderAlertDialogContentProps,

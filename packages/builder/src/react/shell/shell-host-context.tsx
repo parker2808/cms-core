@@ -1,7 +1,6 @@
+import type { BuilderCommand, BuilderState } from '@parker2808/cms-builder/core';
+import type { CompositionResult } from '@parker2808/cms-builder/core';
 import { createContext, type ReactNode, use } from 'react';
-
-import type { BuilderCommand, BuilderState } from '../../core/canvas/commands';
-import type { CompositionResult } from '../../core/canvas/model';
 
 export type BuilderMount = (props: {
   state: BuilderState;
