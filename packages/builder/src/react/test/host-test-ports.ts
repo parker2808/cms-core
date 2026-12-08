@@ -3,7 +3,7 @@ import { vi } from 'vitest';
 
 import { createBlockMetaPort } from '../block-meta';
 import { createDefaultTranslate } from '../messages/default-messages';
-import type { BuilderDraftPort } from '../ports';
+import type { BuilderDraftPort, BuilderDraftResponse } from '../ports';
 import type { BuilderHostInputPorts, BuilderLocale, BuilderPermissions } from '../ports';
 import { defaultUiKit } from '../ui/default-ui-kit';
 import { testHostCatalog, testHostRegistry } from './host-fixtures';
@@ -50,6 +50,7 @@ export function createHostTestPorts(options: {
   listVersions?: BuilderHostInputPorts['listVersions'];
   transport?: DraftTransport;
   recoveryStorage?: BuilderHostInputPorts['recoveryStorage'];
+  bootstrapDraft?: BuilderDraftResponse;
 }): BuilderHostInputPorts {
   const locale = options.locale ?? 'en';
   const t = createDefaultTranslate(locale === 'vi' ? viHostMessages : {});
@@ -69,5 +70,6 @@ export function createHostTestPorts(options: {
       removeItem: (key) => localStorage.removeItem(key),
     },
     listVersions: options.listVersions,
+    bootstrapDraft: options.bootstrapDraft,
   };
 }

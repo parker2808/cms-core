@@ -20,7 +20,7 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   trial pack) merged on `main`. B2a (`./react` foundation and `PropertiesPanel`) merged on `main`
   (`#36`). B2b (`BuilderShell` compound layout, shell CSS, kit Sheet inspector, Escape once on
   default modals) merged on `main` (`#37`). B2c (`BuilderHost`, `BuilderVersionActions`, host
-  session ports, version and recovery tests; review round 2 gates `canEdit` in the host session)
+  session ports, version and recovery tests; review round 3 adds mutation-backed read-only guard tests)
   is on `feat/builder-b2c-host` (PR #38). S2 through
   S11 are not dispatched.
   `./release` and `./blocks/server`

@@ -362,7 +362,61 @@ it('hides publish and restore when capability flags are false', async () => {
   expect(screen.queryByRole('button', { name: 'Restore draft 1' })).toBeNull();
 });
 
-it('does not save, activate, or apply recovery when canEdit is false', async () => {
+const treeWithSection = {
+  ...emptyTree,
+  root: {
+    ...emptyTree.root,
+    sections: [
+      {
+        id: 'section',
+        type: 'section' as const,
+        responsive: { base: {} },
+        content: [],
+      },
+    ],
+  },
+};
+
+it('does not show activate or call activate when legacy draft loads read-only', async () => {
+  const draft = createHostTestDraft();
+  vi.mocked(draft.load).mockResolvedValue({ mode: 'legacy', revision: '8', tree: null });
+  render(
+    <BuilderHost
+      pageKey="ideas"
+      userId={10}
+      ports={createHostTestPorts({
+        draft,
+        permissions: { canEdit: false, canPublish: false, canRestore: false },
+      })}
+    />,
+  );
+  await screen.findByText('Local study · activate to save');
+  expect(screen.queryByRole('button', { name: 'Activate tree draft' })).toBeNull();
+  expect(draft.activate).not.toHaveBeenCalled();
+  expect(draft.load).toHaveBeenCalledWith('ideas');
+});
+
+it('shows activate and calls activate when legacy draft loads with canEdit', async () => {
+  const draft = createHostTestDraft();
+  vi.mocked(draft.load).mockResolvedValue({ mode: 'legacy', revision: '8', tree: null });
+  vi.mocked(draft.activate).mockResolvedValue({
+    mode: 'tree',
+    revision: '9',
+    tree: emptyTree,
+  });
+  render(
+    <BuilderHost
+      pageKey="ideas"
+      userId={10}
+      ports={createHostTestPorts({ draft })}
+    />,
+  );
+  await screen.findByText('Local study · activate to save');
+  fireEvent.click(screen.getByRole('button', { name: 'Activate tree draft' }));
+  await waitFor(() => expect(draft.activate).toHaveBeenCalledWith('ideas', expect.anything(), '8'));
+});
+
+it('does not offer recovery restore when canEdit is false', async () => {
   const draft = createHostTestDraft();
   vi.mocked(draft.load).mockResolvedValue({ mode: 'tree', revision: '8', tree: emptyTree });
   const recovered = {
@@ -389,17 +443,50 @@ it('does not save, activate, or apply recovery when canEdit is false', async () 
   await screen.findByText('Draft saved');
   const recovery = await screen.findByRole('region', { name: 'Restore local edits' });
   expect(within(recovery).queryByRole('button', { name: 'Restore local edits' })).toBeNull();
-  fireEvent.keyDown(window, { key: 'z', ctrlKey: true });
-  fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Redo' }));
-  expect(draft.save).not.toHaveBeenCalled();
-  expect(draft.activate).not.toHaveBeenCalled();
   expect(document.querySelectorAll('[data-node-type="section"]')).toHaveLength(0);
+});
+
+it('hides retry and reload controls for read-only users while review is open', async () => {
+  const draft = createHostTestDraft();
+  vi.mocked(draft.load).mockResolvedValue({ mode: 'tree', revision: '8', tree: emptyTree });
+  vi.mocked(draft.save).mockRejectedValue({ status: 409 });
+  const readOnlyPorts = createHostTestPorts({ draft });
+  const { rerender } = render(
+    <BuilderHost pageKey="ideas" userId={10} ports={readOnlyPorts} />,
+  );
+  await screen.findByText('Draft saved');
+  fireEvent.click(
+    within(screen.getByRole('complementary', { name: 'Components' })).getByRole('button', {
+      name: 'Section',
+    }),
+  );
+  await screen.findByText('Conflict · your edits are kept locally');
+  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
+  const review = await screen.findByRole('region', { name: 'Review changes' });
+  expect(within(review).getByRole('button', { name: 'Retry' })).toBeVisible();
+  rerender(
+    <BuilderHost
+      pageKey="ideas"
+      userId={10}
+      ports={createHostTestPorts({
+        draft,
+        permissions: { canEdit: false, canPublish: false, canRestore: false },
+      })}
+    />,
+  );
+  expect(within(review).queryByRole('button', { name: 'Retry' })).toBeNull();
+  expect(
+    within(review).queryByRole('button', { name: 'Discard local edits and reload server draft' }),
+  ).toBeNull();
 });
 
 it('still allows navigation and selection when canEdit is false', async () => {
   const draft = createHostTestDraft();
-  vi.mocked(draft.load).mockResolvedValue({ mode: 'tree', revision: '8', tree: emptyTree });
+  vi.mocked(draft.load).mockResolvedValue({
+    mode: 'tree',
+    revision: '8',
+    tree: treeWithSection,
+  });
   render(
     <BuilderHost
       pageKey="ideas"
@@ -416,9 +503,10 @@ it('still allows navigation and selection when canEdit is false', async () => {
     'aria-disabled',
     'true',
   );
+  fireEvent.click(screen.getByRole('button', { name: 'Select Section' }));
   const layers = screen.getByRole('tree', { name: 'Layers' });
-  const pageNode = within(layers).getByRole('treeitem', { name: /Page/ });
-  expect(pageNode).toHaveAttribute('aria-selected', 'true');
+  const sectionNode = within(layers).getByRole('treeitem', { name: /Section/ });
+  expect(sectionNode).toHaveAttribute('aria-selected', 'true');
   expect(layers).toBeVisible();
 });
 

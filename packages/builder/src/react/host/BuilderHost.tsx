@@ -103,9 +103,11 @@ export function BuilderHost({ pageKey, userId, ports: inputPorts, localStudy = f
                 {session.mode === 'active' &&
                   ['review', 'conflict', 'invalid', 'legacy'].includes(session.status) && (
                     <>
-                      <Button type="button" variant="outline" onClick={() => void session.retry()}>
-                        {i18n.t('host.retry')}
-                      </Button>
+                      {canEdit && (
+                        <Button type="button" variant="outline" onClick={() => void session.retry()}>
+                          {i18n.t('host.retry')}
+                        </Button>
+                      )}
                       <Button type="button" variant="outline" onClick={() => void session.review()}>
                         {i18n.t('host.reviewChanges')}
                       </Button>
@@ -158,17 +160,21 @@ export function BuilderHost({ pageKey, userId, ports: inputPorts, localStudy = f
           <Button type="button" onClick={session.exportLocal}>
             {i18n.t('host.export')}
           </Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={!session.remoteAvailable}
-            onClick={session.reload}
-          >
-            {i18n.t('host.reload')}
-          </Button>
-          <Button type="button" variant="outline" onClick={() => void session.retry()}>
-            {i18n.t('host.retry')}
-          </Button>
+          {canEdit && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!session.remoteAvailable}
+              onClick={session.reload}
+            >
+              {i18n.t('host.reload')}
+            </Button>
+          )}
+          {canEdit && (
+            <Button type="button" variant="outline" onClick={() => void session.retry()}>
+              {i18n.t('host.retry')}
+            </Button>
+          )}
         </div>
       )}
     </div>
