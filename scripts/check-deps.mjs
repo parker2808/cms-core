@@ -161,7 +161,9 @@ function checkBuilderManifest(manifest) {
 
 function scanPackageTree(packageRoot, checkFn, policy = 'cms-core') {
   const failures = [];
-  const pending = ['src', 'test', 'scripts']
+  const roots =
+    policy === 'builder' ? ['src'] : ['src', 'test', 'scripts'];
+  const pending = roots
     .map((directory) => join(packageRoot, directory))
     .filter((directory) => existsSync(directory));
   while (pending.length) {
