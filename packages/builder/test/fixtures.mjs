@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { mergeBuilderRegistry } from '../dist/core.js';
 
-/** Mirrors lil.p BLOCK_REGISTRY keys without importing host contracts. */
+/** Host component kind names used by fixture catalog tests (not imported from any host repo). */
 export const HOST_COMPONENT_KINDS = [
   'hero',
   'page-header',

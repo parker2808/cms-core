@@ -21,7 +21,7 @@ export {
   type SaveBuilderDraft,
   saveBuilderDraft,
 } from './autosave/transport';
-export { type BuilderCommand, type BuilderState,reduceBuilderCommand } from './canvas/commands';
+export { type BuilderCommand, type BuilderState, reduceBuilderCommand } from './canvas/commands';
 export {
   children,
   type CompositionError,
