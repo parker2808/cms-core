@@ -5,8 +5,8 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -103,7 +103,6 @@ function resolveWorkspacePackageJson(packageName, repoRoot) {
 }
 
 function resolveWorkspacePackageDir(packageName, repoRoot) {
-  const packageJson = resolveWorkspacePackageJson(packageName, repoRoot);
   for (const root of workspaceSearchRoots(repoRoot)) {
     const segments = packageName.split('/');
     const candidate =
