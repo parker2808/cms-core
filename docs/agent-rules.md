@@ -13,7 +13,8 @@ Existing review, privacy, CI, and deployment gates still apply.
 
 **Goal B dropped (5 Dec 2026):** Independent CMS API, admin site, Page migration, and deploy Blueprints are out of scope for this repository. Historical proposals live under [docs/archive/](./archive/); they reference paths (`apps/api`, `apps/admin`, `tools/migrate`, `render.yaml`) that are **not** in the tree. Content management, API routes, and databases remain in lil.p. Studio (`apps/studio`) is in scope from 9 Dec 2026; it never stores host content.
 
-This is the private, standalone `0.1.0` package. Pull requests and `main` run
+This is the private, standalone package (`package.json` version `0.2.0` after S1e; last
+published tarball remains `0.1.0` until Parker runs release steps). Pull requests and `main` run
 `.github/workflows/release-gate.yml` with a frozen install, typecheck, lint,
 dependency-boundary gate, package tests, exact 26-file tarball allowlist,
 installed ESM/CJS subpath and rejected-root checks, and a redacted retained-history
@@ -33,7 +34,8 @@ counts as H1 in `genericComponentRegistry` for publish checks. S1d adds `./block
 browser bundles). S1a and S1b add
 `./release` (Studio v2 phase S1): release envelope parsing,
 token schema and CSS helpers, component config zod docs, `resolveNodeProps`,
-`createDeliveryClient`, and `verifyWebhook`. It stays React-free and is server runtime only
+`createDeliveryClient`, and `verifyWebhook`. S1e adds `STUDIO_FIELD_LABELS` and
+`getStudioLabel` (P5-R3 bilingual prop labels for the 10 Studio components). It stays React-free and is server runtime only
 (Node.js 22+ per root `engines`, `node:crypto` for checksums; not browser or edge bundles). B4 provides generic Zod
 page/block/locale/snapshot contracts, `defineBlock`, `createRegistry`, and the
 host-keyed page-allowance predicate through `./contracts`. The host keeps all

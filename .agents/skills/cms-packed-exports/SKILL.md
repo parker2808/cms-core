@@ -14,7 +14,7 @@ publish. CI and `pnpm test` enforce the same shape.
 
 From [package.json](../../../package.json):
 
-1. `pnpm build` — `tsup` then `node scripts/measure-cms-core.mjs` (gzip budgets).
+1. `pnpm build` — `tsup` then `node scripts/measure-cms-core.mjs` (gzip budgets; `./release` 8 KiB, `./blocks` 8 KiB, `./blocks/server` 2448 B approved cap).
 2. `node --test test/*.test.mjs scripts/*.test.mjs`
 
 Packed export coverage lives in

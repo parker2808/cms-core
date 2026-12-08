@@ -1,6 +1,7 @@
 import { PROSE_MARKDOWN_MAX_DEPTH, ProseRenderError } from './constants';
 
-const LIST_BLOCKQUOTE_PAIR = /^-\s+>\s+/;
+const LIST_BLOCKQUOTE_PAIR = /^[-*+]\s+>\s+/;
+const LIST_ITEM_PREFIX = /^(?:-\s+|\*\s+|\+\s+|\d+[.)]\s+)/;
 
 function blockquoteDepth(line: string): number {
   const prefix = /^(?:>\s*)+/.exec(line.trimStart());
@@ -18,11 +19,14 @@ function listBlockquoteChainDepth(line: string): number {
   return pairs * 2;
 }
 
-function listMarkerRunDepth(line: string): number {
-  const run = /^(?:-\s+)+/.exec(line.trimStart());
-  if (!run) return 0;
-  const markers = run[0].match(/-\s+/g)?.length ?? 0;
-  if (run[0].length >= 2001) {
+function consecutiveListMarkerDepth(line: string): number {
+  let rest = line.trimStart();
+  let markers = 0;
+  while (LIST_ITEM_PREFIX.test(rest)) {
+    markers += 1;
+    rest = rest.replace(LIST_ITEM_PREFIX, '');
+  }
+  if (markers > 0 && markers * 2 + rest.length > 2001) {
     return PROSE_MARKDOWN_MAX_DEPTH + 1;
   }
   return markers;
@@ -30,7 +34,12 @@ function listMarkerRunDepth(line: string): number {
 
 function indentListDepth(line: string): number {
   const match = /^(\s*)[-*+]\s/.exec(line);
-  if (!match?.[1]) return 0;
+  if (!match?.[1]) {
+    const ordered = /^(\s*)\d+[.)]\s/.exec(line);
+    if (!ordered?.[1]) return 0;
+    const spaces = ordered[1].replace(/\t/g, '    ').length;
+    return Math.floor(spaces / 2) + 1;
+  }
   const spaces = match[1].replace(/\t/g, '    ').length;
   return Math.floor(spaces / 2) + 1;
 }
@@ -44,7 +53,7 @@ export function assertMarkdownDepthWithinLimit(
     const depth = Math.max(
       blockquoteDepth(line),
       listBlockquoteChainDepth(line),
-      listMarkerRunDepth(line),
+      consecutiveListMarkerDepth(line),
       indentListDepth(line),
     );
     if (depth > maxSeen) maxSeen = depth;

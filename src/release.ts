@@ -7,6 +7,7 @@ export * from './release/delivery-client';
 export * from './release/envelope';
 export * from './release/resolve-node-props';
 export * from './release/studio-components';
+export * from './release/studio-field-labels';
 export * from './release/token-schema';
 export * from './release/token-values';
 export * from './release/tokens';

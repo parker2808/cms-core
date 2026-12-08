@@ -61,6 +61,8 @@ function validateHref(decoded: string): boolean {
   if (normalized.startsWith('/')) {
     if (normalized.length === 1 || normalized[1] === '/' || normalized[1] === '\\') return false;
     if (normalized.includes('\\')) return false;
+    const pathBody = normalized.slice(1);
+    if (/[^\u0020-\u007e]/.test(pathBody)) return false;
     return true;
   }
   if (!lower.startsWith('https:')) return false;

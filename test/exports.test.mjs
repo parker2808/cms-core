@@ -61,6 +61,8 @@ test('built subpaths resolve independently with their expected exports', async (
     } else if (subpath === 'release') {
       assert.equal(typeof entry.readRelease, 'function');
       assert.equal(typeof entry.TOKEN_SCHEMA, 'object');
+      assert.equal(typeof entry.getStudioLabel, 'function');
+      assert.equal(typeof entry.STUDIO_FIELD_LABELS, 'object');
       assert.equal(typeof required.readRelease, 'function');
     } else if (subpath === 'blocks') {
       assert.equal(typeof entry.renderTree, 'function');

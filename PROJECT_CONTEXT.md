@@ -18,12 +18,13 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 - Merge, deploy, and production steps still need Parker's explicit approval per [AGENTS.md](AGENTS.md) and COMMON_RULES §3. A coordinator-written go does not replace that approval.
 - **Studio v2 implementation (9 Dec 2026):** S0 scope docs merged at `e4610af`. S1a `./release`
   core merged at `d084866`. S1b component config and delivery merged at `658844b`. S1c `./blocks`
-  and slot-aware `renderTree` merged at `21220b1`. S1d `./blocks/server` prose renderer is in
-  progress on branch `feat/s1d-prose-renderer`. S1e (labels, version bump) and S2 through S11 are
-  not dispatched. `./release` and `./blocks/server` are server runtime only (remark/rehype deps
-  are not browser bundled). `./release` helpers including `createDeliveryClient` and
-  `verifyWebhook` are server runtime only, not for browser or edge bundles. Plan index and open
-  questions: [docs/plans/studio-v2/README.md](docs/plans/studio-v2/README.md), defaults in
+  and slot-aware `renderTree` merged at `21220b1`. S1d `./blocks/server` prose renderer merged at
+  `c002510`. S1e (labels, `package.json` `0.2.0`, no tag or publish) is in progress on branch
+  `feat/s1e-labels-version`. S2 through S11 are not dispatched. `./release` and `./blocks/server`
+  are server runtime only (remark/rehype deps are not browser bundled). `./release` helpers
+  including `createDeliveryClient` and `verifyWebhook` are server runtime only, not for browser or
+  edge bundles. Plan index and open questions:
+  [docs/plans/studio-v2/README.md](docs/plans/studio-v2/README.md), defaults in
   [11-cau-hoi-can-chot.md](docs/plans/studio-v2/11-cau-hoi-can-chot.md).
 - Archived Goal B plans and runbooks: [docs/archive/](docs/archive/). They are historical; do not treat them as live tree paths.
 - **Studio Vercel (out of scope for agents):** Studio deploys from a new Vercel project whose Root Directory is `apps/studio` (Parker, 9 Dec 2026). `lil-p-admin` is not reused. Agents still do not change Vercel settings.
