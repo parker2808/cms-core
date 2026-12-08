@@ -8,6 +8,7 @@ test('root package specifier is not exported for ESM or CommonJS', () => {
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.deepEqual(Object.keys(manifest.exports).sort(), [
     './blocks',
+    './blocks/server',
     './contracts',
     './engine',
     './react',
@@ -73,4 +74,9 @@ test('built subpaths resolve independently with their expected exports', async (
     /@portfolio\/|@\/modules\//,
   );
   assert.match(readFileSync(new URL('../dist/react.js', import.meta.url), 'utf8'), /use client/);
+  const serverSpecifier = '@parker2808/cms-core/blocks/server';
+  assert.match(require.resolve(serverSpecifier), /\/dist\/blocks\/server\.cjs$/);
+  assert.match(import.meta.resolve(serverSpecifier), /\/dist\/blocks\/server\.js$/);
+  const serverEntry = await import(serverSpecifier);
+  assert.equal(typeof serverEntry.renderProseMarkdown, 'function');
 });

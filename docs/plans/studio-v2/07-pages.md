@@ -31,7 +31,7 @@ Data flow (proposed): Draft page -> publish -> Release page -> delivery -> proje
 | ID | Rule | Proposal | Reason |
 |---|---|---|---|
 | P7-R3 | What a slot is | New base component `slot` in cms-core `./blocks`; render takes a `slots` map (ADR-29) | No tree version bump; projects read releases with the existing reader |
-| P7-R4 | Slot name | Unique in the page, kebab-case, max 32 | Project maps by name |
+| P7-R4 | Slot name | Unique in the page, kebab-case, max 32. `name`, `required`, and `providesH1` are **base-only** and cannot be overridden per breakpoint | Project maps by name |
 | P7-R5 | What a slot accepts | Studio does not restrict; the project decides (P7.5) | Studio does not know project blocks (U) |
 | P7-R6 | Required | Flag `required`; if the project fills nothing, the project side warns; Studio cannot check | Check where the data is |
 | P7-R7 | h1 | Flag `providesH1`: Studio counts it as one h1 in `validateTreeForPublish` (P7.3) | Keeps "exactly one h1" when the h1 is in project content |
@@ -109,7 +109,7 @@ export const PageDoc = z.object({
 |---|---|---|
 | P7-E1 | Two h1 (a heading and a slot with `providesH1`) | Block publish, point at the two nodes |
 | P7-E2 | No h1 | Block publish (existing rule) |
-| P7-E3 | Duplicate slot name in a page | Block at save |
+| P7-E3 | Duplicate slot name in a page | Block at save in Studio (S2 calls the same package check); `validateTreeForPublish` rejects again at publish as a second guard |
 | P7-E4 | Project fills no required slot | Studio cannot know; the project reader warns; Studio preview shows a sample frame |
 | P7-E5 | Generic block exceeds `maxPerPage` | Operation rejected with a reason |
 | P7-E6 | Page over 500 nodes or 256 KiB | Blocked locally; server re-checks |
@@ -139,7 +139,7 @@ export const PageDoc = z.object({
 - Header "home · lil.p"; width toggles 390, 768, 1440; buttons Settings and "Review & publish" (Part 8, owner only; disabled for an editor or a viewer with chip "owner only"). `packages/builder` composer with a Studio adapter; HTML5 drag-drop plus keyboard (K).
 - Tree: page > section(page-header) > section > slot `projects-list` (required) > section(prose) > section > slot `contact` > section(cta-band). Palette: section, row, heading, button, slot, prose (enabled base components, enabled generic blocks, slot; Fragments in phase 2). No lil.p project blocks (U).
 - Canvas: slots render as dotted frames with sample text (e.g. "Projects list from lil.p"); Studio does not know real content.
-- Properties for a slot (per breakpoint: base then overrides mobile, tablet, desktop; a dot marks overrides with a clear button): `name` (`projects-list`), Required (yes), Provides h1 (no), Reserved height (md), Sample EN, VI.
+- Properties for a slot: base row shows `name` (`projects-list`), Required (yes), Provides h1 (no); per-breakpoint overrides apply only to `minHeight` and sample text, not to `name`, `required`, or `providesH1` (P7-R4). Reserved height (md), Sample EN, VI.
 - States: rejected operation (text reason: INVALID_SLOT, h1 lock, over maxPerPage, over 500 nodes); h1 (exactly one h1 per breakpoint; a slot with providesH1 counts); 409 (page changed in another tab: keep mine, reload, export file); autosave (saved, saving, local state; offline kept locally).
 
 **WF-7.3 Page settings and SEO** (`/projects/lil-p/pages/home/settings`)

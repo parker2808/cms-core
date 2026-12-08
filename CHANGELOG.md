@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 9 Dec 2026 (S1d): Add server-only `./blocks/server` with `renderProseMarkdown` (remark,
+  rehype, strict sanitize, safe links, optional image host allowlist). Runtime deps stay out of
+  browser bundles. Proposed gzip cap for `./blocks/server` in `measure-cms-core.mjs`. Plan drift
+  fix in `docs/plans/studio-v2/07-pages.md` for P7-R4 and P7-E3. No version bump.
 - 9 Dec 2026 (S1c): Add `./blocks` with schema-only generic blocks `page-header`, `prose`,
   `cta-band`, and `slot`; pure `renderTree` with slot map guards; `validateTreeForPublish`
   counts `providesH1`; React `renderTree` accepts `slots`. Additive export map and 8 KiB gzip
