@@ -2,7 +2,9 @@ import type { DraftTransport } from '@parker2808/cms-core/tree';
 import type {
   ButtonHTMLAttributes,
   InputHTMLAttributes,
+  KeyboardEvent,
   ReactNode,
+  Ref,
   TextareaHTMLAttributes,
 } from 'react';
 
@@ -12,6 +14,54 @@ export type BuilderLocale = 'en' | 'vi';
 
 /** Neutral message keys for builder UI copy (English defaults ship with the package). */
 export type BuilderMessageKey =
+  | 'shell.title'
+  | 'shell.draft'
+  | 'shell.unsaved'
+  | 'shell.components'
+  | 'shell.layers'
+  | 'shell.search'
+  | 'shell.canvas'
+  | 'shell.select'
+  | 'shell.insert'
+  | 'shell.move'
+  | 'shell.duplicate'
+  | 'shell.remove'
+  | 'shell.cancel'
+  | 'shell.confirm'
+  | 'shell.unavailable'
+  | 'shell.addSectionFirst'
+  | 'shell.invalid'
+  | 'shell.picked'
+  | 'shell.target'
+  | 'shell.position'
+  | 'shell.placed'
+  | 'shell.selected'
+  | 'shell.removed'
+  | 'shell.requiredColumn'
+  | 'shell.publishHint'
+  | 'shell.empty'
+  | 'shell.choose'
+  | 'shell.layersHint'
+  | 'shell.previewWidth'
+  | 'shell.layoutGroup'
+  | 'shell.contentGroup'
+  | 'shell.coreBrand'
+  | 'shell.altBrand'
+  | 'shell.switchBrand'
+  | 'shell.readOnly'
+  | 'shell.publishDisabled'
+  | 'palette.page'
+  | 'palette.section'
+  | 'palette.row'
+  | 'palette.grid'
+  | 'palette.column'
+  | 'palette.heading'
+  | 'palette.paragraph'
+  | 'palette.image'
+  | 'palette.button'
+  | 'palette.divider'
+  | 'palette.spacer'
+  | 'palette.legacy-component'
   | 'properties.title'
   | 'properties.base'
   | 'properties.mobile'
@@ -93,6 +143,7 @@ export type ListVersionsFn = (pageKey: string) => Promise<readonly BuilderVersio
 
 export type BuilderButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: 'default' | 'outline' | 'ghost';
+  ref?: Ref<HTMLButtonElement>;
 };
 
 export type BuilderInputProps = InputHTMLAttributes<HTMLInputElement>;
@@ -128,7 +179,13 @@ export type BuilderSheetProps = {
   children: ReactNode;
 };
 export type BuilderSheetTriggerProps = { asChild?: boolean; children: ReactNode };
-export type BuilderSheetContentProps = { children: ReactNode; className?: string };
+export type BuilderSheetContentProps = {
+  children: ReactNode;
+  className?: string;
+  'aria-label'?: string;
+  onKeyDown?: (event: KeyboardEvent<HTMLDialogElement>) => void;
+  onKeyDownCapture?: (event: KeyboardEvent<HTMLDialogElement>) => void;
+};
 export type BuilderSheetTitleProps = { children: ReactNode };
 
 export type BuilderAlertDialogProps = {
