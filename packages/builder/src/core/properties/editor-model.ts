@@ -1,4 +1,4 @@
-import { type SchemaField,schemaToFields } from '@parker2808/cms-core/react';
+import { type SchemaField, schemaToFields } from '@parker2808/cms-core/react';
 import { type Breakpoint, type ComponentRegistry, type TreeNode } from '@parker2808/cms-core/tree';
 import { z, type ZodType } from 'zod';
 

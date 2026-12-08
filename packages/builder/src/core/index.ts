@@ -38,7 +38,7 @@ export {
   validDestinations,
 } from './canvas/model';
 export { commitComposition, commitProperty } from './history/adapter';
-export { navigateOutline, type Navigation,visibleOutline } from './layers/keyboard';
+export { navigateOutline, type Navigation, visibleOutline } from './layers/keyboard';
 export {
   type BuiltinPaletteKind,
   newNode,

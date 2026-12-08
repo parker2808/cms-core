@@ -1,0 +1,181 @@
+import type { DraftTransport } from '@parker2808/cms-core/tree';
+import type {
+  ButtonHTMLAttributes,
+  InputHTMLAttributes,
+  ReactNode,
+  TextareaHTMLAttributes,
+} from 'react';
+
+import type { BlockCatalog, BuilderPorts, RecoveryStorage } from '../core/ports';
+
+export type BuilderLocale = 'en' | 'vi';
+
+/** Neutral message keys for builder UI copy (English defaults ship with the package). */
+export type BuilderMessageKey =
+  | 'properties.title'
+  | 'properties.base'
+  | 'properties.mobile'
+  | 'properties.tablet'
+  | 'properties.desktop'
+  | 'properties.empty'
+  | 'properties.unavailable'
+  | 'properties.invalid'
+  | 'properties.inherited'
+  | 'properties.override'
+  | 'properties.clear'
+  | 'properties.add'
+  | 'properties.english'
+  | 'properties.vietnamese'
+  | 'properties.ids'
+  | 'properties.breakpoints'
+  | 'properties.addHeading'
+  | 'properties.sectionHeading'
+  | 'spacing.sm'
+  | 'spacing.md'
+  | 'spacing.lg'
+  | 'choice.latest'
+  | 'choice.featured'
+  | 'choice.manual'
+  | 'choice.default'
+  | 'choice.compact'
+  | 'versions.publish'
+  | 'versions.history'
+  | 'versions.loading'
+  | 'versions.empty'
+  | 'versions.failed'
+  | 'versions.retry'
+  | 'versions.version'
+  | 'versions.restore'
+  | 'versions.confirm'
+  | 'versions.warning'
+  | 'versions.restoreFailed'
+  | 'versions.cancel'
+  | 'versions.pending';
+
+export type BuilderMessages = Record<BuilderMessageKey, string>;
+
+export type BuilderTranslate = (
+  key: BuilderMessageKey,
+  values?: Record<string, string | number>,
+) => string;
+
+/** Host i18n port: any message function; package ships default English strings. */
+export type BuilderI18nPort = {
+  locale: BuilderLocale;
+  t: BuilderTranslate;
+};
+
+export type BuilderPermissions = {
+  canEdit: boolean;
+  canPublish: boolean;
+  canRestore: boolean;
+};
+
+/** Host block metadata (no lil.p constants in the package). */
+export type BuilderBlockMetaPort = {
+  catalog: BlockCatalog;
+  registry: BuilderPorts['registry'];
+  isHostComponent(componentType: string): boolean;
+  /** Labels for host component types in headings. */
+  componentLabel(componentType: string): string | undefined;
+  /** Resolve schema-embedded host field keys (for example admin.blocks.*). */
+  hostFieldLabel(key: string): string | undefined;
+};
+
+export type BuilderVersionListItem = {
+  version: number;
+  publishedAt: string;
+  label?: string;
+};
+
+/** Injected by the host for version history (B2c BuilderVersionActions). */
+export type ListVersionsFn = (pageKey: string) => Promise<readonly BuilderVersionListItem[]>;
+
+export type BuilderButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: 'default' | 'outline' | 'ghost';
+};
+
+export type BuilderInputProps = InputHTMLAttributes<HTMLInputElement>;
+export type BuilderTextareaProps = TextareaHTMLAttributes<HTMLTextAreaElement>;
+
+export type BuilderSelectProps = {
+  value: string;
+  onValueChange: (value: string) => void;
+  disabled?: boolean;
+  children: ReactNode;
+};
+
+export type BuilderSelectTriggerProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  id?: string;
+  'aria-label'?: string;
+};
+
+export type BuilderSelectContentProps = { children: ReactNode };
+export type BuilderSelectItemProps = { value: string; children: ReactNode };
+export type BuilderSelectValueProps = Record<string, never>;
+
+export type BuilderSwitchProps = {
+  id?: string;
+  checked: boolean;
+  onCheckedChange: (checked: boolean) => void;
+  className?: string;
+  disabled?: boolean;
+};
+
+export type BuilderSheetProps = {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  children: ReactNode;
+};
+export type BuilderSheetTriggerProps = { asChild?: boolean; children: ReactNode };
+export type BuilderSheetContentProps = { children: ReactNode; className?: string };
+export type BuilderSheetTitleProps = { children: ReactNode };
+
+export type BuilderAlertDialogProps = {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  children: ReactNode;
+};
+export type BuilderAlertDialogContentProps = { children: ReactNode };
+export type BuilderAlertDialogHeaderProps = { children: ReactNode };
+export type BuilderAlertDialogTitleProps = { children: ReactNode };
+export type BuilderAlertDialogDescriptionProps = { children: ReactNode };
+export type BuilderAlertDialogFooterProps = { children: ReactNode };
+export type BuilderAlertDialogActionProps = ButtonHTMLAttributes<HTMLButtonElement>;
+export type BuilderAlertDialogCancelProps = ButtonHTMLAttributes<HTMLButtonElement>;
+
+export type BuilderUiKit = {
+  Button: (props: BuilderButtonProps) => ReactNode;
+  Input: (props: BuilderInputProps) => ReactNode;
+  Textarea: (props: BuilderTextareaProps) => ReactNode;
+  Select: (props: BuilderSelectProps) => ReactNode;
+  SelectTrigger: (props: BuilderSelectTriggerProps) => ReactNode;
+  SelectValue: (props: BuilderSelectValueProps) => ReactNode;
+  SelectContent: (props: BuilderSelectContentProps) => ReactNode;
+  SelectItem: (props: BuilderSelectItemProps) => ReactNode;
+  Switch: (props: BuilderSwitchProps) => ReactNode;
+  Sheet: (props: BuilderSheetProps) => ReactNode;
+  SheetTrigger: (props: BuilderSheetTriggerProps) => ReactNode;
+  SheetContent: (props: BuilderSheetContentProps) => ReactNode;
+  SheetTitle: (props: BuilderSheetTitleProps) => ReactNode;
+  AlertDialog: (props: BuilderAlertDialogProps) => ReactNode;
+  AlertDialogContent: (props: BuilderAlertDialogContentProps) => ReactNode;
+  AlertDialogHeader: (props: BuilderAlertDialogHeaderProps) => ReactNode;
+  AlertDialogTitle: (props: BuilderAlertDialogTitleProps) => ReactNode;
+  AlertDialogDescription: (props: BuilderAlertDialogDescriptionProps) => ReactNode;
+  AlertDialogFooter: (props: BuilderAlertDialogFooterProps) => ReactNode;
+  AlertDialogAction: (props: BuilderAlertDialogActionProps) => ReactNode;
+  AlertDialogCancel: (props: BuilderAlertDialogCancelProps) => ReactNode;
+};
+
+export type BuilderHostPorts = {
+  i18n: BuilderI18nPort;
+  ui: BuilderUiKit;
+  blockMeta: BuilderBlockMetaPort;
+  permissions: BuilderPermissions;
+  transport: DraftTransport;
+  recoveryStorage: RecoveryStorage;
+  listVersions?: ListVersionsFn;
+};
+
+export type { BuilderPorts, DraftTransport, RecoveryStorage };

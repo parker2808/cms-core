@@ -95,11 +95,39 @@ test('standalone manifest and source reject workspace dependencies and host impo
   assert.deepEqual(checkDependencies(root), []);
 });
 
+test('builder test sources may import vitest and testing-library', () => {
+  const builderRoot = '/tmp/builder-cms-core-tests';
+  const file = join(builderRoot, 'src', 'react', 'panel.test.tsx');
+  assert.deepEqual(
+    scanSource("import { expect, it } from 'vitest';", file, builderRoot, checkBuilderSpecifier),
+    [],
+  );
+  assert.deepEqual(
+    scanSource("import { screen } from '@testing-library/react';", file, builderRoot, checkBuilderSpecifier),
+    [],
+  );
+  assert.equal(
+    scanSource("import { useTranslations } from 'next-intl';", file, builderRoot, checkBuilderSpecifier)
+      .length,
+    1,
+  );
+});
+
 test('builder package rejects forbidden imports and allows cms-core subpaths', () => {
   const builderRoot = '/tmp/builder-cms-core';
   const file = join(builderRoot, 'src', 'core.ts');
   assert.equal(
     scanSource("import x from 'lil.p/foo';", file, builderRoot, checkBuilderSpecifier).length,
+    1,
+  );
+  assert.equal(
+    scanSource("import { useTranslations } from 'next-intl';", file, builderRoot, checkBuilderSpecifier)
+      .length,
+    1,
+  );
+  assert.equal(
+    scanSource("import { Button } from '@portfolio/ui';", file, builderRoot, checkBuilderSpecifier)
+      .length,
     1,
   );
   assert.equal(
@@ -165,4 +193,25 @@ test('builder manifest allows workspace cms-core dependency only', () => {
 test('live workspace boundary includes packages/builder', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   assert.deepEqual(checkAllDependencyBoundaries(root), []);
+});
+
+test('builder policy scans fixtures trees for forbidden host imports', () => {
+  const builderRoot = mkdtempSync(join(tmpdir(), 'cms-builder-fixtures-'));
+  const fixturesDir = join(builderRoot, 'test', 'fixtures', 'bad');
+  mkdirSync(fixturesDir, { recursive: true });
+  writeFileSync(
+    join(builderRoot, 'package.json'),
+    JSON.stringify({
+      name: '@parker2808/cms-builder',
+      dependencies: { '@parker2808/cms-core': 'workspace:*' },
+    }),
+  );
+  mkdirSync(join(builderRoot, 'src'), { recursive: true });
+  writeFileSync(join(builderRoot, 'src', 'entry.ts'), 'export {};');
+  writeFileSync(join(fixturesDir, 'host-leak.ts'), "import x from '@portfolio/ui';\nexport { x };");
+  const failures = checkDependencies(builderRoot, 'builder');
+  assert.ok(
+    failures.some((line) => line.includes('host-leak.ts') && line.includes('@portfolio/ui')),
+    failures.join('\n'),
+  );
 });

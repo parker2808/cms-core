@@ -10,10 +10,10 @@ import { measure as measureBuilder } from '../scripts/measure-builder.mjs';
 
 const builderDir = dirname(dirname(fileURLToPath(import.meta.url)));
 
-test('runtime log marks builder cap as proposal (mutation: approved wording fails)', () => {
+test('runtime log marks builder cap as confirmed (mutation: proposed-only wording fails)', () => {
   const source = readFileSync(join(builderDir, 'scripts', 'measure-builder.mjs'), 'utf8');
-  assert.match(source, /proposed cap/);
-  assert.doesNotMatch(source, /approved cap/);
+  assert.match(source, /cap 8715 B each, confirmed/);
+  assert.doesNotMatch(source, /proposed cap 8715/);
 });
 
 test('measures built core formats and rejects a breached cap', () => {
@@ -36,9 +36,13 @@ test('measures built core formats and rejects a breached cap', () => {
     writeFileSync(join(sourceDir, 'index.ts'), 'export {};');
     writeFileSync(join(distDir, 'core.js'), code);
     writeFileSync(join(distDir, 'core.cjs'), code);
+    writeFileSync(join(distDir, 'react.js'), code);
+    writeFileSync(join(distDir, 'react.cjs'), code);
     assert.deepEqual(measureBuilder({ sourceDir, distDir, manifest }).sizes, {
       coreEsm: bytes,
       coreCjs: bytes,
+      reactEsm: bytes,
+      reactCjs: bytes,
     });
     assert.throws(
       () =>

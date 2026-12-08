@@ -48,8 +48,22 @@ export function checkCmsCoreSpecifier(specifier, file, packageRoot) {
 
 const BUILDER_BARE_IMPORTS = new Set(['react', 'react-dom', 'zod']);
 
+const BUILDER_TEST_IMPORT_PREFIXES = ['@testing-library/'];
+const BUILDER_TEST_BARE_IMPORTS = new Set(['vitest', 'jsdom']);
+
+function isBuilderTestSourceFile(file, packageRoot) {
+  const relativePath = relative(packageRoot, file);
+  if (/\.test\.[cm]?[jt]sx?$/.test(relativePath)) return true;
+  if (relativePath === join('test', 'setup-vitest.ts')) return true;
+  const reactTestDir = `src${sep}react${sep}test${sep}`;
+  return relativePath.startsWith(reactTestDir) || relativePath.includes(`${sep}${reactTestDir}`);
+}
+
 export function checkBuilderSpecifier(specifier, file, packageRoot) {
   if (specifier.startsWith('node:')) return null;
+  if (specifier === 'next-intl' || specifier.startsWith('next-intl/')) {
+    return HOST_PREFIX_FAILURE(specifier, file);
+  }
   if (isHostOrMonorepoSpecifier(specifier)) {
     return HOST_PREFIX_FAILURE(specifier, file);
   }
@@ -61,6 +75,15 @@ export function checkBuilderSpecifier(specifier, file, packageRoot) {
   }
   if (!specifier.startsWith('.')) {
     const bare = specifier.split('/')[0];
+    if (isBuilderTestSourceFile(file, packageRoot)) {
+      if (
+        BUILDER_BARE_IMPORTS.has(bare) ||
+        BUILDER_TEST_BARE_IMPORTS.has(bare) ||
+        BUILDER_TEST_IMPORT_PREFIXES.some((prefix) => specifier.startsWith(prefix))
+      ) {
+        return null;
+      }
+    }
     if (!BUILDER_BARE_IMPORTS.has(bare)) {
       return HOST_PREFIX_FAILURE(specifier, file);
     }
@@ -158,7 +181,8 @@ function checkBuilderManifest(manifest) {
 
 function scanPackageTree(packageRoot, checkFn) {
   const failures = [];
-  const pending = ['src', 'test', 'scripts']
+  const roots = ['src', 'test', 'scripts'];
+  const pending = roots
     .map((directory) => join(packageRoot, directory))
     .filter((directory) => existsSync(directory));
   while (pending.length) {
