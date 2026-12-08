@@ -13,7 +13,7 @@ const caps = {
   react: 35 * 1024,
   release: 8 * 1024,
   blocks: 8 * 1024,
-  /** Proposal for Grok: 1958 gzip measured times 1.25 rounded up (S1d fix round). */
+  /** Approved cap: 1958 gzip measured times 1.25 rounded up (P1-N3), set after S1d measurement. */
   blocksServer: 2448,
 };
 
