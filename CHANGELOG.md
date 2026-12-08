@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 8 Dec 2026: Add the Studio v2 plan set under `docs/plans/studio-v2/` (overview, parts 1 to 10, open questions with defaults, README). Proposals only and not approved; no code, database, Vercel, or deploy change. The package-only scope below stays in force until Parker approves the S0 docs change.
+
 - 5 Dec 2026: State Parker's four P2 migration policies are moot in cms-core because Goal B Page migration was dropped: nullable `createdById` with audit provenance, external Cloudinary/lil.p media URLs, age-encrypted Mac-local bundles, and Parker's Mac as sole migration runner. Docs only; historical Unreleased bullets unchanged.
 
 - 5 Dec 2026: Document package-only scope — README, STRUCTURE, PROJECT_CONTEXT, AGENTS, lessons, and archived Goal B plans; repo-local skills point at `src/` only. Record that the Vercel project `lil-p-admin` may still be linked here and is obsolete pending Parker's decision (no agent deletion).

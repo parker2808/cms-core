@@ -12,6 +12,7 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 - lil.p merged C3 (`77a1350`, 5 Dec 2026): removes in-repo `packages/cms-core`, pins `vendor/cms-core/parker2808-cms-core-0.1.0.tgz` (`v0.1.0`, SHA-256 checked). Consumer switch only — not a production cutover.
 - Process rule (Parker, 24 Nov 2026): hands-on fixes follow the standard process; Cursor via T3 writes code and Claude only plans and reviews.
 - Merge, deploy, and production steps still need Parker's explicit approval per [AGENTS.md](AGENTS.md) and COMMON_RULES §3. A coordinator-written go does not replace that approval.
+- **Studio v2 plans (8 Dec 2026, proposals, not approved):** [docs/plans/studio-v2/](docs/plans/studio-v2/README.md) describes a private Studio app in this repository (`apps/studio`) plus new package subpaths. It conflicts with the package-only scope above on purpose and changes nothing until Parker approves the S0 docs change; no step S0 to S11 is dispatched. Open questions and their defaults: [11-cau-hoi-can-chot.html](docs/plans/studio-v2/11-cau-hoi-can-chot.html).
 - Archived Goal B plans and runbooks: [docs/archive/](docs/archive/). They are historical; do not treat them as live tree paths.
 - **Obsolete Vercel link (out of scope for agents):** The Vercel Hobby project **`lil-p-admin`** may still be connected to this GitHub repository from the dropped Goal B `apps/admin` work. It has no valid deploy path in the package-only tree. Parker decides whether to delete or detach the project; agents do not delete or reconfigure Vercel.
 

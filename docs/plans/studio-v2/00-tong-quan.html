@@ -1,0 +1,1591 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plan for review (edit the JSON block at the bottom)</title>
+<!--
+  html-plan-review template. One self-contained file: no network, no build step.
+  Edit ONLY the <script type="application/json" id="plan-data"> block at the end.
+  Layout idea adapted from julianoczkowski/html (MIT) and the decision picker with
+  Copy Markdown from mattkuda/html-spec (MIT); see LICENSE files next to SKILL.md.
+-->
+<style>
+:root{--bg:#faf9f5;--soft:#f4f0e8;--card:#fff;--ink:#17201f;--mute:#5d6663;--line:#e3ddd2;--accent:#b4532a;--tint:#f8e9e1;--good:#2f7d4f;--warn:#a8741a;--bad:#b3362f;--info:#2f5d8a;
+ --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--serif:Georgia,"Times New Roman",serif}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--sans)}
+.wrap{max-width:1040px;margin:0 auto;padding:20px 16px 80px}
+.banner{background:#fbeed4;border:1px solid var(--warn);border-radius:8px;padding:10px 14px;font-size:.92rem;margin-bottom:22px}
+.kicker{font:600 .72rem var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--mute)}
+h1{font:400 clamp(1.7rem,4.5vw,2.6rem)/1.15 var(--serif);margin:.3em 0 .4em}
+h2{font:400 1.6rem/1.2 var(--serif);margin:2.4em 0 .5em;display:flex;gap:.6em;align-items:center}
+h2 .n{font:600 .72rem var(--mono);background:var(--ink);color:#fff;border-radius:99px;padding:.2em .7em}
+h3{font-size:1.05rem;margin:.2em 0 .3em}
+p{margin:.5em 0}
+.lead{font-size:1.08rem;color:var(--mute);max-width:70ch}
+code{font:.88em var(--mono);background:rgba(23,32,31,.07);padding:.05em .35em;border-radius:4px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:20px 0}
+.stat{background:var(--card);padding:12px 14px}
+.stat .l{font:600 .68rem var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+.stat .v{font:400 1.45rem/1.2 var(--serif);margin-top:2px}
+.callout{border-left:4px solid var(--accent);background:var(--tint);border-radius:0 8px 8px 0;padding:12px 16px;margin:18px 0}
+.callout b{display:block;font:600 .72rem var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--accent);margin-bottom:2px}
+.fig{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:12px;margin:14px 0 4px;overflow-x:auto}
+.fig svg{display:block;width:100%;height:auto}
+.fig .hint{display:none;font-size:.78rem;color:var(--mute);margin:0 0 6px}
+@media(max-width:700px){.fig .hint{display:block}}
+.cap{font-size:.9rem;color:var(--mute);margin:2px 2px 18px}
+.sr{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+svg text{font-family:var(--sans)}
+.nd rect.b,.nd path.b{fill:#fff;stroke:#41504d;stroke-width:1.5}
+.nd.key rect.b{fill:var(--tint);stroke:var(--accent);stroke-width:2}
+.nd.muted rect.b{fill:#f1eee7;stroke:#8d958f;stroke-dasharray:5 4}
+.nd.table rect.b{fill:#fff}
+.nd .t{font-size:14px;font-weight:600;fill:var(--ink);text-anchor:middle}
+.nd .s{font-size:12px;fill:var(--mute);text-anchor:middle}
+.nd .tag{font:700 10.5px var(--mono);fill:var(--accent);text-anchor:middle;letter-spacing:.04em}
+.nd .th{font:700 13px var(--mono);fill:var(--ink)}
+.nd .row{font:12px var(--mono);fill:#2c3735}
+.nd .row.hot{fill:var(--accent);font-weight:700}
+.nd line.hl{stroke:var(--line);stroke-width:1}
+.ed{fill:none;stroke:#41504d;stroke-width:1.6}.ed.hot{stroke:var(--accent);stroke-width:2.2}.ed.dash{stroke-dasharray:6 5}
+.el{font-size:12px;fill:var(--mute);text-anchor:middle;paint-order:stroke;stroke:var(--soft);stroke-width:6px;stroke-linejoin:round}
+.zone{fill:rgba(23,32,31,.03);stroke:#9aa39e;stroke-dasharray:3 4}.zl{font:600 10.5px var(--mono);fill:var(--mute);letter-spacing:.08em}
+.ms{border-left:3px solid var(--line);margin:0 0 0 8px;padding:0 0 16px 18px;position:relative}
+.ms::before{content:"";position:absolute;left:-8px;top:6px;width:13px;height:13px;border-radius:50%;background:var(--accent);border:2px solid var(--bg)}
+.ms .w{font:600 .74rem var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+.chip{display:inline-block;font:600 .7rem var(--mono);border-radius:99px;padding:.15em .65em;background:#ece8df;color:#3b4643;margin:2px 4px 2px 0}
+.chip.good{background:#dff1e6;color:var(--good)}.chip.warn{background:#fbeed4;color:var(--warn)}.chip.bad{background:#f7dedb;color:var(--bad)}.chip.info{background:#dfe9f4;color:var(--info)}
+table{width:100%;border-collapse:collapse;margin:10px 0;font-size:.95rem}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:600 .68rem var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mute)}
+.tw{overflow-x:auto}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:12px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.card .e{font:600 .68rem var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mute)}
+.wf{display:grid;gap:14px;margin:12px 0}
+.wf .card a.open{display:inline-block;margin-top:6px;font-weight:600;color:var(--accent)}
+.wf iframe{width:100%;height:560px;border:1px solid var(--line);border-radius:10px;margin-top:10px;background:#fff}
+.res{display:grid;gap:8px;margin:10px 0}
+.res label{display:flex;gap:10px;align-items:center;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer}
+.res input{accent-color:var(--accent);width:18px;height:18px}
+.res .sw,.out i{display:inline-block;width:18px;height:18px;border-radius:4px;border:1px solid var(--line)}
+.res .val{margin-left:auto;font:12px var(--mono);color:var(--mute);display:flex;gap:6px;align-items:center}
+.out{display:flex;gap:12px;align-items:center;background:var(--tint);border:1px solid var(--accent);border-radius:10px;padding:12px 14px}
+.out i{width:36px;height:36px;flex:none}.out b{display:block}.out span{font-size:.88rem;color:var(--mute)}
+.bars{display:grid;gap:8px;margin:10px 0}.bar{display:grid;grid-template-columns:90px 1fr 36px;gap:10px;align-items:center;font-size:.9rem}
+.bar i{display:block;height:16px;border-radius:4px;background:var(--mute)}.bar i.hot{background:var(--accent)}
+.badge{font:700 .66rem var(--mono);letter-spacing:.08em;text-transform:uppercase;border:1px solid var(--warn);color:var(--warn);border-radius:4px;padding:1px 6px;margin-left:8px;vertical-align:middle}
+.waffle{display:grid;grid-template-columns:repeat(auto-fill,22px);gap:5px;margin:10px 0}.waffle i{width:22px;height:22px;border-radius:5px;border:1.5px dashed #9aa39e}.waffle i.on{background:var(--accent);border:1.5px solid var(--accent)}
+.prog{display:flex;align-items:center;gap:12px;margin:10px 0;font-weight:600}
+.prog .track{flex:1;max-width:360px;height:8px;background:var(--line);border-radius:99px;overflow:hidden}.prog .track i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+.board{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;margin:12px 0}
+.dq{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:8px}
+.dq.done{border-color:var(--good)}
+.dq .k{font:700 .74rem var(--mono);letter-spacing:.08em;color:var(--accent)}
+.dq h4{margin:0;font-size:1.02rem;line-height:1.35}.dq .m{margin:0;font-size:.88rem;color:var(--mute)}
+.opts{display:flex;flex-direction:column;gap:6px}
+.opt{display:flex;align-items:center;gap:10px;width:100%;text-align:left;font:inherit;font-size:.95rem;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-height:44px;cursor:pointer}
+.opt:hover{border-color:var(--ink)}.opt:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.opt::before{content:"";width:15px;height:15px;border-radius:50%;border:1.6px solid var(--mute);flex:none}
+.opt.sel{border-color:var(--accent);background:var(--tint)}.opt.sel::before{background:var(--accent);border-color:var(--accent);box-shadow:inset 0 0 0 3px var(--tint)}
+.opt .sug{margin-left:auto;font:700 .66rem var(--mono);color:var(--accent)}
+textarea{width:100%;min-height:90px;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
+.btns{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
+.btn{font:600 .95rem var(--sans);padding:11px 16px;border-radius:8px;border:1px solid var(--ink);background:var(--ink);color:#fff;cursor:pointer;min-height:44px}
+.btn.g{background:transparent;color:var(--ink)}
+#md{display:none;white-space:pre-wrap;font:12.5px/1.5 var(--mono);background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px}
+.foot{margin-top:40px;padding-top:14px;border-top:1px solid var(--line);font:.78rem var(--mono);color:var(--mute)}
+@media print{.btns,.hint{display:none}.wrap{max-width:none}}
+</style>
+</head>
+<body>
+<main class="wrap" id="app"><noscript>Trang này cần JavaScript để hiện. Hãy mở bằng trình duyệt thông thường.</noscript></main>
+
+<!-- Fixed interface strings (Vietnamese: the review surface is for Parker). -->
+<script type="application/json" id="ui-strings">
+{"draft":"BẢN NHÁP, CHƯA DUYỆT. Mọi nội dung là đề xuất cho đến khi Parker duyệt.","section":"Mục","sample":"Số liệu mẫu","count":"Số đếm thật","proposal":"đề xuất","suggested":"ĐỀ XUẤT",
+ "chosen":"Đã chọn","of":"/","pick":"Chọn từng câu rồi bấm Copy để dán lại cho agent.","notes":"Ghi chú thêm","notesHint":"Gõ tự do...","copy":"Copy quyết định dạng Markdown","copied":"Đã copy!","copyFail":"Chọn văn bản bên dưới để copy","clear":"Xoá lựa chọn",
+ "unchosen":"(chưa chọn)","picked":"Đã chọn:","mdTitle":"Quyết định","mdNotes":"Ghi chú","none":"(không có)","swipe":"Vuốt ngang để xem hết sơ đồ","open":"Mở wireframe","embedFail":"Nếu khung bên dưới trống, hãy mở wireframe ở tab mới.","layer":"Lấy từ","textVer":"Bản chữ của sơ đồ",
+ "level":{"high":"Cao","mid":"Trung bình","low":"Thấp"},"updated":"Cập nhật","needsJs":"Trang này cần JavaScript để hiện. Hãy mở bằng trình duyệt thông thường."}
+</script>
+
+<script>
+document.addEventListener("DOMContentLoaded",function(){
+"use strict";
+var S=JSON.parse(document.getElementById("ui-strings").textContent);
+var P=JSON.parse(document.getElementById("plan-data").textContent);
+var ns=document.querySelector("noscript");if(ns&&S.needsJs)ns.textContent=S.needsJs;
+var NS="http://www.w3.org/2000/svg";
+function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function inl(s){return esc(s).replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>")}
+function h(tag,cls,html){var e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e}
+function sv(tag,attrs,txt){var e=document.createElementNS(NS,tag);for(var k in attrs)e.setAttribute(k,attrs[k]);if(txt!=null)e.textContent=txt;return e}
+var NW=176,NH=64,GX=96,GY=56,PAD=24;
+
+/* ---------- graph diagram: grid placed nodes, auto elbow edges ---------- */
+function graph(f){
+  var nodes=f.nodes||[],byId={},i;
+  nodes.forEach(function(n){
+    n.w=n.w||NW;
+    n.h=n.rows?(34+n.rows.length*20+8):NH;
+    byId[n.id]=n});
+  var cols=0,rows=0;nodes.forEach(function(n){cols=Math.max(cols,n.at[0]);rows=Math.max(rows,n.at[1])});
+  var rowH=[],colW=[];
+  for(i=0;i<=rows;i++)rowH[i]=0;for(i=0;i<=cols;i++)colW[i]=0;
+  nodes.forEach(function(n){rowH[n.at[1]]=Math.max(rowH[n.at[1]],n.h);colW[n.at[0]]=Math.max(colW[n.at[0]],n.w)});
+  var gx=f.gapX||GX,gy=f.gapY||GY;
+  function xOf(c){var x=PAD;for(var j=0;j<c;j++)x+=colW[j]+gx;return x}
+  function yOf(r){var y=PAD;for(var j=0;j<r;j++)y+=rowH[j]+gy;return y}
+  nodes.forEach(function(n){n.x=xOf(n.at[0])+(colW[n.at[0]]-n.w)/2;n.y=yOf(n.at[1])+(rowH[n.at[1]]-n.h)/2});
+  var W=xOf(cols)+colW[cols]+PAD,H=yOf(rows)+rowH[rows]+PAD+(f.legend?26:0);
+  var svg=sv("svg",{viewBox:"0 0 "+W+" "+H,role:"img","aria-label":f.title||"diagram"});
+  svg.style.minWidth=Math.round(W*0.82)+"px";
+  svg.appendChild(sv("title",{},f.title||""));svg.appendChild(sv("desc",{},f.desc||""));
+  var defs=sv("defs",{});
+  [["ah","#41504d"],["ahh","#b4532a"]].forEach(function(m){var mk=sv("marker",{id:"mk-"+m[0]+"-"+(f._i||0),viewBox:"0 0 8 8",refX:"7",refY:"4",markerWidth:"7",markerHeight:"7",orient:"auto-start-reverse"});mk.appendChild(sv("path",{d:"M0 0L8 4L0 8z",fill:m[1]}));defs.appendChild(mk)});
+  svg.appendChild(defs);
+  (f.zones||[]).forEach(function(z){
+    var a=[],b=[];nodes.forEach(function(n){if(n.at[0]>=z.from[0]&&n.at[0]<=z.to[0]&&n.at[1]>=z.from[1]&&n.at[1]<=z.to[1]){a.push(n)}});
+    if(!a.length)return;var x0=1e9,y0=1e9,x1=0,y1=0;a.forEach(function(n){x0=Math.min(x0,n.x);y0=Math.min(y0,n.y);x1=Math.max(x1,n.x+n.w);y1=Math.max(y1,n.y+n.h)});
+    svg.appendChild(sv("rect",{class:"zone",x:x0-14,y:y0-26,width:x1-x0+28,height:y1-y0+40,rx:10}));
+    svg.appendChild(sv("text",{class:"zl",x:x0-4,y:y0-10},z.label))});
+  var labels=[];
+  (f.edges||[]).forEach(function(e){
+    var a=byId[e.from],b=byId[e.to];if(!a||!b)throw new Error("edge "+e.from+"->"+e.to+": unknown node");
+    var cls="ed"+(e.style==="hot"?" hot":"")+(e.style==="dashed"?" dash":"")+(e.dashed?" dash":""),d,lx,ly;
+    var acx=a.x+a.w/2,acy=a.y+a.h/2,bcx=b.x+b.w/2,bcy=b.y+b.h/2,dy=e.dy||0,dx=e.dx||0,lane=(e.lane||0)*14;
+    if(e.route==="over"||e.route==="under"){
+      var up=e.route==="over",ya=up?a.y:a.y+a.h,yb=up?b.y:b.y+b.h,ym=(up?Math.min(a.y,b.y)-22:Math.max(a.y+a.h,b.y+b.h)+22)+(up?-1:1)*lane;
+      d="M"+(acx+dx)+" "+ya+" V"+ym+" H"+(bcx+dx)+" V"+yb;lx=(acx+bcx)/2+dx;ly=ym}
+    else if(e.route==="hv"){
+      var rr=bcx>acx,xs3=rr?a.x+a.w:a.x,vb=bcy>acy,ye3=vb?b.y:b.y+b.h;
+      d="M"+xs3+" "+(acy+dy)+" H"+(bcx+dx)+" V"+ye3;lx=(xs3+bcx)/2;ly=acy+dy}
+    else if(a.at[0]===b.at[0]){
+      var dn=bcy>acy,ys=dn?a.y+a.h:a.y,ye=dn?b.y:b.y+b.h;
+      d="M"+(acx+dx)+" "+ys+" V"+ye;lx=acx+dx;ly=(ys+ye)/2}
+    else{
+      var r=bcx>acx,xs=r?a.x+a.w:a.x,xe=r?b.x:b.x+b.w,ys2=acy+dy,ye2=bcy+(e.dyTo||0);
+      if(Math.abs(ys2-ye2)<2){d="M"+xs+" "+ys2+" H"+xe;lx=(xs+xe)/2;ly=ys2}
+      else{var xm=(typeof e.via==="number"?xOf(e.via)+colW[e.via]+gx/2:(xs+xe)/2)+lane;d="M"+xs+" "+ys2+" H"+xm+" V"+ye2+" H"+xe;if(Math.abs(ye2-ys2)>60){lx=xm;ly=(ys2+ye2)/2+4}else{lx=(xs+xm)/2;ly=ys2}}}
+    var p=sv("path",{class:cls,d:d,"marker-end":"url(#mk-"+(e.style==="hot"?"ahh":"ah")+"-"+(f._i||0)+")"});
+    svg.appendChild(p);
+    if(e.label)labels.push([lx,ly-6,e.label])});
+  nodes.forEach(function(n){
+    var g=sv("g",{class:"nd "+(n.kind||"")+(n.rows?" table":"")});
+    if(n.kind==="db"){g.appendChild(sv("path",{class:"b",d:"M"+n.x+" "+(n.y+8)+" a"+n.w/2+" 8 0 0 1 "+n.w+" 0 v"+(n.h-16)+" a"+n.w/2+" 8 0 0 1 -"+n.w+" 0z"}));
+      g.appendChild(sv("path",{class:"b",fill:"none",d:"M"+n.x+" "+(n.y+8)+" a"+n.w/2+" 8 0 0 0 "+n.w+" 0"}))}
+    else g.appendChild(sv("rect",{class:"b",x:n.x,y:n.y,width:n.w,height:n.h,rx:n.rows?4:8}));
+    if(n.rows){
+      g.appendChild(sv("text",{class:"th",x:n.x+10,y:n.y+21},n.label));
+      if(n.tag)g.appendChild(sv("text",{class:"tag",x:n.x+n.w-10,y:n.y+21,style:"text-anchor:end"},n.tag));
+      g.appendChild(sv("line",{class:"hl",x1:n.x,x2:n.x+n.w,y1:n.y+31,y2:n.y+31}));
+      n.rows.forEach(function(r,k){var hot=(n.hot||[]).indexOf(r)>=0;g.appendChild(sv("text",{class:"row"+(hot?" hot":""),x:n.x+10,y:n.y+50+k*20},r))})}
+    else{
+      var ty=n.y+(n.sub?n.h/2-4:n.h/2+5);
+      g.appendChild(sv("text",{class:"t",x:n.x+n.w/2,y:ty},n.label));
+      if(n.sub)g.appendChild(sv("text",{class:"s",x:n.x+n.w/2,y:ty+19},n.sub));
+      if(n.tag)g.appendChild(sv("text",{class:"tag",x:n.x+n.w/2,y:n.y-6},n.tag))}
+    svg.appendChild(g)});
+  labels.forEach(function(l){svg.appendChild(sv("text",{class:"el",x:l[0],y:l[1]},l[2]))});
+  var lgx=PAD;(f.legend||[]).forEach(function(l){var y=H-14;svg.appendChild(sv("path",{class:"ed "+(l.style==="hot"?"hot":l.style==="dashed"?"dash":""),d:"M"+lgx+" "+y+" h34"}));svg.appendChild(sv("text",{class:"zl",x:lgx+42,y:y+4},l.label));lgx+=42+l.label.length*7+30});
+  var alt=h("ul","sr");(f.edges||[]).forEach(function(e){alt.appendChild(h("li",null,esc(byId[e.from].label)+" → "+esc(byId[e.to].label)+(e.label?" ("+esc(e.label)+")":"")))});
+  return [svg,alt]}
+
+/* ---------- layers: priority stack + optional resolver ---------- */
+function layers(f,wrap){
+  var items=f.items,hh=62,gap=34,W=620,H=items.length*hh+(items.length-1)*gap+30;
+  var svg=sv("svg",{viewBox:"0 0 "+W+" "+H,role:"img","aria-label":f.title||"layers"});svg.style.minWidth="480px";svg.style.maxWidth="620px";svg.style.margin="0 auto";
+  svg.appendChild(sv("title",{},f.title||""));svg.appendChild(sv("desc",{},f.desc||""));
+  var mk=sv("marker",{id:"mk-l",viewBox:"0 0 8 8",refX:"7",refY:"4",markerWidth:"7",markerHeight:"7",orient:"auto"});mk.appendChild(sv("path",{d:"M0 0L8 4L0 8z",fill:"#41504d"}));var df=sv("defs",{});df.appendChild(mk);svg.appendChild(df);
+  items.forEach(function(it,i){var y=15+i*(hh+gap);
+    var g=sv("g",{class:"nd"+(it.win?" key":"")});g.appendChild(sv("rect",{class:"b",x:10,y:y,width:W-20,height:hh,rx:8}));
+    g.appendChild(sv("text",{class:"t",x:W/2,y:y+27},it.title));g.appendChild(sv("text",{class:"s",x:W/2,y:y+46},it.sub||""));svg.appendChild(g);
+    if(i<items.length-1){var yy=y+hh+4;svg.appendChild(sv("path",{class:"ed",d:"M"+W/2+" "+(yy+gap-8)+" V"+yy,"marker-end":"url(#mk-l)"}));svg.appendChild(sv("text",{class:"el",x:W/2+14,y:yy+gap/2+2,style:"text-anchor:start"},f.arrowLabel||""))}});
+  return [svg]}
+function resolver(f){
+  var r=f.resolver,box=h("div"),list=h("div","res"),out=h("div","out");
+  var items=f.items.slice().reverse(),boxes=[];
+  items.forEach(function(it,i){var l=h("label"),c=h("input");c.type="checkbox";c.checked=true;if(i===0){c.disabled=true}
+    l.appendChild(c);l.appendChild(h("span",null,esc(it.title)));var v=h("span","val",'<span class="sw" style="background:'+esc(it.value)+'"></span>'+esc(it.value));l.appendChild(v);list.appendChild(l);boxes.push(c);c.onchange=upd});
+  function upd(){var k=0;for(var i=0;i<boxes.length;i++)if(boxes[i].checked)k=i;var it=items[k];out.innerHTML='<i style="background:'+esc(it.value)+'"></i><div><b>'+esc(r.key)+" = "+esc(it.value)+"</b><span>"+S.layer+": "+esc(it.title)+(r.sample?" ("+S.sample.toLowerCase()+")":"")+"</span></div>"}
+  upd();box.appendChild(list);box.appendChild(out);return box}
+
+/* ---------- charts (basis is mandatory: "count" or "sample") ---------- */
+function chart(c){
+  if(c.basis!=="count"&&c.basis!=="sample")throw new Error("chart needs basis: count or sample");
+  var box=h("div"),tag='<span class="badge">'+(c.basis==="sample"?S.sample:S.count)+"</span>";
+  box.appendChild(h("h3",null,esc(c.title)+tag));
+  if(c.chart==="bars"){var m=Math.max.apply(null,c.items.map(function(x){return x.value})),w=h("div","bars");
+    c.items.forEach(function(x){w.appendChild(h("div","bar","<span>"+esc(x.label)+'</span><i class="'+(x.hot?"hot":"")+'" style="width:'+Math.round(x.value/m*100)+'%"></i><b>'+esc(x.value)+"</b>"))});box.appendChild(w)}
+  else{var w2=h("div","waffle");for(var i=0;i<c.total;i++)w2.appendChild(h("i",i<c.done?"on":""));box.appendChild(w2);box.appendChild(h("p",null,esc(c.done)+" / "+esc(c.total)+" "+esc(c.label||"")))}
+  return box}
+
+/* ---------- decision board ---------- */
+function board(b){
+  var root=h("div"),qs=b.questions,cards=[];
+  var prog=h("div","prog",'<span id="bc"></span><div class="track"><i id="bf"></i></div>');root.appendChild(prog);
+  var grid=h("div","board");
+  qs.forEach(function(q){var c=h("div","dq");c.dataset.k=q.id;c.appendChild(h("span","k","#"+esc(q.id)));c.appendChild(h("h4",null,inl(q.text)));if(q.meaning)c.appendChild(h("p","m",inl(q.meaning)));
+    var o=h("div","opts");q.options.forEach(function(t,j){var bt=h("button","opt",'<span>'+esc(t)+"</span>"+(q.suggested===j?'<span class="sug">'+S.suggested+"</span>":""));bt.type="button";bt.setAttribute("aria-pressed","false");
+      bt.onclick=function(){[].forEach.call(o.children,function(x){x.classList.remove("sel");x.setAttribute("aria-pressed","false")});bt.classList.add("sel");bt.setAttribute("aria-pressed","true");upd()};o.appendChild(bt)});
+    c.appendChild(o);grid.appendChild(c);cards.push(c)});
+  root.appendChild(grid);
+  var lab=h("label",null,"<b>"+S.notes+"</b>");lab.htmlFor="nt";root.appendChild(lab);
+  var ta=h("textarea");ta.id="nt";ta.placeholder=S.notesHint;root.appendChild(ta);
+  var bar=h("div","btns"),cb=h("button","btn",S.copy),cl=h("button","btn g",S.clear),out=h("pre");out.id="md";cb.type=cl.type="button";bar.appendChild(cb);bar.appendChild(cl);root.appendChild(bar);root.appendChild(out);
+  function upd(){var n=cards.filter(function(c){return c.querySelector(".opt.sel")}).length;root.querySelector("#bc").textContent=S.chosen+" "+n+S.of+cards.length;root.querySelector("#bf").style.width=(n/cards.length*100)+"%";cards.forEach(function(c){c.classList.toggle("done",!!c.querySelector(".opt.sel"))})}
+  function md(){var m="## "+S.mdTitle+": "+P.title+"\n";cards.forEach(function(c,i){var s=c.querySelector(".opt.sel");m+="\n### "+qs[i].id+". "+qs[i].text.replace(/`/g,"")+"\n- "+(s?"**"+S.picked+"** "+s.firstChild.textContent:"_"+S.unchosen+"_")+"\n"});var n=ta.value.trim();return m+"\n## "+S.mdNotes+"\n"+(n||"_"+S.none+"_")+"\n"}
+  cb.onclick=function(){var t=md();out.textContent=t;out.style.display="block";
+    function done(ok){cb.textContent=ok?S.copied:S.copyFail;setTimeout(function(){cb.textContent=S.copy},2200)}
+    if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){done(true)},function(){done(false)})}else{done(false)}};
+  cl.onclick=function(){cards.forEach(function(c){[].forEach.call(c.querySelectorAll(".opt"),function(x){x.classList.remove("sel");x.setAttribute("aria-pressed","false")})});ta.value="";out.style.display="none";upd()};
+  upd();return root}
+
+/* ---------- page assembly ---------- */
+var app=document.getElementById("app");app.textContent="";document.title=P.title;
+if(P.status!=="approved")app.appendChild(h("div","banner","<b>"+esc(P.banner||S.draft)+"</b>"));
+if(P.kicker)app.appendChild(h("div","kicker",esc(P.kicker)));
+app.appendChild(h("h1",null,esc(P.title)));
+if(P.summary)app.appendChild(h("p","lead",inl(P.summary)));
+if(P.stats&&P.stats.length){var st=h("div","stats");P.stats.forEach(function(s){st.appendChild(h("div","stat",'<div class="l">'+esc(s.label)+'</div><div class="v">'+esc(s.value)+"</div>"))});app.appendChild(st)}
+if(P.callout)app.appendChild(h("div","callout","<b>"+esc(P.callout.title)+"</b>"+inl(P.callout.text)));
+var figN=0;
+(P.sections||[]).forEach(function(sec,si){
+  var s=h("section");s.id=sec.id||("s"+(si+1));
+  s.appendChild(h("h2",null,'<span class="n">'+String(si+1).padStart(2,"0")+"</span>"+esc(sec.title)));
+  if(sec.intro)s.appendChild(h("p",null,inl(sec.intro)));
+  (sec.blocks||[]).forEach(function(b){
+    if(b.type==="text")(b.paragraphs||[b.text]).forEach(function(t){s.appendChild(h("p",null,inl(t)))});
+    else if(b.type==="list"){var u=h("ul");b.items.forEach(function(t){u.appendChild(h("li",null,inl(t)))});s.appendChild(u)}
+    else if(b.type==="cards"){var g=h("div","cards");b.items.forEach(function(c){g.appendChild(h("div","card",(c.eyebrow?'<div class="e">'+esc(c.eyebrow)+"</div>":"")+"<h3>"+esc(c.title)+"</h3><p>"+inl(c.text)+"</p>"))});s.appendChild(g)}
+    else if(b.type==="milestones")b.items.forEach(function(m){s.appendChild(h("div","ms",'<div class="w">'+esc(m.when)+"</div><h3>"+esc(m.title)+"</h3><p>"+inl(m.text)+"</p>"+(m.chips||[]).map(function(c){return '<span class="chip '+esc(c.kind||"")+'">'+esc(c.text)+"</span>"}).join("")))});
+    else if(b.type==="table"){var t=h("div","tw"),th="<table><thead><tr>"+b.cols.map(function(c){return "<th>"+esc(c)+"</th>"}).join("")+"</tr></thead><tbody>";
+      b.rows.forEach(function(r){th+="<tr>"+r.map(function(c){if(c&&typeof c==="object"&&c.level){var k=c.level==="high"?"bad":c.level==="mid"?"warn":"info";return '<td><span class="chip '+k+'">'+esc(S.level[c.level]||c.level)+"</span></td>"}return "<td>"+inl(c)+"</td>"}).join("")+"</tr>"});
+      t.innerHTML=th+"</tbody></table>";s.appendChild(t)}
+    else if(b.type==="figure"){b.diagram._i=++figN;var box=h("div","fig");box.appendChild(h("p","hint",S.swipe));
+      var parts=b.diagram.kind==="layers"?layers(b.diagram):graph(b.diagram);parts.forEach(function(x){box.appendChild(x)});s.appendChild(box);
+      if(b.diagram.kind==="layers"&&b.diagram.resolver)s.appendChild(resolver(b.diagram));
+      if(b.caption)s.appendChild(h("p","cap",inl(b.caption)))}
+    else if(b.type==="chart")s.appendChild(chart(b));
+    else if(b.type==="wireframes"){var w=h("div","wf");b.items.forEach(function(x){
+      var href=x.href;if(x.srcdoc){href=URL.createObjectURL(new Blob([x.srcdoc],{type:"text/html"}))}
+      var c=h("div","card",'<div class="e">wireframe</div><h3>'+esc(x.title)+"</h3><p>"+inl(x.note||"")+'</p><a class="open" href="'+esc(href)+'" target="_blank" rel="noopener">'+S.open+" ↗</a>");
+      if(x.embed){c.appendChild(h("p","cap",S.embedFail));var fr=h("iframe");if(x.srcdoc)fr.srcdoc=x.srcdoc;else fr.src=x.href;fr.title=x.title;c.appendChild(fr)}w.appendChild(c)});s.appendChild(w)}
+    else if(b.type==="decisions"){if(b.intro)s.appendChild(h("p",null,inl(b.intro)));s.appendChild(board(b))}
+    else throw new Error("unknown block type: "+b.type)});
+  app.appendChild(s)});
+app.appendChild(h("div","foot",esc(P.footer||"")+(P.updated?" · "+S.updated+" "+esc(P.updated):"")));
+});
+</script>
+
+<!-- EDIT THIS BLOCK. Schema and examples: see SKILL.md. Keep it valid JSON. -->
+<script type="application/json" id="plan-data">
+{
+ "title": "cms-core Studio v2: tổng quan bộ plan",
+ "kicker": "Plan tổng · 11 file · cms-core Studio v2 · đề xuất, chưa duyệt",
+ "status": "draft",
+ "banner": "Đề xuất, chưa duyệt. Chỉ lập kế hoạch: PR docs chờ Parker, chưa giao việc cho T3, chưa chạm DB hay Vercel.",
+ "summary": "Studio là app Next.js private trong repo cms-core (`apps/studio`, Vercel Hobby, TiDB, Prisma 7) quản lý token, component, fragment, page template và **release bất biến** cho các project. Project chỉ **đọc** release qua delivery và **dùng package** của cms-core; cms-core không bao giờ phụ thuộc lil.p. Bộ plan gồm 10 phần, 45 câu đang theo **Mặc định, chờ chốt** và 22 wireframe chưa duyệt.",
+ "stats": [
+  {
+   "label": "File",
+   "value": "11 (tổng, 10 phần, câu hỏi)"
+  },
+  {
+   "label": "ADR",
+   "value": "43 (ADR-01 đến 43)"
+  },
+  {
+   "label": "Đã chốt",
+   "value": "G đến V, P2.1 đến P2.8"
+  },
+  {
+   "label": "Chờ chốt",
+   "value": "45 câu, có mặc định"
+  },
+  {
+   "label": "Wireframe",
+   "value": "22, chưa duyệt"
+  },
+  {
+   "label": "Thứ tự làm",
+   "value": "S0 đến S11, chưa giao"
+  }
+ ],
+ "callout": {
+  "title": "Cần Parker",
+  "text": "Trả lời câu muốn đổi (hoặc \"theo mặc định\") ở @@11-cau-hoi-can-chot.html|file câu hỏi cần chốt@@, duyệt wireframe bằng tên, rồi nói bước nào bắt đầu."
+ },
+ "sections": [
+  {
+   "title": "Mục lục",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Bấm vào mục để nhảy tới phần đó. Các phần: @@01-kien-truc-tong.html|Phần 1: Kiến trúc tổng và phạm vi@@ · @@02-auth-va-quyen.html|Phần 2: Auth và quyền@@ · @@03-project-va-kenh.html|Phần 3: Project và kênh@@ · @@04-theme-tokens.html|Phần 4: Theme tokens và design system@@ · @@05-components.html|Phần 5: Components@@ · @@06-composite-fragments.html|Phần 6: Composite fragments@@ · @@07-pages.html|Phần 7: Pages@@ · @@08-draft-preview-publish.html|Phần 8: Draft, preview, diff, publish, rollback@@ · @@09-delivery-api.html|Phần 9: Delivery API@@ · @@10-ha-tang-van-hanh.html|Phần 10: Hạ tầng và vận hành@@ · @@11-cau-hoi-can-chot.html|Câu hỏi cần chốt@@"
+    },
+    {
+     "type": "list",
+     "items": [
+      "02 Phạm vi và cách đọc",
+      "03 Quy tắc phụ thuộc",
+      "04 Đã chốt",
+      "05 Mặc định, chờ chốt",
+      "06 Các phần",
+      "07 Ảnh hưởng chéo giữa các phần",
+      "08 Thứ tự làm (chưa giao việc, chờ Parker)",
+      "09 Skills và quy tắc mới đã áp dụng",
+      "10 Toàn bộ câu hỏi theo phần",
+      "11 Wireframe chờ duyệt"
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Phạm vi và cách đọc",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Bộ plan cho **cms-core Studio v2**: một app Next.js private trong repo cms-core quản lý token, cấu hình component, fragment, page template và release bất biến cho các project (đầu tiên là lil.p). Có **11 file**: file tổng này, 10 phần chi tiết và @@11-cau-hoi-can-chot.html|file câu hỏi cần chốt@@. Mọi thứ là **đề xuất, chưa duyệt**, trừ chỗ ghi đã chốt."
+    },
+    {
+     "type": "list",
+     "items": [
+      "Câu chưa chốt đang dùng **mặc định đề xuất** và ghi **Mặc định, chờ chốt**. Parker chỉ cần trả lời câu muốn đổi, hoặc nói \"theo mặc định\".",
+      "Wireframe chỉ được coi là duyệt khi Parker **nêu đúng tên**; hiện cả 22 wireframe đều chưa duyệt.",
+      "PR này chỉ thêm tài liệu. Chưa giao việc cho T3, chưa chạm DB, Vercel hay deploy."
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Quy tắc phụ thuộc",
+   "blocks": [
+    {
+     "type": "figure",
+     "caption": "Đã chốt. Chỉ một chiều: lil.p dùng package của cms-core. cms-core không import, không đọc code hay DB của lil.p.",
+     "diagram": {
+      "title": "Chiều phụ thuộc",
+      "desc": "lil.p phụ thuộc cms-core. Studio đọc package cms-core. lil.p đọc release qua delivery.",
+      "nodes": [
+       {
+        "id": "pkg",
+        "label": "cms-core package",
+        "tag": "./release, ./blocks",
+        "at": [
+         0,
+         0
+        ],
+        "kind": "key"
+       },
+       {
+        "id": "st",
+        "label": "apps/studio",
+        "tag": "cms-core",
+        "at": [
+         1,
+         0
+        ]
+       },
+       {
+        "id": "lp",
+        "label": "lil.p",
+        "tag": "project",
+        "at": [
+         0,
+         1
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "from": "lp",
+        "to": "pkg",
+        "label": "import",
+        "style": "hot"
+       },
+       {
+        "from": "st",
+        "to": "pkg",
+        "label": "import"
+       },
+       {
+        "from": "lp",
+        "to": "st",
+        "label": "GET delivery",
+        "style": "dashed"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "title": "Đã chốt",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Câu G đến V (Phần 1, t47u) và P2.1 đến P2.8 (Phần 2, t48u). O void."
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Mã",
+      "Quyết định",
+      "Trạng thái"
+     ],
+     "rows": [
+      [
+       "**G**",
+       "Page là template cộng slot, có dữ liệu mẫu để preview",
+       "Đã chốt"
+      ],
+      [
+       "**H**",
+       "Builder UI ở `apps/studio`",
+       "Thay bởi T"
+      ],
+      [
+       "**I**",
+       "Không đổi key variant sau khi publish",
+       "Đã chốt"
+      ],
+      [
+       "**J**",
+       "Markdown cộng preview",
+       "Đã chốt"
+      ],
+      [
+       "**K**",
+       "Dùng lại HTML5 drag của lil.p",
+       "Đã chốt"
+      ],
+      [
+       "**L**",
+       "API là route handlers trong app Studio trên Vercel",
+       "Đã chốt"
+      ],
+      [
+       "**M**",
+       "PR docs trước (S0)",
+       "Đã chốt"
+      ],
+      [
+       "**N**",
+       "Một dòng release chung, item có scope",
+       "Đã chốt"
+      ],
+      [
+       "**O**",
+       "Project đẩy tự động bằng token riêng",
+       "VOID"
+      ],
+      [
+       "**P**",
+       "`next-intl`, vi mặc định, en có sẵn khung",
+       "Đã chốt"
+      ],
+      [
+       "**Q**",
+       "Dự án Vercel mới, Root Directory `apps/studio`",
+       "Đã chốt"
+      ],
+      [
+       "**R**",
+       "Job CI có path filter, gate cục bộ vẫn bắt buộc",
+       "Đã chốt"
+      ],
+      [
+       "**S**",
+       "Migration tự chạy khi deploy",
+       "Đã chốt"
+      ],
+      [
+       "**T**",
+       "`packages/builder` (workspace package)",
+       "Đã chốt"
+      ],
+      [
+       "**U**",
+       "Không, bỏ hẳn: Studio không biết block riêng",
+       "Đã chốt"
+      ],
+      [
+       "**V**",
+       "3 block rõ, 2 ranh giới xem sau",
+       "Đã chốt"
+      ],
+      [
+       "**P2.1**",
+       "Giữ Auth.js, bọc sau `server/auth`",
+       "Đã chốt"
+      ],
+      [
+       "**P2.2**",
+       "Bảng `Member`, owner đầu từ biến môi trường",
+       "Đã chốt"
+      ],
+      [
+       "**P2.3**",
+       "Không mời thành viên ở v1, ẩn nút",
+       "Đã chốt"
+      ],
+      [
+       "**P2.4**",
+       "Editor không sửa dữ liệu shared, chỉ owner",
+       "Đã chốt"
+      ],
+      [
+       "**P2.5**",
+       "Phiên 7 ngày trượt, trần 30 ngày",
+       "Đã chốt"
+      ],
+      [
+       "**P2.6**",
+       "Thêm token CSRF theo phiên",
+       "Đã chốt, khác mặc định"
+      ],
+      [
+       "**P2.7**",
+       "Audit lưu IP đã băm",
+       "Đã chốt, khác mặc định"
+      ],
+      [
+       "**P2.8**",
+       "Tắt đăng nhập ở preview",
+       "Đã chốt"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Mặc định, chờ chốt",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "**45 câu** đang dùng mặc định. Câu cũ: A, B, C, W (Phần 1), P2.9, D, E, F, P3.1 đến P3.4. Câu mới: P4.1 đến P10.4. Câu D hiểu là: override là mục có scope project trùng (kind, key) với một mục shared."
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Câu",
+      "Phần",
+      "Hỏi",
+      "Mặc định"
+     ],
+     "rows": [
+      [
+       "**A**",
+       "1",
+       "Có cho tạo component mới từ các primitive ngay từ đầu không?",
+       "Để giai đoạn 2; v1 chỉ chỉnh cấu hình component có sẵn. Khi làm thì theo dạng fragment (Phần 6)"
+      ],
+      [
+       "**B**",
+       "1",
+       "Một draft chung hay nhiều draft (nhánh)?",
+       "Một draft chung; publish là một transaction; so sánh và ghi theo `revision`"
+      ],
+      [
+       "**C**",
+       "1",
+       "Đăng nhập bằng gì?",
+       "GitHub OAuth trước (Phần 2 đã chốt Auth.js, P2.1), passkey thêm sau"
+      ],
+      [
+       "**W**",
+       "1",
+       "Migration phá vỡ (drop, rename, đổi kiểu) có được tự chạy khi deploy không?",
+       "Không. Chỉ migration expand tự chạy; migration phá vỡ chạy tay khi Parker duyệt, vì TiDB không rollback DDL"
+      ],
+      [
+       "**P2.9**",
+       "2",
+       "Giữ IP đã băm bao lâu và xoay pepper khi nào?",
+       "Giữ `AuditIp` 90 ngày; xoay pepper mỗi 12 tháng hoặc ngay khi nghi lộ; xóa pepper cũ khi không cần đối chiếu"
+      ],
+      [
+       "**D**",
+       "3",
+       "Override của project hiển thị thế nào trong Studio?",
+       "Override là mục có scope project trùng (kind, key) với mục shared. Chỉ đọc ở màn Project (danh sách, so với shared); sửa ở màn của từng mục theo quyền; override nằm trong code project thì Studio không hiện"
+      ],
+      [
+       "**E**",
+       "3",
+       "Publish xong, kênh nhận release mới thế nào?",
+       "Kênh `latest` tự nhận trong transaction publish; kênh `pinned` giữ nguyên tới khi owner chuyển"
+      ],
+      [
+       "**F**",
+       "3",
+       "Có kênh `candidate` đặc biệt không?",
+       "Thêm sau nếu cần; v1 chỉ có kênh chung, tối đa 5 kênh mỗi project"
+      ],
+      [
+       "**P3.1**",
+       "3",
+       "Kênh tạo sẵn khi tạo project?",
+       "Chỉ `production` với chính sách `latest`"
+      ],
+      [
+       "**P3.2**",
+       "3",
+       "Project đã lưu trữ có còn được phục vụ không?",
+       "Có; các kênh đóng băng ở bản hiện tại, không nhận release mới, khôi phục được"
+      ],
+      [
+       "**P3.3**",
+       "3",
+       "Đổi kênh từ pinned sang latest thì khi nào nhận bản mới?",
+       "Chuyển ngay tới release mới nhất sau hộp thoại xem trước"
+      ],
+      [
+       "**P3.4**",
+       "3",
+       "`packageVersion` của project lấy từ đâu?",
+       "Owner nhập tay, chỉ để cảnh báo; Phần 9 thêm phiên bản do project tự báo qua header (P9.3) để hiển thị"
+      ],
+      [
+       "**P4.1**",
+       "4",
+       "Studio có được thêm token mới (tên mới) không?",
+       "Không ở v1. Bộ tên token do package cms-core định nghĩa trong code; Studio chỉ sửa giá trị"
+      ],
+      [
+       "**P4.2**",
+       "4",
+       "Project có được override token không?",
+       "Có, override thưa theo từng token; editor của project sửa được; token shared chỉ owner sửa"
+      ],
+      [
+       "**P4.3**",
+       "4",
+       "Có chế độ tối (dark) ở v1 không?",
+       "Có light và dark; ô dark để trống thì dùng giá trị light"
+      ],
+      [
+       "**P4.4**",
+       "4",
+       "Độ tương phản không đạt thì chặn publish hay chỉ cảnh báo?",
+       "Chặn khi cặp chữ thường dưới 4.5:1; chỉ cảnh báo khi cặp thành phần giao diện dưới 3:1"
+      ],
+      [
+       "**P4.5**",
+       "4",
+       "Nhập token ban đầu thế nào?",
+       "Owner dán khối biến CSS; Studio chỉ nhận tên có trong bộ token của package; không đọc code lil.p"
+      ],
+      [
+       "**P5.1**",
+       "5",
+       "Pipeline Markdown cho block `prose`?",
+       "remark và rehype với rehype-sanitize theo allowlist chặt, không HTML thô, link chỉ `https` hoặc đường dẫn tương đối; render ở server"
+      ],
+      [
+       "**P5.2**",
+       "5",
+       "Giới hạn variant và size?",
+       "Tối đa 12 variant mỗi component; size cố định `sm`, `md`, `lg`, bật tắt từng cỡ"
+      ],
+      [
+       "**P5.3**",
+       "5",
+       "Project override cấu hình component tới đâu?",
+       "Chỉ đổi giá trị của defaults và của variant có sẵn; không thêm, xóa variant hay bật tắt component"
+      ],
+      [
+       "**P5.4**",
+       "5",
+       "Ảnh (media) nhận nguồn nào?",
+       "Chỉ URL `https` tới host trong allowlist (host ảnh của project và host đã biết); Studio không upload"
+      ],
+      [
+       "**P5.5**",
+       "5",
+       "Preview trạng thái của component?",
+       "Có default, focus, disabled bằng lớp ép trạng thái; hover chỉ xem khi rê chuột"
+      ],
+      [
+       "**P6.1**",
+       "6",
+       "Fragment đi vào release thế nào?",
+       "Mở rộng (expand) thành node thường lúc publish; project không cần biết fragment"
+      ],
+      [
+       "**P6.2**",
+       "6",
+       "Cho fragment lồng fragment không?",
+       "Không ở v1 (một tầng), có kiểm vòng lặp"
+      ],
+      [
+       "**P6.3**",
+       "6",
+       "Cho tách (detach) một instance khỏi fragment không?",
+       "Có, một chiều: thành node thường, không nối lại được"
+      ],
+      [
+       "**P6.4**",
+       "6",
+       "Fragment có scope nào?",
+       "Cả shared (owner) và theo project (editor của project)"
+      ],
+      [
+       "**P7.1**",
+       "7",
+       "Page template là shared hay theo project?",
+       "Theo project; mẫu trang shared để giai đoạn sau"
+      ],
+      [
+       "**P7.2**",
+       "7",
+       "SEO mở rộng (canonical, OG image, robots) ở v1?",
+       "Chưa; v1 chỉ title và description EN, VI; phần mở rộng cần nâng phiên bản snapshot, làm sau"
+      ],
+      [
+       "**P7.3**",
+       "7",
+       "Luật \"đúng một h1\" khi h1 nằm trong slot?",
+       "Slot có cờ `providesH1`; Studio đếm như một h1; phía project tự kiểm phần nội dung"
+      ],
+      [
+       "**P7.4**",
+       "7",
+       "Xóa page?",
+       "Page chưa từng publish thì xóa được; đã publish thì chỉ lưu trữ"
+      ],
+      [
+       "**P7.5**",
+       "7",
+       "Slot nhận gì?",
+       "Studio không giới hạn loại; project quyết điền nội dung hay block riêng (U); Studio chỉ thấy tên, cờ bắt buộc và dữ liệu mẫu"
+      ],
+      [
+       "**P8.1**",
+       "8",
+       "Rollback làm thế nào?",
+       "Rollback một kênh là dời con trỏ về release cũ (nhanh, có lịch sử); muốn sửa lâu dài thì Khôi phục vào draft rồi publish bản mới"
+      ],
+      [
+       "**P8.2**",
+       "8",
+       "Publish tất cả thay đổi hay chọn từng mục?",
+       "Publish tất cả thay đổi một lần (một draft chung); muốn bỏ mục nào thì Revert mục đó"
+      ],
+      [
+       "**P8.3**",
+       "8",
+       "Ghi chú release có bắt buộc không?",
+       "Không bắt buộc; Studio gợi ý ghi chú sinh từ diff"
+      ],
+      [
+       "**P8.4**",
+       "8",
+       "Giữ release bao lâu?",
+       "Giữ hết ở v1; nội dung trùng được gộp theo checksum; xuất JSON ra Mac (Phần 10)"
+      ],
+      [
+       "**P8.5**",
+       "8",
+       "Thời gian chờ tự lưu draft?",
+       "500 ms như `DraftAutosave` có sẵn"
+      ],
+      [
+       "**P9.1**",
+       "9",
+       "Delivery có cần token đọc không?",
+       "Có: token Bearer theo project, lưu băm, tiền tố `cmsd_`, hiện một lần, xoay có thời gian chồng, thu hồi được, ghi lần dùng cuối"
+      ],
+      [
+       "**P9.2**",
+       "9",
+       "Token đọc có hết hạn không?",
+       "Không tự hết hạn; Studio nhắc xoay sau 180 ngày; xoay ngay khi nghi lộ"
+      ],
+      [
+       "**P9.3**",
+       "9",
+       "Project có tự báo phiên bản package không?",
+       "Có, qua header `X-CMS-Package`; Studio chỉ ghi lại để hiển thị và cảnh báo, không chặn"
+      ],
+      [
+       "**P9.4**",
+       "9",
+       "Có delivery cho draft (xem trước trên site project) không?",
+       "Không ở v1; chỉ release đã publish"
+      ],
+      [
+       "**P9.5**",
+       "9",
+       "Token gắn với project hay từng kênh?",
+       "Gắn project, có tùy chọn giới hạn một kênh"
+      ],
+      [
+       "**P10.1**",
+       "10",
+       "Sao lưu thế nào?",
+       "Nút Xuất dữ liệu (owner) tải JSON release và audit (không có IP đã băm); Parker lưu trên Mac mỗi tuần; khôi phục bằng script nhập vào DB trống, chạy tay khi Parker duyệt"
+      ],
+      [
+       "**P10.2**",
+       "10",
+       "Giám sát thế nào?",
+       "Không dùng dịch vụ trả phí; log có cấu trúc trên Vercel, endpoint health và màn Vận hành; chưa có kiểm tra uptime tự động ở v1"
+      ],
+      [
+       "**P10.3**",
+       "10",
+       "DB để test ở máy local?",
+       "MySQL 8 trong Docker cho test thường; thêm một lần chạy trên TiDB local trước mỗi migration lớn"
+      ],
+      [
+       "**P10.4**",
+       "10",
+       "Tên miền cho Studio?",
+       "Dùng domain mặc định `*.vercel.app`, không mua domain"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Các phần",
+   "blocks": [
+    {
+     "type": "table",
+     "cols": [
+      "Phần",
+      "Bản",
+      "ADR",
+      "Nội dung",
+      "Wireframe chờ duyệt",
+      "Câu chờ chốt"
+     ],
+     "rows": [
+      [
+       "@@01-kien-truc-tong.html|Phần 1: Kiến trúc tổng và phạm vi@@",
+       "rev4",
+       "ADR-01 đến 09",
+       "Kiến trúc, ranh giới module, chiều phụ thuộc, builder B1 đến B5, S0 docs",
+       "App shell",
+       "A, B, C, W"
+      ],
+      [
+       "@@02-auth-va-quyen.html|Phần 2: Auth và quyền@@",
+       "rev3",
+       "ADR-10 đến 15",
+       "Đăng nhập GitHub, allowlist, vai trò theo project, phiên, CSRF, audit",
+       "Đăng nhập, Từ chối truy cập, Thành viên và quyền",
+       "P2.9"
+      ],
+      [
+       "@@03-project-va-kenh.html|Phần 3: Project và kênh@@",
+       "rev2",
+       "ADR-16 đến 19",
+       "Project, kênh latest và pinned, shared và override, lưu trữ",
+       "Danh sách project, Cài đặt project, Kênh của project",
+       "D, E, F, P3.1, P3.2, P3.3, P3.4"
+      ],
+      [
+       "@@04-theme-tokens.html|Phần 4: Theme tokens và design system@@",
+       "mới",
+       "ADR-20 đến 22",
+       "Bộ token trong package, giá trị shared và override, light và dark, tương phản",
+       "Theme tokens (shared), Theme tokens (override của project)",
+       "P4.1, P4.2, P4.3, P4.4, P4.5"
+      ],
+      [
+       "@@05-components.html|Phần 5: Components@@",
+       "mới",
+       "ADR-23 đến 25",
+       "Cấu hình component có sẵn: variant, size, mặc định, Markdown an toàn",
+       "Danh sách component, Sửa component",
+       "P5.1, P5.2, P5.3, P5.4, P5.5"
+      ],
+      [
+       "@@06-composite-fragments.html|Phần 6: Composite fragments@@",
+       "mới",
+       "ADR-26 đến 28",
+       "Fragment ghép (câu A), giai đoạn 2, chừa chỗ ở v1",
+       "Danh sách fragment, Sửa fragment",
+       "P6.1, P6.2, P6.3, P6.4"
+      ],
+      [
+       "@@07-pages.html|Phần 7: Pages@@",
+       "mới",
+       "ADR-29 đến 31",
+       "Page template cộng slot, dữ liệu mẫu, SEO",
+       "Danh sách page, Page composer, Cài đặt page và SEO",
+       "P7.1, P7.2, P7.3, P7.4, P7.5"
+      ],
+      [
+       "@@08-draft-preview-publish.html|Phần 8: Draft, preview, diff, publish, rollback@@",
+       "mới",
+       "ADR-32 đến 35",
+       "Một draft chung (câu B), Review có diff, publish, rollback, xem trước",
+       "Review và publish, Lịch sử release, Xem trước",
+       "P8.1, P8.2, P8.3, P8.4, P8.5"
+      ],
+      [
+       "@@09-delivery-api.html|Phần 9: Delivery API@@",
+       "mới",
+       "ADR-36 đến 39",
+       "Delivery có ETag, token đọc, webhook ký, client trong package",
+       "Token delivery, Webhook và trạng thái gửi",
+       "P9.1, P9.2, P9.3, P9.4, P9.5"
+      ],
+      [
+       "@@10-ha-tang-van-hanh.html|Phần 10: Hạ tầng và vận hành@@",
+       "mới",
+       "ADR-40 đến 43",
+       "Môi trường, migration, CI, log, health, sao lưu, sự cố",
+       "Vận hành",
+       "P10.1, P10.2, P10.3, P10.4"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Ảnh hưởng chéo giữa các phần",
+   "blocks": [
+    {
+     "type": "table",
+     "cols": [
+      "Quyết định hoặc mặc định",
+      "Ở phần",
+      "Ảnh hưởng tới"
+     ],
+     "rows": [
+      [
+       "Một draft chung (B) và publish một transaction",
+       "8",
+       "4, 5, 6, 7 lưu draft theo cùng mô hình; 3 dời kênh latest trong transaction; 9 tạo Outbox"
+      ],
+      [
+       "Override = mục scope project trùng (kind, key) với shared (D)",
+       "3",
+       "4 override token; 5 override component; 7 page của project"
+      ],
+      [
+       "Studio không biết block riêng (U)",
+       "1",
+       "5 chỉ component nền và generic; 7 slot cho nội dung riêng; 8 xem trước giới hạn"
+      ],
+      [
+       "Hành động quyền mới",
+       "2",
+       "3 thêm `project.manage`, `channel.manage`; 9 dùng `delivery.manage`; 10 thêm `ops.read`, `ops.export`"
+      ],
+      [
+       "Migration expand tự chạy (S), phá vỡ chạy tay (W)",
+       "1",
+       "Mọi bảng mới ở 2, 3, 8, 9, 10 là expand; 10 mô tả CI chặn migration phá vỡ"
+      ],
+      [
+       "Client delivery và `verifyWebhook` trong `./release`",
+       "9",
+       "1 hợp đồng package v0.2.0; 3 P3.4 hiện phiên bản project tự báo"
+      ],
+      [
+       "Fragment để giai đoạn 2 (A)",
+       "6",
+       "7 và 8 chừa chỗ `expandFragments` (hàm rỗng ở v1)"
+      ],
+      [
+       "Preview tắt đăng nhập (P2.8), không DB Production",
+       "2",
+       "10 tách môi trường; 8 xem trước chạy trong Studio Production"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Thứ tự làm (chưa giao việc, chờ Parker)",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "**Chưa giao bước nào cho T3.** Mỗi bước là một PR riêng, chỉ bắt đầu khi Parker yêu cầu. Brief của mỗi bước có mục `## Skills` (Writer must load, Reviewer must load) theo quy tắc chung mới; ghi chú sẵn sàng của writer có dòng `Skills read:`, header review có `Skills loaded:`."
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Bước",
+      "Việc",
+      "Phần",
+      "Writer must load",
+      "Reviewer must load",
+      "Trạng thái"
+     ],
+     "rows": [
+      [
+       "S0",
+       "PR docs theo mục 12 Phần 1; CI, tên biến, log, health nền (Phần 10)",
+       "1, 10",
+       "`pr-writer`, `docs-sync-for-pr`, `local-gate-first`, `actions-workflow-lint`, `secrets-hygiene`",
+       "`review-rubric`, `secrets-hygiene`",
+       "Chưa giao"
+      ],
+      [
+       "S1",
+       "Package: `./release`, `./blocks`, bộ token, `slot`, định nghĩa component",
+       "1, 4, 5, 7",
+       "`typescript-best-practices`, `component-api-design`, `design-system-tokens`, `test-coverage-review`",
+       "`vue-react-code-review`, `test-coverage-review`",
+       "Chưa giao"
+      ],
+      [
+       "S2",
+       "Khung `apps/studio`, auth và quyền; builder B1, B2 song song",
+       "2, 1",
+       "`nextjs-best-practices`, `react-next-conventions`, `prisma-best-practices`, `db-migration-safety`, `web-api-security-review`",
+       "`web-api-security-review`, `review-rubric`",
+       "Chưa giao"
+      ],
+      [
+       "S3",
+       "Project và kênh",
+       "3",
+       "`prisma-best-practices`, `db-migration-safety`, `api-design-rest`, `ui-wireframe-first`",
+       "`review-rubric`, `test-coverage-review`",
+       "Chưa giao"
+      ],
+      [
+       "S4",
+       "Màn Tokens",
+       "4",
+       "`design-system-tokens`, `web-interface-review`, `ui-worst-case-data`",
+       "`ui-change-review-rubric`, `web-quality-audit`",
+       "Chưa giao"
+      ],
+      [
+       "S5",
+       "Draft, Review, publish, rollback, xem trước",
+       "8",
+       "`prisma-best-practices`, `db-migration-safety`, `postgres-schema-design`, `web-api-security-review`",
+       "`review-rubric`, `web-api-security-review`",
+       "Chưa giao"
+      ],
+      [
+       "S6",
+       "Delivery API, token đọc, webhook, Outbox",
+       "9",
+       "`api-design-rest`, `web-api-security-review`, `secrets-hygiene`, `load-testing-k6`",
+       "`web-api-security-review`, `test-coverage-review`",
+       "Chưa giao"
+      ],
+      [
+       "S7",
+       "Màn Components",
+       "5",
+       "`component-api-design`, `web-interface-review`, `ui-worst-case-data`",
+       "`ui-change-review-rubric`, `vue-react-code-review`",
+       "Chưa giao"
+      ],
+      [
+       "S8",
+       "Màn Pages, builder B5",
+       "7, 1",
+       "`react-next-conventions`, `fe-bundle-optimization`, `web-interface-review`",
+       "`ui-change-review-rubric`, `web-quality-audit`",
+       "Chưa giao"
+      ],
+      [
+       "S9",
+       "Màn Vận hành, xuất dữ liệu, header đầy đủ",
+       "10",
+       "`node-backend-performance`, `secrets-hygiene`, `deploy-preflight`",
+       "`review-rubric`, `web-api-security-review`",
+       "Chưa giao"
+      ],
+      [
+       "S10",
+       "lil.p dùng package và delivery (PR riêng trong repo lil.p)",
+       "1, 9",
+       "`nextjs-best-practices`, `post-deploy-smoke`, `pr-writer`",
+       "`review-rubric`, `ui-before-after-evidence`",
+       "Chưa giao"
+      ],
+      [
+       "S11",
+       "Fragment (giai đoạn 2, theo câu A)",
+       "6",
+       "`component-api-design`, `web-interface-review`",
+       "`ui-change-review-rubric`, `test-coverage-review`",
+       "Chưa giao"
+      ]
+     ]
+    },
+    {
+     "type": "text",
+     "text": "Mọi bước chạm Vercel, DB thật hay deploy cần Parker duyệt từng lần. Bước S10 nằm ở repo lil.p."
+    }
+   ]
+  },
+  {
+   "title": "Skills và quy tắc mới đã áp dụng",
+   "blocks": [
+    {
+     "type": "list",
+     "items": [
+      "Đọc bộ skill mới nhất trên nhánh main (8/12): thêm `api-design-rest`, `postgres-schema-design`, `postgres-query-tuning`, `redis-patterns`, `node-backend-performance`, `fe-bundle-optimization`, `load-testing-k6`, `docker-image-optimization`, `nginx-reverse-proxy-tuning`, bốn skill Nest và `nest-code-review`, `vue-react-code-review`, `test-coverage-review`.",
+      "Mỗi phần có mục **Skills đã áp dụng** ghi skill nào dùng vào đâu. Studio là Next.js (câu L) nên skill Nest chỉ lấy ý; skill Postgres áp phần chung vì DB là TiDB; Redis và nginx ghi rõ là không áp dụng ở v1.",
+      "Quy tắc mới: brief có mục `## Skills`; thể hiện ở cột Writer must load và Reviewer must load trong bảng thứ tự làm.",
+      "Plan HTML dùng mẫu trang và mẫu wireframe mới nhất (nhãn tiếng Việt)."
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Toàn bộ câu hỏi theo phần",
+   "intro": "Bản có ô chọn và nút Copy ở @@11-cau-hoi-can-chot.html|file câu hỏi cần chốt@@.",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "**@@01-kien-truc-tong.html|Phần 1: Kiến trúc tổng và phạm vi@@**"
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Câu",
+      "Hỏi",
+      "Mặc định"
+     ],
+     "rows": [
+      [
+       "**A**",
+       "Có cho tạo component mới từ các primitive ngay từ đầu không?",
+       "Để giai đoạn 2; v1 chỉ chỉnh cấu hình component có sẵn. Khi làm thì theo dạng fragment (Phần 6)"
+      ],
+      [
+       "**B**",
+       "Một draft chung hay nhiều draft (nhánh)?",
+       "Một draft chung; publish là một transaction; so sánh và ghi theo `revision`"
+      ],
+      [
+       "**C**",
+       "Đăng nhập bằng gì?",
+       "GitHub OAuth trước (Phần 2 đã chốt Auth.js, P2.1), passkey thêm sau"
+      ],
+      [
+       "**W**",
+       "Migration phá vỡ (drop, rename, đổi kiểu) có được tự chạy khi deploy không?",
+       "Không. Chỉ migration expand tự chạy; migration phá vỡ chạy tay khi Parker duyệt, vì TiDB không rollback DDL"
+      ]
+     ]
+    },
+    {
+     "type": "text",
+     "text": "**@@02-auth-va-quyen.html|Phần 2: Auth và quyền@@**"
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Câu",
+      "Hỏi",
+      "Mặc định"
+     ],
+     "rows": [
+      [
+       "**P2.9**",
+       "Giữ IP đã băm bao lâu và xoay pepper khi nào?",
+       "Giữ `AuditIp` 90 ngày; xoay pepper mỗi 12 tháng hoặc ngay khi nghi lộ; xóa pepper cũ khi không cần đối chiếu"
+      ]
+     ]
+    },
+    {
+     "type": "text",
+     "text": "**@@03-project-va-kenh.html|Phần 3: Project và kênh@@**"
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Câu",
+      "Hỏi",
+      "Mặc định"
+     ],
+     "rows": [
+      [
+       "**D**",
+       "Override của project hiển thị thế nào trong Studio?",
+       "Override là mục có scope project trùng (kind, key) với mục shared. Chỉ đọc ở màn Project (danh sách, so với shared); sửa ở màn của từng mục theo quyền; override nằm trong code project thì Studio không hiện"
+      ],
+      [
+       "**E**",
+       "Publish xong, kênh nhận release mới thế nào?",
+       "Kênh `latest` tự nhận trong transaction publish; kênh `pinned` giữ nguyên tới khi owner chuyển"
+      ],
+      [
+       "**F**",
+       "Có kênh `candidate` đặc biệt không?",
+       "Thêm sau nếu cần; v1 chỉ có kênh chung, tối đa 5 kênh mỗi project"
+      ],
+      [
+       "**P3.1**",
+       "Kênh tạo sẵn khi tạo project?",
+       "Chỉ `production` với chính sách `latest`"
+      ],
+      [
+       "**P3.2**",
+       "Project đã lưu trữ có còn được phục vụ không?",
+       "Có; các kênh đóng băng ở bản hiện tại, không nhận release mới, khôi phục được"
+      ],
+      [
+       "**P3.3**",
+       "Đổi kênh từ pinned sang latest thì khi nào nhận bản mới?",
+       "Chuyển ngay tới release mới nhất sau hộp thoại xem trước"
+      ],
+      [
+       "**P3.4**",
+       "`packageVersion` của project lấy từ đâu?",
+       "Owner nhập tay, chỉ để cảnh báo; Phần 9 thêm phiên bản do project tự báo qua header (P9.3) để hiển thị"
+      ]
+     ]
+    },
+    {
+     "type": "text",
+     "text": "**@@04-theme-tokens.html|Phần 4: Theme tokens và design system@@**"
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Câu",
+      "Hỏi",
+      "Mặc định"
+     ],
+     "rows": [
+      [
+       "**P4.1**",
+       "Studio có được thêm token mới (tên mới) không?",
+       "Không ở v1. Bộ tên token do package cms-core định nghĩa trong code; Studio chỉ sửa giá trị"
+      ],
+      [
+       "**P4.2**",
+       "Project có được override token không?",
+       "Có, override thưa theo từng token; editor của project sửa được; token shared chỉ owner sửa"
+      ],
+      [
+       "**P4.3**",
+       "Có chế độ tối (dark) ở v1 không?",
+       "Có light và dark; ô dark để trống thì dùng giá trị light"
+      ],
+      [
+       "**P4.4**",
+       "Độ tương phản không đạt thì chặn publish hay chỉ cảnh báo?",
+       "Chặn khi cặp chữ thường dưới 4.5:1; chỉ cảnh báo khi cặp thành phần giao diện dưới 3:1"
+      ],
+      [
+       "**P4.5**",
+       "Nhập token ban đầu thế nào?",
+       "Owner dán khối biến CSS; Studio chỉ nhận tên có trong bộ token của package; không đọc code lil.p"
+      ]
+     ]
+    },
+    {
+     "type": "text",
+     "text": "**@@05-components.html|Phần 5: Components@@**"
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Câu",
+      "Hỏi",
+      "Mặc định"
+     ],
+     "rows": [
+      [
+       "**P5.1**",
+       "Pipeline Markdown cho block `prose`?",
+       "remark và rehype với rehype-sanitize theo allowlist chặt, không HTML thô, link chỉ `https` hoặc đường dẫn tương đối; render ở server"
+      ],
+      [
+       "**P5.2**",
+       "Giới hạn variant và size?",
+       "Tối đa 12 variant mỗi component; size cố định `sm`, `md`, `lg`, bật tắt từng cỡ"
+      ],
+      [
+       "**P5.3**",
+       "Project override cấu hình component tới đâu?",
+       "Chỉ đổi giá trị của defaults và của variant có sẵn; không thêm, xóa variant hay bật tắt component"
+      ],
+      [
+       "**P5.4**",
+       "Ảnh (media) nhận nguồn nào?",
+       "Chỉ URL `https` tới host trong allowlist (host ảnh của project và host đã biết); Studio không upload"
+      ],
+      [
+       "**P5.5**",
+       "Preview trạng thái của component?",
+       "Có default, focus, disabled bằng lớp ép trạng thái; hover chỉ xem khi rê chuột"
+      ]
+     ]
+    },
+    {
+     "type": "text",
+     "text": "**@@06-composite-fragments.html|Phần 6: Composite fragments@@**"
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Câu",
+      "Hỏi",
+      "Mặc định"
+     ],
+     "rows": [
+      [
+       "**P6.1**",
+       "Fragment đi vào release thế nào?",
+       "Mở rộng (expand) thành node thường lúc publish; project không cần biết fragment"
+      ],
+      [
+       "**P6.2**",
+       "Cho fragment lồng fragment không?",
+       "Không ở v1 (một tầng), có kiểm vòng lặp"
+      ],
+      [
+       "**P6.3**",
+       "Cho tách (detach) một instance khỏi fragment không?",
+       "Có, một chiều: thành node thường, không nối lại được"
+      ],
+      [
+       "**P6.4**",
+       "Fragment có scope nào?",
+       "Cả shared (owner) và theo project (editor của project)"
+      ]
+     ]
+    },
+    {
+     "type": "text",
+     "text": "**@@07-pages.html|Phần 7: Pages@@**"
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Câu",
+      "Hỏi",
+      "Mặc định"
+     ],
+     "rows": [
+      [
+       "**P7.1**",
+       "Page template là shared hay theo project?",
+       "Theo project; mẫu trang shared để giai đoạn sau"
+      ],
+      [
+       "**P7.2**",
+       "SEO mở rộng (canonical, OG image, robots) ở v1?",
+       "Chưa; v1 chỉ title và description EN, VI; phần mở rộng cần nâng phiên bản snapshot, làm sau"
+      ],
+      [
+       "**P7.3**",
+       "Luật \"đúng một h1\" khi h1 nằm trong slot?",
+       "Slot có cờ `providesH1`; Studio đếm như một h1; phía project tự kiểm phần nội dung"
+      ],
+      [
+       "**P7.4**",
+       "Xóa page?",
+       "Page chưa từng publish thì xóa được; đã publish thì chỉ lưu trữ"
+      ],
+      [
+       "**P7.5**",
+       "Slot nhận gì?",
+       "Studio không giới hạn loại; project quyết điền nội dung hay block riêng (U); Studio chỉ thấy tên, cờ bắt buộc và dữ liệu mẫu"
+      ]
+     ]
+    },
+    {
+     "type": "text",
+     "text": "**@@08-draft-preview-publish.html|Phần 8: Draft, preview, diff, publish, rollback@@**"
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Câu",
+      "Hỏi",
+      "Mặc định"
+     ],
+     "rows": [
+      [
+       "**P8.1**",
+       "Rollback làm thế nào?",
+       "Rollback một kênh là dời con trỏ về release cũ (nhanh, có lịch sử); muốn sửa lâu dài thì Khôi phục vào draft rồi publish bản mới"
+      ],
+      [
+       "**P8.2**",
+       "Publish tất cả thay đổi hay chọn từng mục?",
+       "Publish tất cả thay đổi một lần (một draft chung); muốn bỏ mục nào thì Revert mục đó"
+      ],
+      [
+       "**P8.3**",
+       "Ghi chú release có bắt buộc không?",
+       "Không bắt buộc; Studio gợi ý ghi chú sinh từ diff"
+      ],
+      [
+       "**P8.4**",
+       "Giữ release bao lâu?",
+       "Giữ hết ở v1; nội dung trùng được gộp theo checksum; xuất JSON ra Mac (Phần 10)"
+      ],
+      [
+       "**P8.5**",
+       "Thời gian chờ tự lưu draft?",
+       "500 ms như `DraftAutosave` có sẵn"
+      ]
+     ]
+    },
+    {
+     "type": "text",
+     "text": "**@@09-delivery-api.html|Phần 9: Delivery API@@**"
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Câu",
+      "Hỏi",
+      "Mặc định"
+     ],
+     "rows": [
+      [
+       "**P9.1**",
+       "Delivery có cần token đọc không?",
+       "Có: token Bearer theo project, lưu băm, tiền tố `cmsd_`, hiện một lần, xoay có thời gian chồng, thu hồi được, ghi lần dùng cuối"
+      ],
+      [
+       "**P9.2**",
+       "Token đọc có hết hạn không?",
+       "Không tự hết hạn; Studio nhắc xoay sau 180 ngày; xoay ngay khi nghi lộ"
+      ],
+      [
+       "**P9.3**",
+       "Project có tự báo phiên bản package không?",
+       "Có, qua header `X-CMS-Package`; Studio chỉ ghi lại để hiển thị và cảnh báo, không chặn"
+      ],
+      [
+       "**P9.4**",
+       "Có delivery cho draft (xem trước trên site project) không?",
+       "Không ở v1; chỉ release đã publish"
+      ],
+      [
+       "**P9.5**",
+       "Token gắn với project hay từng kênh?",
+       "Gắn project, có tùy chọn giới hạn một kênh"
+      ]
+     ]
+    },
+    {
+     "type": "text",
+     "text": "**@@10-ha-tang-van-hanh.html|Phần 10: Hạ tầng và vận hành@@**"
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Câu",
+      "Hỏi",
+      "Mặc định"
+     ],
+     "rows": [
+      [
+       "**P10.1**",
+       "Sao lưu thế nào?",
+       "Nút Xuất dữ liệu (owner) tải JSON release và audit (không có IP đã băm); Parker lưu trên Mac mỗi tuần; khôi phục bằng script nhập vào DB trống, chạy tay khi Parker duyệt"
+      ],
+      [
+       "**P10.2**",
+       "Giám sát thế nào?",
+       "Không dùng dịch vụ trả phí; log có cấu trúc trên Vercel, endpoint health và màn Vận hành; chưa có kiểm tra uptime tự động ở v1"
+      ],
+      [
+       "**P10.3**",
+       "DB để test ở máy local?",
+       "MySQL 8 trong Docker cho test thường; thêm một lần chạy trên TiDB local trước mỗi migration lớn"
+      ],
+      [
+       "**P10.4**",
+       "Tên miền cho Studio?",
+       "Dùng domain mặc định `*.vercel.app`, không mua domain"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Wireframe chờ duyệt",
+   "blocks": [
+    {
+     "type": "table",
+     "cols": [
+      "Phần",
+      "Wireframe (duyệt bằng cách nêu đúng tên)"
+     ],
+     "rows": [
+      [
+       "@@01-kien-truc-tong.html|Phần 1: Kiến trúc tổng và phạm vi@@",
+       "App shell"
+      ],
+      [
+       "@@02-auth-va-quyen.html|Phần 2: Auth và quyền@@",
+       "Đăng nhập, Từ chối truy cập, Thành viên và quyền"
+      ],
+      [
+       "@@03-project-va-kenh.html|Phần 3: Project và kênh@@",
+       "Danh sách project, Cài đặt project, Kênh của project"
+      ],
+      [
+       "@@04-theme-tokens.html|Phần 4: Theme tokens và design system@@",
+       "Theme tokens (shared), Theme tokens (override của project)"
+      ],
+      [
+       "@@05-components.html|Phần 5: Components@@",
+       "Danh sách component, Sửa component"
+      ],
+      [
+       "@@06-composite-fragments.html|Phần 6: Composite fragments@@",
+       "Danh sách fragment, Sửa fragment"
+      ],
+      [
+       "@@07-pages.html|Phần 7: Pages@@",
+       "Danh sách page, Page composer, Cài đặt page và SEO"
+      ],
+      [
+       "@@08-draft-preview-publish.html|Phần 8: Draft, preview, diff, publish, rollback@@",
+       "Review và publish, Lịch sử release, Xem trước"
+      ],
+      [
+       "@@09-delivery-api.html|Phần 9: Delivery API@@",
+       "Token delivery, Webhook và trạng thái gửi"
+      ],
+      [
+       "@@10-ha-tang-van-hanh.html|Phần 10: Hạ tầng và vận hành@@",
+       "Vận hành"
+      ]
+     ]
+    }
+   ]
+  }
+ ],
+ "footer": "Đề xuất để thảo luận. Nguồn: Phần 1 rev4, Phần 2 rev3, Phần 3 rev2, Phần 4 đến 10 bản đầu, plan UX Studio. Con số ghi đề xuất là chưa đo.",
+ "updated": "2026-12-08"
+}
+</script>
+<script>
+window.addEventListener("load",function(){
+var ul=document.querySelector("#s1 ul");
+if(ul){[].slice.call(ul.children).forEach(function(li,i){var t=li.textContent,a=document.createElement("a");a.href="#s"+(i+2);a.textContent=t;a.style.color="inherit";li.textContent="";li.appendChild(a)})}
+[].slice.call(document.querySelectorAll("p")).forEach(function(p){var m=/^\[\[PRE:([a-z0-9]+)\]\]$/.exec(p.textContent.trim());if(!m)return;
+var src=document.getElementById("pre-"+m[1]);if(!src)return;var pre=document.createElement("pre");pre.textContent=src.textContent;
+pre.setAttribute("tabindex","0");pre.style.cssText="background:#f6f5f1;border:1px solid #d8d5cc;border-radius:8px;padding:12px;overflow:auto;font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre;max-width:100%";
+p.parentNode.replaceChild(pre,p)});
+var re=/@@([a-z0-9-]+\.html(?:#[a-z0-9-]+)?)\|([^@]+)@@/g;
+var w=document.createTreeWalker(document.getElementById("app"),NodeFilter.SHOW_TEXT,null),ns=[],n;
+while((n=w.nextNode())){if(re.test(n.nodeValue))ns.push(n);re.lastIndex=0}
+ns.forEach(function(t){var f=document.createDocumentFragment(),s=t.nodeValue,last=0,m;re.lastIndex=0;
+while((m=re.exec(s))){f.appendChild(document.createTextNode(s.slice(last,m.index)));var a=document.createElement("a");a.href=m[1];a.textContent=m[2];f.appendChild(a);last=re.lastIndex}
+f.appendChild(document.createTextNode(s.slice(last)));t.parentNode.replaceChild(f,t)});
+});
+</script>
+</body>
+</html>

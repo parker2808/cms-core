@@ -1,0 +1,2124 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plan for review (edit the JSON block at the bottom)</title>
+<!--
+  html-plan-review template. One self-contained file: no network, no build step.
+  Edit ONLY the <script type="application/json" id="plan-data"> block at the end.
+  Layout idea adapted from julianoczkowski/html (MIT) and the decision picker with
+  Copy Markdown from mattkuda/html-spec (MIT); see LICENSE files next to SKILL.md.
+-->
+<style>
+:root{--bg:#faf9f5;--soft:#f4f0e8;--card:#fff;--ink:#17201f;--mute:#5d6663;--line:#e3ddd2;--accent:#b4532a;--tint:#f8e9e1;--good:#2f7d4f;--warn:#a8741a;--bad:#b3362f;--info:#2f5d8a;
+ --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--serif:Georgia,"Times New Roman",serif}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--sans)}
+.wrap{max-width:1040px;margin:0 auto;padding:20px 16px 80px}
+.banner{background:#fbeed4;border:1px solid var(--warn);border-radius:8px;padding:10px 14px;font-size:.92rem;margin-bottom:22px}
+.kicker{font:600 .72rem var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--mute)}
+h1{font:400 clamp(1.7rem,4.5vw,2.6rem)/1.15 var(--serif);margin:.3em 0 .4em}
+h2{font:400 1.6rem/1.2 var(--serif);margin:2.4em 0 .5em;display:flex;gap:.6em;align-items:center}
+h2 .n{font:600 .72rem var(--mono);background:var(--ink);color:#fff;border-radius:99px;padding:.2em .7em}
+h3{font-size:1.05rem;margin:.2em 0 .3em}
+p{margin:.5em 0}
+.lead{font-size:1.08rem;color:var(--mute);max-width:70ch}
+code{font:.88em var(--mono);background:rgba(23,32,31,.07);padding:.05em .35em;border-radius:4px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin:20px 0}
+.stat{background:var(--card);padding:12px 14px}
+.stat .l{font:600 .68rem var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+.stat .v{font:400 1.45rem/1.2 var(--serif);margin-top:2px}
+.callout{border-left:4px solid var(--accent);background:var(--tint);border-radius:0 8px 8px 0;padding:12px 16px;margin:18px 0}
+.callout b{display:block;font:600 .72rem var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--accent);margin-bottom:2px}
+.fig{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:12px;margin:14px 0 4px;overflow-x:auto}
+.fig svg{display:block;width:100%;height:auto}
+.fig .hint{display:none;font-size:.78rem;color:var(--mute);margin:0 0 6px}
+@media(max-width:700px){.fig .hint{display:block}}
+.cap{font-size:.9rem;color:var(--mute);margin:2px 2px 18px}
+.sr{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+svg text{font-family:var(--sans)}
+.nd rect.b,.nd path.b{fill:#fff;stroke:#41504d;stroke-width:1.5}
+.nd.key rect.b{fill:var(--tint);stroke:var(--accent);stroke-width:2}
+.nd.muted rect.b{fill:#f1eee7;stroke:#8d958f;stroke-dasharray:5 4}
+.nd.table rect.b{fill:#fff}
+.nd .t{font-size:14px;font-weight:600;fill:var(--ink);text-anchor:middle}
+.nd .s{font-size:12px;fill:var(--mute);text-anchor:middle}
+.nd .tag{font:700 10.5px var(--mono);fill:var(--accent);text-anchor:middle;letter-spacing:.04em}
+.nd .th{font:700 13px var(--mono);fill:var(--ink)}
+.nd .row{font:12px var(--mono);fill:#2c3735}
+.nd .row.hot{fill:var(--accent);font-weight:700}
+.nd line.hl{stroke:var(--line);stroke-width:1}
+.ed{fill:none;stroke:#41504d;stroke-width:1.6}.ed.hot{stroke:var(--accent);stroke-width:2.2}.ed.dash{stroke-dasharray:6 5}
+.el{font-size:12px;fill:var(--mute);text-anchor:middle;paint-order:stroke;stroke:var(--soft);stroke-width:6px;stroke-linejoin:round}
+.zone{fill:rgba(23,32,31,.03);stroke:#9aa39e;stroke-dasharray:3 4}.zl{font:600 10.5px var(--mono);fill:var(--mute);letter-spacing:.08em}
+.ms{border-left:3px solid var(--line);margin:0 0 0 8px;padding:0 0 16px 18px;position:relative}
+.ms::before{content:"";position:absolute;left:-8px;top:6px;width:13px;height:13px;border-radius:50%;background:var(--accent);border:2px solid var(--bg)}
+.ms .w{font:600 .74rem var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
+.chip{display:inline-block;font:600 .7rem var(--mono);border-radius:99px;padding:.15em .65em;background:#ece8df;color:#3b4643;margin:2px 4px 2px 0}
+.chip.good{background:#dff1e6;color:var(--good)}.chip.warn{background:#fbeed4;color:var(--warn)}.chip.bad{background:#f7dedb;color:var(--bad)}.chip.info{background:#dfe9f4;color:var(--info)}
+table{width:100%;border-collapse:collapse;margin:10px 0;font-size:.95rem}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font:600 .68rem var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mute)}
+.tw{overflow-x:auto}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin:12px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.card .e{font:600 .68rem var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mute)}
+.wf{display:grid;gap:14px;margin:12px 0}
+.wf .card a.open{display:inline-block;margin-top:6px;font-weight:600;color:var(--accent)}
+.wf iframe{width:100%;height:560px;border:1px solid var(--line);border-radius:10px;margin-top:10px;background:#fff}
+.res{display:grid;gap:8px;margin:10px 0}
+.res label{display:flex;gap:10px;align-items:center;padding:9px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer}
+.res input{accent-color:var(--accent);width:18px;height:18px}
+.res .sw,.out i{display:inline-block;width:18px;height:18px;border-radius:4px;border:1px solid var(--line)}
+.res .val{margin-left:auto;font:12px var(--mono);color:var(--mute);display:flex;gap:6px;align-items:center}
+.out{display:flex;gap:12px;align-items:center;background:var(--tint);border:1px solid var(--accent);border-radius:10px;padding:12px 14px}
+.out i{width:36px;height:36px;flex:none}.out b{display:block}.out span{font-size:.88rem;color:var(--mute)}
+.bars{display:grid;gap:8px;margin:10px 0}.bar{display:grid;grid-template-columns:90px 1fr 36px;gap:10px;align-items:center;font-size:.9rem}
+.bar i{display:block;height:16px;border-radius:4px;background:var(--mute)}.bar i.hot{background:var(--accent)}
+.badge{font:700 .66rem var(--mono);letter-spacing:.08em;text-transform:uppercase;border:1px solid var(--warn);color:var(--warn);border-radius:4px;padding:1px 6px;margin-left:8px;vertical-align:middle}
+.waffle{display:grid;grid-template-columns:repeat(auto-fill,22px);gap:5px;margin:10px 0}.waffle i{width:22px;height:22px;border-radius:5px;border:1.5px dashed #9aa39e}.waffle i.on{background:var(--accent);border:1.5px solid var(--accent)}
+.prog{display:flex;align-items:center;gap:12px;margin:10px 0;font-weight:600}
+.prog .track{flex:1;max-width:360px;height:8px;background:var(--line);border-radius:99px;overflow:hidden}.prog .track i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+.board{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;margin:12px 0}
+.dq{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:8px}
+.dq.done{border-color:var(--good)}
+.dq .k{font:700 .74rem var(--mono);letter-spacing:.08em;color:var(--accent)}
+.dq h4{margin:0;font-size:1.02rem;line-height:1.35}.dq .m{margin:0;font-size:.88rem;color:var(--mute)}
+.opts{display:flex;flex-direction:column;gap:6px}
+.opt{display:flex;align-items:center;gap:10px;width:100%;text-align:left;font:inherit;font-size:.95rem;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;min-height:44px;cursor:pointer}
+.opt:hover{border-color:var(--ink)}.opt:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.opt::before{content:"";width:15px;height:15px;border-radius:50%;border:1.6px solid var(--mute);flex:none}
+.opt.sel{border-color:var(--accent);background:var(--tint)}.opt.sel::before{background:var(--accent);border-color:var(--accent);box-shadow:inset 0 0 0 3px var(--tint)}
+.opt .sug{margin-left:auto;font:700 .66rem var(--mono);color:var(--accent)}
+textarea{width:100%;min-height:90px;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink)}
+.btns{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}
+.btn{font:600 .95rem var(--sans);padding:11px 16px;border-radius:8px;border:1px solid var(--ink);background:var(--ink);color:#fff;cursor:pointer;min-height:44px}
+.btn.g{background:transparent;color:var(--ink)}
+#md{display:none;white-space:pre-wrap;font:12.5px/1.5 var(--mono);background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px}
+.foot{margin-top:40px;padding-top:14px;border-top:1px solid var(--line);font:.78rem var(--mono);color:var(--mute)}
+@media print{.btns,.hint{display:none}.wrap{max-width:none}}
+</style>
+</head>
+<body>
+<main class="wrap" id="app"><noscript>Trang này cần JavaScript để hiện. Hãy mở bằng trình duyệt thông thường.</noscript></main>
+
+<!-- Fixed interface strings (Vietnamese: the review surface is for Parker). -->
+<script type="application/json" id="ui-strings">
+{"draft":"BẢN NHÁP, CHƯA DUYỆT. Mọi nội dung là đề xuất cho đến khi Parker duyệt.","section":"Mục","sample":"Số liệu mẫu","count":"Số đếm thật","proposal":"đề xuất","suggested":"ĐỀ XUẤT",
+ "chosen":"Đã chọn","of":"/","pick":"Chọn từng câu rồi bấm Copy để dán lại cho agent.","notes":"Ghi chú thêm","notesHint":"Gõ tự do...","copy":"Copy quyết định dạng Markdown","copied":"Đã copy!","copyFail":"Chọn văn bản bên dưới để copy","clear":"Xoá lựa chọn",
+ "unchosen":"(chưa chọn)","picked":"Đã chọn:","mdTitle":"Quyết định","mdNotes":"Ghi chú","none":"(không có)","swipe":"Vuốt ngang để xem hết sơ đồ","open":"Mở wireframe","embedFail":"Nếu khung bên dưới trống, hãy mở wireframe ở tab mới.","layer":"Lấy từ","textVer":"Bản chữ của sơ đồ",
+ "level":{"high":"Cao","mid":"Trung bình","low":"Thấp"},"updated":"Cập nhật","needsJs":"Trang này cần JavaScript để hiện. Hãy mở bằng trình duyệt thông thường."}
+</script>
+
+<script>
+document.addEventListener("DOMContentLoaded",function(){
+"use strict";
+var S=JSON.parse(document.getElementById("ui-strings").textContent);
+var P=JSON.parse(document.getElementById("plan-data").textContent);
+var ns=document.querySelector("noscript");if(ns&&S.needsJs)ns.textContent=S.needsJs;
+var NS="http://www.w3.org/2000/svg";
+function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function inl(s){return esc(s).replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>")}
+function h(tag,cls,html){var e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e}
+function sv(tag,attrs,txt){var e=document.createElementNS(NS,tag);for(var k in attrs)e.setAttribute(k,attrs[k]);if(txt!=null)e.textContent=txt;return e}
+var NW=176,NH=64,GX=96,GY=56,PAD=24;
+
+/* ---------- graph diagram: grid placed nodes, auto elbow edges ---------- */
+function graph(f){
+  var nodes=f.nodes||[],byId={},i;
+  nodes.forEach(function(n){
+    n.w=n.w||NW;
+    n.h=n.rows?(34+n.rows.length*20+8):NH;
+    byId[n.id]=n});
+  var cols=0,rows=0;nodes.forEach(function(n){cols=Math.max(cols,n.at[0]);rows=Math.max(rows,n.at[1])});
+  var rowH=[],colW=[];
+  for(i=0;i<=rows;i++)rowH[i]=0;for(i=0;i<=cols;i++)colW[i]=0;
+  nodes.forEach(function(n){rowH[n.at[1]]=Math.max(rowH[n.at[1]],n.h);colW[n.at[0]]=Math.max(colW[n.at[0]],n.w)});
+  var gx=f.gapX||GX,gy=f.gapY||GY;
+  function xOf(c){var x=PAD;for(var j=0;j<c;j++)x+=colW[j]+gx;return x}
+  function yOf(r){var y=PAD;for(var j=0;j<r;j++)y+=rowH[j]+gy;return y}
+  nodes.forEach(function(n){n.x=xOf(n.at[0])+(colW[n.at[0]]-n.w)/2;n.y=yOf(n.at[1])+(rowH[n.at[1]]-n.h)/2});
+  var W=xOf(cols)+colW[cols]+PAD,H=yOf(rows)+rowH[rows]+PAD+(f.legend?26:0);
+  var svg=sv("svg",{viewBox:"0 0 "+W+" "+H,role:"img","aria-label":f.title||"diagram"});
+  svg.style.minWidth=Math.round(W*0.82)+"px";
+  svg.appendChild(sv("title",{},f.title||""));svg.appendChild(sv("desc",{},f.desc||""));
+  var defs=sv("defs",{});
+  [["ah","#41504d"],["ahh","#b4532a"]].forEach(function(m){var mk=sv("marker",{id:"mk-"+m[0]+"-"+(f._i||0),viewBox:"0 0 8 8",refX:"7",refY:"4",markerWidth:"7",markerHeight:"7",orient:"auto-start-reverse"});mk.appendChild(sv("path",{d:"M0 0L8 4L0 8z",fill:m[1]}));defs.appendChild(mk)});
+  svg.appendChild(defs);
+  (f.zones||[]).forEach(function(z){
+    var a=[],b=[];nodes.forEach(function(n){if(n.at[0]>=z.from[0]&&n.at[0]<=z.to[0]&&n.at[1]>=z.from[1]&&n.at[1]<=z.to[1]){a.push(n)}});
+    if(!a.length)return;var x0=1e9,y0=1e9,x1=0,y1=0;a.forEach(function(n){x0=Math.min(x0,n.x);y0=Math.min(y0,n.y);x1=Math.max(x1,n.x+n.w);y1=Math.max(y1,n.y+n.h)});
+    svg.appendChild(sv("rect",{class:"zone",x:x0-14,y:y0-26,width:x1-x0+28,height:y1-y0+40,rx:10}));
+    svg.appendChild(sv("text",{class:"zl",x:x0-4,y:y0-10},z.label))});
+  var labels=[];
+  (f.edges||[]).forEach(function(e){
+    var a=byId[e.from],b=byId[e.to];if(!a||!b)throw new Error("edge "+e.from+"->"+e.to+": unknown node");
+    var cls="ed"+(e.style==="hot"?" hot":"")+(e.style==="dashed"?" dash":"")+(e.dashed?" dash":""),d,lx,ly;
+    var acx=a.x+a.w/2,acy=a.y+a.h/2,bcx=b.x+b.w/2,bcy=b.y+b.h/2,dy=e.dy||0,dx=e.dx||0,lane=(e.lane||0)*14;
+    if(e.route==="over"||e.route==="under"){
+      var up=e.route==="over",ya=up?a.y:a.y+a.h,yb=up?b.y:b.y+b.h,ym=(up?Math.min(a.y,b.y)-22:Math.max(a.y+a.h,b.y+b.h)+22)+(up?-1:1)*lane;
+      d="M"+(acx+dx)+" "+ya+" V"+ym+" H"+(bcx+dx)+" V"+yb;lx=(acx+bcx)/2+dx;ly=ym}
+    else if(e.route==="hv"){
+      var rr=bcx>acx,xs3=rr?a.x+a.w:a.x,vb=bcy>acy,ye3=vb?b.y:b.y+b.h;
+      d="M"+xs3+" "+(acy+dy)+" H"+(bcx+dx)+" V"+ye3;lx=(xs3+bcx)/2;ly=acy+dy}
+    else if(a.at[0]===b.at[0]){
+      var dn=bcy>acy,ys=dn?a.y+a.h:a.y,ye=dn?b.y:b.y+b.h;
+      d="M"+(acx+dx)+" "+ys+" V"+ye;lx=acx+dx;ly=(ys+ye)/2}
+    else{
+      var r=bcx>acx,xs=r?a.x+a.w:a.x,xe=r?b.x:b.x+b.w,ys2=acy+dy,ye2=bcy+(e.dyTo||0);
+      if(Math.abs(ys2-ye2)<2){d="M"+xs+" "+ys2+" H"+xe;lx=(xs+xe)/2;ly=ys2}
+      else{var xm=(typeof e.via==="number"?xOf(e.via)+colW[e.via]+gx/2:(xs+xe)/2)+lane;d="M"+xs+" "+ys2+" H"+xm+" V"+ye2+" H"+xe;if(Math.abs(ye2-ys2)>60){lx=xm;ly=(ys2+ye2)/2+4}else{lx=(xs+xm)/2;ly=ys2}}}
+    var p=sv("path",{class:cls,d:d,"marker-end":"url(#mk-"+(e.style==="hot"?"ahh":"ah")+"-"+(f._i||0)+")"});
+    svg.appendChild(p);
+    if(e.label)labels.push([lx,ly-6,e.label])});
+  nodes.forEach(function(n){
+    var g=sv("g",{class:"nd "+(n.kind||"")+(n.rows?" table":"")});
+    if(n.kind==="db"){g.appendChild(sv("path",{class:"b",d:"M"+n.x+" "+(n.y+8)+" a"+n.w/2+" 8 0 0 1 "+n.w+" 0 v"+(n.h-16)+" a"+n.w/2+" 8 0 0 1 -"+n.w+" 0z"}));
+      g.appendChild(sv("path",{class:"b",fill:"none",d:"M"+n.x+" "+(n.y+8)+" a"+n.w/2+" 8 0 0 0 "+n.w+" 0"}))}
+    else g.appendChild(sv("rect",{class:"b",x:n.x,y:n.y,width:n.w,height:n.h,rx:n.rows?4:8}));
+    if(n.rows){
+      g.appendChild(sv("text",{class:"th",x:n.x+10,y:n.y+21},n.label));
+      if(n.tag)g.appendChild(sv("text",{class:"tag",x:n.x+n.w-10,y:n.y+21,style:"text-anchor:end"},n.tag));
+      g.appendChild(sv("line",{class:"hl",x1:n.x,x2:n.x+n.w,y1:n.y+31,y2:n.y+31}));
+      n.rows.forEach(function(r,k){var hot=(n.hot||[]).indexOf(r)>=0;g.appendChild(sv("text",{class:"row"+(hot?" hot":""),x:n.x+10,y:n.y+50+k*20},r))})}
+    else{
+      var ty=n.y+(n.sub?n.h/2-4:n.h/2+5);
+      g.appendChild(sv("text",{class:"t",x:n.x+n.w/2,y:ty},n.label));
+      if(n.sub)g.appendChild(sv("text",{class:"s",x:n.x+n.w/2,y:ty+19},n.sub));
+      if(n.tag)g.appendChild(sv("text",{class:"tag",x:n.x+n.w/2,y:n.y-6},n.tag))}
+    svg.appendChild(g)});
+  labels.forEach(function(l){svg.appendChild(sv("text",{class:"el",x:l[0],y:l[1]},l[2]))});
+  var lgx=PAD;(f.legend||[]).forEach(function(l){var y=H-14;svg.appendChild(sv("path",{class:"ed "+(l.style==="hot"?"hot":l.style==="dashed"?"dash":""),d:"M"+lgx+" "+y+" h34"}));svg.appendChild(sv("text",{class:"zl",x:lgx+42,y:y+4},l.label));lgx+=42+l.label.length*7+30});
+  var alt=h("ul","sr");(f.edges||[]).forEach(function(e){alt.appendChild(h("li",null,esc(byId[e.from].label)+" → "+esc(byId[e.to].label)+(e.label?" ("+esc(e.label)+")":"")))});
+  return [svg,alt]}
+
+/* ---------- layers: priority stack + optional resolver ---------- */
+function layers(f,wrap){
+  var items=f.items,hh=62,gap=34,W=620,H=items.length*hh+(items.length-1)*gap+30;
+  var svg=sv("svg",{viewBox:"0 0 "+W+" "+H,role:"img","aria-label":f.title||"layers"});svg.style.minWidth="480px";svg.style.maxWidth="620px";svg.style.margin="0 auto";
+  svg.appendChild(sv("title",{},f.title||""));svg.appendChild(sv("desc",{},f.desc||""));
+  var mk=sv("marker",{id:"mk-l",viewBox:"0 0 8 8",refX:"7",refY:"4",markerWidth:"7",markerHeight:"7",orient:"auto"});mk.appendChild(sv("path",{d:"M0 0L8 4L0 8z",fill:"#41504d"}));var df=sv("defs",{});df.appendChild(mk);svg.appendChild(df);
+  items.forEach(function(it,i){var y=15+i*(hh+gap);
+    var g=sv("g",{class:"nd"+(it.win?" key":"")});g.appendChild(sv("rect",{class:"b",x:10,y:y,width:W-20,height:hh,rx:8}));
+    g.appendChild(sv("text",{class:"t",x:W/2,y:y+27},it.title));g.appendChild(sv("text",{class:"s",x:W/2,y:y+46},it.sub||""));svg.appendChild(g);
+    if(i<items.length-1){var yy=y+hh+4;svg.appendChild(sv("path",{class:"ed",d:"M"+W/2+" "+(yy+gap-8)+" V"+yy,"marker-end":"url(#mk-l)"}));svg.appendChild(sv("text",{class:"el",x:W/2+14,y:yy+gap/2+2,style:"text-anchor:start"},f.arrowLabel||""))}});
+  return [svg]}
+function resolver(f){
+  var r=f.resolver,box=h("div"),list=h("div","res"),out=h("div","out");
+  var items=f.items.slice().reverse(),boxes=[];
+  items.forEach(function(it,i){var l=h("label"),c=h("input");c.type="checkbox";c.checked=true;if(i===0){c.disabled=true}
+    l.appendChild(c);l.appendChild(h("span",null,esc(it.title)));var v=h("span","val",'<span class="sw" style="background:'+esc(it.value)+'"></span>'+esc(it.value));l.appendChild(v);list.appendChild(l);boxes.push(c);c.onchange=upd});
+  function upd(){var k=0;for(var i=0;i<boxes.length;i++)if(boxes[i].checked)k=i;var it=items[k];out.innerHTML='<i style="background:'+esc(it.value)+'"></i><div><b>'+esc(r.key)+" = "+esc(it.value)+"</b><span>"+S.layer+": "+esc(it.title)+(r.sample?" ("+S.sample.toLowerCase()+")":"")+"</span></div>"}
+  upd();box.appendChild(list);box.appendChild(out);return box}
+
+/* ---------- charts (basis is mandatory: "count" or "sample") ---------- */
+function chart(c){
+  if(c.basis!=="count"&&c.basis!=="sample")throw new Error("chart needs basis: count or sample");
+  var box=h("div"),tag='<span class="badge">'+(c.basis==="sample"?S.sample:S.count)+"</span>";
+  box.appendChild(h("h3",null,esc(c.title)+tag));
+  if(c.chart==="bars"){var m=Math.max.apply(null,c.items.map(function(x){return x.value})),w=h("div","bars");
+    c.items.forEach(function(x){w.appendChild(h("div","bar","<span>"+esc(x.label)+'</span><i class="'+(x.hot?"hot":"")+'" style="width:'+Math.round(x.value/m*100)+'%"></i><b>'+esc(x.value)+"</b>"))});box.appendChild(w)}
+  else{var w2=h("div","waffle");for(var i=0;i<c.total;i++)w2.appendChild(h("i",i<c.done?"on":""));box.appendChild(w2);box.appendChild(h("p",null,esc(c.done)+" / "+esc(c.total)+" "+esc(c.label||"")))}
+  return box}
+
+/* ---------- decision board ---------- */
+function board(b){
+  var root=h("div"),qs=b.questions,cards=[];
+  var prog=h("div","prog",'<span id="bc"></span><div class="track"><i id="bf"></i></div>');root.appendChild(prog);
+  var grid=h("div","board");
+  qs.forEach(function(q){var c=h("div","dq");c.dataset.k=q.id;c.appendChild(h("span","k","#"+esc(q.id)));c.appendChild(h("h4",null,inl(q.text)));if(q.meaning)c.appendChild(h("p","m",inl(q.meaning)));
+    var o=h("div","opts");q.options.forEach(function(t,j){var bt=h("button","opt",'<span>'+esc(t)+"</span>"+(q.suggested===j?'<span class="sug">'+S.suggested+"</span>":""));bt.type="button";bt.setAttribute("aria-pressed","false");
+      bt.onclick=function(){[].forEach.call(o.children,function(x){x.classList.remove("sel");x.setAttribute("aria-pressed","false")});bt.classList.add("sel");bt.setAttribute("aria-pressed","true");upd()};o.appendChild(bt)});
+    c.appendChild(o);grid.appendChild(c);cards.push(c)});
+  root.appendChild(grid);
+  var lab=h("label",null,"<b>"+S.notes+"</b>");lab.htmlFor="nt";root.appendChild(lab);
+  var ta=h("textarea");ta.id="nt";ta.placeholder=S.notesHint;root.appendChild(ta);
+  var bar=h("div","btns"),cb=h("button","btn",S.copy),cl=h("button","btn g",S.clear),out=h("pre");out.id="md";cb.type=cl.type="button";bar.appendChild(cb);bar.appendChild(cl);root.appendChild(bar);root.appendChild(out);
+  function upd(){var n=cards.filter(function(c){return c.querySelector(".opt.sel")}).length;root.querySelector("#bc").textContent=S.chosen+" "+n+S.of+cards.length;root.querySelector("#bf").style.width=(n/cards.length*100)+"%";cards.forEach(function(c){c.classList.toggle("done",!!c.querySelector(".opt.sel"))})}
+  function md(){var m="## "+S.mdTitle+": "+P.title+"\n";cards.forEach(function(c,i){var s=c.querySelector(".opt.sel");m+="\n### "+qs[i].id+". "+qs[i].text.replace(/`/g,"")+"\n- "+(s?"**"+S.picked+"** "+s.firstChild.textContent:"_"+S.unchosen+"_")+"\n"});var n=ta.value.trim();return m+"\n## "+S.mdNotes+"\n"+(n||"_"+S.none+"_")+"\n"}
+  cb.onclick=function(){var t=md();out.textContent=t;out.style.display="block";
+    function done(ok){cb.textContent=ok?S.copied:S.copyFail;setTimeout(function(){cb.textContent=S.copy},2200)}
+    if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(function(){done(true)},function(){done(false)})}else{done(false)}};
+  cl.onclick=function(){cards.forEach(function(c){[].forEach.call(c.querySelectorAll(".opt"),function(x){x.classList.remove("sel");x.setAttribute("aria-pressed","false")})});ta.value="";out.style.display="none";upd()};
+  upd();return root}
+
+/* ---------- page assembly ---------- */
+var app=document.getElementById("app");app.textContent="";document.title=P.title;
+if(P.status!=="approved")app.appendChild(h("div","banner","<b>"+esc(P.banner||S.draft)+"</b>"));
+if(P.kicker)app.appendChild(h("div","kicker",esc(P.kicker)));
+app.appendChild(h("h1",null,esc(P.title)));
+if(P.summary)app.appendChild(h("p","lead",inl(P.summary)));
+if(P.stats&&P.stats.length){var st=h("div","stats");P.stats.forEach(function(s){st.appendChild(h("div","stat",'<div class="l">'+esc(s.label)+'</div><div class="v">'+esc(s.value)+"</div>"))});app.appendChild(st)}
+if(P.callout)app.appendChild(h("div","callout","<b>"+esc(P.callout.title)+"</b>"+inl(P.callout.text)));
+var figN=0;
+(P.sections||[]).forEach(function(sec,si){
+  var s=h("section");s.id=sec.id||("s"+(si+1));
+  s.appendChild(h("h2",null,'<span class="n">'+String(si+1).padStart(2,"0")+"</span>"+esc(sec.title)));
+  if(sec.intro)s.appendChild(h("p",null,inl(sec.intro)));
+  (sec.blocks||[]).forEach(function(b){
+    if(b.type==="text")(b.paragraphs||[b.text]).forEach(function(t){s.appendChild(h("p",null,inl(t)))});
+    else if(b.type==="list"){var u=h("ul");b.items.forEach(function(t){u.appendChild(h("li",null,inl(t)))});s.appendChild(u)}
+    else if(b.type==="cards"){var g=h("div","cards");b.items.forEach(function(c){g.appendChild(h("div","card",(c.eyebrow?'<div class="e">'+esc(c.eyebrow)+"</div>":"")+"<h3>"+esc(c.title)+"</h3><p>"+inl(c.text)+"</p>"))});s.appendChild(g)}
+    else if(b.type==="milestones")b.items.forEach(function(m){s.appendChild(h("div","ms",'<div class="w">'+esc(m.when)+"</div><h3>"+esc(m.title)+"</h3><p>"+inl(m.text)+"</p>"+(m.chips||[]).map(function(c){return '<span class="chip '+esc(c.kind||"")+'">'+esc(c.text)+"</span>"}).join("")))});
+    else if(b.type==="table"){var t=h("div","tw"),th="<table><thead><tr>"+b.cols.map(function(c){return "<th>"+esc(c)+"</th>"}).join("")+"</tr></thead><tbody>";
+      b.rows.forEach(function(r){th+="<tr>"+r.map(function(c){if(c&&typeof c==="object"&&c.level){var k=c.level==="high"?"bad":c.level==="mid"?"warn":"info";return '<td><span class="chip '+k+'">'+esc(S.level[c.level]||c.level)+"</span></td>"}return "<td>"+inl(c)+"</td>"}).join("")+"</tr>"});
+      t.innerHTML=th+"</tbody></table>";s.appendChild(t)}
+    else if(b.type==="figure"){b.diagram._i=++figN;var box=h("div","fig");box.appendChild(h("p","hint",S.swipe));
+      var parts=b.diagram.kind==="layers"?layers(b.diagram):graph(b.diagram);parts.forEach(function(x){box.appendChild(x)});s.appendChild(box);
+      if(b.diagram.kind==="layers"&&b.diagram.resolver)s.appendChild(resolver(b.diagram));
+      if(b.caption)s.appendChild(h("p","cap",inl(b.caption)))}
+    else if(b.type==="chart")s.appendChild(chart(b));
+    else if(b.type==="wireframes"){var w=h("div","wf");b.items.forEach(function(x){
+      var href=x.href;if(x.srcdoc){href=URL.createObjectURL(new Blob([x.srcdoc],{type:"text/html"}))}
+      var c=h("div","card",'<div class="e">wireframe</div><h3>'+esc(x.title)+"</h3><p>"+inl(x.note||"")+'</p><a class="open" href="'+esc(href)+'" target="_blank" rel="noopener">'+S.open+" ↗</a>");
+      if(x.embed){c.appendChild(h("p","cap",S.embedFail));var fr=h("iframe");if(x.srcdoc)fr.srcdoc=x.srcdoc;else fr.src=x.href;fr.title=x.title;c.appendChild(fr)}w.appendChild(c)});s.appendChild(w)}
+    else if(b.type==="decisions"){if(b.intro)s.appendChild(h("p",null,inl(b.intro)));s.appendChild(board(b))}
+    else throw new Error("unknown block type: "+b.type)});
+  app.appendChild(s)});
+app.appendChild(h("div","foot",esc(P.footer||"")+(P.updated?" · "+S.updated+" "+esc(P.updated):"")));
+});
+</script>
+
+<!-- EDIT THIS BLOCK. Schema and examples: see SKILL.md. Keep it valid JSON. -->
+<script type="application/json" id="plan-data">
+{
+ "title": "cms-core Studio, phần 2: Đăng nhập và phân quyền",
+ "kicker": "Plan chi tiết 2/10 · rev3 · cms-core Studio v2 · đề xuất, chưa duyệt",
+ "status": "draft",
+ "banner": "Đề xuất, chưa duyệt. Chỉ lập kế hoạch: PR docs chờ Parker, chưa giao việc cho T3, chưa chạm DB hay Vercel.",
+ "summary": "**Chỉ tài khoản có trong allowlist mới vào Studio**, khóa bằng id số GitHub (không phải tên hay email). Đăng nhập bằng GitHub OAuth qua Auth.js, phiên lưu trong DB để thu hồi ngay. Hai tầng quyền: `owner` và `member` (editor hoặc viewer theo project); v1 chỉ có một owner nhưng mô hình sẵn để thêm người. Mọi route và server action tự kiểm quyền qua một wrapper bắt buộc, có script kiểm trong gate. Chống CSRF bằng SameSite Lax, Origin bằng đúng và **token CSRF theo phiên** (DB lưu băm). Audit chỉ thêm, ghi cùng transaction, kèm **IP đã băm bằng HMAC có pepper** ở bảng riêng. Token delivery hoãn sang Phần 9 (O đã void, không có token ghi).",
+ "stats": [
+  {
+   "label": "Phần",
+   "value": "2 trong 10 (rev2)"
+  },
+  {
+   "label": "Đã chốt t48u",
+   "value": "P2.1 đến P2.8 (P2.6, P2.7 khác mặc định)"
+  },
+  {
+   "label": "Còn mở",
+   "value": "3 wireframe, P2.9"
+  },
+  {
+   "label": "Mối đe dọa",
+   "value": "20 (8 mức cao)"
+  },
+  {
+   "label": "ADR",
+   "value": "6 (ADR-10 đến 15), 4 đã chốt"
+  },
+  {
+   "label": "Trạng thái",
+   "value": "Chưa duyệt"
+  }
+ ],
+ "callout": {
+  "title": "Ý chính",
+  "text": "OAuth chỉ chứng minh bạn là ai, allowlist mới quyết định bạn có vào được không. Quyền được kiểm ở mỗi route, không dựa vào lớp lọc ở rìa. Rev2: Parker chốt giữ Auth.js (vẫn là beta, chỉ bảo trì bảo mật) nên nó được bọc kín sau `server/auth`; thêm token CSRF theo phiên và IP đã băm bằng HMAC."
+ },
+ "sections": [
+  {
+   "title": "Mục lục",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Phần 2 trong 10: **Auth và quyền**. Bấm vào mục để nhảy tới phần đó. Mọi thứ là **đề xuất, chưa duyệt** trừ chỗ ghi đã chốt. Câu chưa chốt dùng mặc định đề xuất, ghi **Mặc định, chờ chốt**. Điều hướng: @@00-tong-quan.html|Tổng quan@@ · @@11-cau-hoi-can-chot.html|Câu hỏi cần chốt@@ · trước: @@01-kien-truc-tong.html|Phần 1: Kiến trúc tổng và phạm vi@@ · sau: @@03-project-va-kenh.html|Phần 3: Project và kênh@@"
+    },
+    {
+     "type": "list",
+     "items": [
+      "02 Thay đổi so với bản trước",
+      "03 Tóm tắt và phạm vi",
+      "04 Skills đã áp dụng",
+      "05 Đăng nhập: luồng và allowlist",
+      "06 Vai trò và quyền theo project",
+      "07 Phiên đăng nhập",
+      "08 Bảo vệ route handler và server action",
+      "09 CSRF và header phản hồi",
+      "10 Audit log",
+      "11 API token cho delivery",
+      "12 Prisma schema (bản phác)",
+      "13 Danh sách mối đe dọa",
+      "14 Wireframe: đăng nhập, từ chối, thành viên",
+      "15 Kiểm thử, cấu hình và thứ tự làm",
+      "16 ADR: quyết định kiến trúc",
+      "17 Rủi ro và việc cần xác minh",
+      "18 Câu hỏi và checklist cần chốt"
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Thay đổi so với bản trước",
+   "intro": "Bản **rev2** ghi lại quyết định của Parker (t48u, 8/12 lúc 21:58 giờ Sài Gòn) và sửa ADR, schema, mối đe dọa, kiểm thử, câu hỏi và checklist.",
+   "blocks": [
+    {
+     "type": "list",
+     "items": [
+      "Rev3 (8/12): câu P2.9 ghi **Mặc định, chờ chốt** (90 ngày, xoay pepper mỗi 12 tháng hoặc khi nghi lộ).",
+      "Token đọc cho delivery (mục 11) nay có thiết kế đầy đủ ở @@09-delivery-api.html|Phần 9: Delivery API@@.",
+      "Phần 10 thêm hai hành động owner `ops.read`, `ops.export` vào ma trận quyền.",
+      "Dùng mẫu trang mới nhất, thêm điều hướng."
+     ]
+    },
+    {
+     "type": "text",
+     "text": "**Bản trước đó:**"
+    },
+    {
+     "type": "list",
+     "items": [
+      "**Đã chốt P2.1 đến P2.8** (bảng ở mục 3). Sáu câu theo đúng mặc định: giữ Auth.js sau `server/auth`, bảng `Member` với owner đầu từ biến môi trường, không mời thành viên ở v1 (ẩn nút), editor không sửa dữ liệu shared, phiên 7 ngày trượt trần 30 ngày, tắt đăng nhập ở preview.",
+      "**P2.6 đổi so với mặc định: thêm token CSRF theo phiên.** Mục 9 viết lại: token ngẫu nhiên, DB chỉ lưu băm trong `Session.csrfHash`, kiểm bởi `defineRoute` và `defineAction` cho mọi thao tác ghi, song song SameSite Lax và kiểm Origin. Route handler nhận token qua header `X-Studio-Csrf`. Server Action nhận token như tham số đầu tiên bắt buộc, hook tự truyền; có đường dự phòng cho `<form action>` và đường làm mới khi mất đồng bộ.",
+      "**P2.7 đổi so với mặc định: audit lưu IP đã băm.** Dùng HMAC-SHA256 với pepper bí mật từ biến môi trường (không băm trơn vì không gian IPv4 nhỏ), không lưu user agent. Hash nằm ở bảng riêng `AuditIp` để `AuditLog` vẫn bất biến còn IP xóa được theo hạn lưu. Mục 10 nêu lưu giữ và xoay pepper.",
+      "**ADR:** ADR-10 và ADR-13 chuyển sang đã chốt; thêm ADR-14 (token CSRF) và ADR-15 (IP đã băm). **Schema:** thêm `Session.csrfHash` và bảng `AuditIp`. **Mối đe dọa:** sửa T6, T9, T12; thêm T19 (token CSRF bị đặt hoặc rò) và T20 (đảo ngược IP đã băm khi lộ pepper). **Kiểm thử và biến môi trường:** thêm test CSRF và các biến pepper.",
+      "**Câu mới P2.9:** thời hạn lưu IP đã băm và lịch xoay pepper, có mặc định.",
+      "**Vẫn mở:** ba wireframe (Đăng nhập, Từ chối truy cập, Thành viên và quyền) **chưa duyệt**, cần Parker duyệt bằng tên. Wireframe Từ chối có thêm trạng thái lỗi CSRF. Câu P2.9 và checklist ở mục 18."
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Tóm tắt và phạm vi",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Phần này trả lời: **ai vào được Studio, làm được gì, và mọi route được bảo vệ thế nào**. Đã chốt cho v1: **một owner**, nhưng bảng dữ liệu và hàm quyền đã có chỗ cho thành viên và quyền theo project, để sau này thêm người mà không đổi kiến trúc."
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Mã",
+      "Quyết định Parker (t48u)",
+      "Trạng thái",
+      "Hệ quả cho Phần 2"
+     ],
+     "rows": [
+      [
+       "P2.1",
+       "Giữ Auth.js, bọc sau `server/auth`",
+       "Đã chốt",
+       "ADR-13; mã đặc thù thư viện chỉ ở `server/auth`"
+      ],
+      [
+       "P2.2",
+       "Bảng `Member`, owner đầu từ biến môi trường",
+       "Đã chốt",
+       "ADR-10; `STUDIO_OWNER_GITHUB_ID`"
+      ],
+      [
+       "P2.3",
+       "Không mời thành viên ở v1, ẩn nút",
+       "Đã chốt",
+       "Mô hình và `can()` có sẵn, UI Thêm thành viên ẩn"
+      ],
+      [
+       "P2.4",
+       "Editor không sửa dữ liệu shared, chỉ owner",
+       "Đã chốt",
+       "`draft.edit.shared` chỉ owner"
+      ],
+      [
+       "P2.5",
+       "Phiên 7 ngày trượt, trần 30 ngày",
+       "Đã chốt",
+       "Mục 7"
+      ],
+      [
+       "P2.6",
+       "Thêm token CSRF theo phiên",
+       "Đã chốt, **khác mặc định**",
+       "Mục 9, ADR-14, `Session.csrfHash`"
+      ],
+      [
+       "P2.7",
+       "Audit lưu IP đã băm",
+       "Đã chốt, **khác mặc định**",
+       "Mục 10, ADR-15, bảng `AuditIp`, pepper trong biến môi trường"
+      ],
+      [
+       "P2.8",
+       "Tắt đăng nhập ở preview",
+       "Đã chốt",
+       "T9; preview không có biến auth"
+      ]
+     ]
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Đã có từ trước",
+      "Nguồn",
+      "Hệ quả cho Phần 2"
+     ],
+     "rows": [
+      [
+       "Studio là `apps/studio` (Next.js 16, Vercel Hobby), DB TiDB riêng qua Prisma 7, chỉ dịch vụ miễn phí",
+       "Đã chốt (Phần 1)",
+       "Bảng auth nằm trong DB của Studio; không dùng dịch vụ đăng nhập trả phí"
+      ],
+      [
+       "Đăng nhập bằng Auth.js, GitHub OAuth trước",
+       "Đã chốt (Parker); câu C của Phần 1 giữ mặc định này",
+       "Lưu ý về Auth.js ở mục 17 (đã chốt giữ, bọc sau `server/auth`)"
+      ],
+      [
+       "Dự án Vercel mới, Root Directory `apps/studio`",
+       "Đã chốt (Q)",
+       "Một callback URL OAuth cho production; preview không đăng nhập (mục 15)"
+      ],
+      [
+       "Migration tự chạy khi deploy production, chỉ expand",
+       "Đã chốt (S, ADR-09)",
+       "Migration auth đầu tiên chỉ thêm bảng mới nên hợp lệ"
+      ],
+      [
+       "Một dòng release chung, item có scope",
+       "Đã chốt (N)",
+       "Publish ảnh hưởng mọi project có scope shared, nên publish là quyền owner ở v1"
+      ],
+      [
+       "Project không ghi vào Studio (O void) và Studio không biết block riêng (U)",
+       "Đã chốt (t47u)",
+       "Không có token ghi cho project; không có quyền sửa block riêng"
+      ],
+      [
+       "Route handlers mỏng, logic ở `server/`",
+       "Đề xuất (ADR-06)",
+       "Mã auth nằm ở `server/auth`, route chỉ gọi"
+      ]
+     ]
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Trong phạm vi Phần 2",
+      "Ngoài phạm vi"
+     ],
+     "rows": [
+      [
+       "Luồng đăng nhập, allowlist, vai trò, quyền theo project, phiên",
+       "Mô hình Project và Channel (Phần 3, chỉ tham chiếu `projectId`)"
+      ],
+      [
+       "Bảo vệ route handler, server action và route preview",
+       "Token đọc cho delivery API (Phần 9; mục 11 chỉ vạch ranh giới)"
+      ],
+      [
+       "CSRF, header phản hồi liên quan phiên",
+       "CSP đầy đủ, biến môi trường, sao lưu, giám sát (Phần 10)"
+      ],
+      [
+       "Audit log: mô hình, sự kiện, quy tắc ghi",
+       "Nội dung sự kiện publish và rollback (Phần 8, dùng khung ở đây)"
+      ],
+      [
+       "Prisma schema cho auth và audit, mối đe dọa, wireframe 3 màn",
+       "Đăng nhập bằng email hoặc mật khẩu, SSO doanh nghiệp, nhiều workspace, MFA tự làm (dựa vào GitHub)"
+      ]
+     ]
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Phần liên quan",
+      "Phần 2 cần gì ở đó",
+      "Phần đó cần gì ở Phần 2"
+     ],
+     "rows": [
+      [
+       "3 Projects và channels",
+       "`Project.id` để `ProjectMember` tham chiếu",
+       "Hàm `can()` với `projectId`"
+      ],
+      [
+       "8 Publish và rollback",
+       "Thực thể Release, nơi ghi audit trong cùng transaction",
+       "`release.publish`, `release.rollback`, `AuditLog.append`"
+      ],
+      [
+       "9 Delivery",
+       "Cách xác thực đọc của project",
+       "Wrapper riêng, không dùng phiên; `delivery.manage` là quyền owner"
+      ],
+      [
+       "10 Hạ tầng",
+       "Biến môi trường, OAuth App, sao lưu audit, CSP đầy đủ",
+       "Danh sách biến và việc Parker làm tay (mục 15)"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Skills đã áp dụng",
+   "intro": "Đã đọc các skill sau và áp dụng. **Không có skill riêng tên system-architecture hay backend trong bộ skill hiện có**; tôi dùng playbook architect của `rigor-playbooks` cộng các skill chuyên đề bên dưới.",
+   "blocks": [
+    {
+     "type": "table",
+     "cols": [
+      "Skill",
+      "Dùng để",
+      "Thể hiện ở"
+     ],
+     "rows": [
+      [
+       "`rigor-playbooks` (architect)",
+       "Ranh giới, bất biến, phương án khác, đánh đổi",
+       "Mục 6, 8, ADR mục 16"
+      ],
+      [
+       "`web-api-security-review`",
+       "Xác thực, phân quyền, CSRF, IDOR, mã lỗi, rate limit, header",
+       "Mục 5 đến 10, 13"
+      ],
+      [
+       "`nextjs-best-practices`",
+       "Route handler, server action là endpoint công khai, proxy không là lớp bảo mật",
+       "Mục 8"
+      ],
+      [
+       "`prisma-best-practices`, `db-migration-safety`",
+       "Schema, chỉ mục, migration expand, bảng mới",
+       "Mục 12"
+      ],
+      [
+       "`secrets-hygiene`",
+       "Secret chỉ ở biến môi trường Production, không log, agent không thấy giá trị",
+       "Mục 7, 15"
+      ],
+      [
+       "`ui-wireframe-first`, `frontend-design`, `web-interface-review`, `mobile-web-feel`, `ui-worst-case-data`",
+       "Wireframe xám 3 màn, trạng thái lỗi, bấm tối thiểu 44 px, dữ liệu xấu nhất",
+       "Mục 14"
+      ],
+      [
+       "`html-plan-review`, `vietnamese-reporting`",
+       "Trang plan tự chứa, văn Việt ngắn và cụ thể",
+       "Toàn trang"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Đăng nhập: luồng và allowlist",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Studio chỉ có **một cách đăng nhập: GitHub OAuth**. Không có mật khẩu, không có email, nên không có gì để đoán. Quyết định vào hay không **không** nằm ở GitHub (ai cũng có tài khoản GitHub) mà ở **allowlist của Studio**, khóa bằng **id số bất biến** của tài khoản GitHub."
+    },
+    {
+     "type": "figure",
+     "caption": "Đề xuất. Luồng đăng nhập thành công đi theo mũi tên đậm; tài khoản không có trong danh sách rẽ sang trang từ chối. Mọi lỗi (kể cả DB sập) đều dẫn tới từ chối, không bao giờ mở cửa.",
+     "diagram": {
+      "title": "Luồng đăng nhập",
+      "desc": "Trình duyệt mở trang đăng nhập, sang GitHub, quay lại callback. Callback tra bảng Member bằng id số. Hợp lệ thì tạo phiên trong DB và vào Studio. Không hợp lệ thì sang trang từ chối.",
+      "nodes": [
+       {
+        "id": "br",
+        "label": "Trình duyệt",
+        "sub": "owner",
+        "at": [
+         0,
+         0
+        ]
+       },
+       {
+        "id": "login",
+        "label": "/login",
+        "sub": "một nút",
+        "at": [
+         1,
+         0
+        ]
+       },
+       {
+        "id": "gh",
+        "label": "GitHub OAuth",
+        "sub": "read:user",
+        "at": [
+         2,
+         0
+        ]
+       },
+       {
+        "id": "cb",
+        "label": "Callback",
+        "sub": "signIn kiểm id",
+        "at": [
+         3,
+         0
+        ],
+        "kind": "key"
+       },
+       {
+        "id": "app",
+        "label": "Studio",
+        "sub": "đã đăng nhập",
+        "at": [
+         0,
+         1
+        ]
+       },
+       {
+        "id": "ses",
+        "label": "Session",
+        "sub": "cookie, DB",
+        "at": [
+         2,
+         1
+        ]
+       },
+       {
+        "id": "db",
+        "label": "TiDB",
+        "sub": "Member, Session",
+        "at": [
+         3,
+         1
+        ],
+        "kind": "db"
+       },
+       {
+        "id": "den",
+        "label": "/denied",
+        "sub": "403 chung",
+        "at": [
+         2,
+         2
+        ]
+       }
+      ],
+      "edges": [
+       {
+        "from": "br",
+        "to": "login",
+        "label": "mở"
+       },
+       {
+        "from": "login",
+        "to": "gh",
+        "label": "bấm"
+       },
+       {
+        "from": "gh",
+        "to": "cb",
+        "label": "code"
+       },
+       {
+        "from": "cb",
+        "to": "db",
+        "label": "tra id",
+        "style": "hot"
+       },
+       {
+        "from": "db",
+        "to": "ses",
+        "label": "hợp lệ",
+        "style": "hot"
+       },
+       {
+        "from": "ses",
+        "to": "app",
+        "label": "vào",
+        "style": "hot"
+       },
+       {
+        "from": "db",
+        "to": "den",
+        "label": "không có",
+        "style": "dashed"
+       }
+      ]
+     }
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Bước",
+      "Việc xảy ra (đề xuất)",
+      "Khi lỗi"
+     ],
+     "rows": [
+      [
+       "1",
+       "Mở `/login`. Người chưa có cookie vào trang khác được chuyển về đây (chỉ để tiện, không phải lớp bảo mật)",
+       "-"
+      ],
+      [
+       "2",
+       "Bấm nút: thư viện đăng nhập tạo `state` và cookie kiểm tra, chuyển sang GitHub với scope `read:user` (đặt rõ, vì mặc định của provider còn xin thêm email)",
+       "GitHub hủy: về `/login` kèm câu thân thiện"
+      ],
+      [
+       "3",
+       "GitHub trả `code` về `/api/auth/callback/github`; thư viện đổi lấy hồ sơ, lấy **id số**",
+       "Sai state: từ chối, ghi audit lỗi"
+      ],
+      [
+       "4",
+       "Hàm `signIn`: tra `Member` theo `githubId`; phải tồn tại và `status = active`. Không có thì từ chối và ghi `auth.login.denied` (tối đa một dòng cho mỗi id mỗi giờ)",
+       "DB lỗi: **từ chối** (fail closed)"
+      ],
+      [
+       "5",
+       "Tạo hoặc gắn `User` và `Account`, **bỏ token GitHub** trước khi ghi, cập nhật `Member.login` và `lastLoginAt`",
+       "Lỗi ghi: từ chối"
+      ],
+      [
+       "6",
+       "Tạo `Session` trong DB (lưu băm của token), đặt cookie, ghi `auth.login.ok`",
+       "-"
+      ],
+      [
+       "7",
+       "Chuyển về trang đích. Tham số quay về chỉ nhận **đường dẫn tương đối** trong Studio; giá trị khác bị bỏ",
+       "Về Dashboard"
+      ],
+      [
+       "Đăng xuất",
+       "POST, xóa `Session` trong DB, xóa cookie, ghi `auth.logout`",
+       "-"
+      ]
+     ]
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Quy tắc allowlist",
+      "Lý do"
+     ],
+     "rows": [
+      [
+       "Khóa là `githubId` (id số), không phải tên GitHub, không phải email",
+       "Tên GitHub đổi được và có thể bị người khác lấy sau khi bỏ; email có thể đổi hoặc chưa xác minh. Thư viện đăng nhập từng có lỗi kiểm email trước khi chuẩn hóa Unicode (cảnh báo bảo mật 7/2026) nên càng không dùng email"
+      ],
+      [
+       "Mặc định từ chối: không có hàng `Member` đang hoạt động thì không vào",
+       "Ai cũng có GitHub; OAuth chỉ chứng minh danh tính, không cấp quyền"
+      ],
+      [
+       "Không bao giờ bật liên kết tài khoản theo email",
+       "Ngăn chiếm tài khoản qua email trùng"
+      ],
+      [
+       "Thêm thành viên: owner gõ tên GitHub, server gọi API công khai của GitHub lấy id, **hiện xem trước (tên, id, ảnh)**, owner xác nhận mới lưu id",
+       "Tránh gõ nhầm tên gần giống; id là thứ được lưu"
+      ],
+      [
+       "Owner đầu tiên (đã chốt P2.2): tạo lúc đăng nhập nếu `githubId` khớp biến môi trường `STUDIO_OWNER_GITHUB_ID` **và** chưa có owner nào đang hoạt động",
+       "Khởi tạo không cần seed DB thật. Cũng là đường khôi phục khi mất owner: Parker sửa biến trên Vercel, không cần chạm DB"
+      ],
+      [
+       "Màn từ chối dùng một câu chung cho mọi lý do",
+       "Người lạ không dò được ai là thành viên; lý do thật nằm trong audit"
+      ],
+      [
+       "GitHub 2FA hoặc passkey của owner do owner bật ở GitHub",
+       "Studio không kiểm được; ghi vào mối đe dọa T3"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Vai trò và quyền theo project",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Hai tầng, để đơn giản cho một owner mà vẫn mở rộng được. **Vai trò workspace** gồm `owner` và `member`. **Vai trò theo project** gồm `editor` và `viewer`, gắn qua `ProjectMember`. Owner có mọi quyền ở mọi project. Member chỉ có quyền ở project được gắn. Quyền được tính **ở mỗi request** từ DB, không nhét vào cookie, nên thu hồi có hiệu lực ngay."
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Hành động (tên trong code)",
+      "owner",
+      "editor (project)",
+      "viewer (project)",
+      "Ghi chú"
+     ],
+     "rows": [
+      [
+       "`project.read`: xem project, draft, release",
+       "có",
+       "có",
+       "có",
+       "Không có quyền thì trả 404, không lộ project tồn tại"
+      ],
+      [
+       "`draft.edit`: sửa draft có scope của project",
+       "có",
+       "có",
+       "không",
+       "Draft chung một bản (câu B), nên hai người sửa cùng lúc sẽ gặp 409"
+      ],
+      [
+       "`draft.edit.shared`: sửa token, component nền (scope shared)",
+       "có",
+       "không",
+       "không",
+       "Scope shared ảnh hưởng mọi project (N); đã chốt P2.4: chỉ owner"
+      ],
+      [
+       "`release.publish`, `release.rollback`, `channel.move`",
+       "có",
+       "không",
+       "không",
+       "Một dòng release chung nên không có publish theo từng project; sau này có thể thêm editor đề xuất, owner duyệt"
+      ],
+      [
+       "`members.manage`, `delivery.manage`, `settings.manage`",
+       "có",
+       "không",
+       "không",
+       "`delivery.manage` được định nghĩa ở đây để Phần 9 dùng"
+      ],
+      [
+       "`audit.read`",
+       "tất cả",
+       "không",
+       "không",
+       "Mở audit của project cho editor là việc sau v1"
+      ]
+     ]
+    },
+    {
+     "type": "list",
+     "items": [
+      "**Hàm thuần `can(actor, action, resource)`**, không đọc DB, mặc định từ chối, kiểm thử theo bảng (vai trò x hành động x loại resource). Màn Thành viên **vẽ ma trận từ chính hàm này**, nên giao diện và quyền thật không lệch nhau.",
+      "**Bất biến:** luôn còn ít nhất một owner đang hoạt động (kiểm trong transaction khi hạ, tắt hay xóa). Member không tự đổi vai trò của mình. Chỉ owner đổi vai trò. Mọi thay đổi ghi audit.",
+      "**Mở rộng:** thêm vai trò là thêm một dòng vào ma trận và một nhóm test, không đổi schema (vai trò là enum nhỏ, thêm giá trị ở cuối là thay đổi expand).",
+      "**v1 chỉ có một owner:** nút Thêm thành viên ẩn mặc định (đã chốt P2.3). Mô hình, hàm `can()` và test vẫn có ngay từ đầu."
+     ]
+    },
+    {
+     "type": "text",
+     "text": "[[PRE:policy]]"
+    }
+   ]
+  },
+  {
+   "title": "Phiên đăng nhập",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Chọn **phiên lưu trong DB** (không dùng JWT không trạng thái), vì owner phải thu hồi được ngay một phiên hoặc một thành viên. Đánh đổi: mỗi request thêm một truy vấn có chỉ mục tới TiDB."
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Thuộc tính",
+      "Đề xuất",
+      "Lý do"
+     ],
+     "rows": [
+      [
+       "Nơi lưu",
+       "Bảng `Session`; cookie chỉ chứa token ngẫu nhiên; DB lưu **băm sha256** của token",
+       "DB lộ thì không dùng lại được token; thu hồi bằng cách xóa hàng"
+      ],
+      [
+       "Tên và cờ cookie",
+       "`__Host-studio.session` ở production; `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, không `Domain`. Ở máy local (http) dùng tên thường",
+       "Tiền tố `__Host-` ép host-only và Secure; JavaScript không đọc được; Lax chặn POST chéo trang"
+      ],
+      [
+       "Token CSRF",
+       "Cookie thứ hai `__Host-studio.csrf` (HttpOnly, Secure, SameSite=Lax, Path=/, cùng hạn phiên); DB chỉ lưu `Session.csrfHash`",
+       "Chi tiết ở mục 9 (đã chốt P2.6)"
+      ],
+      [
+       "Thời hạn",
+       "7 ngày trượt (làm mới tối đa mỗi 12 giờ) và **trần tuyệt đối 30 ngày** tính từ `createdAt` (đã chốt P2.5)",
+       "Công cụ của một người: đủ tiện mà không để phiên sống mãi"
+      ],
+      [
+       "Mỗi request",
+       "Một truy vấn gộp Session, User, Member, kèm dự án được gắn; **memoize trong request** bằng `cache()` của React; trạng thái `disabled` hoặc hết hạn là 401",
+       "Thu hồi có hiệu lực ngay; mục tiêu thêm tối đa 30 ms p95 (đề xuất, chưa đo)"
+      ],
+      [
+       "Thu hồi",
+       "Tắt hoặc gỡ thành viên: xóa mọi `Session` của họ trong **cùng transaction**. Owner có nút Đăng xuất mọi thiết bị khác",
+       "Không có cửa sổ phiên ma sau khi tắt người"
+      ],
+      [
+       "Dọn phiên hết hạn",
+       "Xóa tối đa 100 hàng hết hạn mỗi lần có người đăng nhập",
+       "Hobby không đủ cron đáng tin; không phụ thuộc cron"
+      ],
+      [
+       "Không lưu trong `Session`",
+       "Không IP (IP chỉ có ở `AuditIp` dạng HMAC, mục 10), không token GitHub; chỉ nhãn thiết bị thô như Chrome trên macOS",
+       "Giảm dữ liệu cá nhân (xem T12)"
+      ],
+      [
+       "Secret",
+       "`AUTH_SECRET` chỉ ở biến môi trường Production của Vercel; không bao giờ `NEXT_PUBLIC_`, không log",
+       "`secrets-hygiene`. Phiên nằm ở DB nên xoay secret dự kiến chỉ làm hỏng các lần đăng nhập đang dở (kiểm ở S2)"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Bảo vệ route handler và server action",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Nguyên tắc: **mỗi route handler và mỗi server action là một endpoint công khai và tự kiểm quyền**. Không dựa vào layout, không dựa vào `proxy.ts`. Hai lý do thực tế: server action chỉ là một POST ai cũng gọi được nếu biết URL; và các lỗi bỏ qua middleware (Next.js năm 2025) hay lỗi mở cửa khi cấu hình sai (Auth.js v5, cảnh báo 7/2026) cho thấy lớp lọc ở rìa không được là ranh giới duy nhất."
+    },
+    {
+     "type": "figure",
+     "caption": "Đề xuất. Mọi request tới `/api/studio/*` đi qua một wrapper duy nhất. Wrapper tách riêng khỏi delivery (Phần 9), không dùng chung thông tin xác thực.",
+     "diagram": {
+      "title": "Đường đi của một request ghi",
+      "desc": "Request qua proxy lọc nhanh, rồi wrapper defineRoute thực hiện kiểm phiên, Origin, token CSRF, zod strict, quyền và audit, rồi gọi service, ghi DB trong một transaction.",
+      "nodes": [
+       {
+        "id": "rq",
+        "label": "Request",
+        "sub": "trình duyệt",
+        "at": [
+         0,
+         0
+        ]
+       },
+       {
+        "id": "px",
+        "label": "proxy.ts",
+        "sub": "chỉ chuyển hướng",
+        "at": [
+         1,
+         0
+        ]
+       },
+       {
+        "id": "rt",
+        "label": "defineRoute",
+        "sub": "bắt buộc",
+        "at": [
+         2,
+         0
+        ],
+        "kind": "key",
+        "rows": [
+         "1 phiên (401)",
+         "2 Origin (403)",
+         "3 token CSRF (403)",
+         "4 zod strict (422)",
+         "5 can() (403, 404)"
+        ]
+       },
+       {
+        "id": "sv",
+        "label": "server/ service",
+        "sub": "nhận actor",
+        "at": [
+         3,
+         0
+        ]
+       },
+       {
+        "id": "db",
+        "label": "TiDB",
+        "sub": "ghi + audit, 1 transaction",
+        "at": [
+         3,
+         1
+        ],
+        "kind": "db"
+       }
+      ],
+      "edges": [
+       {
+        "from": "rq",
+        "to": "px",
+        "label": "đi qua"
+       },
+       {
+        "from": "px",
+        "to": "rt",
+        "label": "tiếp"
+       },
+       {
+        "from": "rt",
+        "to": "sv",
+        "label": "gọi",
+        "style": "hot"
+       },
+       {
+        "from": "sv",
+        "to": "db",
+        "label": "ghi",
+        "style": "hot"
+       }
+      ]
+     }
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Quy tắc",
+      "Cách bảo đảm (đề xuất)"
+     ],
+     "rows": [
+      [
+       "Wrapper `defineRoute({ action, input, handler })` cho mọi file `app/api/studio/**/route.ts`; `defineAction` cho server action",
+       "Thứ tự cố định: requestId, phiên (401), Origin và token CSRF cho method ghi (403), parse zod strict từ chối field lạ (422), `can()` với resource suy ra từ input (403, hoặc 404 nếu không có quyền thấy project), gọi service, map lỗi không kèm stack trace"
+      ],
+      [
+       "Service nhận `actor` làm tham số đầu bắt buộc",
+       "Kiểu dữ liệu chặn việc gọi service mà không có actor; không có hàm service nào đọc phiên ngầm"
+      ],
+      [
+       "`proxy.ts` chỉ chuyển người chưa có cookie về `/login` cho trang giao diện",
+       "Không là ranh giới bảo mật. Matcher bỏ `_next`, `/api/auth`, `/api/delivery`, `/login`, `/denied`. Không gọi Prisma ở đây"
+      ],
+      [
+       "Layout và trang server (RSC) đọc phiên để vẽ giao diện",
+       "Không quyết quyền bằng giao diện; nút bị khóa chỉ là tiện, server vẫn kiểm"
+      ],
+      [
+       "Mã trả về: 401 chưa đăng nhập hoặc phiên chết; 403 thiếu quyền với thứ họ đã biết; 404 khi không có quyền thấy project",
+       "Không lộ sự tồn tại; thông báo lỗi chung, chi tiết chỉ trong audit và log"
+      ],
+      [
+       "Phản hồi đã xác thực có `Cache-Control: no-store`",
+       "CDN và bfcache không giữ dữ liệu của phiên"
+      ],
+      [
+       "Route `/preview/*` (cho iframe) cũng cần phiên",
+       "Không thành đường đọc dữ liệu không xác thực; `frame-ancestors 'self'`"
+      ],
+      [
+       "**Script `check-routes` trong gate:** liệt kê mọi route Studio và server action, fail nếu không dùng wrapper",
+       "Quên bảo vệ một route mới sẽ làm gate đỏ, không phụ thuộc trí nhớ người review"
+      ],
+      [
+       "**Test hợp đồng:** bảng (route, method) x (ẩn danh, viewer, editor, owner) phải khớp ma trận quyền",
+       "Bắt cả trường hợp wrapper có nhưng khai báo sai action"
+      ],
+      [
+       "Delivery API không đi qua wrapper này, **bỏ qua cookie**; ngược lại token delivery không gọi được `/api/studio/*`",
+       "Hai bề mặt, hai loại thông tin xác thực, không lẫn (Phần 9)"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "title": "CSRF và header phản hồi",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "**Đã chốt P2.6 (khác mặc định):** thêm **token CSRF theo phiên** (synchronizer token) bên cạnh SameSite Lax và kiểm Origin. Token do server sinh, DB chỉ lưu băm, `defineRoute` và `defineAction` kiểm cho mọi thao tác ghi. Bài học từ lil.p vẫn giữ: so sánh Origin bằng **đúng bằng** với địa chỉ cấu hình, không `startsWith`, không regex."
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Lớp",
+      "Áp dụng cho",
+      "Cách làm"
+     ],
+     "rows": [
+      [
+       "Cookie `SameSite=Lax`",
+       "Mọi request",
+       "Trình duyệt không gửi cookie trong POST chéo trang"
+      ],
+      [
+       "Kiểm `Origin`",
+       "POST, PUT, PATCH, DELETE tới `/api/studio/*`",
+       "Phải có `Origin` và bằng **chính xác** biến `STUDIO_ORIGIN`. Thiếu `Origin` thì từ chối"
+      ],
+      [
+       "`Sec-Fetch-Site`",
+       "Như trên",
+       "Nếu có thì phải là `same-origin`"
+      ],
+      [
+       "**Token CSRF theo phiên (mới)**",
+       "Mọi thao tác ghi: route handler và server action",
+       "Token ngẫu nhiên gắn với phiên, DB lưu băm, so khớp bằng `timingSafeEqual` (bảng dưới)"
+      ],
+      [
+       "Không bật CORS, JSON",
+       "`/api/studio/*`",
+       "Header tùy biến `X-Studio-Csrf` buộc preflight; không có CORS nên fetch chéo trang bị chặn"
+      ],
+      [
+       "Server action",
+       "Mọi action",
+       "Next.js đã so `Origin` với `Host`; vẫn gọi `defineAction`, kiểm token và `can()`"
+      ],
+      [
+       "Điểm cuối của thư viện đăng nhập",
+       "`/api/auth/*`",
+       "Dùng token CSRF riêng của thư viện, không trộn với token của Studio"
+      ],
+      [
+       "GET không đổi trạng thái",
+       "Mọi route",
+       "Đăng xuất là POST; test tự động chặn GET có tác dụng phụ"
+      ]
+     ]
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Vòng đời token",
+      "Thiết kế (đã chốt hướng, chi tiết đề xuất)"
+     ],
+     "rows": [
+      [
+       "Sinh",
+       "Lúc tạo phiên (callback đăng nhập): 32 byte từ CSPRNG, mã hóa base64url. Mỗi phiên một token"
+      ],
+      [
+       "Lưu",
+       "DB lưu `Session.csrfHash` = sha256(token). **Token thô không nằm trong DB**, nên lộ DB không lộ token"
+      ],
+      [
+       "Giao cho trình duyệt",
+       "Cookie `__Host-studio.csrf` (HttpOnly, Secure, SameSite=Lax, Path=/, cùng hạn phiên). Server component của layout đã xác thực đọc cookie bằng `cookies()` và đưa vào `CsrfProvider` (React context). Token không đi qua URL, localStorage hay log; trang đã xác thực trả `no-store`"
+      ],
+      [
+       "Kiểm",
+       "Wrapper băm token nhận được rồi so với `csrfHash` của **chính phiên đang dùng**. Cookie chỉ là kênh mang; thứ quyết định là khớp với băm trong DB, nên kẻ đặt cookie giả (cookie tossing, kẻ nghe mạng) không tạo được cặp hợp lệ"
+      ],
+      [
+       "Xoay",
+       "Tạo mới ở mỗi lần đăng nhập (phiên mới). Xoay theo yêu cầu khi mất cookie hoặc lệch (xem dưới). Phiên bị thu hồi thì token chết theo. **Không xoay mỗi request** vì nhiều tab sẽ vỡ"
+      ],
+      [
+       "Từ chối",
+       "403 `CSRF_INVALID`, ghi audit `csrf.reject` (giới hạn tần suất), không nêu lý do chi tiết"
+      ]
+     ]
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Đường đi của thao tác",
+      "Cách nhận token (đề xuất)"
+     ],
+     "rows": [
+      [
+       "Route handler (fetch)",
+       "Header `X-Studio-Csrf` bắt buộc cho POST, PUT, PATCH, DELETE. **Không** nhận qua query hay body để không rò vào log và referer. Hàm `apiFetch()` ở client tự gắn từ `CsrfProvider`"
+      ],
+      [
+       "Server Action gọi từ code client",
+       "Next không cho gắn header tùy ý vào lệnh gọi action, nên token đi như **tham số đầu tiên bắt buộc**: `defineAction` trả về hàm `(csrf, input)`. Hook `useAction(action)` tự truyền token từ `CsrfProvider` nên người viết component không thấy token. Kiểu TypeScript bắt buộc: gọi thiếu token là lỗi biên dịch; runtime vẫn kiểm"
+      ],
+      [
+       "Server Action qua `<form action>` (không cần JS)",
+       "Component `<CsrfField />` thêm input ẩn `_csrf`; `defineAction` đọc `_csrf` từ FormData"
+      ],
+      [
+       "Hai đường, một hàm kiểm",
+       "Cùng `verifyCsrf(session, token)`. `check-routes` bảo đảm mọi route ghi và mọi action đều đi qua `defineRoute` hoặc `defineAction`, tức là đều có kiểm token"
+      ],
+      [
+       "Mất đồng bộ (tab cũ, cookie bị xóa, xoay ở tab khác)",
+       "Server trả 403 `CSRF_INVALID`. Client gọi `POST /api/studio/session/csrf` (qua kiểm Origin và phiên, trả token mới và đặt lại cookie) rồi thử lại **một lần**. Lần hai vẫn lỗi: banner Tải lại trang, thay đổi chưa lưu giữ cục bộ"
+      ],
+      [
+       "Vì sao đường làm mới an toàn",
+       "POST chéo trang không mang cookie phiên (Lax) và kẻ tấn công không đọc được phản hồi (không CORS)"
+      ],
+      [
+       "Delivery và GET",
+       "Không dùng token CSRF (delivery không dùng cookie, GET không ghi)"
+      ]
+     ]
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Header",
+      "Giá trị đề xuất",
+      "Ghi chú"
+     ],
+     "rows": [
+      [
+       "`Cache-Control`",
+       "`no-store` cho phản hồi đã xác thực",
+       "Mục 8; trang chứa token không được cache"
+      ],
+      [
+       "`Content-Security-Policy: frame-ancestors`",
+       "`'none'` ở mọi nơi, `'self'` ở `/preview/*`",
+       "Chống clickjacking; CSP đầy đủ ở Phần 10"
+      ],
+      [
+       "`X-Content-Type-Options`",
+       "`nosniff`",
+       "-"
+      ],
+      [
+       "`Referrer-Policy`",
+       "`strict-origin-when-cross-origin`",
+       "Không rò đường dẫn nội bộ sang GitHub"
+      ],
+      [
+       "`Access-Control-Allow-*`",
+       "Không đặt",
+       "Studio không phục vụ trang khác"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Audit log",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Audit trả lời: **ai làm gì, lúc nào, kết quả ra sao**. `AuditLog` chỉ thêm, không sửa, không xóa. Ghi **trong cùng transaction** với thay đổi (publish, đổi thành viên) để không có thay đổi nào thiếu dấu vết. **Đã chốt P2.7 (khác mặc định):** lưu IP đã băm bằng HMAC; không lưu user agent."
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Nhóm sự kiện",
+      "Ví dụ `action`",
+      "Ghi khi",
+      "Ghi chú"
+     ],
+     "rows": [
+      [
+       "Đăng nhập",
+       "`auth.login.ok`, `auth.login.denied`, `auth.logout`",
+       "Mỗi lần",
+       "`denied` chỉ một dòng mỗi id mỗi giờ để không bị làm ngập"
+      ],
+      [
+       "Phiên và CSRF",
+       "`session.revoke`, `session.revoke_all`, `csrf.reject`",
+       "Mỗi lần",
+       "`csrf.reject` có giới hạn tần suất"
+      ],
+      [
+       "Thành viên",
+       "`member.add`, `member.role.change`, `member.disable`, `member.enable`, `project.member.set`",
+       "Mỗi lần",
+       "`meta` có vai trò cũ và mới"
+      ],
+      [
+       "Release",
+       "`release.publish`, `release.rollback`, `channel.move`",
+       "Mỗi lần",
+       "Nội dung do Phần 8 quyết; cùng transaction"
+      ],
+      [
+       "Cài đặt",
+       "`settings.change`, `delivery.token.*` (Phần 9)",
+       "Mỗi lần",
+       "Không ghi giá trị bí mật"
+      ],
+      [
+       "**Không ghi**",
+       "Mỗi lần autosave draft",
+       "-",
+       "Quá nhiều; draft có `updatedBy` và `updatedAt`, publish ghi danh sách mục thay đổi"
+      ]
+     ]
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Quy tắc",
+      "Cách bảo đảm (đề xuất)"
+     ],
+     "rows": [
+      [
+       "Chỉ thêm",
+       "Repository của `AuditLog` chỉ có `append` và `list`; eslint chặn `auditLog.update`, `updateMany`, `delete`, `deleteMany`; test. Chặn bằng quyền DB là việc kiểm ở S2"
+      ],
+      [
+       "Dữ liệu tối thiểu",
+       "Không user agent, không token, không giá trị bí mật. `meta` tối đa 2 KB, qua zod riêng cho từng action"
+      ],
+      [
+       "Khi ghi lỗi",
+       "Ghi trong transaction thay đổi: lỗi thì thay đổi hủy (fail closed). Sự kiện đăng nhập ghi ngoài transaction: lỗi thì log cảnh báo, vẫn xử lý đăng nhập"
+      ],
+      [
+       "Ai đọc",
+       "Chỉ owner. Màn Audit lọc theo action, người, project, ngày; phân trang theo con trỏ, 50 dòng mỗi trang; mọi chuỗi được escape khi hiển thị"
+      ],
+      [
+       "Lưu giữ `AuditLog`",
+       "Không xóa ở v1; xuất JSON ra Mac theo lịch ở Phần 10"
+      ]
+     ]
+    },
+    {
+     "type": "table",
+     "cols": [
+      "IP đã băm (P2.7)",
+      "Thiết kế (đề xuất)"
+     ],
+     "rows": [
+      [
+       "Nơi lưu",
+       "Bảng riêng `AuditIp(auditId, ipHmac, keyVer, at)`, quan hệ 1-1 với `AuditLog`. Tách ra để `AuditLog` giữ nguyên bất biến, còn dữ liệu cá nhân (dù đã băm) xóa được độc lập theo hạn lưu"
+      ],
+      [
+       "Cách băm",
+       "`HMAC-SHA256(pepper, ipChuẩnHóa)`, ghi hex. **Không dùng băm trơn:** không gian IPv4 chỉ khoảng 4,3 tỷ giá trị nên dò ngược được rất nhanh; HMAC có pepper bí mật thì không dò được khi pepper không lộ"
+      ],
+      [
+       "Chuẩn hóa",
+       "IPv4 giữ nguyên. IPv6 cắt về tiền tố /64 để địa chỉ tạm của cùng một thiết bị cho cùng một giá trị"
+      ],
+      [
+       "Lấy IP ở đâu",
+       "Chỉ từ header do Vercel đặt, chỉ khi chạy trên Vercel (header nào Vercel đảm bảo ghi đè sẽ kiểm ở S2). Ở local và test thì để trống, không tin header do client gửi"
+      ],
+      [
+       "Pepper",
+       "Biến `AUDIT_IP_PEPPER_1`, `AUDIT_IP_PEPPER_2`... và `AUDIT_IP_PEPPER_CURRENT`; bí mật, tối thiểu 32 byte ngẫu nhiên, chỉ môi trường Production, **không bao giờ** nằm trong DB, repo, log hay preview. Mỗi hàng ghi `keyVer` đã dùng"
+      ],
+      [
+       "Xoay pepper",
+       "Thêm phiên bản mới và đặt `CURRENT`; hàng cũ giữ `keyVer` cũ. Khi không cần đối chiếu nữa thì **xóa pepper cũ**: HMAC cũ trở thành không thể liên kết (có lợi cho riêng tư, nhưng cũng mất khả năng so sánh qua phiên bản). Nghi lộ pepper: xoay ngay và xóa `AuditIp` cũ. Lịch xoay đề xuất mỗi 12 tháng (câu P2.9)"
+      ],
+      [
+       "Lưu giữ",
+       "Đề xuất **90 ngày** cho `AuditIp` (câu P2.9). Dọn cơ hội khi có đăng nhập (tối đa 500 hàng mỗi lần) vì Hobby không có cron đáng tin; có thể dọn tay. `AuditLog` không bị đụng tới"
+      ],
+      [
+       "Dùng làm gì",
+       "Nhận ra đăng nhập từ nơi lạ (so HMAC), điều tra khi có sự cố, và làm khóa giới hạn tốc độ (`RateLimitBucket` dùng chính HMAC nên **không nơi nào cần IP thô**)"
+      ],
+      [
+       "Quyền riêng tư",
+       "HMAC vẫn là dữ liệu cá nhân dạng bút danh. Chỉ owner đọc; bản xuất mặc định **bỏ** `AuditIp`; không lưu user agent trong audit (phiên chỉ giữ nhãn thiết bị thô để người dùng nhận ra phiên của mình)"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "title": "API token cho delivery",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "**Hoãn sang Phần 9.** Việc project đọc release bằng cách nào (token đọc hay cách khác) thuộc thiết kế delivery. Phần 2 chỉ vạch ranh giới để Phần 9 cắm vào mà không sửa lại auth. Nhắc lại: O đã void, nên **không có token cho project ghi vào Studio**."
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Phần 2 bảo đảm",
+      "Phần 9 quyết"
+     ],
+     "rows": [
+      [
+       "Delivery có wrapper riêng, bỏ qua cookie, không gọi được `/api/studio/*`",
+       "Có cần token đọc hay không, hay chỉ cần địa chỉ không đoán được"
+      ],
+      [
+       "`delivery.manage` là quyền owner, mọi thay đổi ghi audit `delivery.token.*`",
+       "Mô hình `DeliveryCredential` và migration của nó"
+      ],
+      [
+       "Quy tắc secret: giá trị bí mật chỉ hiện một lần, không vào log và audit",
+       "Thời hạn, xoay vòng, tiền tố để quét rò rỉ, giới hạn tốc độ"
+      ]
+     ]
+    },
+    {
+     "type": "text",
+     "text": "**Gợi ý cho Phần 9, chưa chốt:** token chỉ đọc, gắn một project, hiện đúng một lần lúc tạo, lưu băm, có tiền tố nhận dạng, thu hồi và xoay được, có thời điểm dùng gần nhất."
+    }
+   ]
+  },
+  {
+   "title": "Prisma schema (bản phác)",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Bản phác để duyệt hình dạng, **không chạy**. Mọi bảng đều **mới**, nên migration đầu tiên là expand thuần và hợp với câu S (tự chạy khi deploy production). Bản thật viết ở S2 cùng test."
+    },
+    {
+     "type": "text",
+     "text": "[[PRE:prisma]]"
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Chủ đề",
+      "Đề xuất"
+     ],
+     "rows": [
+      [
+       "Bảng của thư viện đăng nhập",
+       "`User`, `Account`, `Session` theo dạng adapter. Bọc adapter để `Session` lưu băm token và `linkAccount` bỏ token GitHub. `VerificationToken` không cần vì không có đăng nhập qua email"
+      ],
+      [
+       "Hai thay đổi theo t48u",
+       "`Session.csrfHash` (băm token CSRF, mục 9) và bảng `AuditIp` (HMAC của IP, mục 10). Cả hai là cột và bảng mới nên vẫn là migration expand"
+      ],
+      [
+       "Khóa ngoại",
+       "Dùng khóa ngoại thật nếu TiDB free hỗ trợ ổn định; nếu không thì `relationMode = prisma` kèm chỉ mục như trên. **Cần xác minh ở S2**"
+      ],
+      [
+       "Enum",
+       "Thêm giá trị mới ở cuối là expand; đổi tên hoặc xóa giá trị là migration phá vỡ (câu W)"
+      ],
+      [
+       "Chỉ mục",
+       "`Member.githubId` unique (đường nóng của đăng nhập); `Session.tokenHash` unique (đường nóng của mỗi request); `AuditLog` bốn chỉ mục cho các bộ lọc ở mục 10; `AuditIp.at` để dọn theo hạn lưu"
+      ],
+      [
+       "Dữ liệu mẫu",
+       "Chỉ dữ liệu giả rõ ràng (`@owner-demo`), chỉ cho DB local và test; không bao giờ seed người thật"
+      ],
+      [
+       "`Project`",
+       "Do Phần 3 định nghĩa; `ProjectMember.projectId` tham chiếu tới đó"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Danh sách mối đe dọa",
+   "intro": "Theo `web-api-security-review`. Mức **cao** là phải có biện pháp trước khi có người dùng thật.",
+   "blocks": [
+    {
+     "type": "table",
+     "cols": [
+      "Mã",
+      "Mối đe dọa",
+      "Biện pháp (đề xuất)",
+      "Mức"
+     ],
+     "rows": [
+      [
+       "T1",
+       "Người lạ có tài khoản GitHub đăng nhập được",
+       "Allowlist theo id số, mặc định từ chối, fail closed; test",
+       {
+        "level": "high"
+       }
+      ],
+      [
+       "T2",
+       "Đổi hoặc chiếm lại tên GitHub, trùng email",
+       "Khóa bằng id số; không dùng email; không liên kết tài khoản theo email",
+       {
+        "level": "high"
+       }
+      ],
+      [
+       "T3",
+       "Tài khoản GitHub của owner bị chiếm",
+       "Bật 2FA hoặc khóa bảo mật ở GitHub; phiên 7 ngày trượt, trần 30 ngày; nút thu hồi; audit; khôi phục bằng biến `STUDIO_OWNER_GITHUB_ID`. Studio không tự kiểm được 2FA",
+       {
+        "level": "high"
+       }
+      ],
+      [
+       "T4",
+       "Route hoặc server action quên kiểm quyền (BFLA, IDOR)",
+       "Wrapper bắt buộc, `check-routes` trong gate, test hợp đồng, service cần `actor`",
+       {
+        "level": "high"
+       }
+      ],
+      [
+       "T5",
+       "Bỏ qua proxy hoặc middleware; cấu hình sai làm mở cửa",
+       "Proxy không là ranh giới; mọi route tự kiểm; ghim phiên bản thư viện đã vá cảnh báo 7/2026",
+       {
+        "level": "high"
+       }
+      ],
+      [
+       "T6",
+       "CSRF vào route ghi và server action",
+       "SameSite Lax, Origin bằng đúng, **token CSRF theo phiên (P2.6)** kiểm bởi wrapper, không CORS; test POST chéo trang, thiếu Origin, thiếu hoặc sai token",
+       {
+        "level": "high"
+       }
+      ],
+      [
+       "T7",
+       "Lộ DB làm lộ phiên",
+       "DB chỉ lưu băm token; DB URL chỉ ở Production; TTL ngắn",
+       {
+        "level": "mid"
+       }
+      ],
+      [
+       "T8",
+       "Open redirect sau đăng nhập",
+       "Chỉ nhận đường dẫn tương đối trong Studio; test",
+       {
+        "level": "mid"
+       }
+      ],
+      [
+       "T9",
+       "Đăng nhập trên preview deployment sai callback hoặc lộ secret",
+       "**Đã chốt P2.8: tắt đăng nhập ở preview.** OAuth App GitHub chỉ có một callback; preview không có biến auth hay DB URL production; đăng nhập giả chỉ chạy khi không có `VERCEL_ENV`",
+       {
+        "level": "high"
+       }
+      ],
+      [
+       "T10",
+       "Lộ secret (`AUTH_SECRET`, client secret, DB URL)",
+       "Chỉ biến môi trường Production; không `NEXT_PUBLIC_`; không log; agent không thấy giá trị; quy trình xoay ghi ở Phần 10",
+       {
+        "level": "high"
+       }
+      ],
+      [
+       "T11",
+       "Sửa hoặc xóa audit",
+       "Repository chỉ append, eslint, test; kiểm quyền DB ở S2; xuất ra Mac",
+       {
+        "level": "mid"
+       }
+      ],
+      [
+       "T12",
+       "Audit chứa dữ liệu cá nhân hoặc bị chèn chuỗi độc",
+       "Không user agent; IP chỉ dạng HMAC có pepper ở bảng `AuditIp` xóa được theo hạn lưu; `meta` qua zod; escape khi hiển thị",
+       {
+        "level": "low"
+       }
+      ],
+      [
+       "T13",
+       "Dò danh sách thành viên qua thông báo lỗi",
+       "Một câu từ chối chung, 404 thay cho 403 với project không thấy được",
+       {
+        "level": "mid"
+       }
+      ],
+      [
+       "T14",
+       "Khóa mất owner cuối hoặc tự nâng quyền",
+       "Bất biến còn owner; chỉ owner đổi vai trò; không tự đổi vai trò của mình; audit",
+       {
+        "level": "mid"
+       }
+      ],
+      [
+       "T15",
+       "Làm ngập audit hoặc đăng nhập bằng lượt thử từ chối",
+       "Một dòng mỗi id mỗi giờ; giới hạn tốc độ bằng `RateLimitBucket` ở callback và thao tác thành viên",
+       {
+        "level": "low"
+       }
+      ],
+      [
+       "T16",
+       "Lẫn thông tin xác thực giữa Studio và delivery",
+       "Hai wrapper riêng; delivery bỏ qua cookie; token delivery không dùng cho `/api/studio/*`",
+       {
+        "level": "mid"
+       }
+      ],
+      [
+       "T17",
+       "Clickjacking màn đăng nhập hoặc thao tác ghi",
+       "`frame-ancestors 'none'`, riêng `/preview/*` là `'self'`",
+       {
+        "level": "low"
+       }
+      ],
+      [
+       "T18",
+       "Thành viên bị tắt vẫn dùng được phiên cũ",
+       "Xóa phiên trong cùng transaction với việc tắt; phiên được kiểm DB ở mỗi request",
+       {
+        "level": "mid"
+       }
+      ],
+      [
+       "T19",
+       "Token CSRF bị đặt từ ngoài (cookie tossing) hoặc bị rò",
+       "Cookie `__Host-` host-only; kiểm token theo **băm trong DB gắn phiên**, không chỉ so cookie với header; token không vào URL, log, referer; trang `no-store`; xoay khi đăng nhập",
+       {
+        "level": "mid"
+       }
+      ],
+      [
+       "T20",
+       "Đảo ngược IP đã băm khi lộ pepper hoặc DB",
+       "HMAC có pepper bí mật (không băm trơn); pepper chỉ ở Production, có phiên bản và xoay; hạn lưu 90 ngày; bảng riêng xóa độc lập; lộ pepper thì xoay và xóa `AuditIp` cũ",
+       {
+        "level": "mid"
+       }
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Wireframe: đăng nhập, từ chối, thành viên",
+   "intro": "3 màn xám, bấm được: **Đăng nhập** (kèm 6 trạng thái), **Từ chối truy cập** (kèm 403 trong app, phiên bị thu hồi), **Thành viên và quyền** (kèm ma trận quyền, phiên của tôi, hộp thoại thêm, tắt, và chặn hạ owner cuối). Dữ liệu là giả. **Chưa duyệt:** cần Parker duyệt từng màn bằng tên (ví dụ: Đăng nhập OK, Từ chối OK, Thành viên và quyền cần sửa).",
+   "blocks": [
+    {
+     "type": "wireframes",
+     "items": [
+      {
+       "title": "Studio phần 2: đăng nhập, từ chối, thành viên (3 màn, đề xuất chưa duyệt)",
+       "note": "Máy tính, Hẹp, Điện thoại; bật Ghi chú để xem lý do. Chỉ số và tên là dữ liệu giả. Nếu khung nhúng trống thì mở tab mới.",
+       "srcdoc": "<!doctype html>\n<html lang=\"vi\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Bản khung<\/title>\n<!--\n  ui-wireframe-first template. One self-contained file: no network, no build step.\n  Grayscale, low fidelity, system fonts. Original implementation; the general approach\n  (tabs per screen, viewport toggle, notes toggle, stubbed clicks) is common practice.\n  HOW TO USE: copy the file, keep the deck bar and the script, replace the <section class=\"wf-screen\"> blocks.\n-->\n<style>\n:root{--k:#1f1f1f;--g1:#444;--g2:#6b6b6b;--g3:#9a9a9a;--g4:#cfcfcf;--g5:#e8e8e8;--g6:#f4f4f4;--w:#fff;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--sans:system-ui,-apple-system,\"Segoe UI\",Roboto,Arial,sans-serif}\n*{box-sizing:border-box}\nhtml{-webkit-text-size-adjust:100%}\nbody{margin:0;background:#dcdcdc;font:15px/1.5 var(--sans);color:var(--k);padding-top:56px;padding-bottom:90px}\n/* ---- deck bar (review apparatus, not product UI) ---- */\n.deck{position:fixed;top:0;left:0;right:0;z-index:50;background:#111;color:#eee;display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;padding:8px 14px;}\n.deck b{font:600 13px var(--mono);color:#fff;margin-right:4px}\n.deck .tabs{display:flex;gap:4px;flex-wrap:wrap}\n.deck button{font:inherit;font-size:13px;color:#ddd;background:transparent;border:1px solid #444;border-radius:6px;padding:7px 12px;cursor:pointer;min-height:36px}\n.deck button[aria-selected=true],.deck button[aria-pressed=true]{background:#fff;color:#111;border-color:#fff}\n.deck .grp{display:flex;gap:0;margin-left:auto}.deck .grp button{border-radius:0}.deck .grp button:first-child{border-radius:6px 0 0 6px}.deck .grp button:last-child{border-radius:0 6px 6px 0}\n.deck .sp{width:8px;flex:none}\n/* ---- frame ---- */\n.stage{padding:18px 12px;overflow-x:auto}\n.wf-screen{display:none}.wf-screen.on{display:block}\n.wf-frame{container-type:inline-size;background:var(--w);border:1px solid var(--g3);border-radius:10px;margin:0 auto;width:min(var(--fw,1200px),100%);overflow:hidden}\nbody[data-vp=tight] .wf-frame{--fw:900px}body[data-vp=mobile] .wf-frame{--fw:430px}\n.wf-screen.wide .wf-frame{--fw:1360px}body[data-vp=tight] .wf-screen.wide .wf-frame{--fw:1100px}body[data-vp=mobile] .wf-screen.wide .wf-frame{--fw:430px}\n.wf-screen.mobile .wf-frame{--fw:430px!important}\n.wf-chrome{display:flex;gap:6px;align-items:center;padding:8px 12px;background:var(--g5);border-bottom:1px solid var(--g4)}\n.wf-chrome i{width:10px;height:10px;border-radius:50%;background:var(--g3)}\n.wf-chrome span{flex:1;margin-left:10px;background:var(--w);border:1px solid var(--g4);border-radius:5px;padding:2px 10px;font:12px var(--mono);color:var(--g2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\n.wf-body{padding:0}\n/* ---- kit: layout ---- */\n.wf-pad{padding:28px}.wf-row{display:flex;gap:16px;align-items:center;flex-wrap:wrap}.wf-col{display:flex;flex-direction:column;gap:12px}\n.wf-grid2,.wf-grid3{display:grid;gap:16px}.wf-grid2{grid-template-columns:1fr 1fr}.wf-grid3{grid-template-columns:repeat(3,1fr)}\n.wf-between{justify-content:space-between}\n.wf-shell{display:grid;grid-template-columns:200px 1fr;min-height:560px}\n.wf-side{background:var(--g6);border-right:1px solid var(--g4);padding:16px 12px;display:flex;flex-direction:column;gap:4px}\n.wf-side a{display:block;padding:8px 10px;border-radius:6px;color:var(--g1);text-decoration:none;cursor:pointer}\n.wf-side a.on{background:var(--k);color:#fff}\n.wf-main{padding:24px 28px;display:flex;flex-direction:column;gap:16px}\n@container (max-width:760px){.wf-grid2,.wf-grid3{grid-template-columns:1fr}.wf-shell{grid-template-columns:1fr}.wf-shell{min-height:0;grid-template-rows:auto 1fr}.wf-side{flex-direction:row;align-items:center;overflow-x:auto;border-right:0;border-bottom:1px solid var(--g4)}.wf-side a{white-space:nowrap}.wf-pad,.wf-main{padding:16px}}\n/* ---- kit: content ---- */\n.wf-h1{font:700 26px/1.2 var(--sans);margin:0}.wf-h2{font:700 18px/1.3 var(--sans);margin:0}.wf-sub{color:var(--g2);max-width:620px;margin:0}\n.wf-btn{font:inherit;font-weight:600;padding:9px 16px;border:1.5px solid var(--k);background:var(--k);color:#fff;border-radius:6px;cursor:pointer;min-height:40px}\n.wf-btn.ghost{background:var(--w);color:var(--k)}.wf-btn.sm{padding:5px 10px;min-height:32px;font-size:13px}\n.wf-card{border:1.5px solid var(--g4);border-radius:8px;padding:16px;background:var(--w)}\n.wf-img{display:flex;align-items:center;justify-content:center;min-height:120px;border:1.5px dashed var(--g3);border-radius:8px;color:var(--g2);font:12px var(--mono);background:linear-gradient(135deg,transparent 49.4%,var(--g4) 49.6%,var(--g4) 50.4%,transparent 50.6%),linear-gradient(45deg,transparent 49.4%,var(--g4) 49.6%,var(--g4) 50.4%,transparent 50.6%)}\n.wf-input,.wf-select{font:inherit;width:100%;padding:9px 11px;border:1.5px solid var(--g3);border-radius:6px;background:var(--w);color:var(--k);min-height:40px}\n.wf-label{font:600 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--g2);display:block;margin-bottom:4px}\n.wf-chip{display:inline-block;font:600 12px var(--mono);border:1.5px solid var(--g3);border-radius:99px;padding:2px 10px;color:var(--g1)}.wf-chip.on{background:var(--k);color:#fff;border-color:var(--k)}\n.wf-table{width:100%;border-collapse:collapse;font-size:14px}.wf-table th,.wf-table td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--g5)}.wf-table th{font:600 12px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--g2);border-bottom:1.5px solid var(--g4)}\n.wf-seg{display:inline-flex}.wf-seg button{font:inherit;font-size:13px;padding:6px 12px;border:1.5px solid var(--g3);background:var(--w);color:var(--k);cursor:pointer;margin-left:-1.5px}.wf-seg button:first-child{border-radius:6px 0 0 6px;margin-left:0}.wf-seg button:last-child{border-radius:0 6px 6px 0}.wf-seg button.on{background:var(--k);color:#fff;border-color:var(--k)}\n.wf-sw{display:inline-block;width:22px;height:22px;border-radius:5px;border:1.5px solid var(--g3);background:var(--g4);vertical-align:middle}\n.wf-modal{display:none;position:absolute;inset:0;background:rgba(0,0,0,.45);align-items:center;justify-content:center;z-index:5}.wf-modal.open{display:flex}.wf-modal .wf-card{width:min(440px,92%)}\n.wf-frame .wf-body{position:relative}\n/* ---- notes: invisible until Notes is on ---- */\n.wf-note{display:none;position:relative;vertical-align:middle}\nbody[data-notes=on] .wf-note{display:inline-block}\n.wf-note b{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:#111;color:#fff;font:700 11px var(--mono);cursor:pointer;margin:0 4px}\n.wf-note em{display:none;position:absolute;left:0;top:26px;z-index:20;width:260px;background:#111;color:#fff;font:400 13px/1.45 var(--sans);font-style:normal;border-radius:8px;padding:10px 12px;box-shadow:0 6px 20px rgba(0,0,0,.25)}\n.wf-note.open em{display:block}\n/* ---- toast + review drawer ---- */\n.toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:#111;color:#fff;font-size:14px;border-radius:8px;padding:10px 16px;z-index:70;opacity:0;pointer-events:none;transition:opacity .15s;max-width:90vw}.toast.on{opacity:1}\n.rev{position:fixed;left:0;right:0;bottom:0;z-index:60;background:#fff;border-top:1px solid #111;padding:8px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}\n.rev .t{font:600 13px var(--mono)}.rev button{font:inherit;font-size:13px;border:1.5px solid #111;background:#fff;border-radius:6px;padding:7px 12px;cursor:pointer;min-height:36px}\n.rev button.on{background:#111;color:#fff}.rev input{flex:1;min-width:160px;font:inherit;font-size:14px;border:1.5px solid var(--g3);border-radius:6px;padding:7px 10px;min-height:36px}\n#fb{display:none;position:fixed;left:12px;right:12px;bottom:70px;z-index:80;background:#fff;border:1.5px solid #111;border-radius:8px;padding:12px;font:12.5px/1.5 var(--mono);white-space:pre-wrap;max-height:40vh;overflow:auto}\n.wf-main{overflow-x:auto}.wf-btn[disabled]{cursor:not-allowed}<\/style>\n<\/head>\n<body data-vp=\"desktop\" data-notes=\"off\">\n\n<header class=\"deck\" role=\"toolbar\" aria-label=\"Wireframe controls\">\n  <b id=\"deck-title\">Bản khung<\/b>\n  <div class=\"tabs\" role=\"tablist\" id=\"tabs\"><\/div>\n  <span class=\"sp\"><\/span>\n  <div class=\"grp\" role=\"group\" aria-label=\"Viewport\" id=\"vp\">\n    <button type=\"button\" data-vp=\"desktop\" aria-pressed=\"true\">Máy tính<\/button>\n    <button type=\"button\" data-vp=\"tight\" aria-pressed=\"false\">Hẹp<\/button>\n    <button type=\"button\" data-vp=\"mobile\" aria-pressed=\"false\">Điện thoại<\/button>\n  <\/div>\n  <button type=\"button\" id=\"notes\" aria-pressed=\"false\">Ghi chú<\/button>\n<\/header>\n\n<div class=\"stage\">\n<section class=\"wf-screen wide\" id=\"login\" data-title=\"Đăng nhập\" data-url=\"studio.example/login  ·  đề xuất, chưa duyệt, dữ liệu giả\"><div class=\"wf-frame\"><div class=\"wf-chrome\"><i><\/i><i><\/i><i><\/i><span>studio.example/login<\/span><\/div><div class=\"wf-body\"><div class=\"wf-main\" style=\"min-height:560px;align-items:center\">\n<div class=\"wf-card wf-col\" style=\"width:min(420px,100%);gap:14px\">\n <h1 class=\"wf-h1\" style=\"font-size:22px\">cms-core Studio<span class=\"wf-note\"><b><\/b><em>Một nút duy nhất. Không có ô email hay mật khẩu nên không có gì để đoán hay nhồi mật khẩu. Nút rộng, cao tối thiểu 44 px, focus thấy rõ, Enter bấm được.<\/em><\/span><\/h1>\n <p class=\"wf-sub\">Công cụ nội bộ. Chỉ tài khoản đã được cấp quyền mới vào được.<\/p>\n <button class=\"wf-btn\" style=\"min-height:44px;width:100%\" data-go=\"members\" data-say=\"Demo: tài khoản có trong danh sách, chuyển sang màn Thành viên\">Đăng nhập bằng GitHub<\/button>\n <small style=\"color:#777\">Chỉ xin quyền đọc hồ sơ công khai (<code>read:user<\/code>). Studio không đọc repo của bạn.<span class=\"wf-note\"><b><\/b><em>Scope tối thiểu. Studio không lưu token GitHub sau khi đăng nhập.<\/em><\/span><\/small>\n <button class=\"wf-btn ghost sm\" data-go=\"denied\">Demo: đăng nhập bằng tài khoản không có trong danh sách<\/button>\n<\/div>\n<p class=\"wf-sub\" style=\"text-align:center\"><span class=\"wf-chip\">đề xuất, chưa duyệt · dữ liệu giả<\/span><\/p>\n<h2 class=\"wf-h2\" style=\"align-self:flex-start\">Các trạng thái của màn đăng nhập<span class=\"wf-note\"><b><\/b><em>Mỗi trạng thái có một câu giải thích và một hành động. Không hiện lỗi kỹ thuật, không lộ GitHub trả gì.<\/em><\/span><\/h2>\n<div class=\"wf-grid3\" style=\"width:100%\">\n<div class=\"wf-card wf-col\"><h2 class=\"wf-h2\" style=\"font-size:15px\">Đang chuyển sang GitHub<\/h2><p class=\"wf-sub\" style=\"font-size:13px\">Nút khóa, hiện chữ Đang chuyển... Nếu quá 10 giây: Thử lại.<\/p><button class=\"wf-btn ghost sm\" data-say=\"Quay lại nút Đăng nhập\">Thử lại<\/button><\/div>\n<div class=\"wf-card wf-col\"><h2 class=\"wf-h2\" style=\"font-size:15px\">Bạn đã hủy ở GitHub<\/h2><p class=\"wf-sub\" style=\"font-size:13px\">Không có lỗi đỏ. Câu: Bạn đã hủy đăng nhập. Bấm nút để thử lại.<\/p><button class=\"wf-btn ghost sm\" data-say=\"Chuyển sang GitHub\">Đăng nhập bằng GitHub<\/button><\/div>\n<div class=\"wf-card wf-col\"><h2 class=\"wf-h2\" style=\"font-size:15px\">Phiên đã hết hạn<\/h2><p class=\"wf-sub\" style=\"font-size:13px\">Banner trên cùng: Phiên đã hết hạn, đăng nhập lại để tiếp tục. Bản nháp cục bộ được giữ lại.<\/p><button class=\"wf-btn ghost sm\" data-say=\"Chuyển sang GitHub, quay về đúng trang cũ\">Đăng nhập lại<\/button><\/div>\n<div class=\"wf-card wf-col\"><h2 class=\"wf-h2\" style=\"font-size:15px\">Thử quá nhiều lần<\/h2><p class=\"wf-sub\" style=\"font-size:13px\">Câu: Thử lại sau 60 giây. Bộ đếm là chữ, không phải màu.<\/p><\/div>\n<div class=\"wf-card wf-col\"><h2 class=\"wf-h2\" style=\"font-size:15px\">Studio không kết nối được DB<\/h2><p class=\"wf-sub\" style=\"font-size:13px\">Không kiểm được danh sách, nên <b>từ chối<\/b> (không bao giờ mở cửa khi lỗi). Câu: Chưa đăng nhập được lúc này, thử lại sau ít phút.<\/p><button class=\"wf-btn ghost sm\" data-say=\"Gọi lại\">Thử lại<\/button><\/div>\n<div class=\"wf-card wf-col\"><h2 class=\"wf-h2\" style=\"font-size:15px\">Địa chỉ quay về lạ<\/h2><p class=\"wf-sub\" style=\"font-size:13px\">Tham số quay về chỉ nhận đường dẫn tương đối trong Studio. Giá trị khác bị bỏ và về Dashboard.<\/p><\/div>\n<\/div><\/div><\/div><\/div><\/section>\n<section class=\"wf-screen wide\" id=\"denied\" data-title=\"Từ chối truy cập\" data-url=\"studio.example/denied  ·  đề xuất, chưa duyệt, dữ liệu giả\"><div class=\"wf-frame\"><div class=\"wf-chrome\"><i><\/i><i><\/i><i><\/i><span>studio.example/denied<\/span><\/div><div class=\"wf-body\"><div class=\"wf-main\" style=\"min-height:560px;align-items:center\">\n<div class=\"wf-card wf-col\" style=\"width:min(460px,100%);gap:14px\">\n <span class=\"wf-chip\" style=\"align-self:flex-start\">403<\/span>\n <h1 class=\"wf-h1\" style=\"font-size:22px\">Tài khoản này chưa được cấp quyền<span class=\"wf-note\"><b><\/b><em>Cùng một câu cho mọi lý do (không có trong danh sách, bị tắt, chưa gắn project) để người lạ không dò được ai là thành viên. Lý do thật chỉ nằm trong audit log.<\/em><\/span><\/h1>\n <p class=\"wf-sub\">Bạn đang đăng nhập GitHub là <b>@ten-github-demo<\/b>. Tài khoản này chưa có trong danh sách của Studio. Hãy nhờ chủ sở hữu thêm bạn rồi đăng nhập lại.<\/p>\n <div class=\"wf-row\"><button class=\"wf-btn\" data-go=\"login\" data-say=\"Đăng xuất khỏi Studio, về màn đăng nhập\">Đăng xuất<\/button><button class=\"wf-btn ghost\" data-say=\"Đăng xuất rồi mở GitHub để chọn tài khoản khác\">Dùng tài khoản GitHub khác<\/button><\/div>\n <small style=\"color:#777\">Không có dữ liệu nào của Studio được tải ở màn này. Phản hồi có <code>Cache-Control: no-store<\/code>.<\/small>\n<\/div>\n<p class=\"wf-sub\" style=\"text-align:center\"><span class=\"wf-chip\">đề xuất, chưa duyệt · dữ liệu giả<\/span><\/p>\n<h2 class=\"wf-h2\" style=\"align-self:flex-start\">Từ chối ở bên trong app (đã đăng nhập)<span class=\"wf-note\"><b><\/b><em>Đây là 403 trong shell, khác với màn trên. Người dùng đã là thành viên nhưng không đủ quyền cho việc này. Nút bị khóa kèm lý do chữ, không chỉ làm mờ.<\/em><\/span><\/h2>\n<div class=\"wf-grid2\" style=\"width:100%\">\n <div class=\"wf-card wf-col\"><h2 class=\"wf-h2\" style=\"font-size:15px\">Viewer bấm Review và publish<\/h2>\n  <div class=\"wf-row\"><button class=\"wf-btn sm\" disabled style=\"opacity:.45\">Review và publish<\/button><span class=\"wf-chip\">cần quyền owner<\/span><\/div>\n  <p class=\"wf-sub\" style=\"font-size:13px\">Nếu vẫn gọi được (mở trực tiếp URL): trang 403 trong shell, câu: Bạn có quyền xem (viewer) ở project lil.p. Publish cần quyền owner. Nút Về Dashboard.<\/p><\/div>\n <div class=\"wf-card wf-col\"><h2 class=\"wf-h2\" style=\"font-size:15px\">Phiên bị thu hồi khi đang làm<\/h2>\n  <p class=\"wf-sub\" style=\"font-size:13px\">Owner tắt tài khoản này. Lần gọi kế tiếp trả 401: banner Phiên đã bị thu hồi, thay đổi chưa lưu giữ cục bộ, không có nút thử lại tự động.<\/p>\n  <button class=\"wf-btn ghost sm\" data-go=\"login\">Về màn đăng nhập<\/button><\/div>\n <div class=\"wf-card wf-col\"><h2 class=\"wf-h2\" style=\"font-size:15px\">Thành viên chưa gắn project nào<\/h2>\n  <p class=\"wf-sub\" style=\"font-size:13px\">Vào được Studio nhưng danh sách project trống: Bạn chưa được gắn vào project nào. Hỏi owner.<\/p><\/div>\n <div class=\"wf-card wf-col\"><h2 class=\"wf-h2\" style=\"font-size:15px\">Token bảo mật không hợp lệ (CSRF)<span class=\"wf-note\"><b><\/b><em>Xảy ra khi mở nhiều tab hoặc mất cookie. Client tự làm mới token và thử lại đúng một lần; chỉ khi lần hai vẫn lỗi mới hiện banner này. Không đổ lỗi cho người dùng, không mất bản nháp.<\/em><\/span><\/h2>\n  <p class=\"wf-sub\" style=\"font-size:13px\">Banner: Yêu cầu bị từ chối vì phiên bảo mật đã đổi. Tải lại trang rồi thử lại. Thay đổi chưa lưu được giữ cục bộ.<\/p>\n  <button class=\"wf-btn ghost sm\" data-say=\"Tải lại trang, lấy token mới, giữ bản nháp cục bộ\">Tải lại trang<\/button><\/div>\n <div class=\"wf-card wf-col\"><h2 class=\"wf-h2\" style=\"font-size:15px\">Mất quyền giữa chừng<\/h2>\n  <p class=\"wf-sub\" style=\"font-size:13px\">Đang mở một project rồi bị gỡ: mọi route của project đó trả 404 (không lộ project tồn tại), UI về Dashboard kèm thông báo.<\/p><\/div>\n<\/div><\/div><\/div><\/div><\/section>\n<section class=\"wf-screen wide\" id=\"members\" data-title=\"Thành viên và quyền\" data-url=\"studio.example/settings/members  ·  đề xuất, chưa duyệt, dữ liệu giả\"><div class=\"wf-frame\"><div class=\"wf-chrome\"><i><\/i><i><\/i><i><\/i><span>studio.example/settings/members<\/span><\/div><div class=\"wf-body\"><div class=\"wf-shell\"><nav class=\"wf-side\"><a data-say=\"Dashboard: màn của phần khác, không nằm trong wireframe này\">Dashboard<\/a><a data-say=\"Projects: màn của phần khác, không nằm trong wireframe này\">Projects<\/a><a data-say=\"Tokens: màn của phần khác, không nằm trong wireframe này\">Tokens<\/a><a data-say=\"Components: màn của phần khác, không nằm trong wireframe này\">Components<\/a><a data-say=\"Fragments: màn của phần khác, không nằm trong wireframe này\">Fragments<\/a><a data-say=\"Pages: màn của phần khác, không nằm trong wireframe này\">Pages<\/a><a data-say=\"Releases: màn của phần khác, không nằm trong wireframe này\">Releases<\/a><a data-say=\"Audit: màn của phần khác, không nằm trong wireframe này\">Audit<\/a><a class=\"on\" data-say=\"Settings: màn của phần khác, không nằm trong wireframe này\">Settings<\/a><\/nav><main class=\"wf-main\"><div class=\"wf-row wf-between\"><h1 class=\"wf-h1\">Thành viên và quyền<span class=\"wf-note\"><b><\/b><em>Màn này chỉ owner thấy. Đã chốt P2.3: ở v1 nút Thêm thành viên bị ẩn. Wireframe vẫn vẽ nút và hộp thoại để chốt hình dạng trước khi cần.<\/em><\/span><\/h1>\n<button class=\"wf-btn\" data-open=\"add\">Thêm thành viên<\/button><\/div>\n<p class=\"wf-sub\"><span class=\"wf-chip\">đề xuất, chưa duyệt · dữ liệu giả<\/span><\/p>\n<span class=\"wf-seg\"><button class=\"on\">Thành viên<\/button><button data-say=\"Phiên của tôi nằm ở khối dưới màn này\">Phiên của tôi<\/button><button data-say=\"Mở Audit (cùng phần 2)\">Audit<\/button><\/span>\n<div class=\"wf-card wf-col\"><table class=\"wf-table\"><thead><tr><th>Thành viên<\/th><th>Vai trò<\/th><th>Quyền theo project<\/th><th>Trạng thái<\/th><th>Đăng nhập cuối<\/th><th>Thao tác<\/th><\/tr><\/thead><tbody>\n<tr><td><b>@owner-demo<\/b> <span class=\"wf-chip\">bạn<\/span><br><small>id 1000001<\/small><\/td><td>owner<\/td><td>mọi project<\/td><td><span class=\"wf-chip\">hoạt động<\/span><\/td><td>hôm nay 18:02<\/td><td><button class=\"wf-btn ghost sm\" data-open=\"last\">Hạ vai trò<\/button><\/td><\/tr>\n<tr><td><b>@editor-demo<\/b><br><small>id 2000002<\/small><\/td><td>member<\/td><td><span class=\"wf-chip\">lil.p: editor<\/span><\/td><td><span class=\"wf-chip\">hoạt động<\/span><\/td><td>3 Dec 21:09<\/td><td><button class=\"wf-btn ghost sm\" data-say=\"Mở bảng sửa quyền theo project\">Sửa<\/button> <button class=\"wf-btn ghost sm\" data-open=\"off\">Tắt<\/button><\/td><\/tr>\n<tr><td><b>@viewer-demo<\/b><br><small>id 3000003<\/small><\/td><td>member<\/td><td><span class=\"wf-chip\">lil.p: viewer<\/span><\/td><td><span class=\"wf-chip\">đã tắt<\/span><\/td><td>28 Nov<\/td><td><button class=\"wf-btn ghost sm\" data-say=\"Bật lại, ghi audit\">Bật lại<\/button><\/td><\/tr>\n<\/tbody><\/table>\n<small style=\"color:#777\">Danh sách lọc, cuộn ngang trong khung ở màn hẹp. Tên dài cắt bằng dấu ba chấm, đầy đủ nằm trong tooltip.<span class=\"wf-note\"><b><\/b><em>Dữ liệu xấu nhất: 30 thành viên, tên GitHub 39 ký tự, 0 thành viên ngoài owner, project bị xóa còn quyền treo (hiện chip project đã xóa).<\/em><\/span><\/small><\/div>\n<div class=\"wf-card wf-col\"><h2 class=\"wf-h2\">Ma trận quyền (chỉ đọc)<span class=\"wf-note\"><b><\/b><em>Ma trận này sinh từ chính hàm can() trong code, không viết tay, để màn hình và quyền thật không lệch nhau.<\/em><\/span><\/h2>\n<table class=\"wf-table\"><thead><tr><th>Việc<\/th><th>owner<\/th><th>editor (project)<\/th><th>viewer (project)<\/th><\/tr><\/thead><tbody>\n<tr><td>Xem project, release, draft<\/td><td>có<\/td><td>có<\/td><td>có<\/td><\/tr>\n<tr><td>Sửa draft của project<\/td><td>có<\/td><td>có<\/td><td>không<\/td><\/tr>\n<tr><td>Sửa draft shared (token, component nền)<\/td><td>có<\/td><td>không (v1)<\/td><td>không<\/td><\/tr>\n<tr><td>Publish, rollback, đổi channel<\/td><td>có<\/td><td>không<\/td><td>không<\/td><\/tr>\n<tr><td>Thành viên, delivery, cài đặt<\/td><td>có<\/td><td>không<\/td><td>không<\/td><\/tr>\n<tr><td>Đọc audit<\/td><td>tất cả<\/td><td>không (v1)<\/td><td>không<\/td><\/tr><\/tbody><\/table><\/div>\n<div class=\"wf-card wf-col\"><h2 class=\"wf-h2\">Phiên của tôi<span class=\"wf-note\"><b><\/b><em>Hiện nhãn thiết bị thô (trình duyệt, hệ điều hành), không lưu IP. Có thể thu hồi từng phiên hoặc tất cả.<\/em><\/span><\/h2>\n<table class=\"wf-table\"><thead><tr><th>Thiết bị<\/th><th>Bắt đầu<\/th><th>Dùng gần nhất<\/th><th><\/th><\/tr><\/thead><tbody>\n<tr><td>Chrome trên macOS <span class=\"wf-chip\">phiên này<\/span><\/td><td>hôm nay 18:02<\/td><td>vừa xong<\/td><td><\/td><\/tr>\n<tr><td>Safari trên iPhone<\/td><td>2 Dec 09:40<\/td><td>2 Dec 10:12<\/td><td><button class=\"wf-btn ghost sm\" data-say=\"Thu hồi phiên này, ghi audit auth.session.revoke\">Thu hồi<\/button><\/td><\/tr><\/tbody><\/table>\n<div class=\"wf-row\"><button class=\"wf-btn ghost sm\" data-say=\"Thu hồi mọi phiên khác, giữ phiên này\">Đăng xuất mọi thiết bị khác<\/button><\/div><\/div>\n<\/main><\/div><div class=\"wf-modal\" id=\"add\"><div class=\"wf-card wf-col\"><h2 class=\"wf-h2\">Thêm thành viên<\/h2>\n<div><label class=\"wf-label\">Tên người dùng GitHub<\/label><input class=\"wf-input\" value=\"editor-demo\"><\/div>\n<div class=\"wf-card wf-row\" style=\"padding:10px\"><span class=\"wf-img\" style=\"min-height:36px;width:36px;font-size:10px\">ảnh<\/span><span><b>@editor-demo<\/b><br><small>GitHub id 2000002 (Studio lưu id này, không lưu tên)<\/small><\/span><\/div>\n<div><label class=\"wf-label\">Vai trò<\/label><select class=\"wf-select\"><option>member (quyền theo project)<\/option><option>owner<\/option><\/select><\/div>\n<div><label class=\"wf-label\">Quyền ở project lil.p<\/label><select class=\"wf-select\"><option>editor<\/option><option>viewer<\/option><option>không có<\/option><\/select><\/div>\n<div class=\"wf-row\"><button class=\"wf-btn\" data-close=\"add\" data-say=\"Thêm vào danh sách, ghi audit member.add\">Thêm<\/button><button class=\"wf-btn ghost\" data-close=\"add\">Hủy<\/button><\/div><\/div><\/div><div class=\"wf-modal\" id=\"off\"><div class=\"wf-card wf-col\"><h2 class=\"wf-h2\">Tắt @viewer-demo?<\/h2>\n<p class=\"wf-sub\">Mọi phiên đăng nhập của họ bị thu hồi ngay. Họ không đăng nhập lại được cho tới khi bạn bật lại. Việc này được ghi vào audit log.<\/p>\n<div class=\"wf-row\"><button class=\"wf-btn\" data-close=\"off\" data-say=\"Tắt, thu hồi phiên, ghi audit member.disable\">Tắt tài khoản<\/button><button class=\"wf-btn ghost\" data-close=\"off\">Hủy<\/button><\/div><\/div><\/div><div class=\"wf-modal\" id=\"last\"><div class=\"wf-card wf-col\"><h2 class=\"wf-h2\">Không thể hạ owner cuối cùng<\/h2>\n<p class=\"wf-sub\">Phải luôn còn ít nhất một owner đang hoạt động. Hãy chỉ định owner khác trước.<\/p>\n<div class=\"wf-row\"><button class=\"wf-btn ghost\" data-close=\"last\">Đã hiểu<\/button><\/div><\/div><\/div><\/div><\/div><\/section>\n\n<\/div>\n\n<div class=\"toast\" id=\"toast\" role=\"status\" aria-live=\"polite\"><\/div>\n<pre id=\"fb\"><\/pre>\n<footer class=\"rev\" aria-label=\"Review\">\n  <span class=\"t\" id=\"rv-screen\"><\/span>\n  <button type=\"button\" data-st=\"ok\">Duyệt màn này<\/button>\n  <button type=\"button\" data-st=\"fix\">Cần sửa<\/button>\n  <input id=\"rv-note\" placeholder=\"Phản hồi cho màn này (tuỳ chọn)\">\n  <button type=\"button\" id=\"rv-copy\">Copy phản hồi<\/button>\n<\/footer>\n\n<script type=\"application/json\" id=\"ui-strings\">\n{\"copied\":\"Đã copy!\",\"copyFail\":\"Chọn văn bản trong khung để copy\",\"stub\":\"Chỉ là wireframe, chưa chạy thật\",\"none\":\"(chưa chọn)\",\"ok\":\"Duyệt\",\"fix\":\"Cần sửa\",\"title\":\"Phản hồi wireframe\",\"screen\":\"Màn hình\",\"note\":\"Ghi chú\",\"deckTitle\":\"Bản khung\",\"vpDesktop\":\"Máy tính\",\"vpTight\":\"Hẹp\",\"vpMobile\":\"Điện thoại\"}\n<\/script>\n<script>\n(function(){\n\"use strict\";\nvar U=JSON.parse(document.getElementById(\"ui-strings\").textContent);\nvar $=function(s,r){return(r||document).querySelector(s)},$$=function(s,r){return[].slice.call((r||document).querySelectorAll(s))};\nvar screens=$$(\".wf-screen\"),tabs=$(\"#tabs\"),cur=null,fb={};\n/* title from <title> when the copy names the deck; otherwise ui-strings */\nvar raw=document.title.replace(/\\s*\\(.*$/,\"\").trim();\n$(\"#deck-title\").textContent=(raw&&raw!==\"Wireframe\")?raw:(U.deckTitle||\"Bản khung\");\nvar vpName={desktop:U.vpDesktop,tight:U.vpTight,mobile:U.vpMobile};\n$$(\"#vp button\").forEach(function(b){if(vpName[b.dataset.vp])b.textContent=vpName[b.dataset.vp]});\n/* tabs + url bars */\nscreens.forEach(function(s,i){\n  var b=document.createElement(\"button\");b.type=\"button\";b.setAttribute(\"role\",\"tab\");b.textContent=(i+1)+\" \"+s.dataset.title;b.dataset.id=s.id;b.onclick=function(){show(s.id)};tabs.appendChild(b);\n  var u=$(\".wf-chrome span\",s);if(u)u.textContent=s.dataset.url||\"\";\n  /* numbered notes per screen */\n  $$(\".wf-note\",s).forEach(function(n,k){$(\"b\",n).textContent=k+1;$(\"b\",n).onclick=function(e){e.stopPropagation();var o=n.classList.contains(\"open\");$$(\".wf-note.open\").forEach(function(x){x.classList.remove(\"open\")});if(!o)n.classList.add(\"open\")}});\n});\nfunction show(id){\n  var ok=screens.some(function(s){return s.id===id});if(!ok)id=screens[0].id;cur=id;\n  screens.forEach(function(s){s.classList.toggle(\"on\",s.id===id)});\n  $$(\"#tabs button\").forEach(function(b){b.setAttribute(\"aria-selected\",b.dataset.id===id?\"true\":\"false\")});\n  $$(\".wf-modal.open\").forEach(function(m){m.classList.remove(\"open\")});\n  try{history.replaceState(null,\"\",\"#/\"+id)}catch(e){}window.scrollTo(0,0);review()}\nfunction toast(m){var t=$(\"#toast\");t.textContent=m;t.classList.add(\"on\");clearTimeout(toast.t);toast.t=setTimeout(function(){t.classList.remove(\"on\")},1800)}\n/* viewport + notes */\n$$(\"#vp button\").forEach(function(b){b.onclick=function(){document.body.dataset.vp=b.dataset.vp;$$(\"#vp button\").forEach(function(x){x.setAttribute(\"aria-pressed\",x===b?\"true\":\"false\")})}});\n$(\"#notes\").onclick=function(){var on=document.body.dataset.notes!==\"on\";document.body.dataset.notes=on?\"on\":\"off\";this.setAttribute(\"aria-pressed\",on?\"true\":\"false\");if(!on)$$(\".wf-note.open\").forEach(function(x){x.classList.remove(\"open\")})};\n/* no dead clicks: navigate, open/close modal, or explain */\ndocument.addEventListener(\"click\",function(e){\n  var t=e.target.closest(\"[data-go],[data-open],[data-close],[data-say],.wf-frame button,.wf-frame a\");if(!t||!t.closest(\".wf-frame\"))return;\n  if(t.dataset.close){$(\"#\"+t.dataset.close).classList.remove(\"open\");if(!t.dataset.say)return}\n  if(t.dataset.go){show(t.dataset.go);return}\n  if(t.dataset.open){$(\"#\"+t.dataset.open).classList.add(\"open\");return}\n  if(t.closest(\".wf-seg\")){$$(\"button\",t.closest(\".wf-seg\")).forEach(function(x){x.classList.remove(\"on\")});t.classList.add(\"on\")}\n  if(t.classList.contains(\"wf-chip\")){return}\n  toast(t.dataset.say||U.stub+\": \"+(t.textContent||\"\").trim())});\n$$(\".wf-chip\").forEach(function(c){c.style.cursor=\"pointer\";c.addEventListener(\"click\",function(){var p=c.parentNode;$$(\".wf-chip\",p).forEach(function(x){x.classList.remove(\"on\")});c.classList.add(\"on\")})});\n/* review bar: per-screen verdict + comment, copy as Markdown */\nfunction review(){var s=fb[cur]||{};$(\"#rv-screen\").textContent=U.screen+\": \"+$(\".wf-screen.on\").dataset.title;$(\"#rv-note\").value=s.note||\"\";$$(\"[data-st]\").forEach(function(b){b.classList.toggle(\"on\",s.st===b.dataset.st)})}\n$$(\"[data-st]\").forEach(function(b){b.onclick=function(){(fb[cur]=fb[cur]||{}).st=b.dataset.st;review()}});\n$(\"#rv-note\").oninput=function(){(fb[cur]=fb[cur]||{}).note=this.value};\n$(\"#rv-copy\").onclick=function(){\n  var m=\"## \"+U.title+\": \"+$(\"#deck-title\").textContent+\"\\n\";\n  screens.forEach(function(s){var f=fb[s.id]||{};m+=\"\\n### \"+s.dataset.title+\"\\n- \"+(f.st?U[f.st]:U.none)+(f.note?\"\\n- \"+U.note+\": \"+f.note:\"\")+\"\\n\"});\n  var pre=$(\"#fb\");pre.textContent=m;pre.style.display=\"block\";var b=this;\n  function done(ok){b.textContent=ok?U.copied:U.copyFail;setTimeout(function(){b.textContent=\"Copy phản hồi\"},2200)}\n  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(m).then(function(){done(true)},function(){done(false)})}else done(false)};\n/* start: ?vp=mobile&notes=1 and #screen are honoured */\nvar q=new URLSearchParams(location.search);\nif(q.get(\"vp\")){var vb=$('#vp button[data-vp=\"'+q.get(\"vp\")+'\"]');if(vb)vb.click()}\nif(q.get(\"notes\")===\"1\")$(\"#notes\").click();\nfunction pad(){document.body.style.paddingTop=$(\".deck\").offsetHeight+\"px\"}pad();window.addEventListener(\"resize\",pad);\nshow(location.hash.replace(/^#\\/?/,\"\"));\n})();\n<\/script>\n<\/body>\n<\/html>\n",
+       "embed": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Kiểm thử, cấu hình và thứ tự làm",
+   "blocks": [
+    {
+     "type": "table",
+     "cols": [
+      "Loại",
+      "Kiểm gì",
+      "Khi nào chạy"
+     ],
+     "rows": [
+      [
+       "Unit, theo bảng",
+       "`can()` cho mọi vai trò x hành động x loại resource; bất biến còn owner; chuẩn hóa tham số quay về",
+       "Gate cục bộ"
+      ],
+      [
+       "Hợp đồng route",
+       "Mỗi route Studio x vai trò trả đúng 401, 403, 404 hoặc 2xx; `check-routes`",
+       "Gate cục bộ"
+      ],
+      [
+       "CSRF (P2.6)",
+       "Thiếu token, sai token, token của phiên khác, token sau khi đăng xuất; server action gọi thiếu `_csrf`; mất cookie rồi làm mới; hai tab; cặp cookie và header tự dựng mà không khớp băm trong DB",
+       "Gate cục bộ"
+      ],
+      [
+       "IP đã băm (P2.7)",
+       "Cùng IP và cùng pepper cho cùng HMAC; khác `keyVer` cho khác HMAC; IPv6 cắt /64; không có IP thô trong DB, log, `meta`; dọn theo hạn lưu",
+       "Gate cục bộ"
+      ],
+      [
+       "Bảo mật",
+       "POST chéo trang, thiếu Origin, GET có tác dụng phụ, phiên của người bị tắt, DB sập thì từ chối, quay về lạ",
+       "Gate cục bộ"
+      ],
+      [
+       "Tích hợp",
+       "Đăng nhập, thu hồi, thêm và tắt thành viên trên DB dùng một lần, migration từ trống",
+       "Gate cục bộ và CI có bộ lọc đường dẫn"
+      ],
+      [
+       "E2E (Playwright)",
+       "Luồng đăng nhập với **đăng nhập giả chỉ để test**, bật bằng cờ, **từ chối chạy nếu có `VERCEL_ENV`**; chụp 3 màn wireframe ở 1280 và 430 px",
+       "Trên bản build production chạy local"
+      ],
+      [
+       "Giao diện",
+       "Nút tối thiểu 44 px, `:focus-visible`, lỗi dùng `aria-live`, màn hẹp cuộn ngang trong khung bảng",
+       "Review bằng `web-interface-review`"
+      ]
+     ]
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Biến môi trường (chỉ tên)",
+      "Nơi đặt",
+      "Bí mật?",
+      "Ghi chú"
+     ],
+     "rows": [
+      [
+       "`AUTH_SECRET`",
+       "Vercel, chỉ môi trường Production",
+       "Có",
+       "Ngẫu nhiên, dài"
+      ],
+      [
+       "`AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET`",
+       "Vercel, Production",
+       "Secret có, id không",
+       "Từ GitHub OAuth App"
+      ],
+      [
+       "`STUDIO_ORIGIN`",
+       "Vercel, Production",
+       "Không",
+       "Địa chỉ gốc đúng một giá trị, dùng cho kiểm Origin"
+      ],
+      [
+       "`STUDIO_OWNER_GITHUB_ID`",
+       "Vercel, Production",
+       "Không",
+       "Id số của owner, để khởi tạo và khôi phục"
+      ],
+      [
+       "`AUDIT_IP_PEPPER_<n>`, `AUDIT_IP_PEPPER_CURRENT`",
+       "Vercel, chỉ Production",
+       "Pepper có, CURRENT không",
+       "Bí mật ngẫu nhiên từ 32 byte, có phiên bản (mục 10); preview không có"
+      ],
+      [
+       "URL kết nối DB",
+       "Vercel, Production",
+       "Có",
+       "Phần 10; không vào repo, log hay preview"
+      ]
+     ]
+    },
+    {
+     "type": "list",
+     "items": [
+      "**Việc Parker làm tay (agent không thấy giá trị):** tạo GitHub OAuth App với callback `STUDIO_ORIGIN/api/auth/callback/github`; dán giá trị vào Vercel Production. Preview không có các biến này (đã chốt P2.8).",
+      "**Thứ tự làm ở S2, đề xuất:** (1) `can()` và test; (2) schema và migration auth; (3) nối thư viện đăng nhập, bọc adapter, spike Prisma 7 trên TiDB; (4) `defineRoute`, `defineAction` và `check-routes`; (5) audit repository, `AuditIp` và pepper, `CsrfProvider`, `useAction` và `/api/studio/session/csrf`; (6) màn đăng nhập, từ chối; (7) màn Thành viên; (8) e2e.",
+      "**Chưa đo:** mục tiêu thêm tối đa 30 ms p95 cho kiểm phiên và Web Vitals của màn đăng nhập (LCP tối đa 2,5 giây) là con số đề xuất, đo ở S2."
+     ]
+    }
+   ]
+  },
+  {
+   "title": "ADR: quyết định kiến trúc",
+   "intro": "Tiếp số sau ADR-09 của Phần 1. Khung: bối cảnh, quyết định, phương án khác, đánh đổi. Ghi **đã chốt** kèm mã câu nếu Parker đã chọn (t48u); còn lại là **đề xuất**, chưa duyệt.",
+   "blocks": [
+    {
+     "type": "cards",
+     "items": [
+      {
+       "eyebrow": "ADR-10 · đã chốt (P2.2)",
+       "title": "Allowlist theo id số GitHub trong bảng `Member`",
+       "text": "**Bối cảnh:** OAuth chỉ chứng minh danh tính. **Quyết định:** quyền vào Studio nằm ở bảng `Member` khóa bằng `githubId`, mặc định từ chối, owner đầu tiên lấy từ biến môi trường. **Phương án khác:** theo tên GitHub (đổi được); theo email (không tin cậy, từng có lỗi); danh sách chỉ trong biến môi trường (đổi phải deploy lại). **Đánh đổi:** cần bảng và màn quản lý; đổi lại thêm hay tắt người mà không deploy. Ở v1 nút mời bị ẩn (P2.3)."
+      },
+      {
+       "eyebrow": "ADR-11 · đề xuất (thời hạn phiên đã chốt P2.5)",
+       "title": "Phiên trong DB, quyền tính mỗi request bằng hàm thuần `can()`",
+       "text": "**Quyết định:** phiên lưu DB (băm token), 7 ngày trượt, trần 30 ngày; quyền không nằm trong cookie, `can()` thuần và mặc định từ chối; dữ liệu shared chỉ owner (P2.4). **Phương án khác:** JWT không trạng thái (không thu hồi được ngay); quyền cache trong phiên (lệch khi đổi vai trò). **Đánh đổi:** thêm một truy vấn mỗi request; đổi lại thu hồi tức thì và ma trận quyền một nguồn."
+      },
+      {
+       "eyebrow": "ADR-12 · đề xuất",
+       "title": "Mọi route qua wrapper, gate kiểm bằng script",
+       "text": "**Quyết định:** `defineRoute` và `defineAction` bắt buộc cho `/api/studio/*`, thực hiện cả kiểm Origin và token CSRF; `check-routes` và test hợp đồng nằm trong gate. **Phương án khác:** dựa vào proxy hoặc layout (bỏ qua được); review thủ công (quên được). **Đánh đổi:** thêm một lớp trừu tượng; đổi lại quên bảo vệ là lỗi gate, không phải lỗi người."
+      },
+      {
+       "eyebrow": "ADR-13 · đã chốt (P2.1)",
+       "title": "Thư viện đăng nhập nằm sau `server/auth`, đổi được",
+       "text": "**Bối cảnh:** Auth.js v5 chưa có bản ổn định và chỉ còn bảo trì bảo mật; nhóm Better Auth khuyên dự án mới dùng Better Auth (đọc 8/12/2026). **Quyết định:** giữ Auth.js như Parker đã chốt (P2.1), ghim phiên bản đã vá; toàn bộ mã đặc thù thư viện nằm trong `server/auth`; allowlist, `can()`, audit, CSRF, wrapper không phụ thuộc thư viện. **Phương án khác:** đổi sang Better Auth ngay; tự viết OAuth mỏng. **Đánh đổi:** một lớp bọc nhỏ; đổi lại thay thư viện chỉ sửa một thư mục."
+      },
+      {
+       "eyebrow": "ADR-14 · đã chốt (P2.6)",
+       "title": "Token CSRF theo phiên, DB lưu băm, kiểm ở wrapper",
+       "text": "**Bối cảnh:** chỉ SameSite Lax và Origin là đủ cho trình duyệt hiện đại, nhưng Parker chọn thêm một lớp độc lập. **Quyết định:** mỗi phiên có token ngẫu nhiên 32 byte; DB lưu sha256 trong `Session.csrfHash`; cookie `__Host-studio.csrf` HttpOnly mang token, server component đưa vào `CsrfProvider`; route handler nhận qua header `X-Studio-Csrf`, Server Action nhận như tham số đầu tiên bắt buộc (hook tự truyền) hoặc trường ẩn `_csrf`; kiểm bằng so băm trong DB, không chỉ so cookie với header. **Phương án khác:** chỉ Origin và header tự đặt (mặc định cũ); double-submit cookie thuần (dễ bị cookie tossing); token trong localStorage (lộ khi có XSS và không đọc được từ server component). **Đánh đổi:** thêm cột, cookie, hook và đường làm mới; đổi lại có lớp CSRF độc lập với Origin và không phụ thuộc hành vi trình duyệt."
+      },
+      {
+       "eyebrow": "ADR-15 · đã chốt (P2.7)",
+       "title": "Audit lưu IP bằng HMAC có pepper, ở bảng riêng",
+       "text": "**Bối cảnh:** Parker muốn có IP trong audit nhưng không muốn lưu IP thô. **Quyết định:** `AuditIp` lưu `HMAC-SHA256(pepper, ip chuẩn hóa)` kèm `keyVer`; pepper là bí mật theo phiên bản trong biến môi trường Production; không lưu user agent; hạn lưu đề xuất 90 ngày; `AuditLog` giữ bất biến. **Phương án khác:** băm trơn (dò ngược được vì IPv4 nhỏ); lưu IP thô (dữ liệu cá nhân rõ ràng); không lưu IP (mặc định cũ). **Đánh đổi:** thêm một bảng, quản lý pepper và xoay; đổi lại có dấu vết nơi đăng nhập mà không giữ IP thô."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Rủi ro và việc cần xác minh",
+   "blocks": [
+    {
+     "type": "table",
+     "cols": [
+      "Rủi ro hoặc điều chưa biết",
+      "Mức",
+      "Cách giảm"
+     ],
+     "rows": [
+      [
+       "Auth.js v5 vẫn ở bản beta (5.0.0-beta.32 theo thông báo 21/7/2026), chỉ được bảo trì bảo mật; từng có cảnh báo mở cửa khi cấu hình sai ở middleware v5. **Parker đã chốt giữ Auth.js (P2.1)**",
+       {
+        "level": "mid"
+       },
+       "Ghim phiên bản đã vá, bọc sau `server/auth`, mọi route tự kiểm, test hành vi; có thể đổi thư viện sau"
+      ],
+      [
+       "Adapter Prisma của thư viện với Prisma 7 và driver adapter trên TiDB chưa thử",
+       {
+        "level": "mid"
+       },
+       "Spike ở S2; nếu lỗi thì viết adapter nhỏ (vài hàm) tự quản"
+      ],
+      [
+       "TiDB free: khóa ngoại, tài khoản phụ (để chặn UPDATE audit), độ trễ vùng chưa xác minh",
+       {
+        "level": "mid"
+       },
+       "Kiểm ở S2; thiết kế không phụ thuộc: chặn audit bằng code và test, `relationMode` dự phòng"
+      ],
+      [
+       "Giới hạn Vercel Hobby (thời gian chạy, số request) với một truy vấn phiên mỗi request chưa kiểm",
+       {
+        "level": "low"
+       },
+       "Memoize trong request; đo ở S2"
+      ],
+      [
+       "GitHub OAuth App chỉ một callback URL, nên preview không đăng nhập được",
+       {
+        "level": "low"
+       },
+       "Đã chốt P2.8: tắt đăng nhập ở preview, bảo vệ preview bằng Vercel; e2e dùng đăng nhập giả chỉ ở local và CI"
+      ],
+      [
+       "Quản lý pepper IP: quên xoay, mất pepper (HMAC cũ không kiểm lại được) hoặc lộ",
+       {
+        "level": "mid"
+       },
+       "Pepper có phiên bản trong Vercel Production, ghi lịch xoay ở Phần 10, hạn lưu 90 ngày làm giới hạn thiệt hại"
+      ],
+      [
+       "Nhiều tab và token CSRF lệch đồng bộ gây lỗi 403 khó hiểu",
+       {
+        "level": "low"
+       },
+       "Cookie dùng chung giữa tab; làm mới và thử lại đúng một lần; banner rõ ràng; test hai tab"
+      ],
+      [
+       "Owner mất quyền vào GitHub (mất 2FA)",
+       {
+        "level": "mid"
+       },
+       "Khôi phục tài khoản ở GitHub; đổi `STUDIO_OWNER_GITHUB_ID` trên Vercel nếu dùng tài khoản khác; export audit và release ra Mac (Phần 10)"
+      ],
+      [
+       "Một owner duy nhất là điểm lỗi duy nhất",
+       {
+        "level": "low"
+       },
+       "Chấp nhận ở v1 (solo); có thể thêm owner thứ hai khi cần, mô hình đã sẵn"
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Câu hỏi và checklist cần chốt",
+   "blocks": [
+    {
+     "type": "text",
+     "text": "Mọi câu dưới đây đang dùng **mặc định đề xuất** để plan đi tiếp. Parker chỉ cần trả lời câu muốn đổi; câu không trả lời vẫn là **Mặc định, chờ chốt** cho tới khi Parker nói \"theo mặc định\". **Đã chốt (t48u):** P2.1 đến P2.8; P2.6 và P2.7 khác mặc định. Danh sách gộp mọi phần ở @@11-cau-hoi-can-chot.html|file câu hỏi cần chốt@@."
+    },
+    {
+     "type": "table",
+     "cols": [
+      "Câu",
+      "Hỏi",
+      "Mặc định",
+      "Trạng thái"
+     ],
+     "rows": [
+      [
+       "**P2.9**",
+       "Giữ IP đã băm bao lâu và xoay pepper khi nào?",
+       "Giữ `AuditIp` 90 ngày; xoay pepper mỗi 12 tháng hoặc ngay khi nghi lộ; xóa pepper cũ khi không cần đối chiếu",
+       "Mặc định, chờ chốt"
+      ]
+     ]
+    },
+    {
+     "type": "decisions",
+     "intro": "Chọn rồi bấm Copy để dán lại cho agent. Lựa chọn có nhãn đề xuất là mặc định.",
+     "questions": [
+      {
+       "id": "P2.9",
+       "text": "Giữ IP đã băm bao lâu và xoay pepper khi nào?",
+       "meaning": "Mặc định, chờ chốt: Giữ `AuditIp` 90 ngày; xoay pepper mỗi 12 tháng hoặc ngay khi nghi lộ; xóa pepper cũ khi không cần đối chiếu",
+       "options": [
+        "90 ngày, xoay mỗi 12 tháng hoặc khi nghi lộ",
+        "30 ngày",
+        "1 năm"
+       ],
+       "suggested": 0
+      }
+     ]
+    },
+    {
+     "type": "text",
+     "text": "**Checklist.** Tích từng mục hoặc trả lời bằng tên mục:"
+    },
+    {
+     "type": "list",
+     "items": [
+      "☐ Wireframe **Đăng nhập**: duyệt hoặc cần sửa, nêu đúng tên.",
+      "☐ Wireframe **Từ chối truy cập**: duyệt hoặc cần sửa, nêu đúng tên.",
+      "☐ Wireframe **Thành viên và quyền**: duyệt hoặc cần sửa, nêu đúng tên.",
+      "☑ Đã chốt (t48u): P2.1 đến P2.8; P2.6 và P2.7 khác mặc định.",
+      "☐ Thiết kế token CSRF ở mục 9: cách Server Action nhận token (tham số đầu tiên cộng hook, `_csrf` cho form) và đường làm mới khi lệch đồng bộ.",
+      "☐ Thiết kế IP đã băm ở mục 10: bảng `AuditIp` riêng, HMAC với pepper có phiên bản, chuẩn hóa IPv6 /64, bản xuất bỏ IP.",
+      "☐ Hai tầng vai trò và ma trận quyền ở mục 6; luồng đăng nhập và allowlist theo id số ở mục 5.",
+      "☐ Quy tắc bảo vệ route: wrapper bắt buộc, `check-routes` trong gate (mục 8).",
+      "☐ Hoãn token delivery sang Phần 9 (mục 11).",
+      "☐ Mối đe dọa T1 đến T20 và mức đánh giá (mục 13).",
+      "☐ ADR-11 và ADR-12 (còn đề xuất): đồng ý, hoặc ghi mã ADR cần đổi. ADR-10, 13, 14, 15 đã chốt."
+     ]
+    }
+   ]
+  }
+ ],
+ "footer": "Đề xuất để thảo luận. Nguồn: đọc chỉ-đọc cms-core và lil.p ngày 8/12/2026 (mẫu OriginGuard và cookie của lil.p); tình trạng Auth.js từ thông báo của Better Auth ngày 22/9/2025 và 21/7/2026. Con số ghi đề xuất chưa được đo. Wireframe dùng dữ liệu giả. Điều hướng: @@00-tong-quan.html|Tổng quan@@ · @@11-cau-hoi-can-chot.html|Câu hỏi cần chốt@@ · trước: @@01-kien-truc-tong.html|Phần 1: Kiến trúc tổng và phạm vi@@ · sau: @@03-project-va-kenh.html|Phần 3: Project và kênh@@",
+ "updated": "2026-12-08"
+}
+</script>
+<script type="text/plain" id="pre-prisma">// BẢN PHÁC, không chạy được. Tên và kiểu chốt khi viết migration ở S2.
+// Mọi bảng dưới đây là bảng mới nên migration đầu tiên là expand thuần.
+
+enum WorkspaceRole { owner member }
+enum ProjectRole   { editor viewer }
+enum MemberStatus  { active disabled }
+
+// ---- Bảng cho adapter của thư viện đăng nhập (ít dữ liệu) ----
+model User {
+  id        String    @id @default(cuid())
+  name      String?   @db.VarChar(120)
+  image     String?   @db.VarChar(300)
+  createdAt DateTime  @default(now())
+  accounts  Account[]
+  sessions  Session[]
+  member    Member?
+}
+
+model Account {
+  id                String @id @default(cuid())
+  userId            String
+  provider          String @db.VarChar(40)   // "github"
+  providerAccountId String @db.VarChar(40)   // id SỐ của GitHub, bất biến
+  // Không có cột access_token / refresh_token: adapter bọc lại và bỏ token
+  // trước khi ghi, vì Studio không gọi GitHub sau lúc đăng nhập.
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  tokenHash  String   @unique @db.VarChar(64) // sha256 của token trong cookie phiên
+  csrfHash   String   @db.VarChar(64)         // sha256 của token CSRF (token thô chỉ ở cookie CSRF)
+  userId     String
+  expires    DateTime                         // trượt, tối đa 7 ngày
+  createdAt  DateTime @default(now())         // mốc cho trần tuyệt đối 30 ngày
+  lastSeenAt DateTime @default(now())
+  uaLabel    String?  @db.VarChar(80)         // "Chrome trên macOS", không IP
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+  @@index([expires])
+}
+
+// ---- Miền của Studio ----
+model Member {                                  // allowlist, khóa là id số
+  id          String        @id @default(cuid())
+  githubId    String        @unique @db.VarChar(20)
+  login       String        @db.VarChar(64)     // chỉ để hiển thị, cập nhật khi đăng nhập
+  role        WorkspaceRole @default(member)
+  status      MemberStatus  @default(active)
+  userId      String?       @unique             // gắn ở lần đăng nhập đầu
+  addedById   String?
+  createdAt   DateTime      @default(now())
+  disabledAt  DateTime?
+  lastLoginAt DateTime?
+  user     User?           @relation(fields: [userId], references: [id])
+  projects ProjectMember[]
+  @@index([status, role])
+}
+
+model ProjectMember {                           // quyền theo project (Phần 3 cấp Project)
+  memberId  String
+  projectId String
+  role      ProjectRole
+  createdAt DateTime @default(now())
+  member    Member   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  @@id([memberId, projectId])
+  @@index([projectId])
+}
+
+model AuditLog {                                // chỉ thêm, không sửa, không xóa
+  id          String   @id @default(cuid())
+  at          DateTime @default(now())
+  actorId     String?                         // Member.id, null nếu hệ thống hoặc người lạ
+  actorLogin  String?  @db.VarChar(64)        // ảnh chụp tên lúc đó
+  action      String   @db.VarChar(60)        // "member.disable", "auth.login.denied"...
+  targetType  String?  @db.VarChar(40)
+  targetId    String?  @db.VarChar(64)
+  projectId   String?  @db.VarChar(64)
+  outcome     String   @db.VarChar(10)        // ok | denied | error
+  requestId   String?  @db.VarChar(40)
+  meta        Json?                           // tối đa 2 KB, zod theo từng action
+  ip          AuditIp?
+  @@index([at])
+  @@index([projectId, at])
+  @@index([actorId, at])
+  @@index([action, at])
+}
+
+model AuditIp {                                 // bảng riêng: xóa theo hạn lưu, AuditLog vẫn bất biến
+  auditId String   @id
+  ipHmac  String   @db.VarChar(64)            // HMAC-SHA256(pepper, ip chuẩn hóa), không phải băm trơn
+  keyVer  Int                                 // phiên bản pepper đã dùng
+  at      DateTime @default(now())
+  audit   AuditLog @relation(fields: [auditId], references: [id], onDelete: Cascade)
+  @@index([at])
+}
+
+model RateLimitBucket {                         // đếm cửa sổ cố định, không cần cron
+  key         String   @id @db.VarChar(120)   // "login:<ipHmac>" hoặc "member.write:<id>", không có IP thô
+  windowStart DateTime
+  count       Int
+}
+</script>
+<script type="text/plain" id="pre-policy">// server/auth/policy.ts : hàm thuần, không đọc DB, mặc định từ chối.
+type Actor = { memberId: string; role: 'owner' | 'member'; projects: Record<string, 'editor' | 'viewer'> }
+type Action =
+  | 'project.read' | 'draft.edit' | 'draft.edit.shared'
+  | 'release.publish' | 'release.rollback' | 'channel.move'
+  | 'members.manage' | 'delivery.manage' | 'audit.read' | 'settings.manage'
+type Resource = { projectId?: string; scope?: 'shared' | 'project' }
+
+export function can(actor: Actor, action: Action, res: Resource = {}): boolean {
+  if (actor.role === 'owner') return true                     // v1: một owner
+  const pr = res.projectId ? actor.projects[res.projectId] : undefined
+  switch (action) {
+    case 'project.read': return pr !== undefined
+    case 'draft.edit':   return pr === 'editor' && res.scope === 'project'
+    default:             return false                          // còn lại chỉ owner
+  }
+}
+// Mọi service nhận (actor, input). Không có actor thì không gọi được (kiểu dữ liệu chặn).
+</script>
+<script>
+window.addEventListener("load",function(){
+var ul=document.querySelector("#s1 ul");
+if(ul){[].slice.call(ul.children).forEach(function(li,i){var t=li.textContent,a=document.createElement("a");a.href="#s"+(i+2);a.textContent=t;a.style.color="inherit";li.textContent="";li.appendChild(a)})}
+[].slice.call(document.querySelectorAll("p")).forEach(function(p){var m=/^\[\[PRE:([a-z0-9]+)\]\]$/.exec(p.textContent.trim());if(!m)return;
+var src=document.getElementById("pre-"+m[1]);if(!src)return;var pre=document.createElement("pre");pre.textContent=src.textContent;
+pre.setAttribute("tabindex","0");pre.style.cssText="background:#f6f5f1;border:1px solid #d8d5cc;border-radius:8px;padding:12px;overflow:auto;font:12.5px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre;max-width:100%";
+p.parentNode.replaceChild(pre,p)});
+var re=/@@([a-z0-9-]+\.html(?:#[a-z0-9-]+)?)\|([^@]+)@@/g;
+var w=document.createTreeWalker(document.getElementById("app"),NodeFilter.SHOW_TEXT,null),ns=[],n;
+while((n=w.nextNode())){if(re.test(n.nodeValue))ns.push(n);re.lastIndex=0}
+ns.forEach(function(t){var f=document.createDocumentFragment(),s=t.nodeValue,last=0,m;re.lastIndex=0;
+while((m=re.exec(s))){f.appendChild(document.createTextNode(s.slice(last,m.index)));var a=document.createElement("a");a.href=m[1];a.textContent=m[2];f.appendChild(a);last=re.lastIndex}
+f.appendChild(document.createTextNode(s.slice(last)));t.parentNode.replaceChild(f,t)});
+});
+</script>
+</body>
+</html>
