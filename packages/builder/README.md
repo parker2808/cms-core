@@ -1,35 +1,46 @@
 # @parker2808/cms-builder
 
-Private workspace package for shared Studio builder logic and React UI. Phase B1a exposes
-only port types on `./core`; implementation lands in later B1 slices.
+Private workspace package for shared Studio builder logic and React UI. B1b ships pure logic on
+`./core` with host ports; B2 adds compound React UI.
 
 ## Entry
 
 | Subpath | Role |
 | --- | --- |
-| `./core` | `BuilderRegistry` and `DraftTransport` type ports aligned with `@parker2808/cms-core/tree` |
+| `./core` | Canvas model and commands, history adapter, layers keyboard, properties editor model, palette catalog, autosave recovery and transport (all host-injected ports) |
+
+## Ports
+
+Hosts supply:
+
+- `ComponentRegistry` on every command, history, recovery, and transport call (`mergeBuilderRegistry` helps merge starter schemas).
+- `BlockCatalog` for palette `newNode` / `paletteKinds` (replaces a host block registry constant).
+- `LoadBuilderDraft` and related loaders for draft transport (replaces app API client wiring).
+- `RecoveryStorage` for client recovery (for example `localStorage`).
+
+There is no module singleton registry in this package.
 
 ## Development
 
-Run root `pnpm build` before `pnpm builder:typecheck` or `pnpm builder:test`; those scripts
-read types from the root `dist/` output.
+Root `pnpm build` runs before `pnpm builder:typecheck`, `pnpm builder:test`, and
+`pnpm builder:build` (cold checkout safe).
 
 From the repository root:
 
 ```sh
+pnpm install --frozen-lockfile
 pnpm build
+pnpm builder:lint
 pnpm builder:typecheck
 pnpm builder:test
 pnpm builder:build
 ```
 
-Or from this directory after a workspace install:
+Or from this directory after a workspace install and root build:
 
 ```sh
+pnpm lint
 pnpm typecheck
 pnpm test
 pnpm build
 ```
-
-Registry instances are always supplied by the host or Studio adapter; this package does not
-define or own a global registry singleton.

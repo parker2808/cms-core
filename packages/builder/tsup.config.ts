@@ -6,5 +6,5 @@ export default defineConfig({
   dts: true,
   clean: true,
   splitting: false,
-  external: ['react', 'zod', '@parker2808/cms-core/tree'],
+  external: ['react', 'zod', '@parker2808/cms-core/tree', '@parker2808/cms-core/react'],
 });

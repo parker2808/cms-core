@@ -21,10 +21,11 @@ allowlist plus P1-R11 exclusions for `apps/` and `packages/` paths,
 installed ESM/CJS subpath and rejected-root checks, and a redacted retained-history
 Gitleaks scan. A private GitHub Release tarball is the distribution artifact;
 the package is not published to a public registry. The host applications are not
-switched to this artifact by this release. B1a adds private `@parker2808/cms-builder`
-with `./core` type ports; root `pnpm test` stays root-only. Use `pnpm builder:typecheck`,
-`pnpm builder:test`, and `pnpm builder:build` for the workspace package. CI standalone does
-not run those builder steps yet (S2 `studio-gate` will cover `packages/builder`).
+switched to this artifact by this release. B1a adds private `@parker2808/cms-builder`; B1b moves
+pure builder logic onto `./core` with host ports. Root `pnpm test` stays root-only. Run
+`pnpm builder:lint`, `pnpm builder:typecheck`, `pnpm builder:test`, and `pnpm builder:build`
+after `pnpm build` (those root scripts invoke `pnpm build` first). CI standalone does not run
+builder steps yet (S2 `studio-gate` will cover `packages/builder`).
 
 `@parker2808/cms-core` exports independently built ESM/CJS subpaths:
 `./contracts`, `./engine`, `./tree`, `./react`, `./react/server`, `./release`,
