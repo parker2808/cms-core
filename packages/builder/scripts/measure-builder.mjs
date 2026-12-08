@@ -9,18 +9,71 @@ const source = join(packageRoot, 'src');
 const dist = join(packageRoot, 'dist');
 const packageFile = join(packageRoot, 'package.json');
 
-/**
- * Core ESM 6437 B, core CJS 7059 B gzip (mtime 0, level 9).
- * React ESM 23860 B, react CJS 24657 B, CSS 3798 B gzip after core externalized via
- * @parker2808/cms-builder/core. Caps are measured x 1.25 rounded up (Grok 2026-12-09).
- */
-const caps = {
-  coreEsm: 8715,
-  coreCjs: 8715,
-  reactEsm: 29819,
-  reactCjs: 30830,
-  reactCss: 4743,
+/** Gzip bytes (mtime 0, level 9) recorded at the B2d round-2 head after final code changes. */
+export const BASELINE_GZIP = {
+  coreEsm: 6366,
+  coreCjs: 6972,
+  reactEsm: 23860,
+  reactCjs: 24657,
+  reactCss: 3798,
 };
+
+export const CORE_CAP_BYTES = 8715;
+
+export function capFromMeasured(measuredBytes) {
+  return Math.ceil(measuredBytes * 1.25);
+}
+
+export const caps = {
+  coreEsm: CORE_CAP_BYTES,
+  coreCjs: CORE_CAP_BYTES,
+  reactEsm: capFromMeasured(BASELINE_GZIP.reactEsm),
+  reactCjs: capFromMeasured(BASELINE_GZIP.reactCjs),
+  reactCss: capFromMeasured(BASELINE_GZIP.reactCss),
+};
+
+for (const key of ['reactEsm', 'reactCjs', 'reactCss']) {
+  if (caps[key] !== capFromMeasured(BASELINE_GZIP[key])) {
+    throw new Error(`cap self-check failed for ${key}`);
+  }
+}
+
+const REACT_ESM_CORE_IMPORT =
+  /(?:^|[;\n])\s*import\s+(?:[\w*{}\s,]+\s+from\s+)?["']@parker2808\/cms-builder\/core["']/;
+const REACT_CJS_CORE_REQUIRE =
+  /(?:^|[;\n])\s*(?:const|var|let)\s+[\w$]+\s*=\s*require\s*\(\s*["']@parker2808\/cms-builder\/core["']\s*\)/m;
+
+/** Distinctive core export bodies that must not be bundled into ./react when core is external. */
+const CORE_INLINE_MARKERS = [
+  'reduceBuilderCommand',
+  'mergeBuilderRegistry',
+  'activateBuilderDraft',
+];
+
+export function assertReactExternalizesCore({ reactEsm, reactCjs, coreEsm }) {
+  if (!REACT_ESM_CORE_IMPORT.test(reactEsm)) {
+    throw new Error('react ESM must import @parker2808/cms-builder/core (statement-level)');
+  }
+  if (!REACT_CJS_CORE_REQUIRE.test(reactCjs)) {
+    throw new Error('react CJS must require @parker2808/cms-builder/core (statement-level)');
+  }
+  for (const marker of CORE_INLINE_MARKERS) {
+    if (!coreEsm.includes(marker)) continue;
+    if (new RegExp(`function\\s+${marker}\\b`).test(reactEsm)) {
+      throw new Error(`react ESM appears to inline core symbol ${marker}`);
+    }
+    if (new RegExp(`function\\s+${marker}\\b`).test(reactCjs)) {
+      throw new Error(`react CJS appears to inline core symbol ${marker}`);
+    }
+  }
+  const inlineThreshold = BASELINE_GZIP.reactEsm + Math.ceil(BASELINE_GZIP.coreEsm * 0.85);
+  const reactGzip = gzipSync(reactEsm, { level: 9, mtime: 0 }).byteLength;
+  if (reactGzip > inlineThreshold) {
+    throw new Error(
+      `react ESM gzip ${reactGzip} B exceeds inline threshold ${inlineThreshold} B (core likely bundled)`,
+    );
+  }
+}
 
 export function measure({
   sourceDir = source,
@@ -107,12 +160,7 @@ export function measure({
   const reactCjs = readFileSync(join(distDir, 'react.cjs'), 'utf8');
   assertImports('react', reactEsm, { allowBuilderCore: true });
   assertImports('react/cjs', reactCjs, { allowBuilderCore: true });
-  if (!reactEsm.includes('@parker2808/cms-builder/core')) {
-    throw new Error('react ESM must externalize @parker2808/cms-builder/core');
-  }
-  if (!reactCjs.includes('@parker2808/cms-builder/core')) {
-    throw new Error('react CJS must externalize @parker2808/cms-builder/core');
-  }
+  assertReactExternalizesCore({ reactEsm, reactCjs, coreEsm: esmCode });
 
   const cssPath = join(distDir, 'react', 'styles.css');
   const cssCode = readFileSync(cssPath, 'utf8');
@@ -148,19 +196,19 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   try {
     const result = measure();
     console.log(
-      `cms-builder core ESM: ${result.sizes.coreEsm}/${caps.coreEsm} bytes gzip (cap 8715 B each, confirmed)`,
+      `cms-builder core ESM: ${result.sizes.coreEsm}/${caps.coreEsm} bytes gzip (cap ${CORE_CAP_BYTES} B, confirmed)`,
     );
     console.log(
-      `cms-builder core CJS: ${result.sizes.coreCjs}/${caps.coreCjs} bytes gzip (cap 8715 B each, confirmed)`,
+      `cms-builder core CJS: ${result.sizes.coreCjs}/${caps.coreCjs} bytes gzip (cap ${CORE_CAP_BYTES} B, confirmed)`,
     );
     console.log(
-      `cms-builder react ESM: ${result.sizes.reactEsm}/${caps.reactEsm} bytes gzip (cap ${caps.reactEsm} B, confirmed)`,
+      `cms-builder react ESM: ${result.sizes.reactEsm}/${caps.reactEsm} bytes gzip (baseline ${BASELINE_GZIP.reactEsm} x 1.25 => cap ${caps.reactEsm} B, confirmed)`,
     );
     console.log(
-      `cms-builder react CJS: ${result.sizes.reactCjs}/${caps.reactCjs} bytes gzip (cap ${caps.reactCjs} B, confirmed)`,
+      `cms-builder react CJS: ${result.sizes.reactCjs}/${caps.reactCjs} bytes gzip (baseline ${BASELINE_GZIP.reactCjs} x 1.25 => cap ${caps.reactCjs} B, confirmed)`,
     );
     console.log(
-      `cms-builder react CSS: ${result.sizes.reactCss}/${caps.reactCss} bytes gzip (cap ${caps.reactCss} B, confirmed)`,
+      `cms-builder react CSS: ${result.sizes.reactCss}/${caps.reactCss} bytes gzip (baseline ${BASELINE_GZIP.reactCss} x 1.25 => cap ${caps.reactCss} B, confirmed)`,
     );
   } catch (error) {
     console.error(error);

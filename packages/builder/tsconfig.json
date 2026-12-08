@@ -18,6 +18,5 @@
       "@parker2808/cms-builder/core": ["./src/core/index.ts"]
     }
   },
-  "include": ["src", "vitest.config.ts", "test/setup-vitest.ts"],
-  "exclude": ["vitest.config.ts"]
+  "include": ["src", "vitest.config.ts", "test/setup-vitest.ts"]
 }

@@ -5,7 +5,7 @@ import type { ComponentProps } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { createBlockMetaPort } from './block-meta';
-import { useBuilderPorts, useBuilderState } from './context/builder-context';
+import { useBuilderPermissions, useBuilderPorts, useBuilderState } from './context/builder-context';
 import { PropertiesPanel } from './PropertiesPanel';
 import { testHostCatalog, testHostRegistry } from './test/host-fixtures';
 import { BLOCK_REGISTRY } from './test/host-fixtures';
@@ -112,6 +112,23 @@ it('throws when builder hooks run outside BuilderProvider', () => {
     return null;
   }
   expect(() => render(<Outside />)).toThrow(/BuilderProvider/);
+});
+
+it('useBuilderPermissions reflects host canPublish and canRestore flags', () => {
+  function Probe() {
+    const { canPublish, canRestore } = useBuilderPermissions();
+    return (
+      <span data-testid="flags">
+        {String(canPublish)}/{String(canRestore)}
+      </span>
+    );
+  }
+  renderBuilder(<Probe />, {
+    state: baseState,
+    permissions: { canEdit: true, canPublish: false, canRestore: false },
+  });
+  expect(screen.getByTestId('flags')).toHaveTextContent('false/false');
+  cleanup();
 });
 
 it('passes host ports through BuilderProvider', () => {

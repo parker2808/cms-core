@@ -21,21 +21,28 @@ import '@parker2808/cms-builder/react/styles.css';
 ## Single `./core` instance
 
 The `./react` bundle marks `@parker2808/cms-builder/core` as external. Import both entries from the
-same installed package version so Node and bundlers share one core module (`builderCoreSingleton` in
-`./core`). Do not mix multiple versions or duplicate tarballs.
+same installed package version so Node and bundlers share one core module instance. Do not mix
+multiple versions or duplicate tarballs.
+
+Use either ESM or CJS consistently for both entries in one process. Loading `./core` as ESM and
+`./react` as CJS (or the reverse) can instantiate two separate copies of `./core` and break shared
+state.
+
+Packed tarballs include `package/LICENSE` copied from the repository root LICENSE during `pnpm pack`.
 
 ## Gzip caps (P1-N4)
 
 Measured in `scripts/measure-builder.mjs` on every `pnpm build` (gzip level 9, `mtime: 0`). Build
-fails when any cap is exceeded.
+fails when any cap is exceeded. React and CSS caps are `ceil(measured gzip x 1.25)` from the
+recorded baseline constants in that script. Core caps stay at 8715 B each (confirmed on `main`).
 
 | Artifact | Measured (B) | Cap (B) |
 | --- | ---: | ---: |
-| `dist/core.js` | 6437 | 8715 |
-| `dist/core.cjs` | 7059 | 8715 |
-| `dist/react.js` | 23860 | 29819 |
-| `dist/react.cjs` | 24657 | 30830 |
-| `dist/react/styles.css` | 3798 | 4743 |
+| `dist/core.js` | 6366 | 8715 |
+| `dist/core.cjs` | 6972 | 8715 |
+| `dist/react.js` | 23860 | 29825 |
+| `dist/react.cjs` | 24657 | 30822 |
+| `dist/react/styles.css` | 3798 | 4748 |
 
 Root `@parker2808/cms-core` caps are unchanged.
 
@@ -50,7 +57,9 @@ Hosts supply:
 - `./react` adds `BuilderHostPorts`: `t()` messages (`defaultMessages` is English only; the `values` argument on `BuilderTranslate` is reserved for future interpolation and is ignored by `createDefaultTranslate` today), UI kit, block meta, capability flags, `BuilderDraftPort`, derived `DraftTransport` inside `BuilderHost`, `RecoveryStorage`, optional `listVersions`.
 
 `permissions.canEdit` defaults to **true** when omitted in shell demos and tests. Set `canEdit: false`
-for read-only hosts. `canPublish` and `canRestore` default false when omitted on version actions.
+for read-only hosts. On `BuilderHostInputPorts`, hosts must set `permissions.canPublish` and
+`permissions.canRestore` explicitly. Production hosts usually pass both as `false` unless the user
+may publish or restore.
 
 There is no module singleton registry in this package.
 
@@ -126,3 +135,10 @@ pnpm typecheck
 pnpm test
 pnpm build
 ```
+
+### Packed consumer test
+
+`test/packed-exports.test.mjs` installs the packed tarball into a temp consumer using `file:`
+paths to workspace `react`, `react-dom`, and `zod` (no registry by default). Set
+`CMS_BUILDER_PACKED_CONSUMER_ALLOW_NETWORK=1` to fall back to exact registry versions when local
+`file:` installs fail.

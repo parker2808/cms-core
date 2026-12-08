@@ -147,7 +147,9 @@ it('announces a localized restore failure inside the active VI confirmation', as
   expect(await within(dialog).findByRole('alert')).toHaveTextContent(
     viHostMessages['host.versionConflict'],
   );
-  expect(within(dialog).getByRole('button', { name: 'Hủy' })).toHaveFocus();
+  await waitFor(() => {
+    expect(within(dialog).getByRole('button', { name: 'Hủy' })).toHaveFocus();
+  });
   expect(screen.queryByText('Raw server error')).toBeNull();
 });
 
