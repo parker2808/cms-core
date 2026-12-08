@@ -1,7 +1,9 @@
 # CMS core
 
 Private repository for `@parker2808/cms-core`, the standalone library (`src/`, `test/`,
-`scripts/`). Package layout and boundaries are in
+`scripts/`), the shared builder package (`packages/builder`), and the private Studio app
+(`apps/studio`). Host projects such as lil.p depend on cms-core; cms-core never depends on
+lil.p. Package layout and boundaries are in
 [STRUCTURE.md](STRUCTURE.md) and [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md).
 
 ## Package
@@ -9,6 +11,8 @@ Private repository for `@parker2808/cms-core`, the standalone library (`src/`, `
 | Path | Package | Role |
 | --- | --- | --- |
 | `.` | `@parker2808/cms-core` | Contracts, engine, tree, React server/client subpaths; packed release artifact |
+| `packages/builder` | private | Shared builder logic and React UI |
+| `apps/studio` | private | Studio app, not published |
 
 Public subpaths: `./contracts`, `./engine`, `./tree`, `./react`, `./react/server`,
 and `./theme.css`. Deep export and gate detail: [docs/agent-rules.md](docs/agent-rules.md).

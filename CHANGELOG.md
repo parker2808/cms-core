@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 9 Dec 2026: Document Studio scope and the supersession of the package-only scope. Docs only; no workspace, code, CI, Vercel, database, or deploy change.
+
 - 9 Dec 2026: Add the Studio v2 phased implementation plan (`docs/plans/studio-v2/12-implementation-phases.md`, proposal) and close the round-3 review follow-ups. Docs only.
 - 8 Dec 2026: Revise the Studio v2 plans after round-2 review. Role and status fields are zod-checked strings. The daily housekeeping route requires `CRON_SECRET`. Proposals only. No code, database, Vercel, or deploy change.
 - 8 Dec 2026: Revise the Studio v2 plans after round-1 review. S0 stays docs-only. Expand migrations are classified in CI and in the Production build. Proposals only. No code, database, Vercel, or deploy change.
