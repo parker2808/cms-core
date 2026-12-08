@@ -28,6 +28,15 @@ test('rejects host imports across static, side-effect, re-export, type and dynam
   }
 });
 
+test('root policy rejects bare @parker2808/cms-core package entry import', () => {
+  const root = '/tmp/standalone-cms-core';
+  const file = join(root, 'src', 'entry.ts');
+  assert.equal(
+    scanSource("import type { x } from '@parker2808/cms-core';", file, root).length,
+    1,
+  );
+});
+
 test('allows local modules, peers, built output and package self-references', () => {
   const root = '/tmp/standalone-cms-core';
   const file = join(root, 'src', 'entry.ts');
@@ -108,6 +117,11 @@ test('builder package rejects forbidden imports and allows cms-core subpaths', (
   );
   assert.equal(
     scanSource("import x from '../../apps/web';", file, builderRoot, checkBuilderSpecifier).length,
+    1,
+  );
+  assert.equal(
+    scanSource("import x from '@parker2808/cms-core';", file, builderRoot, checkBuilderSpecifier)
+      .length,
     1,
   );
 });

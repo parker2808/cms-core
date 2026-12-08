@@ -39,8 +39,7 @@ export function checkCmsCoreSpecifier(specifier, file, packageRoot) {
   }
   if (
     specifier.startsWith('@parker2808/') &&
-    !specifier.startsWith('@parker2808/cms-core/') &&
-    specifier !== '@parker2808/cms-core'
+    !specifier.startsWith('@parker2808/cms-core/')
   ) {
     return HOST_PREFIX_FAILURE(specifier, file);
   }
@@ -68,11 +67,6 @@ export function checkBuilderSpecifier(specifier, file, packageRoot) {
     return null;
   }
   return relativeEscape(specifier, file, packageRoot);
-}
-
-/** @deprecated Use checkCmsCoreSpecifier */
-export function checkSpecifier(specifier, file, packageRoot) {
-  return checkCmsCoreSpecifier(specifier, file, packageRoot);
 }
 
 export function scanSource(source, file, packageRoot, checkFn = checkCmsCoreSpecifier) {

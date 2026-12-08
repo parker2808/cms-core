@@ -11,9 +11,13 @@ only port types on `./core`; implementation lands in later B1 slices.
 
 ## Development
 
+Run root `pnpm build` before `pnpm builder:typecheck` or `pnpm builder:test`; those scripts
+read types from the root `dist/` output.
+
 From the repository root:
 
 ```sh
+pnpm build
 pnpm builder:typecheck
 pnpm builder:test
 pnpm builder:build
