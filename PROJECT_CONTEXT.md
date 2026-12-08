@@ -17,8 +17,8 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 - Process rule (Parker, 24 Nov 2026): hands-on fixes follow the standard process; Cursor via T3 writes code and Claude only plans and reviews.
 - Merge, deploy, and production steps still need Parker's explicit approval per [AGENTS.md](AGENTS.md) and COMMON_RULES §3. A coordinator-written go does not replace that approval.
 - **Studio v2 implementation (9 Dec 2026):** S0 scope docs merged at `e4610af`. S1a `./release`
-  core merged at `d084866`. S1b (component config docs, `resolveNodeProps`, delivery client,
-  webhook verify) is in progress on branch `feat/s1b-component-config-delivery`. S1c, S1d, and
+  core merged at `d084866`. S1b component config and delivery merged at `658844b`. S1c `./blocks`
+  and slot-aware `renderTree` is in progress on branch `feat/s1c-blocks-rendertree`. S1d and
   S2 through S11 are not dispatched. `./release` helpers including `createDeliveryClient` and
   `verifyWebhook` are server runtime only, not for browser or edge bundles. Plan index and open
   questions: [docs/plans/studio-v2/README.md](docs/plans/studio-v2/README.md), defaults in

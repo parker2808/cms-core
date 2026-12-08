@@ -44,6 +44,11 @@
       "types": "./dist/release.d.ts",
       "import": "./dist/release.js",
       "require": "./dist/release.cjs"
+    },
+    "./blocks": {
+      "types": "./dist/blocks.d.ts",
+      "import": "./dist/blocks.js",
+      "require": "./dist/blocks.cjs"
     }
   },
   "sideEffects": [
@@ -68,6 +73,9 @@
       ],
       "release": [
         "dist/release.d.ts"
+      ],
+      "blocks": [
+        "dist/blocks.d.ts"
       ]
     }
   },

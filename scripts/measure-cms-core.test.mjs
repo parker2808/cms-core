@@ -27,7 +27,7 @@ test('measures every built entry and rejects a breached combined cap', () => {
     );
     const code = 'export const value = 1;';
     const bytes = gzipSync(code, { level: 9, mtime: 0 }).byteLength;
-    for (const name of ['contracts', 'engine', 'react']) {
+    for (const name of ['contracts', 'engine', 'react', 'blocks']) {
       writeFileSync(join(sourceDir, `${name}.ts`), 'export {};');
       writeFileSync(join(distDir, `${name}.js`), code);
     }
@@ -87,6 +87,31 @@ test('measures every built entry and rejects a breached combined cap', () => {
     assert.throws(() => measure({ sourceDir, distDir, manifest }), /Unexpected unbundled import in release/);
     writeFileSync(join(distDir, 'release.js'), 'import "crypto";\n');
     assert.throws(() => measure({ sourceDir, distDir, manifest }), /Unexpected unbundled import in release/);
+    writeFileSync(
+      manifest,
+      JSON.stringify({
+        exports: { './release': './dist/release.js', './blocks': './dist/blocks.js' },
+        peerDependencies: {
+          react: '^19.0.0',
+          'react-dom': '^19.0.0',
+          zod: '^4.0.0',
+        },
+      }),
+    );
+    writeFileSync(join(distDir, 'release.js'), 'import "zod";\nimport "node:crypto";\n');
+    writeFileSync(join(distDir, 'blocks.js'), 'import "react";\n');
+    assert.throws(() => measure({ sourceDir, distDir, manifest }), /Unexpected unbundled import in blocks/);
+    writeFileSync(join(distDir, 'blocks.js'), code);
+    assert.throws(
+      () =>
+        measure({
+          sourceDir,
+          distDir,
+          manifest,
+          limits: { browser: bytes * 10, react: bytes * 10, release: bytes * 10, blocks: bytes - 1 },
+        }),
+      /blocks exceeds/,
+    );
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }

@@ -19,11 +19,16 @@ export type TreeErrorCode =
   | 'DUPLICATE_ID'
   | 'TREE_LIMIT'
   | 'INVALID_PROPS'
-  | 'HEADING_RULE';
+  | 'HEADING_RULE'
+  | 'DUPLICATE_SLOT'
+  | 'MISSING_REQUIRED_SLOT'
+  | 'INVALID_SLOTS_MAP';
 export type TreeResult<Value> =
   { ok: true; value: Value } | { ok: false; code: TreeErrorCode; input: unknown; nodeId?: string };
 export type ComponentRegistration = { props: z.ZodType; role?: 'h1' | 'required' | 'optional' };
 export type ComponentRegistry = Readonly<Record<string, ComponentRegistration>>;
+
+const SLOT_BREAKPOINT_IDENTITY_KEYS = ['name', 'required', 'providesH1'] as const;
 
 const layoutSchemas: Record<string, z.ZodType> = {
   page: z.strictObject({}),
@@ -202,6 +207,17 @@ export function readTree(
             return { code: 'INVALID_PROPS', nodeId: node.id };
         }
       }
+      if (node.type === 'component' && node.componentType === 'slot') {
+        for (const breakpoint of ['mobile', 'tablet', 'desktop'] as const) {
+          const override = props[breakpoint];
+          if (
+            override &&
+            SLOT_BREAKPOINT_IDENTITY_KEYS.some((key) => Object.hasOwn(override, key))
+          ) {
+            return { code: 'INVALID_PROPS', nodeId: node.id };
+          }
+        }
+      }
     }
     const children =
       node.type === 'page'
@@ -234,6 +250,7 @@ export function validateTreeForPublish(
   if (!draft.ok) return draft;
   const present = new Set<string>();
   const headingCounts = { mobile: 0, tablet: 0, desktop: 0 };
+  const slotNames = new Set<string>();
   let builderComponents = 0;
   const stack: TreeNode[] = [draft.value.root];
   while (stack.length) {
@@ -243,11 +260,17 @@ export function validateTreeForPublish(
         return { ok: false, code: 'HEADING_RULE', input, nodeId: node.id };
       builderComponents += 1;
       present.add(node.componentType);
+      if (node.componentType === 'slot') {
+        const name = String(resolveResponsive(node.responsive, 'mobile').name);
+        if (slotNames.has(name)) return { ok: false, code: 'DUPLICATE_SLOT', input, nodeId: node.id };
+        slotNames.add(name);
+      }
       for (const breakpoint of ['mobile', 'tablet', 'desktop'] as const) {
+        const resolved = resolveResponsive(node.responsive, breakpoint);
         if (
           registry[node.componentType]?.role === 'h1' ||
-          (node.componentType === 'heading' &&
-            resolveResponsive(node.responsive, breakpoint).level === 1)
+          (node.componentType === 'heading' && resolved.level === 1) ||
+          (node.componentType === 'slot' && resolved.providesH1 === true)
         )
           headingCounts[breakpoint] += 1;
       }

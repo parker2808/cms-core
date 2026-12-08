@@ -22,14 +22,14 @@ test('packed tarball installs with only subpath exports', { timeout: 60_000 }, (
     })
       .trim()
       .split('\n');
-    assert.equal(packedFiles.length, 30);
+    assert.equal(packedFiles.length, 34);
     assert.deepEqual(packedFiles, [...new Set(packedFiles)]);
     assert.ok(packedFiles.includes('package/package.json'));
     assert.ok(packedFiles.includes('package/README.md'));
     assert.ok(packedFiles.includes('package/LICENSE'));
     assert.ok(
       packedFiles.every((path) =>
-        /^(?:package\/(?:package\.json|README\.md|LICENSE)|package\/dist\/(?:[^/]+|release\.(?:js|cjs|d\.ts|d\.cts)|react\/server\.(?:js|cjs|d\.ts|d\.cts)))$/.test(path),
+        /^(?:package\/(?:package\.json|README\.md|LICENSE)|package\/dist\/(?:[^/]+|release\.(?:js|cjs|d\.ts|d\.cts)|blocks\.(?:js|cjs|d\.ts|d\.cts)|react\/server\.(?:js|cjs|d\.ts|d\.cts)))$/.test(path),
       ),
     );
     const consumerDirectory = join(scratchDirectory, 'consumer');
@@ -61,7 +61,7 @@ import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const packageName = '@parker2808/cms-core';
-for (const subpath of ['contracts', 'engine', 'tree', 'react', 'react/server', 'release', 'theme.css']) {
+for (const subpath of ['contracts', 'engine', 'tree', 'react', 'react/server', 'release', 'blocks', 'theme.css']) {
   const specifier = packageName + '/' + subpath;
   const esmPath = fileURLToPath(import.meta.resolve(specifier));
   const cjsPath = require.resolve(specifier);

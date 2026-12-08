@@ -22,8 +22,14 @@ the package is not published to a public registry. The host applications are not
 switched to this artifact by this release.
 
 `@parker2808/cms-core` exports independently built ESM/CJS subpaths:
-`./contracts`, `./engine`, `./tree`, `./react`, `./react/server`, `./release`, and
-`./theme.css`. S1a and S1b add `./release` (Studio v2 phase S1): release envelope parsing,
+`./contracts`, `./engine`, `./tree`, `./react`, `./react/server`, `./release`,
+`./blocks`, and `./theme.css`. S1c adds `./blocks` (schema-only generic blocks
+`page-header`, `prose`, `cta-band`, `slot`, pure `renderTree`, slot map guards,
+`FORBIDDEN_SLOT_KEYS`, `localizedTextRequiredSchema`, `genericBlockPropSchemas`, and
+tree errors `DUPLICATE_SLOT`, `MISSING_REQUIRED_SLOT`, `INVALID_SLOTS_MAP`). React
+`renderTree` accepts optional `slots` and renders `slot` nodes only; `page-header`
+counts as H1 in `genericComponentRegistry` for publish checks. S1a and S1b add
+`./release` (Studio v2 phase S1): release envelope parsing,
 token schema and CSS helpers, component config zod docs, `resolveNodeProps`,
 `createDeliveryClient`, and `verifyWebhook`. It stays React-free and is server runtime only
 (Node.js 22+ per root `engines`, `node:crypto` for checksums; not browser or edge bundles). B4 provides generic Zod
@@ -46,8 +52,8 @@ register domain widgets through `widgetKinds` and supply their own controls.
 React 19, React DOM 19 and Zod 4 are peers (also local development dependencies for package tests).
 
 D1's opt-in `./tree` ESM/CJS/types subpath exports bounded versioned tree
-schemas, `readTree` for incomplete drafts, `validateTreeForPublish` for H1 and
-required content, migration and lossless legacy conversion helpers, responsive
+schemas, `readTree` for incomplete drafts, `validateTreeForPublish` for H1 (including
+`providesH1` on `slot` nodes), required registry roles, migration and lossless legacy conversion helpers, responsive
 resolution and typed registry/errors. Depth, size and node limits are checked
 before recursive parsing; mobile grids may have one column. Hosts own persistence
 and must validate drafts separately from publication. See the

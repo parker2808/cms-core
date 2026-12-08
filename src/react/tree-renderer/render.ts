@@ -1,3 +1,5 @@
+import { mergeComponentRegistry } from '../../blocks/registry';
+import { prepareSlotsForRender } from '../../blocks/slots';
 import {
   type ComponentNode,
   type ComponentRegistry,
@@ -16,6 +18,7 @@ type Properties = ResponsiveProps['base'];
 export type TreeRenderOptions<Node> = {
   input: unknown;
   registry?: ComponentRegistry;
+  slots?: Record<string, Node | null | undefined>;
   labels: { unsupported: string };
   createElement: (
     tag: string,
@@ -88,12 +91,32 @@ function responsiveContent<Node>(
   );
 }
 
+function slotContent<Node>(node: ComponentNode, options: TreeRenderOptions<Node>): Node {
+  const props = resolveResponsive(node.responsive, 'mobile');
+  const slotName = String(props.name);
+  const slots = options.slots;
+  const content =
+    slots && Object.hasOwn(slots, slotName) ? slots[slotName] : undefined;
+  const minHeight = String(props.minHeight);
+  return options.createElement(
+    'div',
+    {
+      className: `cms-tree__slot cms-tree__slot--${minHeight}`,
+      'data-slot-name': slotName,
+    },
+    content ?? null,
+  );
+}
+
 function renderComponent<Node>(
   node: ComponentNode,
   options: TreeRenderOptions<Node>,
 ): Node | Node[] {
   if (node.componentType === 'heading') {
     return headingContent(node, options);
+  }
+  if (node.componentType === 'slot') {
+    return slotContent(node, options);
   }
   return responsiveContent(node, options, (props) => {
     const custom = options.components?.[node.componentType];
@@ -199,13 +222,31 @@ function renderNode<Node>(node: TreeNode, options: TreeRenderOptions<Node>): Nod
 }
 
 export function renderTree<Node>(options: TreeRenderOptions<Node>): TreeRenderResult<Node> {
-  const result = readTree(options.input, options.registry);
+  const registry = mergeComponentRegistry(options.registry);
+  const result = readTree(options.input, registry);
   const warning = options.createElement(
     'aside',
     { role: 'status', className: 'cms-tree__warning' },
     options.labels.unsupported,
   );
   if (!result.ok) return { ...result, content: warning };
+  const slotPrep = prepareSlotsForRender(result.value, options.slots);
+  if (!slotPrep.ok) {
+    return {
+      ok: false,
+      code: slotPrep.code,
+      input: options.input,
+      nodeId: slotPrep.nodeId,
+      content: warning,
+    };
+  }
+  const renderOptions: TreeRenderOptions<Node> = {
+    ...options,
+    registry,
+    ...(options.slots !== undefined
+      ? { slots: slotPrep.slots as Record<string, Node | null | undefined> }
+      : {}),
+  };
   if (options.components?.heading) {
     return { ok: false, code: 'RENDER_FAILED', input: options.input, content: warning };
   }
@@ -234,7 +275,11 @@ export function renderTree<Node>(options: TreeRenderOptions<Node>): TreeRenderRe
     else if (node.type === 'grid') pending.push(...node.items);
   }
   try {
-    return { ok: true, document: result.value, content: renderNode(result.value.root, options) };
+    return {
+      ok: true,
+      document: result.value,
+      content: renderNode(result.value.root, renderOptions),
+    };
   } catch (error) {
     return {
       ok: false,

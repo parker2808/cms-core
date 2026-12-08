@@ -7,6 +7,7 @@ import { URL } from 'node:url';
 test('root package specifier is not exported for ESM or CommonJS', () => {
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.deepEqual(Object.keys(manifest.exports).sort(), [
+    './blocks',
     './contracts',
     './engine',
     './react',
@@ -23,7 +24,7 @@ test('root package specifier is not exported for ESM or CommonJS', () => {
 
 test('built subpaths resolve independently with their expected exports', async () => {
   const require = createRequire(import.meta.url);
-  for (const subpath of ['contracts', 'engine', 'tree', 'react', 'release']) {
+  for (const subpath of ['blocks', 'contracts', 'engine', 'tree', 'react', 'release']) {
     const specifier = `@parker2808/cms-core/${subpath}`;
     assert.match(require.resolve(specifier), new RegExp(`/dist/${subpath}\\.cjs$`));
     assert.match(import.meta.resolve(specifier), new RegExp(`/dist/${subpath}\\.js$`));
@@ -50,6 +51,10 @@ test('built subpaths resolve independently with their expected exports', async (
       assert.equal(typeof entry.readRelease, 'function');
       assert.equal(typeof entry.TOKEN_SCHEMA, 'object');
       assert.equal(typeof required.readRelease, 'function');
+    } else if (subpath === 'blocks') {
+      assert.equal(typeof entry.renderTree, 'function');
+      assert.equal(typeof entry.genericComponentRegistry, 'object');
+      assert.equal(typeof required.renderTree, 'function');
     }
     assert.match(
       readFileSync(new URL(`../dist/${subpath}.d.ts`, import.meta.url), 'utf8'),

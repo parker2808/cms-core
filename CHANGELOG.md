@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 9 Dec 2026 (S1c): Add `./blocks` with schema-only generic blocks `page-header`, `prose`,
+  `cta-band`, and `slot`; pure `renderTree` with slot map guards; `validateTreeForPublish`
+  counts `providesH1`; React `renderTree` accepts `slots`. Additive export map and 8 KiB gzip
+  cap for `./blocks`; no version bump.
 - 9 Dec 2026 (S1b): Add component config zod docs (`ComponentConfigDoc`, `ComponentOverrideDoc`,
   `STUDIO_COMPONENTS`), `resolveNodeProps`, `createDeliveryClient`, and `verifyWebhook` on
   `./release` (server runtime only). Tighten release bundle import allowlist to `zod` and
