@@ -22,7 +22,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['test/**/*.{js,mjs}'],
+    files: ['scripts/**/*.{js,mjs}', 'test/**/*.{js,mjs}'],
     languageOptions: { globals: { console: 'readonly', process: 'readonly' } },
   },
   eslintConfigPrettier,

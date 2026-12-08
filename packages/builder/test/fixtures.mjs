@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { mergeBuilderRegistry } from '../dist/core.js';
 
 /** Host component kind names used by fixture catalog tests (not imported from any host repo). */
-export const HOST_COMPONENT_KINDS = [
+export const HOST_COMPONENT_KINDS = Object.freeze([
   'hero',
   'page-header',
   'cta-band',
@@ -24,18 +24,37 @@ export const HOST_COMPONENT_KINDS = [
   'projects-browser',
   'notes-browser',
   'contact-form',
-];
+]);
 
-const hostDefaultsMap = Object.fromEntries(
-  HOST_COMPONENT_KINDS.map((kind) => [kind, { title: `Fixture ${kind}` }]),
+function isZodSchema(value) {
+  return value !== null && typeof value === 'object' && typeof value.safeParse === 'function';
+}
+
+function deepFreezePlain(value) {
+  if (value === null || typeof value !== 'object' || isZodSchema(value)) {
+    return value;
+  }
+  if (!Object.isFrozen(value)) {
+    Object.freeze(value);
+  }
+  for (const key of Reflect.ownKeys(value)) {
+    deepFreezePlain(value[key]);
+  }
+  return value;
+}
+
+const hostDefaultsMap = deepFreezePlain(
+  Object.fromEntries(
+    HOST_COMPONENT_KINDS.map((kind) => [kind, deepFreezePlain({ title: `Fixture ${kind}` })]),
+  ),
 );
 
-export const testCatalog = {
+export const testCatalog = deepFreezePlain({
   hostComponentKinds: HOST_COMPONENT_KINDS,
   hostDefaults(componentType) {
     return hostDefaultsMap[componentType];
   },
-};
+});
 
 const hostRegistryEntries = Object.fromEntries(
   HOST_COMPONENT_KINDS.map((kind) => [
@@ -65,7 +84,12 @@ export function createMemoryStorage() {
   };
 }
 
-export const emptyDocument = {
+export const emptyDocument = deepFreezePlain({
   schemaVersion: 1,
-  root: { id: 'page', type: 'page', responsive: { base: {} }, sections: [] },
-};
+  root: {
+    id: 'page',
+    type: 'page',
+    responsive: { base: {} },
+    sections: [],
+  },
+});
