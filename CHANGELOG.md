@@ -5,6 +5,10 @@
 Package version in `package.json` is `0.2.0` after S1e. Parker deferred git tag,
 `release-asset.yml` publish, and registry steps until the full Studio v2 plan is ready.
 
+- 9 Dec 2026 (B2c): Add `BuilderHost` and `BuilderVersionActions` under
+  `packages/builder/src/react/host` with injected `BuilderDraftPort`, capability flags,
+  recovery and version flows, host message keys, and `cms-builder-host-*` styles. Port lil.p
+  `BuilderHost` vitest cases plus SSR and inline-port stability regressions.
 - 9 Dec 2026 (B2b, review round 2): SSR-safe viewport via `useSyncExternalStore`, stable properties
   sheet focus, read-only layers keyboard, host `children` composition API, neutral brand messages,
   kit Escape guard tests with cancel events, and built-in vs kit sheet docs.

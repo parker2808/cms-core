@@ -19,8 +19,9 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 - **Studio v2 implementation (9 Dec 2026):** S0 scope docs and S1 merged on `main`. B1 (core, cap,
   trial pack) merged on `main`. B2a (`./react` foundation and `PropertiesPanel`) merged on `main`
   (`#36`). B2b (`BuilderShell` compound layout, shell CSS, kit Sheet inspector, Escape once on
-  default modals) is on `feat/builder-b2b-shell` (PR #37, review round 2 queued). S2 through S11 are
-  not dispatched.
+  default modals) merged on `main` (`#37`). B2c (`BuilderHost`, `BuilderVersionActions`, host
+  session ports, version and recovery tests) is in progress on `feat/builder-b2c-host`. S2 through
+  S11 are not dispatched.
   `./release` and `./blocks/server`
   are server runtime only (remark/rehype deps are not browser bundled). `./release` helpers
   including `createDeliveryClient` and `verifyWebhook` are server runtime only, not for browser or

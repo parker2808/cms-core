@@ -14,6 +14,8 @@ export {
   useBuilderState,
   useBuilderUi,
 } from './context/builder-context';
+export { BuilderHost, type BuilderHostProps } from './host/BuilderHost';
+export { BuilderVersionActions } from './host/BuilderVersionActions';
 export { createDefaultTranslate, defaultMessages } from './messages/default-messages';
 export type {
   BuilderBlockMetaPort,
@@ -28,6 +30,7 @@ export type {
   BuilderVersionListItem,
   ListVersionsFn,
 } from './ports';
+export type { BuilderDraftPort, BuilderHostInputPorts } from './ports';
 export { PropertiesPanel, type PropertiesPanelProps } from './PropertiesPanel';
 export {
   type BuilderMount,
