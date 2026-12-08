@@ -1,3 +1,4 @@
+/* global AbortController, AbortSignal, setTimeout */
 import assert from 'node:assert/strict';
 import { createHash, createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
