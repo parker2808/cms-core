@@ -30,7 +30,6 @@ afterEach(() => {
 function renderSession(permissions: BuilderPermissions) {
   const draft = createHostTestDraft();
   vi.mocked(draft.load).mockResolvedValue({ mode: 'tree', revision: '8', tree: emptyTree });
-  const ports = createHostTestPorts({ draft, permissions });
   const hook = renderHook(
     ({ perms }) =>
       useBuilderHostSession({
@@ -71,7 +70,9 @@ it('blocks applyRecovery when canEdit is false', async () => {
     ...emptyTree,
     root: {
       ...emptyTree.root,
-      sections: [{ id: 's1', type: 'section', responsive: { base: {} }, content: [] }],
+      sections: [
+        { id: 's1', type: 'section' as const, responsive: { base: {} }, content: [] },
+      ],
     },
   };
   localStorage.setItem(
@@ -207,7 +208,13 @@ it('blocks property edits and mutating composition when canEdit is false', async
   await waitFor(() => expect(result.current.mode).toBe('active'));
   expect(
     result.current.onEdit(
-      { type: 'set', path: ['root', 'sections'], value: [] },
+      {
+        kind: 'property',
+        nodeId: 'page',
+        breakpoint: 'base',
+        key: 'className',
+        value: 'x',
+      },
       false,
     ),
   ).toBe('INVALID_TREE');

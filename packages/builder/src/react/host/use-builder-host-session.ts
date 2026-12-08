@@ -81,10 +81,9 @@ export function useBuilderHostSession({
       ? { tree: bootstrapDraft.tree, revision: bootstrapDraft.revision }
       : undefined;
 
-  const history = useRef<TreeHistory | null>(null);
-  if (history.current === null) {
-    history.current = initialHistory(localStudy, bootstrapSnapshot);
-  }
+  const history = useState(() => ({
+    current: initialHistory(localStudy, bootstrapSnapshot),
+  }))[0];
   const [propertyDrafts] = useState(() => new Map<string, PropertyDraft>());
   const [state, setState] = useState({
     document: history.current.document,
