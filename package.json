@@ -93,9 +93,10 @@
     "check:deps": "node scripts/check-deps.mjs && node --test scripts/check-deps.test.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "pnpm build && node --test test/*.test.mjs scripts/*.test.mjs",
-    "builder:typecheck": "pnpm --filter ./packages/builder typecheck",
-    "builder:test": "pnpm --filter ./packages/builder test",
-    "builder:build": "pnpm --filter ./packages/builder build"
+    "builder:lint": "pnpm --filter ./packages/builder lint",
+    "builder:typecheck": "pnpm build && pnpm --filter ./packages/builder typecheck",
+    "builder:test": "pnpm build && pnpm --filter ./packages/builder test",
+    "builder:build": "pnpm build && pnpm --filter ./packages/builder build"
   },
   "peerDependencies": {
     "react": "^19.0.0",

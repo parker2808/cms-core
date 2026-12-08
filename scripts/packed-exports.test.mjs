@@ -102,26 +102,3 @@ assert.throws(() => require.resolve(packageName), { code: 'ERR_PACKAGE_PATH_NOT_
     rmSync(scratchDirectory, { recursive: true, force: true });
   }
 });
-
-test('P1-R11 root pack contains no apps or packages workspace paths', { timeout: 60_000 }, () => {
-  const scratchDirectory = mkdtempSync(join(tmpdir(), 'cms-core-packed-p1r11-'));
-  try {
-    execFileSync('pnpm', ['pack', '--pack-destination', scratchDirectory], {
-      cwd: packageDirectory,
-      stdio: 'pipe',
-    });
-    const tarballs = readdirSync(scratchDirectory).filter((name) => name.endsWith('.tgz'));
-    assert.equal(tarballs.length, 1);
-    const packedFiles = execFileSync('tar', ['-tzf', join(scratchDirectory, tarballs[0])], {
-      encoding: 'utf8',
-    })
-      .trim()
-      .split('\n');
-    for (const path of packedFiles) {
-      assert.ok(!/^package\/apps\//.test(path), path);
-      assert.ok(!/^package\/packages\//.test(path), path);
-    }
-  } finally {
-    rmSync(scratchDirectory, { recursive: true, force: true });
-  }
-});

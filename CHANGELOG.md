@@ -5,6 +5,12 @@
 Package version in `package.json` is `0.2.0` after S1e. Parker deferred git tag,
 `release-asset.yml` publish, and registry steps until the full Studio v2 plan is ready.
 
+- 9 Dec 2026 (B1b): Move lil.p builder pure logic into `packages/builder` (`./core`): canvas,
+  history, layers keyboard, properties editor model, palette catalog, autosave recovery and
+  transport with injected `ComponentRegistry`, `BlockCatalog`, and transport loaders. Add builder
+  eslint, `builder:lint`, and node:test coverage ported from lil.p. Root `builder:*` scripts run
+  `pnpm build` first.
+
 - 9 Dec 2026 (B1a): Add pnpm workspace member `packages/builder` (`@parker2808/cms-builder`,
   private) with `./core` type ports (`BuilderRegistry`, `DraftTransport`), per-package
   dependency-boundary checks, root `builder:*` scripts, and P1-R11 packed-tarball exclusions for
