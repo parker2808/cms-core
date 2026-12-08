@@ -16,11 +16,10 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 - lil.p merged C3 (`77a1350`, 5 Dec 2026): removes in-repo `packages/cms-core`, pins `vendor/cms-core/parker2808-cms-core-0.1.0.tgz` (`v0.1.0`, SHA-256 checked). Consumer switch only — not a production cutover.
 - Process rule (Parker, 24 Nov 2026): hands-on fixes follow the standard process; Cursor via T3 writes code and Claude only plans and reviews.
 - Merge, deploy, and production steps still need Parker's explicit approval per [AGENTS.md](AGENTS.md) and COMMON_RULES §3. A coordinator-written go does not replace that approval.
-- **Studio v2 implementation (9 Dec 2026):** S0 scope docs merged at `e4610af`. S1a `./release`
-  core merged at `d084866`. S1b component config and delivery merged at `658844b`. S1c `./blocks`
-  and slot-aware `renderTree` merged at `21220b1`. S1d `./blocks/server` prose renderer merged at
-  `c002510`. S1e (labels, `package.json` `0.2.0`, no tag or publish) is in progress on branch
-  `feat/s1e-labels-version`. S2 through S11 are not dispatched. `./release` and `./blocks/server`
+- **Studio v2 implementation (9 Dec 2026):** S0 scope docs merged at `e4610af`. S1a through S1e
+  merged at `af8971d` (labels, `package.json` `0.2.0`, no tag or publish). B1 workspace skeleton
+  (B1a) is in progress on branch `feat/builder-b1a-workspace-skeleton`. S2 through S11 are not
+  dispatched. `./release` and `./blocks/server`
   are server runtime only (remark/rehype deps are not browser bundled). `./release` helpers
   including `createDeliveryClient` and `verifyWebhook` are server runtime only, not for browser or
   edge bundles. Plan index and open questions:

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -7,27 +7,75 @@ import ts from 'typescript';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-export function checkSpecifier(specifier, file, packageRoot) {
-  if (
+const HOST_PREFIX_FAILURE = (specifier, file) =>
+  `${file}: host or external-package import ${specifier}`;
+const ESCAPE_FAILURE = (specifier, file) =>
+  `${file}: import escapes the package (${specifier})`;
+
+function isHostOrMonorepoSpecifier(specifier) {
+  return (
+    specifier === 'lil.p' ||
+    specifier.startsWith('lil.p/') ||
     specifier.startsWith('@portfolio/') ||
-    (specifier.startsWith('@parker2808/') && !specifier.startsWith('@parker2808/cms-core/')) ||
     specifier.startsWith('@/') ||
     specifier.startsWith('apps/') ||
     specifier.startsWith('packages/') ||
     specifier.startsWith('file:')
-  ) {
-    return `${file}: host or external-package import ${specifier}`;
-  }
-  if (specifier.startsWith('.')) {
-    const destination = relative(packageRoot, resolve(dirname(file), specifier));
-    if (destination === '..' || destination.startsWith(`..${sep}`) || isAbsolute(destination)) {
-      return `${file}: import escapes the package (${specifier})`;
-    }
+  );
+}
+
+function relativeEscape(specifier, file, packageRoot) {
+  if (!specifier.startsWith('.')) return null;
+  const destination = relative(packageRoot, resolve(dirname(file), specifier));
+  if (destination === '..' || destination.startsWith(`..${sep}`) || isAbsolute(destination)) {
+    return ESCAPE_FAILURE(specifier, file);
   }
   return null;
 }
 
-export function scanSource(source, file, packageRoot) {
+export function checkCmsCoreSpecifier(specifier, file, packageRoot) {
+  if (isHostOrMonorepoSpecifier(specifier)) {
+    return HOST_PREFIX_FAILURE(specifier, file);
+  }
+  if (
+    specifier.startsWith('@parker2808/') &&
+    !specifier.startsWith('@parker2808/cms-core/') &&
+    specifier !== '@parker2808/cms-core'
+  ) {
+    return HOST_PREFIX_FAILURE(specifier, file);
+  }
+  return relativeEscape(specifier, file, packageRoot);
+}
+
+const BUILDER_BARE_IMPORTS = new Set(['react', 'react-dom', 'zod']);
+
+export function checkBuilderSpecifier(specifier, file, packageRoot) {
+  if (specifier.startsWith('node:')) return null;
+  if (isHostOrMonorepoSpecifier(specifier)) {
+    return HOST_PREFIX_FAILURE(specifier, file);
+  }
+  if (specifier.startsWith('@parker2808/')) {
+    if (!specifier.startsWith('@parker2808/cms-core/')) {
+      return HOST_PREFIX_FAILURE(specifier, file);
+    }
+    return null;
+  }
+  if (!specifier.startsWith('.')) {
+    const bare = specifier.split('/')[0];
+    if (!BUILDER_BARE_IMPORTS.has(bare)) {
+      return HOST_PREFIX_FAILURE(specifier, file);
+    }
+    return null;
+  }
+  return relativeEscape(specifier, file, packageRoot);
+}
+
+/** @deprecated Use checkCmsCoreSpecifier */
+export function checkSpecifier(specifier, file, packageRoot) {
+  return checkCmsCoreSpecifier(specifier, file, packageRoot);
+}
+
+export function scanSource(source, file, packageRoot, checkFn = checkCmsCoreSpecifier) {
   const syntax = /\.[cm]?tsx?$/.test(file) ? ts.ScriptKind.TS : ts.ScriptKind.JS;
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, syntax);
   const failures = [];
@@ -50,7 +98,7 @@ export function scanSource(source, file, packageRoot) {
       argument = node.arguments[0];
     }
     if (argument && ts.isStringLiteralLike(argument)) {
-      const failure = checkSpecifier(argument.text, file, packageRoot);
+      const failure = checkFn(argument.text, file, packageRoot);
       if (failure) failures.push(failure);
     }
     ts.forEachChild(node, visit);
@@ -59,9 +107,8 @@ export function scanSource(source, file, packageRoot) {
   return failures;
 }
 
-export function checkDependencies(packageRoot = root) {
+function checkCmsCoreManifest(manifest) {
   const failures = [];
-  const manifest = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'));
   for (const section of [
     'dependencies',
     'devDependencies',
@@ -80,22 +127,86 @@ export function checkDependencies(packageRoot = root) {
       }
     }
   }
-  const pending = ['src', 'test', 'scripts'].map((directory) => join(packageRoot, directory));
-  while (pending.length) {
-    const directory = pending.pop();
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const file = join(directory, entry.name);
-      if (entry.isDirectory()) pending.push(file);
-      else if (entry.isFile() && /\.[cm]?[jt]sx?$/.test(entry.name)) {
-        failures.push(...scanSource(readFileSync(file, 'utf8'), file, packageRoot));
+  return failures;
+}
+
+function checkBuilderManifest(manifest) {
+  const failures = [];
+  for (const section of [
+    'dependencies',
+    'devDependencies',
+    'peerDependencies',
+    'optionalDependencies',
+  ]) {
+    for (const [name, version] of Object.entries(manifest[section] ?? {})) {
+      if (name.startsWith('@portfolio/') || name === 'lil.p' || name.startsWith('lil.p/')) {
+        failures.push(`${section}: package-specific dependency ${name}`);
+        continue;
+      }
+      if (name === '@parker2808/cms-core') {
+        if (section === 'dependencies' && version === 'workspace:*') continue;
+        if (version.startsWith('workspace:') || version.startsWith('link:') || version.startsWith('file:')) {
+          failures.push(`${section}: package-specific dependency ${name}`);
+        }
+        continue;
+      }
+      if (name.startsWith('@parker2808/')) {
+        failures.push(`${section}: package-specific dependency ${name}`);
+        continue;
+      }
+      if (version.startsWith('workspace:') || version.startsWith('link:') || version.startsWith('file:')) {
+        failures.push(`${section}: package-specific dependency ${name}`);
       }
     }
   }
   return failures;
 }
 
+function scanPackageTree(packageRoot, checkFn) {
+  const failures = [];
+  const pending = ['src', 'test', 'scripts']
+    .map((directory) => join(packageRoot, directory))
+    .filter((directory) => existsSync(directory));
+  while (pending.length) {
+    const directory = pending.pop();
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const file = join(directory, entry.name);
+      if (entry.isDirectory()) pending.push(file);
+      else if (entry.isFile() && /\.[cm]?[jt]sx?$/.test(entry.name)) {
+        failures.push(
+          ...scanSource(readFileSync(file, 'utf8'), file, packageRoot, checkFn),
+        );
+      }
+    }
+  }
+  return failures;
+}
+
+export function checkDependencies(packageRoot = root, policy = 'cms-core') {
+  const manifest = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'));
+  const manifestFailures =
+    policy === 'builder' ? checkBuilderManifest(manifest) : checkCmsCoreManifest(manifest);
+  const checkFn = policy === 'builder' ? checkBuilderSpecifier : checkCmsCoreSpecifier;
+  return [...manifestFailures, ...scanPackageTree(packageRoot, checkFn)];
+}
+
+export function checkAllDependencyBoundaries(workspaceRoot = root) {
+  const targets = [{ dir: workspaceRoot, policy: 'cms-core' }];
+  const builderRoot = join(workspaceRoot, 'packages/builder');
+  if (existsSync(join(builderRoot, 'package.json'))) {
+    targets.push({ dir: builderRoot, policy: 'builder' });
+  }
+  const failures = [];
+  for (const { dir, policy } of targets) {
+    for (const failure of checkDependencies(dir, policy)) {
+      failures.push(failure);
+    }
+  }
+  return failures;
+}
+
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
-  const failures = checkDependencies();
+  const failures = checkAllDependencyBoundaries();
   if (failures.length) {
     console.error(`cms-core dependency boundary failed:\n${failures.join('\n')}`);
     process.exitCode = 1;

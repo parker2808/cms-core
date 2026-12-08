@@ -32,6 +32,18 @@ test('packed tarball installs with only subpath exports', { timeout: 60_000 }, (
         /^(?:package\/(?:package\.json|README\.md|LICENSE)|package\/dist\/(?:[^/]+|release\.(?:js|cjs|d\.ts|d\.cts)|blocks\.(?:js|cjs|d\.ts|d\.cts)|blocks\/server\.(?:js|cjs|d\.ts|d\.cts)|react\/server\.(?:js|cjs|d\.ts|d\.cts)))$/.test(path),
       ),
     );
+    assert.ok(
+      packedFiles.every(
+        (path) => !path.includes('/apps/') && !path.startsWith('package/apps/'),
+      ),
+      'P1-R11: packed tarball must not include apps/',
+    );
+    assert.ok(
+      packedFiles.every(
+        (path) => !path.includes('/packages/') && !path.startsWith('package/packages/'),
+      ),
+      'P1-R11: packed tarball must not include packages/',
+    );
     const consumerDirectory = join(scratchDirectory, 'consumer');
     mkdirSync(consumerDirectory);
     writeFileSync(
@@ -86,6 +98,29 @@ assert.throws(() => require.resolve(packageName), { code: 'ERR_PACKAGE_PATH_NOT_
       ).name,
       '@parker2808/cms-core',
     );
+  } finally {
+    rmSync(scratchDirectory, { recursive: true, force: true });
+  }
+});
+
+test('P1-R11 root pack contains no apps or packages workspace paths', { timeout: 60_000 }, () => {
+  const scratchDirectory = mkdtempSync(join(tmpdir(), 'cms-core-packed-p1r11-'));
+  try {
+    execFileSync('pnpm', ['pack', '--pack-destination', scratchDirectory], {
+      cwd: packageDirectory,
+      stdio: 'pipe',
+    });
+    const tarballs = readdirSync(scratchDirectory).filter((name) => name.endsWith('.tgz'));
+    assert.equal(tarballs.length, 1);
+    const packedFiles = execFileSync('tar', ['-tzf', join(scratchDirectory, tarballs[0])], {
+      encoding: 'utf8',
+    })
+      .trim()
+      .split('\n');
+    for (const path of packedFiles) {
+      assert.ok(!/^package\/apps\//.test(path), path);
+      assert.ok(!/^package\/packages\//.test(path), path);
+    }
   } finally {
     rmSync(scratchDirectory, { recursive: true, force: true });
   }
