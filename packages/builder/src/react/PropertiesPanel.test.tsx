@@ -1,23 +1,23 @@
-import { cleanup, fireEvent, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
 import {
   applyTreeOperation,
   createTreeHistory,
   endTreeTyping,
   readTree,
-  undoTreeHistory,
   type TreeDocument,
   type TreeNode,
   type TreeOperation,
+  undoTreeHistory,
 } from '@parker2808/cms-core/tree';
+import { cleanup, fireEvent, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { type ReactElement,useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useState, type ReactElement } from 'react';
 
 import type { BuilderState } from '../core/canvas/commands';
 import { commitProperty } from '../core/history/adapter';
 import { newNode } from '../core/palette/catalog';
-import { mergeBuilderRegistry } from '../core/properties/registry';
 import { propertyFields } from '../core/properties/editor-model';
+import { mergeBuilderRegistry } from '../core/properties/registry';
 import { PropertiesPanel, type PropertyDraft } from './PropertiesPanel';
 import {
   BLOCK_REGISTRY,

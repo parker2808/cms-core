@@ -3,12 +3,12 @@ import type { ComponentProps } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import type { BuilderState } from '../core/canvas/commands';
+import { createBlockMetaPort } from './block-meta';
 import { useBuilderState } from './context/builder-context';
 import { PropertiesPanel } from './PropertiesPanel';
-import { defaultUiKit } from './ui/default-ui-kit';
 import { testHostCatalog, testHostRegistry } from './test/host-fixtures';
 import { renderBuilder } from './test/render-builder';
-import { createBlockMetaPort } from './block-meta';
+import { defaultUiKit } from './ui/default-ui-kit';
 
 afterEach(() => {
   cleanup();

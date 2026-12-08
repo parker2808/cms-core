@@ -2,13 +2,13 @@ import {
   cloneElement,
   createContext,
   isValidElement,
+  type ReactElement,
+  type ReactNode,
   use,
   useCallback,
   useId,
   useRef,
   useState,
-  type ReactElement,
-  type ReactNode,
 } from 'react';
 
 import type {
@@ -115,7 +115,8 @@ export function DefaultSelectTrigger({
   );
 }
 
-export function DefaultSelectValue(_props: BuilderSelectValueProps) {
+export function DefaultSelectValue(_unused: BuilderSelectValueProps) {
+  void _unused;
   const ctx = useSelectContext();
   return <span className="cms-builder-select-value">{ctx.value}</span>;
 }

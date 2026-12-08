@@ -1,6 +1,10 @@
-export { createBlockMetaPort, type CreateBlockMetaOptions } from './block-meta';
+export { type CreateBlockMetaOptions,createBlockMetaPort } from './block-meta';
 export {
+  type BuilderActions,
+  type BuilderMeta,
   BuilderProvider,
+  type BuilderProviderProps,
+  type PropertyDraft,
   useBuilderActions,
   useBuilderBlockMeta,
   useBuilderI18n,
@@ -9,13 +13,8 @@ export {
   useBuilderPorts,
   useBuilderState,
   useBuilderUi,
-  type BuilderActions,
-  type BuilderMeta,
-  type BuilderProviderProps,
-  type PropertyDraft,
 } from './context/builder-context';
 export { createDefaultTranslate, defaultMessages } from './messages/default-messages';
-export { PropertiesPanel, type PropertiesPanelProps } from './PropertiesPanel';
 export type {
   BuilderBlockMetaPort,
   BuilderHostPorts,
@@ -29,4 +28,5 @@ export type {
   BuilderVersionListItem,
   ListVersionsFn,
 } from './ports';
+export { PropertiesPanel, type PropertiesPanelProps } from './PropertiesPanel';
 export { defaultUiKit } from './ui/default-ui-kit';

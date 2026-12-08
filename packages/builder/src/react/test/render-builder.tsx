@@ -1,9 +1,9 @@
-import { render, type RenderOptions } from '@testing-library/react';
 import type { TreeOperation } from '@parker2808/cms-core/tree';
+import type { DraftTransport } from '@parker2808/cms-core/tree';
+import { render, type RenderOptions } from '@testing-library/react';
 import type { ReactElement, ReactNode } from 'react';
 
 import type { BuilderState } from '../../core/canvas/commands';
-import type { DraftTransport } from '@parker2808/cms-core/tree';
 import { createBlockMetaPort } from '../block-meta';
 import { BuilderProvider, type PropertyDraft } from '../context/builder-context';
 import { createDefaultTranslate } from '../messages/default-messages';

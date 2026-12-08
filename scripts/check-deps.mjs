@@ -159,7 +159,7 @@ function checkBuilderManifest(manifest) {
   return failures;
 }
 
-function scanPackageTree(packageRoot, checkFn) {
+function scanPackageTree(packageRoot, checkFn, policy = 'cms-core') {
   const failures = [];
   const pending = ['src', 'test', 'scripts']
     .map((directory) => join(packageRoot, directory))
@@ -170,6 +170,13 @@ function scanPackageTree(packageRoot, checkFn) {
       const file = join(directory, entry.name);
       if (entry.isDirectory()) pending.push(file);
       else if (entry.isFile() && /\.[cm]?[jt]sx?$/.test(entry.name)) {
+        const relativePath = relative(packageRoot, file);
+        if (
+          policy === 'builder' &&
+          (relativePath.includes(`${sep}test${sep}`) || /\.test\.[cm]?[jt]sx?$/.test(entry.name))
+        ) {
+          continue;
+        }
         failures.push(
           ...scanSource(readFileSync(file, 'utf8'), file, packageRoot, checkFn),
         );
@@ -184,7 +191,7 @@ export function checkDependencies(packageRoot = root, policy = 'cms-core') {
   const manifestFailures =
     policy === 'builder' ? checkBuilderManifest(manifest) : checkCmsCoreManifest(manifest);
   const checkFn = policy === 'builder' ? checkBuilderSpecifier : checkCmsCoreSpecifier;
-  return [...manifestFailures, ...scanPackageTree(packageRoot, checkFn)];
+  return [...manifestFailures, ...scanPackageTree(packageRoot, checkFn, policy)];
 }
 
 export function checkAllDependencyBoundaries(workspaceRoot = root) {

@@ -1,7 +1,7 @@
 import type { ComponentRegistry } from '@parker2808/cms-core/tree';
 
-import type { BlockCatalog } from '../../core/ports';
 import { BLOCK_REGISTRY } from '../../../test/fixtures/host-blocks/block-registry.constant';
+import type { BlockCatalog } from '../../core/ports';
 
 export { BLOCK_REGISTRY };
 

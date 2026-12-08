@@ -2,8 +2,8 @@
 
 import type { SchemaField } from '@parker2808/cms-core/react';
 import {
-  resolveResponsive,
   type Breakpoint,
+  resolveResponsive,
   type TreeNode,
   type TreeOperation,
 } from '@parker2808/cms-core/tree';
@@ -24,6 +24,7 @@ import {
   valueAt,
 } from '../core/properties/editor-model';
 import {
+  type PropertyDraft,
   useBuilderActions,
   useBuilderBlockMeta,
   useBuilderI18n,
@@ -31,7 +32,6 @@ import {
   useBuilderPermissions,
   useBuilderState,
   useBuilderUi,
-  type PropertyDraft,
 } from './context/builder-context';
 import type { BuilderMessageKey } from './ports';
 
