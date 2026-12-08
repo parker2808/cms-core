@@ -614,6 +614,7 @@ test('createDeliveryClient handles 304 with cache and 401 with fallback', async 
   const bundled = envelope();
   const token = 'cmsd_cache_token';
   let call = 0;
+  let secondIfNoneMatch;
   const client = createDeliveryClient({
     baseUrl: 'https://studio.example',
     token,
@@ -621,12 +622,13 @@ test('createDeliveryClient handles 304 with cache and 401 with fallback', async 
     channel: 'production',
     packageVersion: '0.2.0',
     bundledSnapshot: bundled,
-    fetch: async () => {
+    fetch: async (_url, init) => {
       call += 1;
       if (call === 1) {
         return mockDeliveryResponse(200, bundled, { etag: '"etag-1"' });
       }
       if (call === 2) {
+        secondIfNoneMatch = init?.headers?.['If-None-Match'];
         return mockDeliveryResponse(304, null);
       }
       return mockDeliveryResponse(401, { error: { code: 'UNAUTHORIZED' } });
@@ -636,8 +638,427 @@ test('createDeliveryClient handles 304 with cache and 401 with fallback', async 
   assert.equal(first.source, 'network');
   const cached = await client.get();
   assert.equal(cached.source, 'cache');
+  assert.equal(secondIfNoneMatch, '"etag-1"');
   const unauthorized = await client.get();
   assert.equal(unauthorized.source, 'cache');
+  assert.ok(
+    (unauthorized.warnings ?? []).some((line) => line.includes('401')),
+    'expected 401 fallback warning',
+  );
+});
+
+test('P9-R2 createDeliveryClient aborts hung fetch via timeoutMs and later get succeeds', async () => {
+  const bundled = envelope();
+  const token = 'cmsd_timeout_token';
+  let calls = 0;
+  const client = createDeliveryClient({
+    baseUrl: 'https://studio.example',
+    token,
+    project: 'demo',
+    channel: 'production',
+    packageVersion: '0.2.0',
+    bundledSnapshot: bundled,
+    timeoutMs: 25,
+    fetch: async (_url, init) => {
+      calls += 1;
+      if (calls === 1) {
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        if (init?.signal?.aborted) {
+          throw new Error('delivery request aborted');
+        }
+        return mockDeliveryResponse(200, bundled);
+      }
+      return mockDeliveryResponse(200, bundled);
+    },
+  });
+  const first = await client.get();
+  assert.equal(first.source, 'bundled');
+  const second = await client.get();
+  assert.equal(second.source, 'network');
+});
+
+test('P9-R2 createDeliveryClient honours caller abort signal', async () => {
+  const bundled = envelope();
+  const controller = new AbortController();
+  const client = createDeliveryClient({
+    baseUrl: 'https://studio.example',
+    token: 'cmsd_abort_token',
+    project: 'demo',
+    channel: 'production',
+    packageVersion: '0.2.0',
+    bundledSnapshot: bundled,
+    timeoutMs: 5000,
+    signal: controller.signal,
+    fetch: async (_url, init) => {
+      controller.abort();
+      await Promise.resolve();
+      if (init?.signal?.aborted) {
+        throw new Error('caller aborted');
+      }
+      return mockDeliveryResponse(200, bundled);
+    },
+  });
+  const result = await client.get();
+  assert.equal(result.source, 'bundled');
+});
+
+test('P9-R2 createDeliveryClient ignores aborted one-shot construction signal on later get', async () => {
+  const bundled = envelope();
+  const oneShot = AbortSignal.timeout(5);
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  let calls = 0;
+  const client = createDeliveryClient({
+    baseUrl: 'https://studio.example',
+    token: 'cmsd_oneshot_token',
+    project: 'demo',
+    channel: 'production',
+    packageVersion: '0.2.0',
+    bundledSnapshot: bundled,
+    signal: oneShot,
+    fetch: async () => {
+      calls += 1;
+      return mockDeliveryResponse(200, bundled);
+    },
+  });
+  const result = await client.get();
+  assert.equal(result.source, 'network');
+  assert.equal(calls, 1);
+});
+
+test('P9-R6 createDeliveryClient seeds lastSeenSeq from bundled on cold start', async () => {
+  const bundled = envelope({
+    release: { id: 'bundled-high', seq: 8, minPackage: '0.1.0', createdAt: validCreatedAt() },
+  });
+  const stale = envelope({
+    release: { id: 'stale-low', seq: 3, minPackage: '0.1.0', createdAt: validCreatedAt() },
+  });
+  const token = 'cmsd_cold_seq_token';
+  const client = createDeliveryClient({
+    baseUrl: 'https://studio.example',
+    token,
+    project: 'demo',
+    channel: 'production',
+    packageVersion: '0.2.0',
+    bundledSnapshot: bundled,
+    fetch: async () => mockDeliveryResponse(200, stale),
+  });
+  const result = await client.get();
+  assert.equal(result.source, 'bundled');
+  assert.equal(result.envelope.release.seq, 8);
+});
+
+test('P9-R6 createDeliveryClient seeds lastSeenChannelRevision from bundled on cold start', async () => {
+  const bundled = envelope({ channelRevision: 9 });
+  const stale = envelope({ channelRevision: 2 });
+  const client = createDeliveryClient({
+    baseUrl: 'https://studio.example',
+    token: 'cmsd_cold_rev_token',
+    project: 'demo',
+    channel: 'production',
+    packageVersion: '0.2.0',
+    bundledSnapshot: bundled,
+    fetch: async () => mockDeliveryResponse(200, stale),
+  });
+  const result = await client.get();
+  assert.equal(result.source, 'bundled');
+  assert.equal(result.envelope.channelRevision, 9);
+});
+
+test('P9-T1 createDeliveryClient never leaks token when json() fails', async () => {
+  const bundled = envelope();
+  const token = 'cmsd_json_leak_token_secret';
+  const client = createDeliveryClient({
+    baseUrl: 'https://studio.example',
+    token,
+    project: 'demo',
+    channel: 'production',
+    packageVersion: '0.2.0',
+    bundledSnapshot: bundled,
+    fetch: async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      async json() {
+        throw new Error(`parse failed ${token}`);
+      },
+    }),
+  });
+  const result = await client.get();
+  for (const warning of result.warnings ?? []) {
+    assert.doesNotMatch(warning, /cmsd_json_leak_token_secret/);
+  }
+});
+
+test('P9-T1 createDeliveryClient never leaks token when readRelease fails', async () => {
+  const bundled = envelope();
+  const token = 'cmsd_read_leak_token_secret';
+  const bad = envelope();
+  bad.release.checksum = createHash('sha256').update('bad').digest('hex');
+  const client = createDeliveryClient({
+    baseUrl: 'https://studio.example',
+    token,
+    project: 'demo',
+    channel: 'production',
+    packageVersion: '0.2.0',
+    bundledSnapshot: bundled,
+    fetch: async () => mockDeliveryResponse(200, bad),
+  });
+  const result = await client.get();
+  for (const warning of result.warnings ?? []) {
+    assert.doesNotMatch(warning, /cmsd_read_leak_token_secret/);
+  }
+});
+
+test('P9-E7 createDeliveryClient warns on 404 fallback', async () => {
+  const bundled = envelope();
+  const client = createDeliveryClient({
+    baseUrl: 'https://studio.example',
+    token: 'cmsd_404_token',
+    project: 'demo',
+    channel: 'production',
+    packageVersion: '0.2.0',
+    bundledSnapshot: bundled,
+    fetch: async () => mockDeliveryResponse(404, { error: { code: 'NOT_FOUND' } }),
+  });
+  const result = await client.get();
+  assert.equal(result.source, 'bundled');
+  assert.ok((result.warnings ?? []).some((line) => line.includes('404')));
+});
+
+test('P9-E7 createDeliveryClient minPackage greater than client warns and falls back', async () => {
+  const bundled = envelope({
+    release: { id: 'bundle', seq: 1, minPackage: '0.1.0', createdAt: validCreatedAt() },
+  });
+  const tooNew = envelope({
+    release: { id: 'too-new', seq: 6, minPackage: '9.9.9', createdAt: validCreatedAt() },
+  });
+  const client = createDeliveryClient({
+    baseUrl: 'https://studio.example',
+    token: 'cmsd_minpkg_token',
+    project: 'demo',
+    channel: 'production',
+    packageVersion: '0.2.0',
+    bundledSnapshot: bundled,
+    fetch: async () => mockDeliveryResponse(200, tooNew),
+  });
+  const result = await client.get();
+  assert.equal(result.source, 'bundled');
+  assert.ok(
+    (result.warnings ?? []).some((line) => line.includes('minPackage') && line.includes('9.9.9')),
+  );
+});
+
+test('P5-T3 resolveNodeProps returns a plain object prototype', () => {
+  const shared = parseComponentConfigDoc(sharedButtonConfig());
+  const resolved = resolveNodeProps({ label: 'Package' }, shared, undefined, { props: {} }, 'mobile');
+  assert.equal(Object.getPrototypeOf(resolved), Object.prototype);
+});
+
+test('P5-T3 resolveNodeProps blocks prototype pollution in package defaults', () => {
+  const shared = parseComponentConfigDoc(sharedButtonConfig());
+  const packageDefaults = JSON.parse('{"__proto__":{"polluted":true},"label":"x"}');
+  assert.throws(
+    () => resolveNodeProps(packageDefaults, shared, undefined, { props: {} }, 'mobile'),
+    /forbidden prop key/,
+  );
+});
+
+test('P5-T3 resolveNodeProps blocks prototype pollution in shared defaults', () => {
+  assert.throws(
+    () =>
+      parseComponentConfigDoc(
+        sharedButtonConfig({
+          defaults: JSON.parse('{"__proto__":{"polluted":true},"label":"bad"}'),
+        }),
+      ),
+    /forbidden prop key/,
+  );
+});
+
+test('P5-T3 resolveNodeProps blocks prototype pollution in override defaults', () => {
+  const shared = parseComponentConfigDoc(sharedButtonConfig());
+  assert.throws(
+    () =>
+      parseComponentOverrideDoc(shared, {
+        schemaVersion: 1,
+        defaults: { constructor: 1 },
+      }),
+    /forbidden prop key/,
+  );
+});
+
+test('P5-T3 resolveNodeProps blocks prototype pollution in variant props', () => {
+  assert.throws(
+    () =>
+      parseComponentConfigDoc(
+        sharedButtonConfig({
+          variants: [
+            {
+              key: 'primary',
+              label: { en: 'Primary', vi: 'Chinh' },
+              props: JSON.parse('{"__proto__":{"polluted":true},"tone":"accent"}'),
+            },
+          ],
+        }),
+      ),
+    /forbidden prop key/,
+  );
+});
+
+test('P5-T3 resolveNodeProps blocks prototype pollution in node mobile props', () => {
+  const shared = parseComponentConfigDoc(sharedButtonConfig());
+  assert.throws(
+    () =>
+      resolveNodeProps(
+        {},
+        shared,
+        undefined,
+        { props: { mobile: JSON.parse('{"__proto__":{"polluted":true},"tone":"mobile"}') } },
+        'mobile',
+      ),
+    /forbidden prop key/,
+  );
+});
+
+test('P9-T4 verifyWebhook rejects missing t in signature header', () => {
+  assert.equal(
+    verifyWebhook(
+      { headers: { 'x-cms-signature': 'v1=ab'.repeat(16) }, rawBody: '{}' },
+      'secret',
+      100,
+    ),
+    false,
+  );
+});
+
+test('P9-T4 verifyWebhook rejects NaN t in signature header', () => {
+  assert.equal(
+    verifyWebhook(
+      { headers: { 'x-cms-signature': 't=not-a-number,v1=' + 'ab'.repeat(32) }, rawBody: '{}' },
+      'secret',
+      100,
+    ),
+    false,
+  );
+});
+
+test('P9-T4 verifyWebhook rejects non-hex v1', () => {
+  assert.equal(
+    verifyWebhook(
+      { headers: { 'x-cms-signature': 't=100,v1=ghij' }, rawBody: '{}' },
+      'secret',
+      100,
+    ),
+    false,
+  );
+});
+
+test('P9-T4 verifyWebhook reads Headers-like get() source', () => {
+  const secret = 'whsec_headers_like';
+  const body = '{"ok":true}';
+  const timestamp = 1_700_000_200;
+  const headers = {
+    get(name) {
+      if (name.toLowerCase() === 'x-cms-signature') {
+        return signedWebhook(secret, timestamp, body);
+      }
+      return null;
+    },
+  };
+  assert.equal(verifyWebhook({ headers, rawBody: body }, secret, timestamp), true);
+});
+
+test('P9-T4 verifyWebhook uses first array header value', () => {
+  const secret = 'whsec_array_hdr';
+  const body = '{}';
+  const timestamp = 1_700_000_300;
+  assert.equal(
+    verifyWebhook(
+      {
+        headers: { 'x-cms-signature': [signedWebhook(secret, timestamp, body), 't=0,v1=00'] },
+        rawBody: body,
+      },
+      secret,
+      timestamp,
+    ),
+    true,
+  );
+});
+
+test('P9-T4 verifyWebhook rejects empty secret', () => {
+  const body = '{}';
+  const timestamp = 100;
+  assert.equal(
+    verifyWebhook(
+      { headers: { 'x-cms-signature': signedWebhook('real', timestamp, body) }, rawBody: body },
+      '',
+      timestamp,
+    ),
+    false,
+  );
+});
+
+test('P9-T4 verifyWebhook rejects non-string secret', () => {
+  assert.equal(
+    verifyWebhook({ headers: {}, rawBody: '{}' }, /** @type {any} */ (null), 1),
+    false,
+  );
+});
+
+test('P9-T4 verifyWebhook rejects NaN nowSec and NaN maxDriftSec', () => {
+  const secret = 'whsec_nan';
+  const body = '{}';
+  const timestamp = 1_700_000_400;
+  const header = signedWebhook(secret, timestamp, body);
+  const req = { headers: { 'x-cms-signature': header }, rawBody: body };
+  assert.equal(verifyWebhook(req, secret, Number.NaN), false);
+  assert.equal(verifyWebhook(req, secret, timestamp, { maxDriftSec: Number.NaN }), false);
+});
+
+test('P9-T4 verifyWebhook rejects negative maxDriftSec', () => {
+  const secret = 'whsec_neg';
+  const body = '{}';
+  const timestamp = 1_700_000_500;
+  const header = signedWebhook(secret, timestamp, body);
+  assert.equal(
+    verifyWebhook(
+      { headers: { 'x-cms-signature': header }, rawBody: body },
+      secret,
+      timestamp,
+      { maxDriftSec: -1 },
+    ),
+    false,
+  );
+});
+
+test('P9-E9 verifyWebhook rejects wrong previousSecret when primary fails', () => {
+  const body = '{}';
+  const timestamp = 1_700_000_600;
+  const good = 'overlap-good';
+  assert.equal(
+    verifyWebhook(
+      { headers: { 'x-cms-signature': signedWebhook(good, timestamp, body) }, rawBody: body },
+      'primary-secret',
+      timestamp,
+      { previousSecret: 'wrong-prev' },
+    ),
+    false,
+  );
+});
+
+test('P9-E9 verifyWebhook rejects empty previousSecret', () => {
+  const body = '{}';
+  const timestamp = 1_700_000_700;
+  const good = 'overlap-good-2';
+  assert.equal(
+    verifyWebhook(
+      { headers: { 'x-cms-signature': signedWebhook(good, timestamp, body) }, rawBody: body },
+      'primary-secret',
+      timestamp,
+      { previousSecret: '' },
+    ),
+    false,
+  );
 });
 
 test('P9-E7 createDeliveryClient treats 5xx as fallback to cache', async () => {

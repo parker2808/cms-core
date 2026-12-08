@@ -78,13 +78,23 @@ export function verifyWebhook(
   nowSec: number,
   options: VerifyWebhookOptions = {},
 ): boolean {
+  if (typeof secret !== 'string' || secret.length === 0) {
+    return false;
+  }
   const maxDrift = options.maxDriftSec ?? 300;
+  if (!Number.isFinite(nowSec) || !Number.isFinite(maxDrift) || maxDrift < 0) {
+    return false;
+  }
   const parsed = parseSignatureHeader(headerValue(req.headers, SIGNATURE_HEADER));
   if (!parsed) return false;
-  if (Math.abs(nowSec - parsed.t) > maxDrift) return false;
+  if (!(Math.abs(nowSec - parsed.t) <= maxDrift)) return false;
   if (verifyWithSecret(secret, parsed.t, req.rawBody, parsed.v1)) return true;
-  if (options.previousSecret) {
-    return verifyWithSecret(options.previousSecret, parsed.t, req.rawBody, parsed.v1);
+  const previous = options.previousSecret;
+  if (previous !== undefined) {
+    if (typeof previous !== 'string' || previous.length === 0) {
+      return false;
+    }
+    return verifyWithSecret(previous, parsed.t, req.rawBody, parsed.v1);
   }
   return false;
 }

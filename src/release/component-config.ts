@@ -32,6 +32,45 @@ const sizesSchema = z
 
 const propsRecordSchema = z.record(z.string(), z.unknown());
 
+const BLOCKED_PROP_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function auditPropRecord(input: unknown, label: string): void {
+  if (!input || typeof input !== 'object') return;
+  for (const key of Object.keys(input as Record<string, unknown>)) {
+    if (BLOCKED_PROP_KEYS.has(key)) {
+      throw new ComponentConfigError('INVALID', `forbidden prop key: ${key} in ${label}`);
+    }
+  }
+}
+
+function auditComponentConfigInput(input: Record<string, unknown>): void {
+  auditPropRecord(input.defaults, 'defaults');
+  const variants = input.variants;
+  if (Array.isArray(variants)) {
+    for (const entry of variants) {
+      if (entry && typeof entry === 'object') {
+        auditPropRecord((entry as { props?: unknown }).props, 'variant props');
+      }
+    }
+  }
+  const sizeProps = input.sizeProps;
+  if (sizeProps && typeof sizeProps === 'object') {
+    for (const size of ['sm', 'md', 'lg']) {
+      auditPropRecord((sizeProps as Record<string, unknown>)[size], `sizeProps.${size}`);
+    }
+  }
+}
+
+function auditOverrideInput(input: Record<string, unknown>): void {
+  auditPropRecord(input.defaults, 'override defaults');
+  const variants = input.variants;
+  if (variants && typeof variants === 'object') {
+    for (const [key, props] of Object.entries(variants)) {
+      auditPropRecord(props, `override variant ${key}`);
+    }
+  }
+}
+
 export const componentConfigDocSchema = z
   .object({
     schemaVersion: z.literal(1),
@@ -103,6 +142,9 @@ export const ComponentConfigDoc = componentConfigDocSchema;
 export const ComponentOverrideDoc = componentOverrideDocSchema;
 
 export function parseComponentConfigDoc(input: unknown): ComponentConfigDoc {
+  if (input && typeof input === 'object') {
+    auditComponentConfigInput(input as Record<string, unknown>);
+  }
   const parsed = componentConfigDocSchema.safeParse(input);
   if (!parsed.success) {
     throw new ComponentConfigError('INVALID', parsed.error.message);
@@ -114,6 +156,9 @@ export function parseComponentOverrideDoc(
   shared: ComponentConfigDoc,
   input: unknown,
 ): ComponentOverrideDoc {
+  if (input && typeof input === 'object') {
+    auditOverrideInput(input as Record<string, unknown>);
+  }
   const parsed = componentOverrideDocSchema.safeParse(input);
   if (!parsed.success) {
     throw new ComponentConfigError('INVALID', parsed.error.message);

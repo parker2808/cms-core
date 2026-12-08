@@ -13,7 +13,7 @@ export type DeliveryFetch = (
   init?: {
     method?: string;
     headers?: Record<string, string>;
-    signal?: { readonly aborted: boolean };
+    signal?: AbortSignal;
   },
 ) => Promise<DeliveryFetchResponse>;
 
@@ -25,7 +25,9 @@ export type DeliveryClientOptions = {
   packageVersion: string;
   bundledSnapshot: ReleaseEnvelope;
   fetch?: DeliveryFetch;
-  signal?: { readonly aborted: boolean };
+  /** Per-request ceiling; fresh timeout signal on each get() (default 5000). */
+  timeoutMs?: number;
+  signal?: AbortSignal;
 };
 
 export type DeliverySource = 'network' | 'cache' | 'bundled';
@@ -65,11 +67,14 @@ export function isMinPackageGreater(minPackage: string, packageVersion: string):
   return false;
 }
 
-function readOptionsFrom(envelope: ReleaseEnvelope | undefined): ReadReleaseOptions {
-  if (!envelope) return {};
+function readOptionsFrom(
+  lastGood: ReleaseEnvelope | undefined,
+  bundled: ReleaseEnvelope,
+): ReadReleaseOptions {
+  const anchor = lastGood ?? bundled;
   return {
-    lastSeenSeq: envelope.release.seq,
-    lastSeenChannelRevision: envelope.channelRevision,
+    lastSeenSeq: anchor.release.seq,
+    lastSeenChannelRevision: anchor.channelRevision,
   };
 }
 
@@ -124,11 +129,34 @@ function resolveFetch(custom?: DeliveryFetch): DeliveryFetch {
   return candidate;
 }
 
+function mergeAbortSignals(timeoutMs: number, caller?: AbortSignal): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!caller || caller.aborted) {
+    return timeoutSignal;
+  }
+  const anyFn = (AbortSignal as { any?: (signals: AbortSignal[]) => AbortSignal }).any;
+  if (typeof anyFn === 'function') {
+    return anyFn([timeoutSignal, caller]);
+  }
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  timeoutSignal.addEventListener('abort', abort, { once: true });
+  caller.addEventListener('abort', abort, { once: true });
+  return controller.signal;
+}
+
+function statusFallbackWarning(status: number): string | undefined {
+  if (status === 401) return 'delivery unauthorized (401), using fallback snapshot';
+  if (status === 404) return 'delivery not found (404), using fallback snapshot';
+  return undefined;
+}
+
 export function createDeliveryClient(options: DeliveryClientOptions): {
   get(): Promise<DeliveryGetResult>;
 } {
   const http = resolveFetch(options.fetch);
   const bundled = validateBundled(options.bundledSnapshot);
+  const timeoutMs = options.timeoutMs ?? 5000;
   let lastGood: ReleaseEnvelope | undefined;
   let etag: string | undefined;
 
@@ -136,11 +164,12 @@ export function createDeliveryClient(options: DeliveryClientOptions): {
     async get(): Promise<DeliveryGetResult> {
       const warnings: string[] = [];
       let response: DeliveryFetchResponse;
+      const requestSignal = mergeAbortSignals(timeoutMs, options.signal);
       try {
         response = await http(buildUrl(options), {
           method: 'GET',
           headers: authHeaders(options, etag),
-          signal: options.signal,
+          signal: requestSignal,
         });
       } catch (error) {
         const message = sanitizeClientMessage(
@@ -153,6 +182,11 @@ export function createDeliveryClient(options: DeliveryClientOptions): {
       if (response.status === 304) {
         if (lastGood) return { envelope: lastGood, source: 'cache' };
         return { envelope: bundled, source: 'bundled' };
+      }
+
+      const statusWarning = statusFallbackWarning(response.status);
+      if (statusWarning) {
+        warnings.push(statusWarning);
       }
 
       if (response.status === 401 || response.status === 404) {
@@ -180,7 +214,7 @@ export function createDeliveryClient(options: DeliveryClientOptions): {
 
       let envelope: ReleaseEnvelope;
       try {
-        envelope = readRelease(body, readOptionsFrom(lastGood));
+        envelope = readRelease(body, readOptionsFrom(lastGood, bundled));
       } catch (error) {
         const message =
           error instanceof ReleaseReadError || error instanceof Error

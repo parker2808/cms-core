@@ -26,8 +26,8 @@ export class ResolveNodePropsError extends Error {
 const BLOCKED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function sanitizeLayer(layer: Record<string, unknown> | undefined): Record<string, unknown> {
-  if (!layer) return Object.create(null);
-  const output = Object.create(null) as Record<string, unknown>;
+  if (!layer) return {};
+  const output: Record<string, unknown> = {};
   for (const key of Object.keys(layer)) {
     if (BLOCKED_KEYS.has(key)) {
       throw new ResolveNodePropsError('INVALID_INPUT', `forbidden prop key: ${key}`);
@@ -40,7 +40,7 @@ function sanitizeLayer(layer: Record<string, unknown> | undefined): Record<strin
 function shallowMerge(
   ...layers: Array<Record<string, unknown> | undefined>
 ): Record<string, unknown> {
-  const output = Object.create(null) as Record<string, unknown>;
+  const output: Record<string, unknown> = {};
   for (const layer of layers) {
     if (!layer) continue;
     for (const key of Object.keys(layer)) {
