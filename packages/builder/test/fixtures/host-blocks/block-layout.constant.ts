@@ -1,6 +1,6 @@
 import type { BlockSurface, LayoutPreset } from '../pages/pages.enum';
 
-/** Columns per breakpoint (spec §4). `sm` < 768, `md` 768–1023, `lg` ≥ 1024. */
+/** Columns per breakpoint (spec §4). `sm` < 768, `md` 768 to 1023, `lg` >= 1024. */
 export const LAYOUT_PRESETS: Record<
   LayoutPreset,
   { sm: number; md: number; lg: number; split?: string }
