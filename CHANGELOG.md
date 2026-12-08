@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- 9 Dec 2026: Add the Studio v2 phased implementation plan (`docs/plans/studio-v2/12-implementation-phases.md`, proposal) and close the round-3 review follow-ups. Docs only.
+- 8 Dec 2026: Revise the Studio v2 plans after round-2 review. Role and status fields are zod-checked strings. The daily housekeeping route requires `CRON_SECRET`. Proposals only. No code, database, Vercel, or deploy change.
+- 8 Dec 2026: Revise the Studio v2 plans after round-1 review. S0 stays docs-only. Expand migrations are classified in CI and in the Production build. Proposals only. No code, database, Vercel, or deploy change.
+- 8 Dec 2026: Add the Studio v2 plan set under `docs/plans/studio-v2/` as Markdown written for AI review (overview, parts 1 to 10, open questions with defaults, README). Proposals only and not approved; no code, database, Vercel, or deploy change. The package-only scope below stays in force until Parker approves the S0 docs change.
+
 - 5 Dec 2026: State Parker's four P2 migration policies are moot in cms-core because Goal B Page migration was dropped: nullable `createdById` with audit provenance, external Cloudinary/lil.p media URLs, age-encrypted Mac-local bundles, and Parker's Mac as sole migration runner. Docs only; historical Unreleased bullets unchanged.
 
 - 5 Dec 2026: Document package-only scope — README, STRUCTURE, PROJECT_CONTEXT, AGENTS, lessons, and archived Goal B plans; repo-local skills point at `src/` only. Record that the Vercel project `lil-p-admin` may still be linked here and is obsolete pending Parker's decision (no agent deletion).

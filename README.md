@@ -47,4 +47,6 @@ Optional theme import: [docs/neutral-default-theme.md](docs/neutral-default-them
 | Repo-local skills (gate, exports, stack) | `.agents/skills/*/SKILL.md` |
 | Active work and ownership | [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) |
 
+Studio v2 plans (proposal, not approved): [docs/plans/studio-v2/README.md](docs/plans/studio-v2/README.md).
+
 Cursor via T3 writes code; Claude plans and reviews only ([CLAUDE.md](CLAUDE.md)).
