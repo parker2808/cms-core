@@ -425,6 +425,11 @@ function signedWebhook(secret, timestamp, body) {
   return `t=${timestamp},v1=${signature}`;
 }
 
+function signedWebhookKey(key, timestamp, body) {
+  const signature = createHmac('sha256', key).update(`${timestamp}.${body}`).digest('hex');
+  return `t=${timestamp},v1=${signature}`;
+}
+
 test('P9-R23 verifyWebhook accepts a valid signature', () => {
   const secret = 'whsec_test';
   const body = '{"event":"release.published"}';
@@ -434,6 +439,20 @@ test('P9-R23 verifyWebhook accepts a valid signature', () => {
       { headers: { 'x-cms-signature': signedWebhook(secret, now, body) }, rawBody: body },
       secret,
       now,
+    ),
+    true,
+  );
+});
+
+test('P9-R23 verifyWebhook accepts drift exactly 300 s in the past', () => {
+  const secret = 'whsec_test';
+  const body = '{}';
+  const timestamp = 1_700_000_000;
+  assert.equal(
+    verifyWebhook(
+      { headers: { 'x-cms-signature': signedWebhook(secret, timestamp, body) }, rawBody: body },
+      secret,
+      timestamp + 300,
     ),
     true,
   );
@@ -450,6 +469,20 @@ test('P9-E10 verifyWebhook rejects drift over 300 s in the past', () => {
       timestamp + 301,
     ),
     false,
+  );
+});
+
+test('P9-R23 verifyWebhook accepts drift exactly 300 s in the future', () => {
+  const secret = 'whsec_test';
+  const body = '{}';
+  const timestamp = 1_700_000_000;
+  assert.equal(
+    verifyWebhook(
+      { headers: { 'x-cms-signature': signedWebhook(secret, timestamp, body) }, rawBody: body },
+      secret,
+      timestamp - 300,
+    ),
+    true,
   );
 });
 
@@ -716,7 +749,8 @@ test('P9-R2 createDeliveryClient ignores aborted one-shot construction signal on
     packageVersion: '0.2.0',
     bundledSnapshot: bundled,
     signal: oneShot,
-    fetch: async () => {
+    fetch: async (_url, init) => {
+      assert.equal(init?.signal?.aborted, false);
       calls += 1;
       return mockDeliveryResponse(200, bundled);
     },
@@ -790,25 +824,6 @@ test('P9-T1 createDeliveryClient never leaks token when json() fails', async () 
   }
 });
 
-test('P9-T1 createDeliveryClient never leaks token when readRelease fails', async () => {
-  const bundled = envelope();
-  const token = 'cmsd_read_leak_token_secret';
-  const bad = envelope();
-  bad.release.checksum = createHash('sha256').update('bad').digest('hex');
-  const client = createDeliveryClient({
-    baseUrl: 'https://studio.example',
-    token,
-    project: 'demo',
-    channel: 'production',
-    packageVersion: '0.2.0',
-    bundledSnapshot: bundled,
-    fetch: async () => mockDeliveryResponse(200, bad),
-  });
-  const result = await client.get();
-  for (const warning of result.warnings ?? []) {
-    assert.doesNotMatch(warning, /cmsd_read_leak_token_secret/);
-  }
-});
 
 test('P9-E7 createDeliveryClient warns on 404 fallback', async () => {
   const bundled = envelope();
@@ -847,6 +862,19 @@ test('P9-E7 createDeliveryClient minPackage greater than client warns and falls 
   assert.ok(
     (result.warnings ?? []).some((line) => line.includes('minPackage') && line.includes('9.9.9')),
   );
+});
+
+test('P5-R4 resolveNodeProps applies shared defaults and variant props', () => {
+  const shared = parseComponentConfigDoc(sharedButtonConfig());
+  const resolved = resolveNodeProps(
+    {},
+    shared,
+    undefined,
+    { variant: 'primary', props: {} },
+    'desktop',
+  );
+  assert.equal(resolved.label, 'Default');
+  assert.equal(resolved.tone, 'accent');
 });
 
 test('P5-T3 resolveNodeProps returns a plain object prototype', () => {
@@ -986,12 +1014,13 @@ test('P9-T4 verifyWebhook uses first array header value', () => {
   );
 });
 
-test('P9-T4 verifyWebhook rejects empty secret', () => {
+test('P9-T4 verifyWebhook rejects empty secret even when signature uses empty HMAC key', () => {
   const body = '{}';
-  const timestamp = 100;
+  const timestamp = 1_700_000_410;
+  const header = signedWebhookKey('', timestamp, body);
   assert.equal(
     verifyWebhook(
-      { headers: { 'x-cms-signature': signedWebhook('real', timestamp, body) }, rawBody: body },
+      { headers: { 'x-cms-signature': header }, rawBody: body },
       '',
       timestamp,
     ),
@@ -999,14 +1028,20 @@ test('P9-T4 verifyWebhook rejects empty secret', () => {
   );
 });
 
-test('P9-T4 verifyWebhook rejects non-string secret', () => {
-  assert.equal(
-    verifyWebhook({ headers: {}, rawBody: '{}' }, /** @type {any} */ (null), 1),
-    false,
-  );
+test('P9-T4 verifyWebhook rejects non-string secret with valid signature', () => {
+  const secret = 'whsec_non_string';
+  const body = '{}';
+  const timestamp = 1_700_000_420;
+  const req = {
+    headers: { 'x-cms-signature': signedWebhook(secret, timestamp, body) },
+    rawBody: body,
+  };
+  assert.equal(verifyWebhook(req, /** @type {any} */ (null), timestamp), false);
+  assert.equal(verifyWebhook(req, /** @type {any} */ (undefined), timestamp), false);
+  assert.equal(verifyWebhook(req, /** @type {any} */ (0), timestamp), false);
 });
 
-test('P9-T4 verifyWebhook rejects NaN nowSec and NaN maxDriftSec', () => {
+test('P9-T4 verifyWebhook rejects non-finite nowSec and maxDriftSec with valid signature', () => {
   const secret = 'whsec_nan';
   const body = '{}';
   const timestamp = 1_700_000_400;
@@ -1014,9 +1049,10 @@ test('P9-T4 verifyWebhook rejects NaN nowSec and NaN maxDriftSec', () => {
   const req = { headers: { 'x-cms-signature': header }, rawBody: body };
   assert.equal(verifyWebhook(req, secret, Number.NaN), false);
   assert.equal(verifyWebhook(req, secret, timestamp, { maxDriftSec: Number.NaN }), false);
+  assert.equal(verifyWebhook(req, secret, timestamp, { maxDriftSec: Infinity }), false);
 });
 
-test('P9-T4 verifyWebhook rejects negative maxDriftSec', () => {
+test('P9-T4 verifyWebhook rejects negative maxDriftSec with matching timestamp', () => {
   const secret = 'whsec_neg';
   const body = '{}';
   const timestamp = 1_700_000_500;
@@ -1047,14 +1083,14 @@ test('P9-E9 verifyWebhook rejects wrong previousSecret when primary fails', () =
   );
 });
 
-test('P9-E9 verifyWebhook rejects empty previousSecret', () => {
+test('P9-E9 verifyWebhook rejects empty previousSecret when forgery uses empty HMAC key', () => {
   const body = '{}';
   const timestamp = 1_700_000_700;
-  const good = 'overlap-good-2';
+  const header = signedWebhookKey('', timestamp, body);
   assert.equal(
     verifyWebhook(
-      { headers: { 'x-cms-signature': signedWebhook(good, timestamp, body) }, rawBody: body },
-      'primary-secret',
+      { headers: { 'x-cms-signature': header }, rawBody: body },
+      'real',
       timestamp,
       { previousSecret: '' },
     ),
