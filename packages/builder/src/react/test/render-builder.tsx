@@ -27,6 +27,18 @@ const noopTransport: DraftTransport = {
   save: async () => ({ tree: null, revision: '1' }),
 };
 
+const noopTree = {
+  schemaVersion: 1 as const,
+  root: { id: 'page', type: 'page' as const, responsive: { base: {} }, sections: [] },
+};
+const noopDraft = {
+  load: async () => ({ mode: 'legacy' as const, revision: '0', tree: null }),
+  activate: async () => ({ mode: 'tree' as const, revision: '1', tree: noopTree }),
+  save: async () => ({ mode: 'tree' as const, revision: '1', tree: noopTree }),
+  publish: async () => ({}),
+  restore: async () => ({ mode: 'legacy' as const, revision: '0', tree: null }),
+};
+
 const defaultRecoveryStorage: RecoveryStorage = {
   getItem: () => null,
   setItem: () => {},
@@ -101,6 +113,7 @@ export function buildBuilderTree(ui: ReactElement, options: RenderBuilderOptions
     ui: options.ui ?? defaultUiKit,
     blockMeta,
     permissions: options.permissions ?? defaultPermissions,
+    draft: noopDraft,
     transport: options.transport ?? noopTransport,
     recoveryStorage: options.recoveryStorage ?? defaultRecoveryStorage,
     listVersions: options.listVersions,

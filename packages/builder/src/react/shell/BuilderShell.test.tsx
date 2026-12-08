@@ -283,6 +283,9 @@ it('navigates the layers tree read-only and blocks palette drag', async () => {
   });
   fireEvent.keyDown(sectionItem, { key: 'Enter' });
   expect(screen.getByRole('status')).toHaveTextContent('Selected: Section');
+  const sectionsBefore = readOnlyState.document.root.sections.length;
+  fireEvent.keyDown(sectionItem, { key: 'Delete' });
+  expect(readOnlyState.document.root.sections).toHaveLength(sectionsBefore);
   const headingTile = screen.getByRole('button', { name: /^Heading/ });
   expect(headingTile).toHaveAttribute('aria-disabled', 'true');
   expect(headingTile).toHaveAttribute('title', 'Editing is disabled');

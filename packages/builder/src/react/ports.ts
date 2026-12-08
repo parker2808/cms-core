@@ -8,6 +8,14 @@ import type {
   TextareaHTMLAttributes,
 } from 'react';
 
+import type {
+  ActivateBuilderDraft,
+  BuilderDraftResponse,
+  LoadBuilderDraft,
+  PublishBuilderDraft,
+  RestoreBuilderVersion,
+  SaveBuilderDraft,
+} from '../core/autosave/transport';
 import type { BlockCatalog, BuilderPorts, RecoveryStorage } from '../core/ports';
 
 export type BuilderLocale = 'en' | 'vi';
@@ -100,7 +108,35 @@ export type BuilderMessageKey =
   | 'versions.warning'
   | 'versions.restoreFailed'
   | 'versions.cancel'
-  | 'versions.pending';
+  | 'versions.pending'
+  | 'host.undo'
+  | 'host.redo'
+  | 'host.local'
+  | 'host.loading'
+  | 'host.legacy'
+  | 'host.legacyConflict'
+  | 'host.activate'
+  | 'host.saving'
+  | 'host.saved'
+  | 'host.dirty'
+  | 'host.offline'
+  | 'host.conflict'
+  | 'host.review'
+  | 'host.retry'
+  | 'host.reviewChanges'
+  | 'host.keepLocal'
+  | 'host.reload'
+  | 'host.export'
+  | 'host.restoreLocal'
+  | 'host.dismissRecovery'
+  | 'host.recoveryFailed'
+  | 'host.noAccess'
+  | 'host.versionFailed'
+  | 'host.versionConflict'
+  | 'host.versionInvalid'
+  | 'host.published'
+  | 'host.publishedReview'
+  | 'host.restored';
 
 export type BuilderMessages = Record<BuilderMessageKey, string>;
 
@@ -140,6 +176,15 @@ export type BuilderVersionListItem = {
 
 /** Injected by the host for version history (B2c BuilderVersionActions). */
 export type ListVersionsFn = (pageKey: string) => Promise<readonly BuilderVersionListItem[]>;
+
+/** Host draft API (replaces app client wiring; used by BuilderHost). */
+export type BuilderDraftPort = {
+  load: LoadBuilderDraft;
+  activate: ActivateBuilderDraft;
+  save: SaveBuilderDraft;
+  publish: PublishBuilderDraft;
+  restore: RestoreBuilderVersion;
+};
 
 export type BuilderButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: 'default' | 'outline' | 'ghost';
@@ -230,9 +275,17 @@ export type BuilderHostPorts = {
   ui: BuilderUiKit;
   blockMeta: BuilderBlockMetaPort;
   permissions: BuilderPermissions;
+  draft: BuilderDraftPort;
   transport: DraftTransport;
   recoveryStorage: RecoveryStorage;
   listVersions?: ListVersionsFn;
 };
+
+export type BuilderHostInputPorts = Omit<BuilderHostPorts, 'transport'> & {
+  /** Optional tree snapshot for synchronous SSR or hydration without waiting on `draft.load`. */
+  bootstrapDraft?: BuilderDraftResponse;
+};
+
+export type { BuilderDraftResponse };
 
 export type { BuilderPorts, DraftTransport, RecoveryStorage };

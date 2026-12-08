@@ -2,14 +2,16 @@
 
 Private workspace package for shared Studio builder logic and React UI. B1 ships pure logic on
 `./core` with host ports. B2a adds the `./react` provider, ports, and `PropertiesPanel`. B2b adds
-compound `BuilderShell` layout parts and shell styles; hosts still replace kit slots and messages.
+compound `BuilderShell` layout parts and shell styles. B2c adds `BuilderHost` (editing session,
+autosave, recovery, version actions) and `BuilderVersionActions`; hosts still replace kit slots and
+messages.
 
 ## Entry
 
 | Subpath | Role |
 | --- | --- |
 | `./core` | Canvas model and commands, history adapter, layers keyboard, properties editor model, palette catalog, autosave recovery and transport (all host-injected ports) |
-| `./react` | `BuilderProvider`, `BuilderShell` and compound shell parts, default UI kit (21 `BuilderUiKit` slots in `ports.ts`), i18n and block meta ports, `PropertiesPanel` |
+| `./react` | `BuilderProvider`, `BuilderHost`, `BuilderShell` and compound shell parts, default UI kit (21 `BuilderUiKit` slots in `ports.ts`), i18n and block meta ports, `PropertiesPanel` |
 | `./react/styles.css` | Builder-only `--builder-*` token defaults (`cms-builder-` classes) |
 
 ## Ports
@@ -23,8 +25,10 @@ Hosts supply:
 - `./react` adds `BuilderHostPorts`: `t()` messages (`defaultMessages` is English only; the
   `values` argument on `BuilderTranslate` is reserved for future interpolation and is ignored by
   `createDefaultTranslate` today), UI kit,
-  block meta, capability flags (`canEdit`, `canPublish`, `canRestore`), `DraftTransport`, optional
-  `listVersions` for version history (B2c).
+  block meta, capability flags (`canEdit` defaults true in shell demos; hosts set false for
+  read-only), `BuilderDraftPort` (`load`, `activate`, `save`, `publish`, `restore`), derived
+  `DraftTransport` inside `BuilderHost`, `RecoveryStorage`, optional `listVersions` for version
+  history.
 
 There is no module singleton registry in this package.
 
@@ -38,6 +42,25 @@ AlertDialogAction, AlertDialogCancel). Hosts may replace any slot.
 `DefaultSelectValue` shows `ctx.itemLabels[ctx.value]` when a matching `SelectItem` has registered a
 string or number label. Until registration runs, or when item `children` are not a plain string or
 number, it falls back to the raw `value` string.
+
+## BuilderHost
+
+`BuilderHost` owns the editing session for one page: loads the active draft through `draft.load`,
+debounced autosave with expected revision, local recovery, undo and redo, and publish or restore via
+`BuilderVersionActions`. Pass `userId` for recovery keys and `BuilderHostInputPorts` (include `draft`; the host fills
+`DraftTransport` internally). Pass `localStudy={true}` for local-only composition without remote I/O.
+
+| Port | Role |
+| --- | --- |
+| `draft.load` | Read builder draft (`tree` or legacy mode) |
+| `draft.activate` | Activate a local tree draft on the server |
+| `draft.save` | Save draft with compare-and-swap revision |
+| `draft.publish` | Publish acknowledged revision |
+| `draft.restore` | Restore a published version into the draft |
+| `recoveryStorage` | Persist local recovery (for example `localStorage`) |
+| `listVersions` | Published version list for the history sheet |
+| `permissions.canPublish` / `canRestore` | Show publish or restore controls |
+| `permissions.canEdit` | Gate mutations, undo, redo, recovery apply, and activate (navigation and selection stay available when false) |
 
 ## BuilderShell composition
 
