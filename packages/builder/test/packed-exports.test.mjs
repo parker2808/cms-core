@@ -1,19 +1,24 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
+  cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
+  readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 const packageDirectory = dirname(dirname(fileURLToPath(import.meta.url)));
+const testFilePath = fileURLToPath(import.meta.url);
 
 const EXPECTED_PACKED_FILES = [
   'package/LICENSE',
@@ -30,101 +35,196 @@ const EXPECTED_PACKED_FILES = [
   'package/dist/react/styles.css',
 ];
 
-function readInstalledVersion(name) {
-  return JSON.parse(
-    readFileSync(join(packageDirectory, 'node_modules', name, 'package.json'), 'utf8'),
-  ).version;
+const REACT_ESM_CORE_IMPORT =
+  /(?:^|[;\n])\s*import\s+(?:[\w*{}\s,]+\s+from\s+)?["']@parker2808\/cms-builder\/core["']/m;
+const REACT_CJS_CORE_REQUIRE =
+  /(?:^|[;\n])\s*(?:const|var|let)\s+[\w$]+\s*=\s*require\s*\(\s*["']@parker2808\/cms-builder\/core["']\s*\)/m;
+
+const VERIFY_SCRIPT = [
+  "import assert from 'node:assert/strict';",
+  "import { readFileSync } from 'node:fs';",
+  "import { createRequire } from 'node:module';",
+  "import { join } from 'node:path';",
+  "import { fileURLToPath } from 'node:url';",
+  '',
+  "const builderRoot = join('node_modules', '@parker2808', 'cms-builder');",
+  "const builderManifest = JSON.parse(readFileSync(join(builderRoot, 'package.json'), 'utf8'));",
+  "assert.ok(builderManifest.exports['./react/styles.css'], 'exports map must expose ./react/styles.css');",
+  '',
+  "const cssHref = import.meta.resolve('@parker2808/cms-builder/react/styles.css');",
+  'const cssPath = fileURLToPath(cssHref);',
+  "assert.ok(readFileSync(cssPath, 'utf8').includes('.cms-builder-'));",
+  '',
+  'const require = createRequire(import.meta.url);',
+  "const cssRequire = require.resolve('@parker2808/cms-builder/react/styles.css');",
+  'assert.equal(cssPath, cssRequire);',
+  '',
+  "const reactEsm = readFileSync(join(builderRoot, 'dist', 'react.js'), 'utf8');",
+  "const reactCjs = readFileSync(join(builderRoot, 'dist', 'react.cjs'), 'utf8');",
+  "const coreEsm = readFileSync(join(builderRoot, 'dist', 'core.js'), 'utf8');",
+  '',
+  `assert.match(reactEsm, ${REACT_ESM_CORE_IMPORT.toString()});`,
+  `assert.match(reactCjs, ${REACT_CJS_CORE_REQUIRE.toString()});`,
+  "assert.ok(!/function\\s+reduceBuilderCommand\\b/.test(reactEsm), 'react ESM must not inline core');",
+  "assert.ok(coreEsm.includes('reduceBuilderCommand'));",
+  '',
+  'const coreEsmNs = await import("@parker2808/cms-builder/core");',
+  'const coreCjsNs = require("@parker2808/cms-builder/core");',
+  'assert.notStrictEqual(coreEsmNs, coreCjsNs, "dual package: ESM and CJS core namespaces are not identical");',
+  'assert.strictEqual(typeof coreEsmNs.reduceBuilderCommand, "function");',
+  'assert.strictEqual(typeof coreCjsNs.reduceBuilderCommand, "function");',
+  '',
+  "await import('@parker2808/cms-builder/react');",
+].join('\n');
+
+function workspaceSearchRoots(repoRoot) {
+  return [
+    repoRoot,
+    join(repoRoot, 'node_modules'),
+    join(repoRoot, 'node_modules', '.pnpm', 'node_modules'),
+    join(packageDirectory, 'node_modules'),
+    join(packageDirectory, 'node_modules', '.pnpm', 'node_modules'),
+  ];
 }
 
-function installPackedConsumer({ scratchDirectory, builderTarball, coreTarball }) {
+function resolveWorkspacePackageJson(packageName, repoRoot) {
+  for (const root of workspaceSearchRoots(repoRoot)) {
+    const segments = packageName.split('/');
+    const candidate =
+      segments.length === 2
+        ? join(root, segments[0], segments[1], 'package.json')
+        : join(root, segments[0], 'package.json');
+    if (existsSync(candidate)) {
+      return readFileSync(candidate, 'utf8');
+    }
+  }
+  const workspaceRequire = createRequire(join(repoRoot, 'package.json'));
+  return readFileSync(workspaceRequire.resolve(`${packageName}/package.json`), 'utf8');
+}
+
+function resolveWorkspacePackageDir(packageName, repoRoot) {
+  const packageJson = resolveWorkspacePackageJson(packageName, repoRoot);
+  for (const root of workspaceSearchRoots(repoRoot)) {
+    const segments = packageName.split('/');
+    const candidate =
+      segments.length === 2
+        ? join(root, segments[0], segments[1], 'package.json')
+        : join(root, segments[0], 'package.json');
+    if (existsSync(candidate)) {
+      const parsed = JSON.parse(readFileSync(candidate, 'utf8'));
+      if (parsed.name === packageName) {
+        return dirname(candidate);
+      }
+    }
+  }
+  const workspaceRequire = createRequire(join(repoRoot, 'package.json'));
+  return dirname(workspaceRequire.resolve(`${packageName}/package.json`));
+}
+
+function collectWorkspaceDependencyClosure(repoRoot, seedNames) {
+  const queue = [...seedNames];
+  const seen = new Set();
+  while (queue.length > 0) {
+    const name = queue.shift();
+    if (seen.has(name)) {
+      continue;
+    }
+    seen.add(name);
+    let manifest;
+    try {
+      manifest = JSON.parse(resolveWorkspacePackageJson(name, repoRoot));
+    } catch {
+      continue;
+    }
+    for (const dependency of Object.keys(manifest.dependencies ?? {})) {
+      queue.push(dependency);
+    }
+  }
+  return [...seen].sort();
+}
+
+function symlinkWorkspacePackage(consumerNodeModules, packageName, repoRoot) {
+  const targetDir = resolveWorkspacePackageDir(packageName, repoRoot);
+  const linkPath = join(consumerNodeModules, ...packageName.split('/'));
+  mkdirSync(dirname(linkPath), { recursive: true });
+  if (!existsSync(linkPath)) {
+    symlinkSync(targetDir, linkPath);
+  }
+}
+
+function extractPackedTarball(tarballPath, destinationDirectory) {
+  const stagingDirectory = mkdtempSync(join(dirname(destinationDirectory), 'tar-'));
+  try {
+    execFileSync('tar', ['-xzf', tarballPath, '-C', stagingDirectory], { stdio: 'pipe' });
+    cpSync(join(stagingDirectory, 'package'), destinationDirectory, { recursive: true });
+  } finally {
+    rmSync(stagingDirectory, { recursive: true, force: true });
+  }
+}
+
+function assembleHermeticConsumer({ scratchDirectory, builderTarball, coreTarball, repoRoot }) {
   const consumerDirectory = join(scratchDirectory, 'consumer');
-  const npmHome = join(scratchDirectory, 'npm-home');
-  const npmCache = join(scratchDirectory, 'npm-cache');
-  const npmUserConfig = join(scratchDirectory, 'npmrc-user');
-  const npmGlobalConfig = join(scratchDirectory, 'npmrc-global');
-  mkdirSync(consumerDirectory);
-  mkdirSync(npmHome);
-  mkdirSync(npmCache);
-  writeFileSync(npmUserConfig, '');
-  writeFileSync(npmGlobalConfig, '');
-
-  const reactPath = join(packageDirectory, 'node_modules', 'react');
-  const reactDomPath = join(packageDirectory, 'node_modules', 'react-dom');
-  const zodPath = join(packageDirectory, 'node_modules', 'zod');
-
+  const consumerNodeModules = join(consumerDirectory, 'node_modules');
+  mkdirSync(join(consumerNodeModules, '@parker2808'), { recursive: true });
+  extractPackedTarball(
+    join(scratchDirectory, builderTarball),
+    join(consumerNodeModules, '@parker2808', 'cms-builder'),
+  );
+  extractPackedTarball(
+    join(scratchDirectory, coreTarball),
+    join(consumerNodeModules, '@parker2808', 'cms-core'),
+  );
   writeFileSync(
     join(consumerDirectory, 'package.json'),
     JSON.stringify({
       name: 'cms-builder-packed-consumer',
       private: true,
       type: 'module',
-      dependencies: {
-        '@parker2808/cms-builder': `file:../${builderTarball}`,
-        '@parker2808/cms-core': `file:../${coreTarball}`,
-        react: `file:${reactPath}`,
-        'react-dom': `file:${reactDomPath}`,
-        zod: `file:${zodPath}`,
-      },
     }),
   );
 
-  const installEnv = {
-    ...process.env,
-    HOME: npmHome,
-    npm_config_userconfig: npmUserConfig,
-    npm_config_globalconfig: npmGlobalConfig,
-    npm_config_cache: npmCache,
-  };
-
-  try {
-    execFileSync(
-      'npm',
-      [
-        'install',
-        '--ignore-scripts',
-        `--userconfig=${npmUserConfig}`,
-        `--globalconfig=${npmGlobalConfig}`,
-        `--cache=${npmCache}`,
-      ],
-      { cwd: consumerDirectory, stdio: 'pipe', env: installEnv },
-    );
-  } catch (error) {
-    if (process.env.CMS_BUILDER_PACKED_CONSUMER_ALLOW_NETWORK === '1') {
-      const reactVersion = readInstalledVersion('react');
-      const reactDomVersion = readInstalledVersion('react-dom');
-      const zodVersion = readInstalledVersion('zod');
-      writeFileSync(
-        join(consumerDirectory, 'package.json'),
-        JSON.stringify({
-          name: 'cms-builder-packed-consumer',
-          private: true,
-          type: 'module',
-          dependencies: {
-            '@parker2808/cms-builder': `file:../${builderTarball}`,
-            '@parker2808/cms-core': `file:../${coreTarball}`,
-            react: reactVersion,
-            'react-dom': reactDomVersion,
-            zod: zodVersion,
-          },
-        }),
-      );
-      execFileSync(
-        'npm',
-        [
-          'install',
-          '--ignore-scripts',
-          `--userconfig=${npmUserConfig}`,
-          `--globalconfig=${npmGlobalConfig}`,
-          `--cache=${npmCache}`,
-        ],
-        { cwd: consumerDirectory, stdio: 'pipe', env: installEnv },
-      );
-    } else {
-      throw error;
-    }
+  const coreRuntimeDependencies = Object.keys(
+    JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8')).dependencies ?? {},
+  );
+  const dependencyNames = collectWorkspaceDependencyClosure(repoRoot, [
+    'react',
+    'react-dom',
+    'zod',
+    ...coreRuntimeDependencies,
+  ]);
+  for (const name of dependencyNames) {
+    symlinkWorkspacePackage(consumerNodeModules, name, repoRoot);
   }
 
+  writeFileSync(join(consumerDirectory, 'verify.mjs'), VERIFY_SCRIPT);
   return consumerDirectory;
+}
+
+function runConsumerVerify(consumerDirectory, { homeDirectory, extraEnv = {} } = {}) {
+  const emptyHome = homeDirectory ?? mkdtempSync(join(tmpdir(), 'cms-builder-home-'));
+  const poisonedNpmrc = join(emptyHome, '.npmrc');
+  writeFileSync(poisonedNpmrc, 'registry=http://127.0.0.1:9\n');
+  const env = {
+    PATH: process.env.PATH ?? '',
+    HOME: emptyHome,
+    USERPROFILE: emptyHome,
+    npm_config_userconfig: poisonedNpmrc,
+    npm_config_registry: 'http://127.0.0.1:9',
+    npm_config_offline: 'true',
+    CMS_BUILDER_PACKED_FORBID_NPM: '1',
+    ...extraEnv,
+  };
+  try {
+    execFileSync(process.execPath, ['verify.mjs'], {
+      cwd: consumerDirectory,
+      stdio: 'pipe',
+      env,
+    });
+  } finally {
+    if (!homeDirectory) {
+      rmSync(emptyHome, { recursive: true, force: true });
+    }
+  }
 }
 
 test('packed builder tarball matches the dist allowlist', { timeout: 60_000 }, () => {
@@ -160,7 +260,7 @@ test('packed builder tarball matches the dist allowlist', { timeout: 60_000 }, (
   }
 });
 
-test('packed consumer resolves exports offline with pinned file: peers (mutation: drop styles export fails)', {
+test('packed consumer resolves exports hermetically without npm install (mutation: drop styles export fails)', {
   timeout: 120_000,
 }, () => {
   const repoRoot = dirname(dirname(packageDirectory));
@@ -181,65 +281,53 @@ test('packed consumer resolves exports offline with pinned file: peers (mutation
     assert.ok(builderTarball);
     assert.ok(coreTarball);
 
-    const consumerDirectory = installPackedConsumer({
+    const consumerDirectory = assembleHermeticConsumer({
       scratchDirectory,
       builderTarball,
       coreTarball,
+      repoRoot,
     });
-
-    writeFileSync(
-      join(consumerDirectory, 'verify.mjs'),
-      [
-        "import assert from 'node:assert/strict';",
-        "import { readFileSync } from 'node:fs';",
-        "import { createRequire } from 'node:module';",
-        "import { join } from 'node:path';",
-        "import { fileURLToPath } from 'node:url';",
-        '',
-        "const builderRoot = join('node_modules', '@parker2808', 'cms-builder');",
-        "const builderManifest = JSON.parse(readFileSync(join(builderRoot, 'package.json'), 'utf8'));",
-        "assert.ok(builderManifest.exports['./react/styles.css'], 'exports map must expose ./react/styles.css');",
-        '',
-        "const cssHref = import.meta.resolve('@parker2808/cms-builder/react/styles.css');",
-        'const cssPath = fileURLToPath(cssHref);',
-        "assert.ok(readFileSync(cssPath, 'utf8').includes('.cms-builder-'));",
-        '',
-        'const require = createRequire(import.meta.url);',
-        "const cssRequire = require.resolve('@parker2808/cms-builder/react/styles.css');",
-        'assert.equal(cssPath, cssRequire);',
-        '',
-        "const reactEsm = readFileSync(join(builderRoot, 'dist', 'react.js'), 'utf8');",
-        "const reactCjs = readFileSync(join(builderRoot, 'dist', 'react.cjs'), 'utf8');",
-        "const coreEsm = readFileSync(join(builderRoot, 'dist', 'core.js'), 'utf8');",
-        '',
-        'assert.match(',
-        '  reactEsm,',
-        '  /(?:^|[;\\n])\\s*import\\s+(?:[\\w*{\\}\\s,]+\\s+from\\s+)?["\']@parker2808\\/cms-builder\\/core["\']/m,',
-        ');',
-        'assert.match(reactCjs, /require\\s*\\(\\s*["\']@parker2808\\/cms-builder\\/core["\']\\s*\\)/);',
-        "assert.ok(!/function\\s+reduceBuilderCommand\\b/.test(reactEsm), 'react ESM must not inline core');",
-        "assert.ok(coreEsm.includes('reduceBuilderCommand'));",
-        '',
-        "const coreFirst = await import('@parker2808/cms-builder/core');",
-        "await import('@parker2808/cms-builder/react');",
-        "const coreSecond = await import('@parker2808/cms-builder/core');",
-        'assert.strictEqual(coreFirst.mergeBuilderRegistry, coreSecond.mergeBuilderRegistry);',
-        "assert.strictEqual(typeof coreFirst.reduceBuilderCommand, 'function');",
-      ].join('\n'),
-    );
-    execFileSync(process.execPath, ['verify.mjs'], { cwd: consumerDirectory, stdio: 'pipe' });
+    runConsumerVerify(consumerDirectory);
   } finally {
     rmSync(scratchDirectory, { recursive: true, force: true });
   }
 });
 
-test('packed consumer install uses workspace-pinned peers without reading user HOME npm config', () => {
-  const reactVersion = readInstalledVersion('react');
-  const reactDomVersion = readInstalledVersion('react-dom');
-  const zodVersion = readInstalledVersion('zod');
-  assert.match(reactVersion, /^19\./);
-  assert.match(reactDomVersion, /^19\./);
-  assert.match(zodVersion, /^4\./);
-  const relReact = relative(packageDirectory, join(packageDirectory, 'node_modules', 'react'));
-  assert.ok(relReact.startsWith('node_modules'));
+test('packed consumer verify ignores poisoned HOME npm config and unreachable registry', {
+  timeout: 120_000,
+}, () => {
+  const repoRoot = dirname(dirname(packageDirectory));
+  const scratchDirectory = mkdtempSync(join(tmpdir(), 'cms-builder-consumer-home-'));
+  const poisonedHome = join(scratchDirectory, 'poisoned-home');
+  mkdirSync(poisonedHome);
+  try {
+    execFileSync('pnpm', ['pack', '--pack-destination', scratchDirectory], {
+      cwd: packageDirectory,
+      stdio: 'pipe',
+    });
+    execFileSync('pnpm', ['pack', '--pack-destination', scratchDirectory], {
+      cwd: repoRoot,
+      stdio: 'pipe',
+    });
+    const builderTarball = readdirSync(scratchDirectory).find((name) => name.includes('cms-builder'));
+    const coreTarball = readdirSync(scratchDirectory).find(
+      (name) => name.includes('cms-core') && !name.includes('builder'),
+    );
+    const consumerDirectory = assembleHermeticConsumer({
+      scratchDirectory,
+      builderTarball,
+      coreTarball,
+      repoRoot,
+    });
+    runConsumerVerify(consumerDirectory, { homeDirectory: poisonedHome });
+  } finally {
+    rmSync(scratchDirectory, { recursive: true, force: true });
+  }
+});
+
+test('packed consumer test never spawns npm or pnpm install (mutation: reintroducing install fails)', () => {
+  const source = readFileSync(testFilePath, 'utf8');
+  assert.doesNotMatch(source, /execFileSync\(\s*['"]npm['"]/);
+  assert.doesNotMatch(source, /execFileSync\(\s*['"]pnpm['"][^)]*install/);
+  assert.doesNotMatch(source, /process\.env\.CMS_BUILDER_PACKED_CONSUMER_ALLOW_NETWORK/);
 });

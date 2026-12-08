@@ -32,8 +32,19 @@ export const caps = {
   reactCss: capFromMeasured(BASELINE_GZIP.reactCss),
 };
 
-for (const key of ['reactEsm', 'reactCjs', 'reactCss']) {
-  if (caps[key] !== capFromMeasured(BASELINE_GZIP[key])) {
+if (CORE_CAP_BYTES !== 8715) {
+  throw new Error(`CORE_CAP_BYTES must be 8715 B, got ${CORE_CAP_BYTES}`);
+}
+if (capFromMeasured(BASELINE_GZIP.coreCjs) !== CORE_CAP_BYTES) {
+  throw new Error('core cap must equal ceil(core CJS baseline x 1.25)');
+}
+
+for (const key of ['coreEsm', 'coreCjs', 'reactEsm', 'reactCjs', 'reactCss']) {
+  const expected =
+    key === 'coreEsm' || key === 'coreCjs'
+      ? CORE_CAP_BYTES
+      : capFromMeasured(BASELINE_GZIP[key]);
+  if (caps[key] !== expected) {
     throw new Error(`cap self-check failed for ${key}`);
   }
 }

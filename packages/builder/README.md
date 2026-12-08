@@ -138,7 +138,7 @@ pnpm build
 
 ### Packed consumer test
 
-`test/packed-exports.test.mjs` installs the packed tarball into a temp consumer using `file:`
-paths to workspace `react`, `react-dom`, and `zod` (no registry by default). Set
-`CMS_BUILDER_PACKED_CONSUMER_ALLOW_NETWORK=1` to fall back to exact registry versions when local
-`file:` installs fail.
+`test/packed-exports.test.mjs` packs `@parker2808/cms-builder` and `@parker2808/cms-core`, extracts
+both tarballs into a temp `node_modules` tree, symlinks workspace `react`, `react-dom`, `zod`, and
+cms-core runtime dependencies, then runs ESM/CJS resolution checks with Node only. No `npm install`
+and no registry access.

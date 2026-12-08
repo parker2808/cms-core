@@ -17,6 +17,9 @@ import {
 const builderDir = dirname(dirname(fileURLToPath(import.meta.url)));
 
 test('recorded caps match ceil(measured baseline x 1.25) and fixed core caps', () => {
+  assert.equal(CORE_CAP_BYTES, 8715);
+  assert.equal(capFromMeasured(6972), 8715);
+  assert.equal(capFromMeasured(BASELINE_GZIP.coreCjs), CORE_CAP_BYTES);
   assert.equal(caps.coreEsm, CORE_CAP_BYTES);
   assert.equal(caps.coreCjs, CORE_CAP_BYTES);
   assert.equal(caps.reactEsm, capFromMeasured(BASELINE_GZIP.reactEsm));
