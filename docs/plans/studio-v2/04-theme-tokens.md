@@ -2,6 +2,8 @@
 
 Status: PROPOSAL, not approved. Part 4 of 10. Index: [00-tong-quan.md](00-tong-quan.md). Open questions: [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md).
 
+Revision notes. 8 Dec 2026: round-1 review fixes (F1 to F14).
+
 ## 1. Summary and scope
 
 - **P4-R1** Studio edits **values** of the existing token set in cms-core `theme.css` (color, type, spacing, radius, shadow, motion), in light and dark modes, at two scopes: **shared** (all projects, owner edits) and **sparse per-project override** (project editors may edit). Token **names** belong to package code.
@@ -86,7 +88,10 @@ const color = z.string().regex(/^#[0-9a-f]{6}$/i).or(z.string().regex(/^oklch\(\
 const length = z.object({ value: z.number(), unit: z.enum(['px', 'rem']) });   // min/max checked against TOKEN_SCHEMA
 const fontStack = z.enum(['system-sans', 'system-serif', 'system-mono']);      // no font URLs
 const duration = z.number().int();                                              // ms
-const TokenValue = z.union([color, length, fontStack, duration]);
+const shadow = z.object({
+  offsetX: length, offsetY: length, blur: length, spread: length, color,
+}).strict();                                                                    // P4-R4, no free string
+const TokenValue = z.union([color, length, fontStack, duration, shadow]);
 
 // One token doc per scope: only tokens changed (sparse storage, ADR-21).
 export const TokenSetDoc = z.object({
@@ -99,9 +104,12 @@ export function renderTokenCss(t: ResolvedTokens): string;                // saf
 export function contrastReport(t: ResolvedTokens): ContrastIssue[];
 
 // Studio: Draft(kind='tokens', scope='shared' | projectKey, key='default', doc=TokenSetDoc)
-// GET  /api/studio/tokens?scope=shared|<projectKey>  -> { schema, packageDefaults, shared, override?, resolved, contrast }
+// GET  /api/studio/tokens?scope=shared|<projectKey>
+//   scope is resolved to a project id (or the shared scope), then can(), then 404 if not visible (P2-R63)
+//   -> { schema, packageDefaults, shared, override?, resolved, contrast }
 // PUT  /api/studio/drafts/tokens/:scope/default       (Part 8 shared draft route, with expectedRevision)
-// POST /api/studio/tokens/import { scope, css }       -> { draftPreview, accepted[], ignored[] }  (no write, preview only)
+// POST /api/studio/tokens/:scope/import { css }       -> { draftPreview, accepted[], ignored[] }  (no write, preview only)
+//   scope is the path segment, never a body field (P2-R63)
 ```
 
 ## 6. Permissions (mapped to Part 2)
@@ -113,7 +121,7 @@ export function contrastReport(t: ResolvedTokens): ContrastIssue[];
 | Edit, drop a project's token overrides | `draft.edit` on that project | yes | yes | no |
 | Publish tokens | `release.publish` | yes | no | no |
 
-No new actions. Routes sit behind Part 2 `defineRoute` (session, per-session CSRF token P2.6, strict zod, then `can()` with scope from the path). Scope is never taken from the body.
+No new actions. Routes sit behind Part 2 `defineRoute` (session, per-session CSRF token P2.6, strict zod, then `can()`). Scope in the path or in `?scope=` is resolved to a project id, then `can()`, then 404 if not visible (P2-R63). Scope is never taken from the body.
 
 ## 7. Edge cases
 
@@ -147,7 +155,7 @@ No new actions. Routes sit behind Part 2 `defineRoute` (session, per-session CSR
 - Table for group color. Columns: Token, Light, Dark, Source (package or shared), Contrast, reset action. Rows: `color.text #1f1f1f / #f2f2f2 / shared / 13.1:1`; `color.surface #ffffff / #161616 / package / -`; `color.accent #4a6cf7 / (uses light) / shared / 3.4:1 UI passes`; `color.accent-text #e0e6ff / (uses light) / shared / 1.9:1 blocks publish`. Edit cells by type: color (hex or oklch), length with unit, font from a list, duration in ms. No URL input.
 - Preview card: Part 8 iframe fed by postMessage (no API calls); toggles Light, Dark, widths 390, 768, 1440; sample heading, paragraph, button, card using the tokens being edited. Status chip "Draft saved r37"; buttons Undo, Redo, "Review & publish".
 - States: no changes (all tokens follow the package; edit one to begin); invalid value (error under the field, not stored); 409 (token changed in another tab: keep mine, reload, export file); editor (shared read-only, "Needs owner permission", switch to your project tab to override); orphan token (greyed, not released, Drop).
-- Modal Import from CSS: paste a `--builder-*` block; Studio only accepts names in the token set and previews before writing to draft. Sample `:root{ --builder-color-accent:#4a6cf7; --brand-x: red; }` shows chips "accepted 1" and "ignored 1: --brand-x". Buttons Write to shared draft (audit `draft.edit`), Cancel.
+- Modal Import from CSS: paste a `--builder-*` block; Studio only accepts names in the token set and previews before writing to draft. Sample `:root{ --builder-color-accent:#4a6cf7; --brand-x: red; }` shows chips "accepted 1" and "ignored 1: --brand-x". The route is `POST /api/studio/tokens/:scope/import` with body `{ css }`. Buttons Write to shared draft (audit `draft.import`), Cancel.
 
 **WF-4.2 Theme tokens (project override)** (`/tokens?scope=lil-p`)
 - Project tab: only overridden tokens in bold; others show the shared value dimmed for comparison. Editors of the project may edit (P4.2).

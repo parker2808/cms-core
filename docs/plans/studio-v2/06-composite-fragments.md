@@ -2,6 +2,8 @@
 
 Status: PROPOSAL, not approved. Part 6 of 10. Phase 2 per default of question A (build step S11). Index: [00-tong-quan.md](00-tong-quan.md). Open questions: [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md).
 
+Revision notes. 8 Dec 2026: round-1 review fixes (F1 to F14).
+
 ## 1. Summary and scope
 
 - **P6-R1** A **composite fragment** is a reusable parameterized subtree (a `section` or `row` of base components, generic blocks and slots). It answers question A (compose new components from primitives) **without creating new component types**, because every `componentType` must have a zod schema in code.
@@ -68,6 +70,7 @@ export const FragmentDoc = z.object({
 // Draft(kind='fragment', scope='shared' | projectKey, key)
 // model FragmentUsage { scope, pageKey, nodeId, fragmentKey, @@index([fragmentKey]) }   // derived, written on page save
 // GET  /api/studio/fragments?scope=         -> list, usage
+//   ?scope= is resolved to a project id, then can(), then 404 if not visible. Never from the body (P2-R63)
 // GET  /api/studio/fragments/:scope/:key     -> doc, params, usage
 // PUT  /api/studio/drafts/fragment/:scope/:key
 // POST /api/studio/projects/:project/pages/:page/nodes/:nodeId/detach   { expectedRevision }

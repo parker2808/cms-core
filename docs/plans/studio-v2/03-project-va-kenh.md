@@ -6,7 +6,7 @@ Status: PROPOSAL, not approved. Part 3 of 10. Index: [00-tong-quan.md](00-tong-q
 
 A project in Studio is a consuming app (for example lil.p). A channel is a named pointer to an immutable release. Shared data and project overrides stack in layers. Studio stores only what it owns: a project does not push anything into Studio, so Studio **does not know** which package version a project runs or which project-specific blocks it has.
 
-Revision notes. rev2 (8 Dec 2026): questions D, E, F, P3.1 to P3.4 marked default pending; D is interpreted as "override = project-scoped item with the same (kind, key) as a shared item; read-only on the Project screen, edited on each item's screen"; P3.4 links to Part 9 (project self-reports package version via header, P9.3, display only).
+Revision notes. 8 Dec 2026: round-1 review fixes (F1 to F14). rev2 (8 Dec 2026): questions D, E, F, P3.1 to P3.4 marked default pending; D is interpreted as "override = project-scoped item with the same (kind, key) as a shared item; read-only on the Project screen, edited on each item's screen"; P3.4 links to Part 9 (project self-reports package version via header, P9.3, display only).
 
 Inherited decisions: one shared release line with scoped items (N) so a project has only a **pointer** (Channel) into the shared line; Studio does not know project blocks and nothing is pushed (U, O void) so overrides in project code are invisible and the package version is typed by the owner; releases immutable, only `Channel.releaseId` and `Draft` mutable, publish is one transaction moving pointers (Part 1); migrations auto-run expand-only (S) so every Part 3 table is new (order vs Parts 2 and 8 in section 11); two-tier roles with owner editing shared and publishing, editors editing project-scoped drafts (Part 2); one shared draft with compare-and-swap `revision` (default of B) so two people editing one project draft meet 409.
 
@@ -36,11 +36,11 @@ Entities (figure, proposed): Project(key immutable, name, note, status) 1-n Chan
 | P3-R3 | Display name and note | Freely editable, max 80 and 300 chars | Not part of a release |
 | P3-R4 | Key exposure | UI reminds: no sensitive info in a key | The key is in the delivery URL |
 | P3-R5 | Lifecycle | `active`, then `archived`, then restorable. **No delete** in v1 | Immutable releases still contain the project's items; real delete is meaningless |
-| P3-R6 | Create | Owner only. Created with channel `production` (policy `latest`), pointer to the newest release if one exists (P3.1) | A new project works immediately with shared data |
+| P3-R6 | Create | Owner only. Created with channel `production` (policy `latest`), pointer to the newest release if one exists (P3.1). The Review confirm dialog names every live channel that will move | A new project works immediately with shared data |
 | P3-R7 | Archive | Owner only, type the key to confirm. Channels are **frozen** at the current release and **still served**; no new releases; the project's drafts are hidden and excluded from new releases (P3.2) | A retired site stays readable at its last version; Studio does not carry dead data |
 | P3-R8 | Restore | Owner only. Pointer unchanged (may be old); banner "N releases behind latest" and a move button | No silent jump to a new release on restore |
 | P3-R9 | Count | No hard limit; list paginated 25 per page; designed for a few dozen projects | A small team tool |
-| P3-R10 | Project package version | Field `packageVersion` **typed by the owner**, only for warning when a release needs a newer package (P3.4) | Projects push nothing so Studio cannot know. Part 9 adds a self-reported version (P9.3) for display |
+| P3-R10 | Project package version | Show the reported version (`X-CMS-Package`, P9.3) first. The owner-typed `packageVersion` is the fallback when nothing has been reported. Warnings only (P3.4) | Projects push nothing. The header is the fresh source |
 
 ## 3. Channels, pointers, latest and pinned
 
@@ -100,7 +100,8 @@ Reuses all Part 2 mechanics: every route goes through `defineRoute` (session, Or
 | `project.read`: view project, channels, history, overrides | all projects | assigned projects | assigned projects | Unassigned project returns 404, existence not leaked |
 | `project.manage` (**new**): create, rename, note, `packageVersion`, archive, restore | yes | no | no | Creating a project is an owner job |
 | `channel.manage` (**new**): add, delete, change policy | yes | no | no | Delete requires typing the name; `production` cannot be deleted while the project uses it |
-| `channel.move` (Part 2): move pointer, rollback | yes | no | no | Needs `expectedRevision` |
+| `channel.move` (Part 2): move pointer when `reason` is not `rollback` | yes | no | no | Body `{ toReleaseId, reason, expectedRevision }` |
+| `release.rollback` (Part 2): same route when `reason` is `rollback` | yes | no | no | Same body. A different reason uses `channel.move` |
 | `draft.edit`: edit overrides and project-owned items | yes | yes | no | Only own project's scope |
 | `draft.edit.shared` | yes | no | no | Decided P2.4 |
 | `release.publish` (moves latest channels) | yes | no | no | Part 8 |
@@ -116,7 +117,7 @@ Reuses all Part 2 mechanics: every route goes through `defineRoute` (session, Or
 | `GET /api/studio/projects/:key/channels` | `project.read` | Includes distance to latest and recent history |
 | `POST /api/studio/projects/:key/channels` | `channel.manage` | Slug name, max 5; audit `channel.create` |
 | `PATCH /api/studio/projects/:key/channels/:name` | `channel.manage` | Only `policy` with `expectedRevision`; switching to latest moves immediately; audit `channel.policy` |
-| `POST /api/studio/projects/:key/channels/:name/move` | `channel.move` | Body `toReleaseId`, `expectedRevision`; 409 on mismatch; writes `ChannelMove` and audit `channel.move` in one transaction |
+| `POST /api/studio/projects/:key/channels/:name/move` | `release.rollback` when `reason` is `rollback`, otherwise `channel.move` | Body `{ toReleaseId, reason, expectedRevision }`; 409 on mismatch; writes `ChannelMove` and audit `channel.move` or `release.rollback` in one transaction |
 | `DELETE /api/studio/projects/:key/channels/:name` | `channel.manage` | Type the name to confirm; audit `channel.delete` |
 
 Every write route needs the CSRF token (header `X-Studio-Csrf`); Server Actions take the token as first parameter as in Part 2. Delivery routes for projects (Part 9) do **not** go through these routes.
@@ -136,7 +137,7 @@ model Project {
   key String @unique @db.VarChar(40)        // immutable slug, never reused
   name String @db.VarChar(80)
   note String? @db.VarChar(300)
-  packageVersion String? @db.VarChar(40)    // typed by owner, warning only
+  packageVersion String? @db.VarChar(40)    // typed fallback; reported version is shown first
   status ProjectStatus @default(active)
   createdAt DateTime @default(now())
   createdById String?
@@ -190,7 +191,7 @@ model ChannelMove {                          // history, append-only
 | Unique keys | `Project.key` unique; `(projectId, name)` unique on `Channel` |
 | Indexes | `Channel.releaseId` (find channels using a release), `Channel.policy` (publish finds latest channels), `ChannelMove (projectKey, channelName, at)` for the history screen |
 | Compare-and-swap | `Channel.revision` like `Draft.revision` of Part 1; update `WHERE revision = ?` |
-| No FK to Release initially | `Release` belongs to Part 8. `releaseId` is created first **without a foreign key**; the FK is added in Part 8's migration once Release exists. Avoids FKs into a non-existent table and avoids destructive migrations |
+| No FK to Release initially | `Release` belongs to Part 8. `releaseId` is created first **without a foreign key**; the FK is added in Part 8's migration once Release exists. That `ADD FOREIGN KEY` is an expand statement only with the `-- fk-check` note in Part 10, because the table may already hold rows |
 | Part 2 foreign key | `ProjectMember.projectId` references `Project.id`. If Part 2 migrates first, the column has no FK; Part 3's migration adds it (table still empty so safe); may be the same S2 run |
 | `ChannelMove` has no FKs | Stores `projectKey` and `channelName` as a snapshot so history survives channel deletion |
 | Real FKs or not | Depends on the TiDB free check in S2 (as in Part 2); fallback `relationMode = prisma` with indexes |
@@ -213,7 +214,7 @@ model ChannelMove {                          // history, append-only
 | P3-E11 | Two editors edit the same project draft | 409 by `Draft.revision` (keep, reload, export to file) | 1, 5 |
 | P3-E12 | Member removed from the project mid-edit | Next request returns 404; local draft kept in the browser | 2 |
 | P3-E13 | Delete a channel a site is using | Type the name to confirm; delivery returns 404 and the project falls back to its bundled snapshot; `production` cannot be deleted while the project uses it | 3, 9 |
-| P3-E14 | Publish where one project's data is unchanged | Pointer still moves; that project's ETag is unchanged so it need not refresh. ETag computation and per-project Outbox are decided by Parts 8 and 9 | 8, 9 |
+| P3-E14 | Publish where one project's data is unchanged | Pointer still moves. That project's ETag is the checksum of items with `scope` in `shared` plus that project key, so it stays the same and the project need not refresh. The release `seq` is not part of the ETag (Part 9) | 8, 9 |
 | P3-E15 | Many projects and channels | Publish moves pointers in one statement filtered by `policy` and `status`; paginated lists; max 5 channels per project | 3 |
 | P3-E16 | Two channels pointing at one release | Valid; pointers independent | 3 |
 
@@ -229,7 +230,7 @@ Following `web-api-security-review`. General authentication threats are in Part 
 | P3-T4 | Publish vs manual move race leaves a wrong pointer | Compare-and-swap on `revision` for every change; publish bumps `revision`; concurrency test | mid |
 | P3-T5 | Project key collides with `shared` or a reused key mixes data | Regex, reserved list, unique, key never released; test | high |
 | P3-T6 | Dangerous action by mis-click (archive, delete channel, switch to latest) | Type key or name to confirm; change-preview dialog; audit | mid |
-| P3-T7 | Existence of a project or channel leaks via delivery | Delivery returns the same 404 for unknown project, unknown channel and channel without release (Part 9) | mid |
+| P3-T7 | Existence of a project or channel leaks via delivery | Unknown project, unknown channel, and a token that is not for this project all return 404 `NOT_FOUND`. `NO_RELEASE` is only for an authorized token of that project when the channel exists and has no pointer (Part 9) | mid |
 | P3-T8 | Project key reveals sensitive info because it is in the URL | UI reminder; keys are not secrets; authorization never relies on key obscurity | low |
 | P3-T9 | Pointer change without a trace | `ChannelMove` and audit in the same transaction; write failure aborts the change | mid |
 | P3-T10 | Override exceeds its scope (writes a disallowed field or writes to shared) | Overridable-field check by schema (Part 5); scope check in `can()`; strict zod | high |
@@ -248,7 +249,7 @@ Three grey screens with fake data: WF-3.1 Project list, WF-3.2 Project settings,
 
 **WF-3.2 Project settings** (`/projects/lil-p/settings`)
 - Only the owner edits; editor and viewer see everything read-only with locked fields and the text "Needs owner permission".
-- Card General: Display name (editable), Key (disabled; "cannot change: the key is the scope of items in releases and part of the delivery address; no sensitive data in keys"), Note, Package version (typed by owner; note: warning only; Part 9 adds a self-reported version).
+- Card General: Display name (editable), Key (disabled; "cannot change: the key is the scope of items in releases and part of the delivery address; no sensitive data in keys"), Note, Package version (reported version first, typed value as fallback; warning only).
 - Card Project overrides (read-only; D): table Item | Differs from shared | Last edited | Action. Rows: component `button`, 2 fields (default variant, corner radius), 3 Dec by editor, "Open in Components" (project mode); page `home`, project-owned (no shared version), 2 Dec by owner, "Open in Pages"; component `hero-card`, chip "Orphan" (shared version is gone), 20 Nov, "View". Footnote: read from the current draft, not from a release. Overrides in project code are unknown to Studio and not listed.
 - Card Danger zone (owner only; no Delete in v1): "Archive project" stops new releases but keeps serving the current ones. Archived projects show an "Archived" banner on every screen and a Restore button. Modal Archive: explains frozen channels, still served, drafts hidden and excluded from new releases, key never reused, restorable; input "type the key to confirm"; button Archive (audit `project.archive`).
 
@@ -299,7 +300,7 @@ Numbering continues after ADR-15 of Part 2. All **proposed**.
 |---|---|---|---|
 | P3-K1 | Publish auto-moving a `latest` `production` channel can put changes on the live site immediately | mid | Owner-only publish; per-project change preview; use `production` pinned and `staging` latest for a gate; default is `production` latest (P3.1) |
 | P3-K2 | Overrides in project code are invisible so the owner may think Studio holds all config | mid | Clear note on the Overrides card; U and O can be reopened |
-| P3-K3 | Hand-typed `packageVersion` goes stale and misleads warnings | low | Warning only, never blocks; show the update date; Part 9 considers an automatic source (P3.4) |
+| P3-K3 | Hand-typed `packageVersion` goes stale and misleads warnings | low | Show the reported version first. Typed value is the fallback. Warning only, never blocks |
 | P3-K4 | TiDB free foreign keys and queries unchecked for the new tables | mid | Check in S2 with Part 2; fallback `relationMode = prisma` |
 | P3-K5 | Roll back then publish can re-introduce the changes just rolled back | mid | Part 8 decides a hold flag; Part 3 records only the default behavior |
 

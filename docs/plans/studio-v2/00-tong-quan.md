@@ -2,6 +2,8 @@
 
 Status: PROPOSAL, not approved, except items marked **decided**. This plan set is written for an AI reviewer (Claude), in English. It supersedes the earlier HTML versions of the same files.
 
+Revision notes. 8 Dec 2026: round-1 review fixes (F1 to F14).
+
 ## 1. How to review (for Claude)
 
 Read this file first, then Parts 1 to 10 and [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md). Do not edit files.
@@ -12,7 +14,7 @@ Read this file first, then Parts 1 to 10 and [11-cau-hoi-can-chot.md](11-cau-hoi
 2. **Free-tier feasibility**: everything must run on Vercel Hobby, TiDB Serverless free, GitHub free, with no paid service, no reliable cron, no Redis. Flag any item that needs a paid tier and propose a free alternative.
 3. **Security**: authentication and authorization (Part 2 `can()` matrix and every route), CSRF token on all writes, Origin checks, hashed IPs and pepper rotation, token and secret storage, SSRF in webhooks, CSS and Markdown injection (Parts 4, 5), IDOR across projects (Parts 3, 7), iframe sandboxing (Part 8).
 4. **Migration safety on TiDB**: expand then contract, no DDL rollback, auto-run only for expand migrations, foreign keys and relation mode on TiDB free, JSON column and transaction size limits, order of migrations across Parts 2, 3, 8, 9, 10.
-5. **Cross-part consistency**: IDs, names, permission actions, env var names, route paths, table names, ADR numbers, error codes, and step order S0 to S11 must agree across all parts (for example `project.manage`, `channel.manage`, `delivery.manage`, `ops.read`, `ops.export`; `STUDIO_OWNER_GITHUB_ID`, `STUDIO_ORIGIN`, `AUDIT_IP_PEPPER_*`, `WEBHOOK_KEY_V1`).
+5. **Cross-part consistency**: IDs, names, permission actions, env var names, route paths, table names, ADR numbers, error codes, and step order S0 to S11 must agree across all parts (for example `project.manage`, `channel.manage`, `delivery.manage`, `ops.read`, `ops.export`; `STUDIO_OWNER_GITHUB_ID`, `STUDIO_OWNER_RESET`, `STUDIO_ORIGIN`, `AUDIT_IP_PEPPER_*`, `WEBHOOK_KEY_<n>`, `WEBHOOK_KEY_CURRENT`).
 6. **Gaps and contradictions**: missing edge cases, unclear ownership, requirements without tests, defaults that are unsafe or unrealistic.
 7. **Defaults**: for each of the 45 questions in file 11, say whether you agree with the default, give your own recommendation if it differs, and a one-line reason.
 
@@ -84,21 +86,21 @@ Full table with alternatives and notes: [11-cau-hoi-can-chot.md](11-cau-hoi-can-
 | A | 1 | New components from primitives from the start? | Phase 2; v1 edits config of existing components; then as fragments (Part 6) |
 | B | 1 | One shared draft or branches? | One shared draft; publish is one transaction; compare-and-swap on `revision` |
 | C | 1 | Sign-in method? | GitHub OAuth first (Auth.js, P2.1), passkey later |
-| W | 1 | May breaking migrations auto-run? | No; only expand migrations auto-run; breaking by hand with owner approval |
-| P2.9 | 2 | Hashed IP retention and pepper rotation? | Keep `AuditIp` 90 days; rotate pepper every 12 months or on suspected leak |
+| W | 1 | May breaking migrations auto-run? | No. Only expand migrations auto-run. Breaking SQL stays in `prisma/manual/` and the owner applies it after an export. The classifier runs in CI and in the Vercel Production build |
+| P2.9 | 2 | Hashed IP retention and pepper rotation? | Keep `AuditIp` 90 days; rotate pepper every 12 months or on suspected leak. The daily Hobby cron also deletes expired rows. The design stays correct if the cron never runs |
 | D | 3 | How overrides show in Studio? | Override = project-scoped item with same (kind, key) as shared; read-only on the Project screen; edited on each item's screen |
 | E | 3 | How channels receive a new release? | `latest` follows in the publish transaction; `pinned` stays until the owner moves it |
 | F | 3 | A `candidate` channel? | Later; v1 general channels, max 5 per project |
-| P3.1 | 3 | Channels created with a project? | Only `production` with policy `latest` |
+| P3.1 | 3 | Channels created with a project? | Only `production` with policy `latest`. The Review confirm dialog names every live channel that will move |
 | P3.2 | 3 | Archived projects still served? | Yes; frozen at current release; restorable |
 | P3.3 | 3 | pinned to latest switch timing? | Moves immediately after a preview dialog |
-| P3.4 | 3 | `packageVersion` source? | Owner types it, for warnings only; Part 9 adds a reported version header |
+| P3.4 | 3 | `packageVersion` source? | Show the reported version (`X-CMS-Package`) first. The owner-typed value is the fallback. Warnings only |
 | P4.1 | 4 | Studio adds new token names? | No in v1; names defined by the package; Studio edits values |
 | P4.2 | 4 | Projects override tokens? | Yes, sparse; project editors edit; shared owner-only |
 | P4.3 | 4 | Dark mode in v1? | Yes; empty dark falls back to light |
 | P4.4 | 4 | Contrast failure? | Block publish for body text under 4.5:1; warn for UI pairs under 3:1 |
 | P4.5 | 4 | Initial token import? | Owner pastes a CSS variable block; only package token names accepted |
-| P5.1 | 5 | Markdown pipeline? | remark and rehype with strict rehype-sanitize; no raw HTML; server-rendered |
+| P5.1 | 5 | Markdown pipeline? | remark and rehype with strict rehype-sanitize, no raw HTML, in a server-only entry (`./react/server` or `./blocks/server`). Relative links start with `/` and the next character is not `/` or `\` |
 | P5.2 | 5 | Variant and size limits? | Max 12 variants; sizes sm, md, lg toggleable |
 | P5.3 | 5 | Project override depth for components? | Values of defaults and existing variants only |
 | P5.4 | 5 | Image sources? | `https` URLs to allowlisted hosts; no upload |
@@ -115,16 +117,16 @@ Full table with alternatives and notes: [11-cau-hoi-can-chot.md](11-cau-hoi-can-
 | P8.1 | 8 | Rollback? | Move channel pointer; lasting edits via Restore to draft |
 | P8.2 | 8 | Publish all or pick? | Publish all; Revert individual items |
 | P8.3 | 8 | Release notes? | Optional; Studio suggests from the diff |
-| P8.4 | 8 | Retention? | Keep all in v1; dedupe by checksum; JSON export |
+| P8.4 | 8 | Retention? | Keep all in v1; dedupe by checksum; paged NDJSON export and an owner logical backup (P10.1) |
 | P8.5 | 8 | Autosave delay? | 500 ms |
 | P9.1 | 9 | Read token needed? | Yes: per-project Bearer, hashed, prefix `cmsd_`, shown once, rotate with overlap |
 | P9.2 | 9 | Token expiry? | None; remind at 180 days |
-| P9.3 | 9 | Project reports package version? | Yes, `X-CMS-Package`; display and warn only |
+| P9.3 | 9 | Project reports package version? | Yes, `X-CMS-Package`. Update `lastPackage` together with `lastUsedAt`, at most every 5 minutes. Display and warn only |
 | P9.4 | 9 | Draft delivery? | Not in v1 |
 | P9.5 | 9 | Token scope? | Per project, optional single-channel limit |
-| P10.1 | 10 | Backup? | Owner JSON export weekly; restore script into empty DB by hand |
-| P10.2 | 10 | Monitoring? | Free: logs, health endpoint, Operations screen; no uptime check in v1 |
-| P10.3 | 10 | Local test DB? | MySQL 8 in Docker; extra local TiDB run before big migrations |
+| P10.1 | 10 | Backup? | Paged per-table NDJSON export with a cursor and a sha256 manifest. The owner also runs a full logical backup from the Mac with a read-only DB user (`mysqldump` or Dumpling). Agents never run it |
+| P10.2 | 10 | Monitoring? | No paid monitoring. Histogram buckets in `OpsCounter`, a capped `OpsError` table, and a GitHub Actions health check every 6 hours that calls `/api/health` and fails so GitHub emails the owner |
+| P10.3 | 10 | Local test DB? | TiDB in Docker for migration, concurrency and integration tests, locally and in CI. MySQL 8 is optional for fast unit runs only |
 | P10.4 | 10 | Domain? | Default `*.vercel.app` |
 
 ## 7. Parts
@@ -152,8 +154,8 @@ Total: 22 wireframes, all proposed.
 | One shared draft (B) and publish as one transaction | 8 | 4, 5, 6, 7 save drafts in the same model; 3 moves latest channels in the transaction; 9 creates the Outbox |
 | Override = project-scoped item with same (kind, key) as shared (D) | 3 | 4 token override; 5 component override; 7 project pages |
 | Studio does not know project-specific blocks (U) | 1 | 5 only base and generic components; 7 slots for project content; 8 preview limits |
-| New permission actions | 2 | 3 adds `project.manage`, `channel.manage`; 9 uses `delivery.manage`; 10 adds `ops.read`, `ops.export` |
-| Expand migrations auto-run (S), breaking by hand (W) | 1 | Every new table in 2, 3, 8, 9, 10 is expand; 10 describes CI blocking breaking migrations |
+| New permission actions | 2 | The Part 2 matrix lists `project.manage`, `channel.manage`, `delivery.manage`, `ops.read` and `ops.export`. Parts 3, 9 and 10 use those names |
+| Expand migrations auto-run (S), breaking by hand (W) | 1 | Every new table in 2, 3, 8, 9, 10 is expand. Part 10 classifies SQL in CI and in the Production build. Contract SQL stays in `prisma/manual/` |
 | Delivery client and `verifyWebhook` in `./release` | 9 | 1 package contract v0.2.0; 3 P3.4 shows project-reported version |
 | Fragments deferred to phase 2 (A) | 6 | 7 and 8 leave a call site for `expandFragments` (no-op in v1) |
 | Preview sign-in off (P2.8), no Production DB | 2 | 10 separates environments; 8 preview runs in Studio Production |
@@ -164,12 +166,12 @@ Each step is its own PR and starts only on the owner's request. Every step touch
 
 | Step | Work | Parts | Writer must load | Reviewer must load | Status |
 |---|---|---|---|---|---|
-| S0 | Docs PR per Part 1 section 11; CI, variable names, log, health baseline (Part 10) | 1, 10 | `pr-writer`, `docs-sync-for-pr`, `local-gate-first`, `actions-workflow-lint`, `secrets-hygiene` | `review-rubric`, `secrets-hygiene` | not dispatched |
-| S1 | Package: `./release`, `./blocks`, token set, `slot`, component definitions | 1, 4, 5, 7 | `typescript-best-practices`, `component-api-design`, `design-system-tokens`, `test-coverage-review` | `vue-react-code-review`, `test-coverage-review` | not dispatched |
-| S2 | `apps/studio` shell, auth and permissions; builder B1, B2 in parallel | 2, 1 | `nextjs-best-practices`, `react-next-conventions`, `prisma-best-practices`, `db-migration-safety`, `web-api-security-review` | `web-api-security-review`, `review-rubric` | not dispatched |
-| S3 | Projects and channels | 3 | `prisma-best-practices`, `db-migration-safety`, `api-design-rest`, `ui-wireframe-first` | `review-rubric`, `test-coverage-review` | not dispatched |
+| S0 | Docs PR per Part 1 section 11. Docs only | 1 | `pr-writer`, `docs-sync-for-pr`, `local-gate-first`, `secrets-hygiene` | `review-rubric`, `secrets-hygiene` | not dispatched |
+| S1 | Package: `./release`, `./blocks`, token set, `slot`, component definitions | 1, 4, 5, 7 | `typescript-best-practices`, `component-api-design`, `design-system-tokens`, `test-coverage-review` | `vue-react-code-review`, `test-coverage-review`, `api-design-rest` | not dispatched |
+| S2 | `apps/studio` shell, auth and permissions; builder B1, B2 in parallel. CI, log and health baseline land here | 2, 1, 10 | `nextjs-best-practices`, `react-next-conventions`, `prisma-best-practices`, `db-migration-safety`, `web-api-security-review`, `actions-workflow-lint` | `web-api-security-review`, `review-rubric`, `db-migration-safety`, `actions-workflow-lint` | not dispatched |
+| S3 | Projects and channels | 3 | `prisma-best-practices`, `db-migration-safety`, `api-design-rest`, `ui-wireframe-first` | `review-rubric`, `test-coverage-review`, `db-migration-safety` | not dispatched |
 | S4 | Tokens screen | 4 | `design-system-tokens`, `web-interface-review`, `ui-worst-case-data` | `ui-change-review-rubric`, `web-quality-audit` | not dispatched |
-| S5 | Draft, Review, publish, rollback, preview | 8 | `prisma-best-practices`, `db-migration-safety`, `postgres-schema-design`, `web-api-security-review` | `review-rubric`, `web-api-security-review` | not dispatched |
+| S5 | Draft, Review, publish, rollback, preview | 8 | `prisma-best-practices`, `db-migration-safety`, `postgres-schema-design`, `web-api-security-review` | `review-rubric`, `web-api-security-review`, `db-migration-safety` | not dispatched |
 | S6 | Delivery API, read tokens, webhook, Outbox | 9 | `api-design-rest`, `web-api-security-review`, `secrets-hygiene`, `load-testing-k6` | `web-api-security-review`, `test-coverage-review` | not dispatched |
 | S7 | Components screen | 5 | `component-api-design`, `web-interface-review`, `ui-worst-case-data` | `ui-change-review-rubric`, `vue-react-code-review` | not dispatched |
 | S8 | Pages screen, builder B5 | 7, 1 | `react-next-conventions`, `fe-bundle-optimization`, `web-interface-review` | `ui-change-review-rubric`, `web-quality-audit` | not dispatched |

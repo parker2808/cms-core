@@ -2,6 +2,8 @@
 
 Status: PROPOSAL, not approved. Part 7 of 10. Index: [00-tong-quan.md](00-tong-quan.md). Open questions: [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md).
 
+Revision notes. 8 Dec 2026: round-1 review fixes (F1 to F14).
+
 ## 1. Summary and scope
 
 - **P7-R1** A Studio page is a **per-project layout template**: a package tree of base components, generic blocks and **named slots**. Real content and project-specific blocks enter slots on the project side at render; Studio sees only slot name, flags and sample data (stripped at publish).

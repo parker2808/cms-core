@@ -2,6 +2,8 @@
 
 Markdown plans for cms-core Studio v2, written for an AI reviewer. Status: proposal, not approved, except items marked decided.
 
+Revision notes. 8 Dec 2026: round-1 review fixes (F1 to F14).
+
 Start with [00-tong-quan.md](00-tong-quan.md) (overview and "How to review"), then the parts, then [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md) (45 open questions with defaults).
 
 | File | Content |
