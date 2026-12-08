@@ -11,7 +11,7 @@ Claude only plans and reviews (see `CLAUDE.md`).
 Full decision authority is task-scoped and applies only when Parker assigns it; see [PROJECT_CONTEXT.md](../PROJECT_CONTEXT.md#full-decision-authority).
 Existing review, privacy, CI, and deployment gates still apply.
 
-**Goal B dropped (5 Dec 2026):** Independent CMS API, admin site, Page migration, and deploy Blueprints are out of scope for this repository. Historical proposals live under [docs/archive/](./archive/); they reference paths (`apps/api`, `apps/admin`, `tools/migrate`, `render.yaml`) that are **not** in the tree. Content management, API routes, and databases remain in lil.p.
+**Goal B dropped (5 Dec 2026):** Independent CMS API, admin site, Page migration, and deploy Blueprints are out of scope for this repository. Historical proposals live under [docs/archive/](./archive/); they reference paths (`apps/api`, `apps/admin`, `tools/migrate`, `render.yaml`) that are **not** in the tree. Content management, API routes, and databases remain in lil.p. Studio (`apps/studio`) is in scope from 9 Dec 2026; it never stores host content.
 
 This is the private, standalone `0.1.0` package. Pull requests and `main` run
 `.github/workflows/release-gate.yml` with a frozen install, typecheck, lint,
@@ -74,7 +74,7 @@ contracts+engine+tree or 35 KiB combined `./react` + `./react/server`. These are
 (excluding only declared React/React DOM/Zod peer imports), not a claim about
 downstream app tree-shaking. The package is private and `UNLICENSED`; only
 `dist/**`, this README, the license notice and the manifest belong in its archive.
-All block definitions, host policy, API routes and EN/VI UI remain in lil.p.
+Generic block definitions live in cms-core. lil.p keeps its project-specific blocks, host policy, content API routes and its EN/VI UI, and adds project-specific blocks through `defineBlock` and `createRegistry`. Studio UI strings live in `apps/studio`. **Dependency direction (Parker, 9 Dec 2026):** host projects such as lil.p depend on cms-core and reuse its packages. cms-core, including the root package, `packages/builder` and `apps/studio`, never imports, copies at runtime or depends on lil.p code, and Studio never relies on lil.p to learn which blocks exist.
 See the [B4 spec](specs/2026-11-10-cms-b4-contracts-registry.md)
 for the measured extraction baseline and rollback and the
 [B6 spec](specs/2026-11-11-cms-core-b6-react.md) for the React split and tests.

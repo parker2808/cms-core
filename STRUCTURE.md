@@ -2,6 +2,8 @@
 
 - `src/`, `test/`, `scripts/`: standalone `@parker2808/cms-core` library, dependency-boundary checks, packed-export tests, and gzip budget measurement.
 - `docs/`: package specs, agent guidance, lessons, Studio v2 proposals under `docs/plans/studio-v2/` (not approved), and archived Goal B proposals under `docs/archive/`.
+- `packages/builder/`: shared builder logic and React UI extracted from the lil.p builder; lil.p and Studio import it.
+- `apps/studio/`: private Next.js app (design tokens, component configuration, page templates, releases, delivery API); not part of the packed artifact.
 - `.github/workflows/`: `release-gate.yml` (frozen install, typecheck, lint, deps, test, build, optional Gitleaks) and `release-asset.yml` (private GitHub Release tarball). No application or deploy workflows.
 
-The repository root is the publishable library package. Its `package.json` name, subpath exports, `typesVersions`, `files`, and `sideEffects` define the release artifact. Host applications, APIs, databases, and content management live in [lil.p](https://github.com/parker2808/lil.p), not in this tree.
+The repository root is the publishable library package. Its `package.json` name, subpath exports, `typesVersions`, `files`, and `sideEffects` define the release artifact. Host applications and their content management, content APIs and databases live in lil.p. Studio has its own database and delivery API under `apps/studio/`. Dependencies point from lil.p to cms-core only.
