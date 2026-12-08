@@ -36,10 +36,23 @@ test('allows local modules, peers, built output and package self-references', ()
   );
 });
 
-test('packed blocks subpath bundle does not import react', () => {
+test('blocks sources do not import react', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-  const code = readFileSync(join(root, 'dist/blocks.js'), 'utf8');
-  assert.doesNotMatch(code, /from"react"|from"react-dom"|from'react'/);
+  const files = [
+    join(root, 'src/blocks.ts'),
+    join(root, 'src/blocks/shared.ts'),
+    join(root, 'src/blocks/schemas.ts'),
+    join(root, 'src/blocks/definitions.ts'),
+    join(root, 'src/blocks/registry.ts'),
+    join(root, 'src/blocks/slots.ts'),
+    join(root, 'src/blocks/render-tree.ts'),
+  ];
+  for (const file of files) {
+    const failures = scanSource(readFileSync(file, 'utf8'), file, root).filter((line) =>
+      /react/.test(line),
+    );
+    assert.deepEqual(failures, [], file);
+  }
 });
 
 test('standalone manifest and source reject workspace dependencies and host imports', () => {
