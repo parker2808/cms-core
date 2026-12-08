@@ -15,6 +15,5 @@
     "verbatimModuleSyntax": true,
     "jsx": "react-jsx"
   },
-  "include": ["src", "vitest.config.ts"],
-  "exclude": ["test/**", "src/react/**/*.test.tsx", "src/react/test/**"]
+  "include": ["src", "vitest.config.ts", "test/setup-vitest.ts"]
 }

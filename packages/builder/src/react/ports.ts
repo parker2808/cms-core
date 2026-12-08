@@ -1,7 +1,6 @@
 import type { DraftTransport } from '@parker2808/cms-core/tree';
 import type {
   ButtonHTMLAttributes,
-  HTMLAttributes,
   InputHTMLAttributes,
   ReactNode,
   TextareaHTMLAttributes,
@@ -102,10 +101,11 @@ export type BuilderTextareaProps = TextareaHTMLAttributes<HTMLTextAreaElement>;
 export type BuilderSelectProps = {
   value: string;
   onValueChange: (value: string) => void;
+  disabled?: boolean;
   children: ReactNode;
 };
 
-export type BuilderSelectTriggerProps = HTMLAttributes<HTMLButtonElement> & {
+export type BuilderSelectTriggerProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   id?: string;
   'aria-label'?: string;
 };
@@ -119,6 +119,7 @@ export type BuilderSwitchProps = {
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   className?: string;
+  disabled?: boolean;
 };
 
 export type BuilderSheetProps = {

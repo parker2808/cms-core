@@ -5,10 +5,15 @@
 Package version in `package.json` is `0.2.0` after S1e. Parker deferred git tag,
 `release-asset.yml` publish, and registry steps until the full Studio v2 plan is ready.
 
+- 9 Dec 2026 (B2a, review round 2): Restore builder gate coverage on React tests and `check-deps`
+  scans (`src`, `test`, `scripts`; allow test-only tooling imports; skip `test/fixtures` trees only).
+  Harden default UI kit modals (`showModal`, Escape, focus return), Select labels and ARIA,
+  `canEdit` on Switch and Select, and port fidelity tests aligned with lil.p. Drop unused
+  `react-dom` peer from `@parker2808/cms-builder`.
 - 9 Dec 2026 (B2a): Add `packages/builder` `./react` entry with `BuilderProvider`, host ports,
   default UI kit (Button, Input, Textarea, Select, Switch, Sheet, AlertDialog), English default
-  messages, `PropertiesPanel`, and `./react/styles.css`. Extend `check-deps` for builder `react`
-  sources (`next-intl`, `@portfolio/*`). Confirm P1-N4 gzip cap 8715 B on `./core` only; measure
+  messages, `PropertiesPanel`, and `./react/styles.css`. Extend `check-deps` for builder package
+  boundaries (`next-intl`, `@portfolio/*`). Confirm P1-N4 gzip cap 8715 B on `./core` only; measure
   `./react` without a cap (B2d).
 
 - 9 Dec 2026 (B1c): Add `packages/builder/scripts/measure-builder.mjs` with gzip caps on

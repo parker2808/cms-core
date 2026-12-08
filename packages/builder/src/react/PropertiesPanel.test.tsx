@@ -8,9 +8,10 @@ import {
   type TreeOperation,
   undoTreeHistory,
 } from '@parker2808/cms-core/tree';
-import { cleanup, fireEvent, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { BuilderState } from '../core/canvas/commands';
 import { commitProperty } from '../core/history/adapter';
@@ -21,10 +22,9 @@ import { PropertiesPanel, type PropertyDraft } from './PropertiesPanel';
 import {
   BLOCK_REGISTRY,
   testHostCatalog,
-  testHostFieldLabelsEn,
   testHostRegistry,
 } from './test/host-fixtures';
-import { hostState, renderBuilder, type RenderBuilderOptions } from './test/render-builder';
+import { buildBuilderTree, hostState, renderBuilder, type RenderBuilderOptions } from './test/render-builder';
 
 const builderRegistry = mergeBuilderRegistry(testHostRegistry());
 
@@ -230,18 +230,24 @@ it.each(['en', 'vi'] as const)(
   (locale) => {
     vi.spyOn(Date, 'now').mockReturnValue(1000);
     let history = createTreeHistory(state.document, 'heading');
-    renderBuilder(<PropertiesPanel />, {
-      state: { document: history.document, selectedId: 'heading' },
-      locale,
-      onEdit: (operation, typing) => {
-        const result = commitProperty(history, operation, builderRegistry, typing);
-        history = result.history;
-        return result.error;
-      },
-      onEndTyping: () => {
-        history = endTreeTyping(history);
-      },
-    });
+    function Editor() {
+      const [current, setCurrent] = useState(history.document);
+      const panelState = { document: current, selectedId: 'heading' as const };
+      return buildBuilderTree(<PropertiesPanel state={panelState} />, {
+        state: panelState,
+        locale,
+        onEdit: (operation, typing) => {
+          const result = commitProperty(history, operation, builderRegistry, typing);
+          history = result.history;
+          setCurrent(history.document);
+          return result.error;
+        },
+        onEndTyping: () => {
+          history = endTreeTyping(history);
+        },
+      });
+    }
+    render(<Editor />);
     const input = screen.getByRole('textbox', { name: locale === 'vi' ? 'Văn bản' : 'Text' });
     fireEvent.change(input, { target: { value: 'First' } });
     fireEvent.blur(input);
@@ -310,6 +316,40 @@ it('uses localized labels and submits base, mobile and clear-override operations
   expect(screen.queryByText('Inherited from base')).toBeNull();
 });
 
+it('shows the localized spacer label in the select trigger', () => {
+  const spacer: BuilderState = {
+    selectedId: 'spacer',
+    document: {
+      schemaVersion: 1,
+      root: {
+        id: 'page',
+        type: 'page',
+        responsive: { base: {} },
+        sections: [
+          {
+            id: 'section',
+            type: 'section',
+            responsive: { base: {} },
+            content: [
+              {
+                id: 'spacer',
+                type: 'component',
+                componentType: 'spacer',
+                responsive: { base: { size: 'sm' } },
+              },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  renderPanel(spacer, { locale: 'vi', onEdit: vi.fn() });
+  expect(screen.getByRole('combobox', { name: 'Khoảng cách' })).toHaveTextContent('Nhỏ');
+  cleanup();
+  renderPanel(spacer, { locale: 'en', onEdit: vi.fn() });
+  expect(screen.getByRole('combobox', { name: 'Spacing' })).toHaveTextContent('Small');
+});
+
 it('names spacer choices in the selected UI locale without changing their stored value', () => {
   const spacer: BuilderState = {
     selectedId: 'spacer',
@@ -368,18 +408,17 @@ it('registers exactly the twenty host definitions and derives editable EN/VI con
 
 it('localizes starter component headings and uses host metadata labels without changing stored types', () => {
   const onEdit = vi.fn();
-  renderPanel(state, {
+  const view = renderPanel(state, {
     locale: 'vi',
     onEdit: onEdit,
     componentLabels: { heading: 'Tiêu đề' },
   });
   expect(screen.getByText('Tiêu đề')).toBeInTheDocument();
   const hero = BLOCK_REGISTRY.hero;
-  cleanup();
-  renderPanel(
-    hostState(hero.type, hero.props.parse(hero.defaults) as Record<string, unknown>),
-    { locale: 'vi', onEdit: onEdit, componentLabels: { hero: 'Đầu trang' } },
-  );
+  view.rerenderBuilder({
+    state: hostState(hero.type, hero.props.parse(hero.defaults) as Record<string, unknown>),
+    componentLabels: { hero: 'Đầu trang' },
+  });
   expect(screen.getByText('Đầu trang')).toBeInTheDocument();
   expect(screen.queryByText('hero')).not.toBeInTheDocument();
 });

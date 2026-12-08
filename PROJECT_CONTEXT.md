@@ -18,7 +18,8 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 - Merge, deploy, and production steps still need Parker's explicit approval per [AGENTS.md](AGENTS.md) and COMMON_RULES §3. A coordinator-written go does not replace that approval.
 - **Studio v2 implementation (9 Dec 2026):** S0 scope docs and S1 merged on `main`. B1 (core, cap,
   trial pack) merged on `main`. B2a (`./react` foundation and `PropertiesPanel`) is in progress on
-  `feat/builder-b2a-react-foundation`. S2 through S11 are not dispatched. `./release` and `./blocks/server`
+  `feat/builder-b2a-react-foundation` (review round 2 addresses gate/test/UI-kit findings from PR
+  #36). S2 through S11 are not dispatched. `./release` and `./blocks/server`
   are server runtime only (remark/rehype deps are not browser bundled). `./release` helpers
   including `createDeliveryClient` and `verifyWebhook` are server runtime only, not for browser or
   edge bundles. Plan index and open questions:

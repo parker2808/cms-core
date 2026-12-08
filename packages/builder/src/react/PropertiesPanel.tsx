@@ -229,8 +229,12 @@ function Fields({
             )}
           </div>
           {field.kind === 'select' ? (
-            <Select value={String(content ?? '')} onValueChange={(next) => change(next)}>
-              <SelectTrigger id={id} aria-label={label} className="cms-builder-control">
+            <Select
+              value={String(content ?? '')}
+              disabled={disabled}
+              onValueChange={(next) => change(next)}
+            >
+              <SelectTrigger id={id} aria-label={label} className="cms-builder-control" disabled={disabled}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -245,6 +249,7 @@ function Fields({
             <Switch
               id={id}
               checked={Boolean(content)}
+              disabled={disabled}
               onCheckedChange={(next) => change(next)}
               className="cms-builder-switch"
             />
@@ -393,7 +398,7 @@ export function PropertiesPanel({ state: stateOverride }: PropertiesPanelProps =
   const drafts = propertyDrafts ?? localDrafts;
   const node = findNode(state.document, state.selectedId);
   return (
-    <div className="cms-builder-panel" aria-label={t('properties.title')}>
+    <div className="cms-builder-panel cms-builder-root" aria-label={t('properties.title')}>
       <div className="cms-builder-breakpoints" role="group" aria-label={t('properties.breakpoints')}>
         {(['base', 'mobile', 'tablet', 'desktop'] as const).map((size) => (
           <Button
@@ -402,7 +407,6 @@ export function PropertiesPanel({ state: stateOverride }: PropertiesPanelProps =
             variant={breakpoint === size ? 'default' : 'outline'}
             aria-pressed={breakpoint === size}
             className="cms-builder-breakpoint"
-            disabled={!canEdit}
             onClick={() => setBreakpoint(size)}
           >
             {t(`properties.${size}` as BuilderMessageKey)}

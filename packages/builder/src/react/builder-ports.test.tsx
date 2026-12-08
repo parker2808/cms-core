@@ -3,11 +3,13 @@ import type { ComponentProps } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import type { BuilderState } from '../core/canvas/commands';
+import { mergeBuilderRegistry } from '../core/properties/registry';
 import { createBlockMetaPort } from './block-meta';
-import { useBuilderState } from './context/builder-context';
+import { useBuilderPorts, useBuilderState } from './context/builder-context';
 import { PropertiesPanel } from './PropertiesPanel';
 import { testHostCatalog, testHostRegistry } from './test/host-fixtures';
-import { renderBuilder } from './test/render-builder';
+import { BLOCK_REGISTRY } from './test/host-fixtures';
+import { hostState, renderBuilder } from './test/render-builder';
 import { defaultUiKit } from './ui/default-ui-kit';
 
 afterEach(() => {
@@ -61,10 +63,19 @@ it('replaces a UI kit slot from the host', () => {
   expect(screen.getAllByTestId('host-button').length).toBeGreaterThan(0);
 });
 
-it('feeds block meta from the host catalog port', () => {
-  const blockMeta = createBlockMetaPort(testHostCatalog, { hostRegistry: testHostRegistry() });
+it('createBlockMetaPort exposes catalog, registry, and host labels', () => {
+  const blockMeta = createBlockMetaPort(testHostCatalog, {
+    hostRegistry: testHostRegistry(),
+    componentLabels: { hero: 'Hero block' },
+    hostFieldLabels: { 'admin.blocks.field.href': 'Href label' },
+  });
   expect(blockMeta.isHostComponent('hero')).toBe(true);
   expect(blockMeta.isHostComponent('heading')).toBe(false);
+  expect(blockMeta.componentLabel('hero')).toBe('Hero block');
+  expect(blockMeta.hostFieldLabel('admin.blocks.field.href')).toBe('Href label');
+  expect(blockMeta.registry.hero?.props).toBe(BLOCK_REGISTRY.hero.props);
+  expect(blockMeta.registry.heading?.props).toBeDefined();
+  expect(mergeBuilderRegistry(testHostRegistry()).hero?.props).toBe(blockMeta.registry.hero?.props);
 });
 
 it('disables property edits when canEdit is false', () => {
@@ -73,6 +84,26 @@ it('disables property edits when canEdit is false', () => {
     permissions: { canEdit: false, canPublish: false, canRestore: false },
   });
   expect(screen.getByLabelText('Text')).toBeDisabled();
+  cleanup();
+  const grid = hostState(
+    'case-grid',
+    BLOCK_REGISTRY['case-grid'].props.parse(BLOCK_REGISTRY['case-grid'].defaults),
+  );
+  renderBuilder(<PropertiesPanel />, {
+    state: grid,
+    permissions: { canEdit: false, canPublish: false, canRestore: false },
+  });
+  expect(screen.getByRole('combobox', { name: 'Source' })).toBeDisabled();
+  cleanup();
+  const browser = hostState(
+    'projects-browser',
+    BLOCK_REGISTRY['projects-browser'].props.parse(BLOCK_REGISTRY['projects-browser'].defaults),
+  );
+  renderBuilder(<PropertiesPanel />, {
+    state: browser,
+    permissions: { canEdit: false, canPublish: false, canRestore: false },
+  });
+  expect(screen.getByRole('switch', { name: 'Show featured' })).toBeDisabled();
 });
 
 it('throws when builder hooks run outside BuilderProvider', () => {
@@ -83,9 +114,21 @@ it('throws when builder hooks run outside BuilderProvider', () => {
   expect(() => render(<Outside />)).toThrow(/BuilderProvider/);
 });
 
-it('exposes listVersions typing on the host ports surface', async () => {
-  const listVersions = vi.fn(async () => [{ version: 1, publishedAt: '2026-01-01' }]);
-  renderBuilder(<PropertiesPanel />, { state: baseState, listVersions });
-  expect(listVersions).not.toHaveBeenCalled();
-  await expect(listVersions('page-key')).resolves.toHaveLength(1);
+it('passes host ports through BuilderProvider', () => {
+  const listVersions = vi.fn(async () => []);
+  const transport = { read: vi.fn(), save: vi.fn() };
+  const recoveryStorage = { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() };
+  function Probe() {
+    const ports = useBuilderPorts();
+    expect(ports.listVersions).toBe(listVersions);
+    expect(ports.transport).toBe(transport);
+    expect(ports.recoveryStorage).toBe(recoveryStorage);
+    return null;
+  }
+  renderBuilder(<Probe />, {
+    state: baseState,
+    listVersions,
+    transport,
+    recoveryStorage,
+  });
 });

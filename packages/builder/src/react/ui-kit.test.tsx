@@ -1,8 +1,19 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
-import { defaultUiKit } from './ui/default-ui-kit';
+afterEach(() => {
+  cleanup();
+});
+
+import {
+  DefaultSelect,
+  DefaultSelectContent,
+  DefaultSelectItem,
+  DefaultSelectTrigger,
+  DefaultSelectValue,
+  defaultUiKit,
+} from './ui/default-ui-kit';
 
 const {
   Sheet,
@@ -18,7 +29,7 @@ const {
   AlertDialogCancel,
 } = defaultUiKit;
 
-it('opens and closes the default Sheet using a native dialog element', () => {
+it('opens and closes the default Sheet and returns focus to the trigger', () => {
   render(
     <Sheet>
       <SheetTrigger>
@@ -29,12 +40,36 @@ it('opens and closes the default Sheet using a native dialog element', () => {
       </SheetContent>
     </Sheet>,
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Open history' }));
+  const trigger = screen.getByRole('button', { name: 'Open history' });
+  trigger.focus();
+  fireEvent.click(trigger);
   expect(screen.getByRole('dialog')).toBeInTheDocument();
   expect(screen.getByText('Version history')).toBeInTheDocument();
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
 });
 
-it('confirms actions in the default AlertDialog using a native dialog element', () => {
+it('composes SheetTrigger onClick with the child handler', () => {
+  const childClick = vi.fn();
+  render(
+    <Sheet>
+      <SheetTrigger>
+        <button type="button" onClick={childClick}>
+          Open
+        </button>
+      </SheetTrigger>
+      <SheetContent>
+        <SheetTitle>Panel</SheetTitle>
+      </SheetContent>
+    </Sheet>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+  expect(childClick).toHaveBeenCalled();
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+});
+
+it('confirms actions in the default AlertDialog and closes on Escape', () => {
   const onConfirm = vi.fn();
   function Demo() {
     const [open, setOpen] = useState(true);
@@ -55,4 +90,43 @@ it('confirms actions in the default AlertDialog using a native dialog element', 
   expect(screen.getByRole('alertdialog')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
   expect(onConfirm).toHaveBeenCalled();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+});
+
+it('shows the localized Select trigger label for the stored value', () => {
+  render(
+    <DefaultSelect value="sm" onValueChange={() => {}}>
+      <DefaultSelectTrigger aria-label="Spacing">
+        <DefaultSelectValue />
+      </DefaultSelectTrigger>
+      <DefaultSelectContent>
+        <DefaultSelectItem value="sm">Small</DefaultSelectItem>
+        <DefaultSelectItem value="md">Medium</DefaultSelectItem>
+      </DefaultSelectContent>
+    </DefaultSelect>,
+  );
+  expect(screen.getByRole('combobox', { name: 'Spacing' })).toHaveTextContent('Small');
+});
+
+it('closes the default Select on Escape and outside click', () => {
+  render(
+    <div>
+      <button type="button">Outside</button>
+      <DefaultSelect value="a" onValueChange={() => {}}>
+        <DefaultSelectTrigger aria-label="Choice">
+          <DefaultSelectValue />
+        </DefaultSelectTrigger>
+        <DefaultSelectContent>
+          <DefaultSelectItem value="a">Alpha</DefaultSelectItem>
+        </DefaultSelectContent>
+      </DefaultSelect>
+    </div>,
+  );
+  fireEvent.click(screen.getByRole('combobox', { name: 'Choice' }));
+  expect(screen.getByRole('listbox')).toBeInTheDocument();
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(screen.queryByRole('listbox')).toBeNull();
+  fireEvent.click(screen.getByRole('combobox', { name: 'Choice' }));
+  fireEvent.mouseDown(screen.getByRole('button', { name: 'Outside' }));
+  expect(screen.queryByRole('listbox')).toBeNull();
 });

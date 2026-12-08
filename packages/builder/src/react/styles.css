@@ -1,4 +1,4 @@
-:root {
+:where(:root, .cms-builder-root) {
   --builder-text: #0f172a;
   --builder-muted: #64748b;
   --builder-surface: #ffffff;

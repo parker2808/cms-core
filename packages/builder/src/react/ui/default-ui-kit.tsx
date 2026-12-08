@@ -2,10 +2,12 @@ import {
   cloneElement,
   createContext,
   isValidElement,
+  type MouseEvent as ReactMouseEvent,
   type ReactElement,
   type ReactNode,
   use,
   useCallback,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -69,6 +71,8 @@ type SelectContextValue = {
   open: boolean;
   setOpen: (open: boolean) => void;
   listId: string;
+  itemLabels: Record<string, string>;
+  registerItemLabel: (value: string, label: string) => void;
 };
 
 const SelectContext = createContext<SelectContextValue | null>(null);
@@ -79,12 +83,60 @@ function useSelectContext(): SelectContextValue {
   return value;
 }
 
-export function DefaultSelect({ value, onValueChange, children }: BuilderSelectProps) {
+export function DefaultSelect({ value, onValueChange, disabled, children }: BuilderSelectProps) {
   const listId = useId();
   const [open, setOpen] = useState(false);
+  const [itemLabels, setItemLabels] = useState<Record<string, string>>({});
+  const registerItemLabel = useCallback((itemValue: string, label: string) => {
+    setItemLabels((previous) =>
+      previous[itemValue] === label ? previous : { ...previous, [itemValue]: label },
+    );
+  }, []);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setOpen(false);
+      }
+    }
+    function onPointerDown(event: globalThis.MouseEvent) {
+      const root = rootRef.current;
+      if (root && event.target instanceof Node && !root.contains(event.target)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onPointerDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [open]);
+
   return (
-    <SelectContext value={{ value, onValueChange, open, setOpen, listId }}>
-      <div className="cms-builder-select">{children}</div>
+    <SelectContext
+      value={{
+        value,
+        onValueChange: (next) => {
+          if (disabled) return;
+          onValueChange(next);
+        },
+        open: disabled ? false : open,
+        setOpen: (next) => {
+          if (disabled) return;
+          setOpen(next);
+        },
+        listId,
+        itemLabels,
+        registerItemLabel,
+      }}
+    >
+      <div ref={rootRef} className="cms-builder-select">
+        {children}
+      </div>
     </SelectContext>
   );
 }
@@ -94,6 +146,7 @@ export function DefaultSelectTrigger({
   id,
   'aria-label': ariaLabel,
   children,
+  onClick,
   ...rest
 }: BuilderSelectTriggerProps & { children?: ReactNode }) {
   const ctx = useSelectContext();
@@ -107,8 +160,11 @@ export function DefaultSelectTrigger({
       aria-expanded={ctx.open}
       aria-controls={ctx.listId}
       className={join('cms-builder-select-trigger', className)}
-      onClick={() => ctx.setOpen(!ctx.open)}
       {...rest}
+      onClick={(event) => {
+        onClick?.(event);
+        if (!event.defaultPrevented) ctx.setOpen(!ctx.open);
+      }}
     >
       {children ?? <DefaultSelectValue />}
     </button>
@@ -118,36 +174,41 @@ export function DefaultSelectTrigger({
 export function DefaultSelectValue(_unused: BuilderSelectValueProps) {
   void _unused;
   const ctx = useSelectContext();
-  return <span className="cms-builder-select-value">{ctx.value}</span>;
+  const label = ctx.itemLabels[ctx.value] ?? ctx.value;
+  return <span className="cms-builder-select-value">{label}</span>;
 }
 
 export function DefaultSelectContent({ children }: BuilderSelectContentProps) {
   const ctx = useSelectContext();
-  if (!ctx.open) return null;
+  if (!ctx.open) {
+    return <div hidden aria-hidden="true">{children}</div>;
+  }
   return (
-    <ul id={ctx.listId} role="listbox" className="cms-builder-select-content">
+    <div id={ctx.listId} role="listbox" className="cms-builder-select-content">
       {children}
-    </ul>
+    </div>
   );
 }
 
 export function DefaultSelectItem({ value, children }: BuilderSelectItemProps) {
   const ctx = useSelectContext();
+  const label = typeof children === 'string' || typeof children === 'number' ? String(children) : value;
+  useEffect(() => {
+    ctx.registerItemLabel(value, label);
+  }, [ctx, value, label]);
   return (
-    <li>
-      <button
-        type="button"
-        role="option"
-        aria-selected={ctx.value === value}
-        className="cms-builder-select-item"
-        onClick={() => {
-          ctx.onValueChange(value);
-          ctx.setOpen(false);
-        }}
-      >
-        {children}
-      </button>
-    </li>
+    <button
+      type="button"
+      role="option"
+      aria-selected={ctx.value === value}
+      className="cms-builder-select-item"
+      onClick={() => {
+        ctx.onValueChange(value);
+        ctx.setOpen(false);
+      }}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -156,6 +217,7 @@ export function DefaultSwitch({
   checked,
   onCheckedChange,
   className,
+  disabled,
 }: BuilderSwitchProps) {
   return (
     <button
@@ -163,9 +225,13 @@ export function DefaultSwitch({
       type="button"
       role="switch"
       aria-checked={checked}
+      disabled={disabled}
       data-state={checked ? 'checked' : 'unchecked'}
       className={join('cms-builder-switch', className)}
-      onClick={() => onCheckedChange(!checked)}
+      onClick={() => {
+        if (disabled) return;
+        onCheckedChange(!checked);
+      }}
     />
   );
 }
@@ -178,6 +244,41 @@ function useSheetContext(): SheetContextValue {
   const value = use(SheetContext);
   if (!value) throw new Error('Sheet parts must render inside Sheet');
   return value;
+}
+
+function useModalDialog(
+  open: boolean,
+  onClose: () => void,
+  dialogRef: React.RefObject<HTMLDialogElement | null>,
+) {
+  const triggerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
+    triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.setAttribute('open', '');
+    function handleCancel(event: Event) {
+      event.preventDefault();
+      onClose();
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    }
+    dialog.addEventListener('cancel', handleCancel);
+    dialog.addEventListener('keydown', handleKeyDown);
+    return () => {
+      dialog.removeEventListener('cancel', handleCancel);
+      dialog.removeEventListener('keydown', handleKeyDown);
+      if (typeof dialog.close === 'function') dialog.close();
+      else dialog.removeAttribute('open');
+      triggerRef.current?.focus();
+    };
+  }, [dialogRef, onClose, open]);
 }
 
 export function DefaultSheet({ open: controlled, onOpenChange, children }: BuilderSheetProps) {
@@ -196,8 +297,13 @@ export function DefaultSheet({ open: controlled, onOpenChange, children }: Build
 export function DefaultSheetTrigger({ children }: BuilderSheetTriggerProps) {
   const ctx = useSheetContext();
   if (isValidElement(children)) {
-    return cloneElement(children as ReactElement<{ onClick?: () => void }>, {
-      onClick: () => ctx.setOpen(true),
+    return cloneElement(children as ReactElement<{ onClick?: (event: ReactMouseEvent) => void }>, {
+      onClick: (event: ReactMouseEvent) => {
+        (children as ReactElement<{ onClick?: (event: ReactMouseEvent) => void }>).props.onClick?.(
+          event,
+        );
+        if (!event.defaultPrevented) ctx.setOpen(true);
+      },
     });
   }
   return (
@@ -210,9 +316,10 @@ export function DefaultSheetTrigger({ children }: BuilderSheetTriggerProps) {
 export function DefaultSheetContent({ children, className }: BuilderSheetContentProps) {
   const ctx = useSheetContext();
   const ref = useRef<HTMLDialogElement>(null);
+  useModalDialog(ctx.open, () => ctx.setOpen(false), ref);
   if (!ctx.open) return null;
   return (
-    <dialog ref={ref} open className={join('cms-builder-sheet', className)}>
+    <dialog ref={ref} className={join('cms-builder-sheet', className)} aria-modal="true">
       {children}
     </dialog>
   );
@@ -251,9 +358,11 @@ export function DefaultAlertDialog({
 
 export function DefaultAlertDialogContent({ children }: BuilderAlertDialogContentProps) {
   const ctx = useAlertDialogContext();
+  const ref = useRef<HTMLDialogElement>(null);
+  useModalDialog(ctx.open, () => ctx.setOpen(false), ref);
   if (!ctx.open) return null;
   return (
-    <dialog open className="cms-builder-alert-dialog" role="alertdialog">
+    <dialog ref={ref} className="cms-builder-alert-dialog" role="alertdialog" aria-modal="true">
       {children}
     </dialog>
   );

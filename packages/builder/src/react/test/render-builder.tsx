@@ -1,5 +1,4 @@
-import type { TreeOperation } from '@parker2808/cms-core/tree';
-import type { DraftTransport } from '@parker2808/cms-core/tree';
+import type { DraftTransport, TreeNode, TreeOperation } from '@parker2808/cms-core/tree';
 import { render, type RenderOptions } from '@testing-library/react';
 import type { ReactElement, ReactNode } from 'react';
 
@@ -13,18 +12,25 @@ import type {
   BuilderMessages,
   BuilderPermissions,
   BuilderUiKit,
+  RecoveryStorage,
 } from '../ports';
 import { defaultUiKit } from '../ui/default-ui-kit';
 import {
   BLOCK_REGISTRY,
   testHostCatalog,
-  testHostFieldLabelsEn,
+  testHostFieldLabelsStub,
   testHostRegistry,
 } from './host-fixtures';
 
 const noopTransport: DraftTransport = {
   read: async () => ({ tree: null, revision: '0' }),
   save: async () => ({ tree: null, revision: '1' }),
+};
+
+const defaultRecoveryStorage: RecoveryStorage = {
+  getItem: () => null,
+  setItem: () => {},
+  removeItem: () => {},
 };
 
 const defaultPermissions: BuilderPermissions = {
@@ -55,6 +61,11 @@ const viMessageOverrides: Partial<BuilderMessages> = {
   'spacing.sm': 'Nhỏ',
   'spacing.md': 'Vừa',
   'spacing.lg': 'Lớn',
+  'choice.latest': 'Mới nhất',
+  'choice.featured': 'Nổi bật',
+  'choice.manual': 'Thủ công',
+  'choice.default': 'Mặc định',
+  'choice.compact': 'Thu gọn',
 };
 
 export type RenderBuilderOptions = {
@@ -70,10 +81,12 @@ export type RenderBuilderOptions = {
   messageOverrides?: Partial<BuilderMessages>;
   ui?: BuilderUiKit;
   listVersions?: BuilderHostPorts['listVersions'];
+  transport?: DraftTransport;
+  recoveryStorage?: RecoveryStorage;
   wrapper?: ({ children }: { children: ReactNode }) => ReactElement;
 } & Omit<RenderOptions, 'wrapper'>;
 
-function builderTree(ui: ReactElement, options: RenderBuilderOptions) {
+export function buildBuilderTree(ui: ReactElement, options: RenderBuilderOptions): ReactElement {
   const locale = options.locale ?? 'en';
   const t = createDefaultTranslate(
     locale === 'vi' ? { ...viMessageOverrides, ...options.messageOverrides } : options.messageOverrides,
@@ -81,21 +94,18 @@ function builderTree(ui: ReactElement, options: RenderBuilderOptions) {
   const blockMeta = createBlockMetaPort(testHostCatalog, {
     hostRegistry: testHostRegistry(),
     componentLabels: options.componentLabels,
-    hostFieldLabels: { ...testHostFieldLabelsEn, ...options.hostFieldLabels },
+    hostFieldLabels: { ...testHostFieldLabelsStub, ...options.hostFieldLabels },
   });
   const ports: BuilderHostPorts = {
     i18n: { locale, t },
     ui: options.ui ?? defaultUiKit,
     blockMeta,
     permissions: options.permissions ?? defaultPermissions,
-    transport: noopTransport,
-    recoveryStorage: {
-      getItem: () => null,
-      setItem: () => {},
-      removeItem: () => {},
-    },
+    transport: options.transport ?? noopTransport,
+    recoveryStorage: options.recoveryStorage ?? defaultRecoveryStorage,
     listVersions: options.listVersions,
   };
+  const Wrapper = options.wrapper;
   return (
     <BuilderProvider
       state={options.state}
@@ -106,21 +116,22 @@ function builderTree(ui: ReactElement, options: RenderBuilderOptions) {
       meta={{ pageKey: options.pageKey, propertyDrafts: options.propertyDrafts }}
       ports={ports}
     >
-      {ui}
+      {Wrapper ? <Wrapper>{ui}</Wrapper> : ui}
     </BuilderProvider>
   );
 }
 
 export function renderBuilder(ui: ReactElement, options: RenderBuilderOptions) {
-  const Wrapper = options.wrapper;
-  const wrap = (state: BuilderState) => {
-    const tree = builderTree(ui, { ...options, state });
-    return Wrapper ? <Wrapper>{tree}</Wrapper> : tree;
-  };
+  let currentOptions = options;
+  const wrap = (state: BuilderState) => buildBuilderTree(ui, { ...currentOptions, state });
   const view = render(wrap(options.state), options);
   return {
     ...view,
     rerenderState: (state: BuilderState) => view.rerender(wrap(state)),
+    rerenderBuilder: (next: Partial<RenderBuilderOptions>) => {
+      currentOptions = { ...currentOptions, ...next, state: next.state ?? currentOptions.state };
+      view.rerender(wrap(currentOptions.state));
+    },
   };
 }
 
@@ -143,7 +154,9 @@ export function hostState(type: string, base: Record<string, unknown>): BuilderS
                 id: 'block',
                 type: 'component',
                 componentType: type,
-                responsive: { base: base },
+                responsive: {
+                  base: base as Extract<TreeNode, { type: 'component' }>['responsive']['base'],
+                },
               },
             ],
           },

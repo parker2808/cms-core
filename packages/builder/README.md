@@ -9,7 +9,7 @@ host replaceable ports.
 | Subpath | Role |
 | --- | --- |
 | `./core` | Canvas model and commands, history adapter, layers keyboard, properties editor model, palette catalog, autosave recovery and transport (all host-injected ports) |
-| `./react` | `BuilderProvider`, default UI kit (9 slots), i18n and block meta ports, `PropertiesPanel` |
+| `./react` | `BuilderProvider`, default UI kit (seven component families), i18n and block meta ports, `PropertiesPanel` |
 | `./react/styles.css` | Builder-only `--builder-*` token defaults (`cms-builder-` classes) |
 
 ## Ports
@@ -20,7 +20,9 @@ Hosts supply:
 - `BlockCatalog` for palette `newNode` / `paletteKinds` (replaces a host block registry constant).
 - `LoadBuilderDraft` and related loaders for draft transport (replaces app API client wiring).
 - `RecoveryStorage` for client recovery (for example `localStorage`).
-- `./react` adds `BuilderHostPorts`: `t()` messages (English defaults ship in the package), UI kit,
+- `./react` adds `BuilderHostPorts`: `t()` messages (`defaultMessages` is English only; the
+  `values` argument on `BuilderTranslate` is reserved for future interpolation and is ignored by
+  `createDefaultTranslate` today), UI kit,
   block meta, capability flags (`canEdit`, `canPublish`, `canRestore`), `DraftTransport`, optional
   `listVersions` for version history (B2c).
 

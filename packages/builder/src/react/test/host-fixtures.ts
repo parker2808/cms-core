@@ -22,7 +22,8 @@ export function testHostRegistry(): ComponentRegistry {
   );
 }
 
-export const testHostFieldLabelsEn: Record<string, string> = {
+/** Host field-key labels used in tests (not locale-specific; mirrors lil.p next-intl stub). */
+export const testHostFieldLabelsStub: Record<string, string> = {
   'admin.blocks.hero.ctaLabel': 'CTA label',
   'admin.blocks.field.href': 'URL liên kết',
   'admin.blocks.heading.title': 'Tiêu đề',

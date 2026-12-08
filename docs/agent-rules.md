@@ -26,7 +26,7 @@ pure builder logic onto `./core` with host ports. Root `pnpm test` stays root-on
 `pnpm builder:lint`, `pnpm builder:typecheck`, `pnpm builder:test`, and `pnpm builder:build`
 after `pnpm build` (those root scripts invoke `pnpm build` first). `pnpm builder:build` runs
 `packages/builder/scripts/measure-builder.mjs` on `./core` ESM and CJS gzip sizes (react entry
-  measured without a cap until B2d); root
+measured without a cap until B2d); root
 `measure-cms-core.mjs` caps stay root-only. `pnpm builder:measure` matches `pnpm builder:build` and runs the builder measure after tsup. CI
 standalone does not run builder steps yet (S2 `studio-gate` will cover `packages/builder`).
 

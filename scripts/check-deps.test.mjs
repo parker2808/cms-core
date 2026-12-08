@@ -95,6 +95,24 @@ test('standalone manifest and source reject workspace dependencies and host impo
   assert.deepEqual(checkDependencies(root), []);
 });
 
+test('builder test sources may import vitest and testing-library', () => {
+  const builderRoot = '/tmp/builder-cms-core-tests';
+  const file = join(builderRoot, 'src', 'react', 'panel.test.tsx');
+  assert.deepEqual(
+    scanSource("import { expect, it } from 'vitest';", file, builderRoot, checkBuilderSpecifier),
+    [],
+  );
+  assert.deepEqual(
+    scanSource("import { screen } from '@testing-library/react';", file, builderRoot, checkBuilderSpecifier),
+    [],
+  );
+  assert.equal(
+    scanSource("import { useTranslations } from 'next-intl';", file, builderRoot, checkBuilderSpecifier)
+      .length,
+    1,
+  );
+});
+
 test('builder package rejects forbidden imports and allows cms-core subpaths', () => {
   const builderRoot = '/tmp/builder-cms-core';
   const file = join(builderRoot, 'src', 'core.ts');
