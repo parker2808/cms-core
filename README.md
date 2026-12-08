@@ -20,7 +20,7 @@ call the repository private.
 | `apps/studio` | private | Studio app, not published |
 
 Public subpaths: `./contracts`, `./engine`, `./tree`, `./react`, `./react/server`,
-`./release`, and `./theme.css`. The `./release` subpath depends on `node:crypto` for
+`./release`, `./blocks`, and `./theme.css`. The `./release` subpath depends on `node:crypto` for
 checksums. It is server runtime only: use it from Node.js 22+ (see `engines` in
 `package.json`) or matching Next.js Node runtimes, not from browser or edge bundles.
 `createDeliveryClient` (optional `timeoutMs`, default 5000 per request) and `verifyWebhook`
@@ -31,6 +31,11 @@ Key `./release` symbols: `ReleaseEnvelope`, `readRelease`, `TOKEN_SCHEMA`, `reso
 `renderTokenCss`, `contrastReport`, `STUDIO_COMPONENTS`, `ComponentConfigDoc`,
 `ComponentOverrideDoc`, `parseComponentConfigDoc`, `parseComponentOverrideDoc`,
 `resolveNodeProps`, `createDeliveryClient`, and `verifyWebhook`.
+
+Generic blocks on `./blocks` (schema-only, React-free): `page-header`, `prose`, `cta-band`,
+and `slot` (ADR-29). Exports include zod prop schemas, `defineBlock` metadata,
+`genericComponentRegistry`, pure `renderTree(tree, { registry, slots })`, and slot map
+guards. The `prose` Markdown renderer and EN/VI field labels are deferred to S1d.
 
 Deep export and gate detail: [docs/agent-rules.md](docs/agent-rules.md).
 

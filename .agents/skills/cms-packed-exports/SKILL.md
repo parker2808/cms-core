@@ -1,7 +1,7 @@
 ---
 name: cms-packed-exports
 description: >-
-  How pnpm test validates packed @parker2808/cms-core tarballs: pnpm pack, 30-file
+  How pnpm test validates packed @parker2808/cms-core tarballs: pnpm pack, 34-file
   allowlist, installed ESM/CJS subpaths. Use when changing package.json exports or tsup.
 ---
 
@@ -25,7 +25,7 @@ Packed export coverage lives in
 | Check | Location |
 | --- | --- |
 | `pnpm pack` produces one `.tgz` | `packed-exports.test.mjs` |
-| Exactly **30** paths under `package/` | same |
+| Exactly **34** paths under `package/` | same |
 | Only `package.json`, `README.md`, `LICENSE`, and `dist/**` (+ `react/server.*`) | regex allowlist in test |
 | Installed consumer resolves each export subpath (ESM + CJS) | same |
 | No unexpected root export | `package.json` has no `"."` export |

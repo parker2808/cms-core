@@ -197,6 +197,7 @@ export default defineConfig({
     react: 'src/react.ts',
     'react/server': 'src/react/server.ts',
     release: 'src/release.ts',
+    blocks: 'src/blocks.ts',
   },
   format: ['esm', 'cjs'],
   dts: true,

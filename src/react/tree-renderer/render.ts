@@ -1,3 +1,5 @@
+import { mergeComponentRegistry } from '../../blocks/registry';
+import { prepareSlotsForRender } from '../../blocks/slots';
 import {
   type ComponentNode,
   type ComponentRegistry,
@@ -16,6 +18,7 @@ type Properties = ResponsiveProps['base'];
 export type TreeRenderOptions<Node> = {
   input: unknown;
   registry?: ComponentRegistry;
+  slots?: Record<string, Node | null | undefined>;
   labels: { unsupported: string };
   createElement: (
     tag: string,
@@ -125,6 +128,52 @@ function renderComponent<Node>(
           className: `cms-tree__spacer cms-tree__spacer--${props.size}`,
           'aria-hidden': true,
         });
+      case 'slot': {
+        const slotName = String(props.name);
+        const content = options.slots?.[slotName];
+        const minHeight = String(props.minHeight);
+        return options.createElement(
+          'div',
+          {
+            className: `cms-tree__slot cms-tree__slot--${minHeight}`,
+            'data-slot-name': slotName,
+          },
+          content ?? null,
+        );
+      }
+      case 'page-header': {
+        const title =
+          props.title && typeof props.title === 'object' && 'en' in props.title
+            ? String((props.title as { en: string }).en)
+            : '';
+        return options.createElement(
+          'header',
+          { className: 'cms-tree__page-header' },
+          options.createElement('h1', { className: 'cms-tree__page-header-title' }, title),
+        );
+      }
+      case 'prose': {
+        const markdown =
+          props.markdown && typeof props.markdown === 'object' && 'en' in props.markdown
+            ? String((props.markdown as { en: string }).en)
+            : '';
+        return options.createElement(
+          'div',
+          { className: 'cms-tree__prose cms-tree__prose--schema-only' },
+          markdown,
+        );
+      }
+      case 'cta-band': {
+        const title =
+          props.title && typeof props.title === 'object' && 'en' in props.title
+            ? String((props.title as { en: string }).en)
+            : '';
+        return options.createElement(
+          'section',
+          { className: 'cms-tree__cta-band' },
+          options.createElement('h2', null, title),
+        );
+      }
       default:
         throw new Error('UNKNOWN_COMPONENT');
     }
@@ -199,13 +248,32 @@ function renderNode<Node>(node: TreeNode, options: TreeRenderOptions<Node>): Nod
 }
 
 export function renderTree<Node>(options: TreeRenderOptions<Node>): TreeRenderResult<Node> {
-  const result = readTree(options.input, options.registry);
+  const registry = mergeComponentRegistry(options.registry);
+  const result = readTree(options.input, registry);
   const warning = options.createElement(
     'aside',
     { role: 'status', className: 'cms-tree__warning' },
     options.labels.unsupported,
   );
   if (!result.ok) return { ...result, content: warning };
+  const slotPrep = prepareSlotsForRender(result.value, options.slots);
+  if (!slotPrep.ok) {
+    return {
+      ok: false,
+      code: slotPrep.code,
+      input: options.input,
+      nodeId: slotPrep.nodeId,
+      content: warning,
+    };
+  }
+  const renderOptions =
+    options.slots === undefined
+      ? options
+      : {
+          ...options,
+          slots: options.slots as Record<string, Node | null | undefined>,
+          registry,
+        };
   if (options.components?.heading) {
     return { ok: false, code: 'RENDER_FAILED', input: options.input, content: warning };
   }
@@ -234,7 +302,11 @@ export function renderTree<Node>(options: TreeRenderOptions<Node>): TreeRenderRe
     else if (node.type === 'grid') pending.push(...node.items);
   }
   try {
-    return { ok: true, document: result.value, content: renderNode(result.value.root, options) };
+    return {
+      ok: true,
+      document: result.value,
+      content: renderNode(result.value.root, renderOptions),
+    };
   } catch (error) {
     return {
       ok: false,

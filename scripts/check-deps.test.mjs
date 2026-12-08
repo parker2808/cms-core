@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { checkDependencies, scanSource } from './check-deps.mjs';
 
@@ -33,6 +34,12 @@ test('allows local modules, peers, built output and package self-references', ()
     ),
     [],
   );
+});
+
+test('packed blocks subpath bundle does not import react', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const code = readFileSync(join(root, 'dist/blocks.js'), 'utf8');
+  assert.doesNotMatch(code, /from"react"|from"react-dom"|from'react'/);
 });
 
 test('standalone manifest and source reject workspace dependencies and host imports', () => {

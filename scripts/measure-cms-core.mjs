@@ -8,7 +8,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const source = join(root, 'src');
 const dist = join(root, 'dist');
 const packageFile = join(root, 'package.json');
-const caps = { browser: 60 * 1024, react: 35 * 1024, release: 8 * 1024 };
+const caps = { browser: 60 * 1024, react: 35 * 1024, release: 8 * 1024, blocks: 8 * 1024 };
 
 export function measure({
   sourceDir = source,
@@ -44,6 +44,7 @@ export function measure({
   if (packageExports['./tree']) entries.push('tree');
   if (packageExports['./react/server']) entries.push('react/server');
   if (packageExports['./release']) entries.push('release');
+  if (packageExports['./blocks']) entries.push('blocks');
   const importSpecifiers = (source) => {
     const specifiers = [];
     for (const match of source.matchAll(/import\s*(?:\{[^}]*\}\s*)?from\s*["']([^"']+)["']/g)) {
@@ -63,6 +64,12 @@ export function measure({
           continue;
         }
         throw new Error(`Unexpected unbundled import in release: ${specifier}`);
+      }
+      if (name === 'blocks') {
+        if (specifier.split('/')[0] !== 'zod') {
+          throw new Error(`Unexpected unbundled import in blocks: ${specifier}`);
+        }
+        continue;
       }
       const peer = specifier.split('/')[0];
       if (!['react', 'react-dom', 'zod'].includes(peer) || !peerDependencies[peer]) {
@@ -90,6 +97,11 @@ export function measure({
       throw new Error(`release exceeds ${limits.release} bytes gzip: ${sizes.release} bytes`);
     }
   }
+  if (packageExports['./blocks'] && sizes.blocks !== undefined) {
+    if (sizes.blocks > limits.blocks) {
+      throw new Error(`blocks exceeds ${limits.blocks} bytes gzip: ${sizes.blocks} bytes`);
+    }
+  }
   return { sizes, totals, limits };
 }
 
@@ -106,6 +118,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     }
     if (result.sizes.release !== undefined) {
       console.log(`cms-core release: ${result.sizes.release}/${caps.release} bytes gzip`);
+    }
+    if (result.sizes.blocks !== undefined) {
+      console.log(`cms-core blocks: ${result.sizes.blocks}/${caps.blocks} bytes gzip`);
     }
   } catch (error) {
     console.error(error);

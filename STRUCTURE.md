@@ -1,6 +1,6 @@
 # Repository structure
 
-- `src/`, `test/`, `scripts/`: standalone `@parker2808/cms-core` library, dependency-boundary checks, packed-export tests, and gzip budget measurement.
+- `src/`, `test/`, `scripts/`: standalone `@parker2808/cms-core` library (`src/blocks/` holds generic block zod schemas), dependency-boundary checks, packed-export tests, and gzip budget measurement.
 - `docs/`: package specs, agent guidance, lessons, Studio v2 proposals under `docs/plans/studio-v2/` (not approved), and archived Goal B proposals under `docs/archive/`.
 - `packages/builder/`: shared builder logic and React UI extracted from the lil.p builder; lil.p and Studio import it.
 - `apps/studio/`: private Next.js app (design tokens, component configuration, page templates, releases, delivery API); not part of the packed artifact.
