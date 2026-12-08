@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+Package version in `package.json` is `0.2.0` after S1e. Parker deferred git tag,
+`release-asset.yml` publish, and registry steps until the full Studio v2 plan is ready.
+
+- 9 Dec 2026 (S1e): Add `STUDIO_FIELD_LABELS` and `getStudioLabel` on `./release` (P5-R3 EN/VI
+  labels for every editable field on the 10 Studio components). Bump package version to
+  `0.2.0` without tag or publish. Mark the `./blocks/server` gzip cap as approved in
+  `measure-cms-core.mjs`. Extend prose markdown depth guards for `*`, `+`, and ordered list
+  markers. Align relative and `https` path ASCII rules in `normalizeProseHref`. Deduplicate
+  browser dist scan helpers in `scripts/blocks-server-dist-scan.mjs`.
 - 9 Dec 2026 (S1d): Add server-only `./blocks/server` with `renderProseMarkdown` (remark,
   rehype, strict sanitize, safe links, optional image host allowlist). Six pinned runtime
   dependencies are server-only: `unified`, `remark-parse`, `remark-rehype`, `rehype-sanitize`,

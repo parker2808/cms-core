@@ -28,9 +28,16 @@ belong there too. If `createDeliveryClient` receives an already-aborted construc
 `signal`, later `get()` calls ignore it and use a fresh per-request timeout signal instead.
 
 Key `./release` symbols: `ReleaseEnvelope`, `readRelease`, `TOKEN_SCHEMA`, `resolveTokens`,
-`renderTokenCss`, `contrastReport`, `STUDIO_COMPONENTS`, `ComponentConfigDoc`,
-`ComponentOverrideDoc`, `parseComponentConfigDoc`, `parseComponentOverrideDoc`,
-`resolveNodeProps`, `createDeliveryClient`, and `verifyWebhook`.
+`renderTokenCss`, `contrastReport`, `STUDIO_COMPONENTS`, `STUDIO_FIELD_LABELS`,
+`getStudioLabel`, `ComponentConfigDoc`, `ComponentOverrideDoc`, `parseComponentConfigDoc`,
+`parseComponentOverrideDoc`, `resolveNodeProps`, `createDeliveryClient`, and `verifyWebhook`.
+
+Studio field labels (P5-R3): `STUDIO_FIELD_LABELS` maps each of the 10 `STUDIO_COMPONENTS`
+types to prop field paths with `{ en, vi }` strings. `getStudioLabel(type, fieldPath, locale)`
+returns the label, matches locales by base language (case-insensitive, including region tags
+like `vi-VN`), falls back unknown locales to `en`, returns the path for unknown components or
+fields, and returns the path when a field is missing. Vietnamese text lives only in those label values; use this map with
+`schemaToFields` from `./react` via `labelFor: (path) => getStudioLabel(type, path, locale)`.
 
 Generic blocks on `./blocks` (schema-only, React-free): `page-header`, `prose`, `cta-band`,
 and `slot` (ADR-29). Exports include zod prop schemas, `defineBlock` metadata,
@@ -45,8 +52,10 @@ non-null value.
 exports `renderProseMarkdown` for the `prose` block using pinned `unified`, `remark-parse`,
 `remark-rehype`, `rehype-sanitize`, `rehype-stringify`, and `unist-util-visit`. Browser entries
 do not import those packages. Prose markdown allows `h2` through `h4` only: `h1` and `h5` or
-deeper headings render as plain text without heading tags. EN/VI field labels remain deferred
-to S1e.
+deeper headings render as plain text without heading tags.
+`normalizeProseHref` keeps only `https:` URLs or root-relative paths whose path segments
+are ASCII after decoding; percent-encoded non-ASCII segments such as `/li%C3%AAn` are
+rejected, same as literal non-ASCII in `https` paths.
 
 Deep export and gate detail: [docs/agent-rules.md](docs/agent-rules.md).
 
@@ -54,8 +63,9 @@ Deep export and gate detail: [docs/agent-rules.md](docs/agent-rules.md).
 
 Requires Node.js 22 and pnpm 10.34.9 (`packageManager` in root `package.json`).
 
-Private release `0.1.0` ships as a GitHub Release tarball, not a public registry
-package. lil.p merged C3 (`77a1350`) pins
+Root `package.json` version is `0.2.0` after Studio v2 phase S1e. No git tag, GitHub
+Release, or registry publish ships from this repository change alone. The last published
+tarball remains `0.1.0`. lil.p merged C3 (`77a1350`) still pins
 `vendor/cms-core/parker2808-cms-core-0.1.0.tgz` with SHA-256 verified; that
 consumer switch is not a production cutover.
 

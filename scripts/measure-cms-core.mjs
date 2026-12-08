@@ -160,7 +160,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     }
     if (result.sizes['blocks/server'] !== undefined) {
       console.log(
-        `cms-core blocks/server: ${result.sizes['blocks/server']}/${caps.blocksServer} bytes gzip (cap is a proposal)`,
+        `cms-core blocks/server: ${result.sizes['blocks/server']}/${caps.blocksServer} bytes gzip (approved cap, P1-N3)`,
       );
     }
   } catch (error) {

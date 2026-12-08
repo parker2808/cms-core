@@ -14,63 +14,15 @@ import {
   renderProseMarkdown,
 } from '@parker2808/cms-core/blocks/server';
 
+import {
+  entryImportsForbidden,
+  scanFilesForForbiddenImports,
+} from '../scripts/blocks-server-dist-scan.mjs';
+
 const require = createRequire(import.meta.url);
 const distRoot = fileURLToPath(new URL('../dist/', import.meta.url));
 
 const browserEntries = ['contracts', 'engine', 'tree', 'react', 'release', 'blocks'];
-const serverDependencyRoots = [
-  'unified',
-  'remark-parse',
-  'remark-rehype',
-  'rehype-sanitize',
-  'rehype-stringify',
-  'unist-util-visit',
-];
-
-function distFilesForEntry(entry) {
-  if (entry.includes('/')) {
-    const [head, tail] = entry.split('/');
-    return [join(distRoot, head, `${tail}.js`), join(distRoot, head, `${tail}.cjs`)];
-  }
-  return [join(distRoot, `${entry}.js`), join(distRoot, `${entry}.cjs`)];
-}
-
-function collectImportSpecifiers(code) {
-  const specifiers = new Set();
-  for (const match of code.matchAll(/from\s*["']([^"']+)["']/g)) specifiers.add(match[1]);
-  for (const match of code.matchAll(/import\s*["']([^"']+)["']/g)) specifiers.add(match[1]);
-  for (const match of code.matchAll(/import\s*\(\s*["']([^"']+)["']\s*\)/g)) specifiers.add(match[1]);
-  for (const match of code.matchAll(/require\s*\(\s*["']([^"']+)["']\s*\)/g)) specifiers.add(match[1]);
-  return specifiers;
-}
-
-function scanBuiltEntryForForbiddenImports(entry, files) {
-  const hits = [];
-  for (const file of files) {
-    const code = readFileSync(file, 'utf8');
-    for (const specifier of collectImportSpecifiers(code)) {
-      const root = specifier.split('/')[0];
-      if (serverDependencyRoots.includes(root) || serverDependencyRoots.includes(specifier)) {
-        hits.push({ file, specifier });
-      }
-    }
-  }
-  return hits;
-}
-
-function entryImportsForbidden(entry) {
-  const hits = [];
-  for (const file of distFilesForEntry(entry)) {
-    const code = readFileSync(file, 'utf8');
-    for (const specifier of collectImportSpecifiers(code)) {
-      const root = specifier.split('/')[0];
-      if (serverDependencyRoots.includes(root) || serverDependencyRoots.includes(specifier)) {
-        hits.push({ file, specifier });
-      }
-    }
-  }
-  return hits;
-}
 
 test('P5-R6 ./blocks/server resolves ESM and CJS and dist stays free of react', () => {
   assert.match(import.meta.resolve('@parker2808/cms-core/blocks/server'), /\/dist\/blocks\/server\.js$/);
@@ -81,7 +33,7 @@ test('P5-R6 ./blocks/server resolves ESM and CJS and dist stays free of react', 
 
 test('P5-R6 browser entries built dist never import remark, rehype, or unified', () => {
   for (const entry of browserEntries) {
-    const hits = entryImportsForbidden(entry);
+    const hits = entryImportsForbidden(distRoot, entry);
     assert.deepEqual(hits, [], entry);
   }
 });
@@ -97,10 +49,10 @@ test('mutation: browser dist scan fails when built blocks copy adds server impor
       '\nrequire("remark-parse");\n',
       '\nimport x from "rehype-sanitize";\n',
     ];
-    assert.deepEqual(entryImportsForbidden('blocks'), []);
+    assert.deepEqual(entryImportsForbidden(distRoot, 'blocks'), []);
     for (const snippet of appendVariants) {
       writeFileSync(copyPath, readFileSync(join(distRoot, 'blocks.js'), 'utf8') + snippet);
-      const hits = scanBuiltEntryForForbiddenImports('blocks', [copyPath]);
+      const hits = scanFilesForForbiddenImports([copyPath]);
       assert.ok(hits.length > 0, snippet);
     }
   } finally {
@@ -177,6 +129,14 @@ test('normalizeProseHref strips literal bidi on relative paths and rejects encod
   assert.equal(normalizeProseHref('https://example.test/%E2%80%AE/x'), null);
 });
 
+test('P5-R7 relative and https paths reject non-ASCII path segments consistently', () => {
+  assert.equal(normalizeProseHref('/liên-hệ'), null);
+  assert.equal(normalizeProseHref('/li%C3%AAn'), null);
+  assert.equal(normalizeProseHref('/path%20ok'), '/path%20ok');
+  assert.equal(normalizeProseHref('https://example.test/liên'), null);
+  assert.equal(normalizeProseHref('https://example.test/path%20ok'), 'https://example.test/path%20ok');
+});
+
 test('sanitize schema keeps default script strip list', () => {
   const source = readFileSync(
     join(fileURLToPath(new URL('../src/', import.meta.url)), 'blocks/server/sanitize-schema.ts'),
@@ -203,9 +163,63 @@ test('P5 limits: list-blockquote chains beyond depth fail closed', () => {
   });
 });
 
-test('P5 limits: long list marker run fails closed before remark', () => {
-  const run = `${'- '.repeat(2001)}text\n`;
+test('P5 limits: long hyphen list marker run fails closed before remark', () => {
+  const run = `${'- '.repeat(1001)}text\n`;
   assert.throws(() => renderProseMarkdown(run), (error) => {
+    return error instanceof ProseRenderError && error.code === 'PROSE_MARKDOWN_TOO_DEEP';
+  });
+});
+
+test('S1e fix: single long list item text does not trip marker-run depth guard', () => {
+  const body = 'a'.repeat(4000);
+  for (const prefix of ['- ', '* ', '+ ', '1. ']) {
+    const md = `${prefix}${body}\n`;
+    const html = renderProseMarkdown(md);
+    assert.ok(html.includes(body.slice(0, 200)), prefix);
+  }
+  assert.doesNotThrow(() => renderProseMarkdown(`- ${'a'.repeat(1990)}\n`));
+  assert.doesNotThrow(() => renderProseMarkdown(`- ${'a'.repeat(2000)}\n`));
+});
+
+test('S1e fix: marker-only depth probes reject long runs but not item text alone', () => {
+  assert.doesNotThrow(() => renderProseMarkdown(`- ${'a'.repeat(1990)}\n`));
+  assert.throws(() => renderProseMarkdown(`${'- '.repeat(1001)}x\n`), (error) => {
+    return error instanceof ProseRenderError && error.code === 'PROSE_MARKDOWN_TOO_DEEP';
+  });
+  assert.doesNotThrow(() => renderProseMarkdown(`1. ${'a'.repeat(2000)}\n`));
+});
+
+test('P5 limits: deep asterisk, plus, and ordered list marker runs fail closed', () => {
+  const deep = PROSE_MARKDOWN_MAX_DEPTH + 2;
+  for (const prefix of ['* ', '+ ', '1. ']) {
+    const run = `${prefix.repeat(deep)}text\n`;
+    assert.throws(() => renderProseMarkdown(run), (error) => {
+      return error instanceof ProseRenderError && error.code === 'PROSE_MARKDOWN_TOO_DEEP';
+    }, prefix);
+  }
+});
+
+test('P5 limits: list-blockquote chains with asterisk markers fail closed', () => {
+  const deep = `${'* > '.repeat(PROSE_MARKDOWN_MAX_DEPTH / 2 + 2)}text\n`;
+  assert.throws(() => renderProseMarkdown(deep), (error) => {
+    return error instanceof ProseRenderError && error.code === 'PROSE_MARKDOWN_TOO_DEEP';
+  });
+});
+
+test('S1e fix: ordered list-blockquote marker chains count toward depth guard', () => {
+  const deepOrdered = `${'1. > '.repeat(PROSE_MARKDOWN_MAX_DEPTH / 2 + 2)}text\n`;
+  assert.throws(() => renderProseMarkdown(deepOrdered), (error) => {
+    return error instanceof ProseRenderError && error.code === 'PROSE_MARKDOWN_TOO_DEEP';
+  });
+  const reversed = `${'> 1. '.repeat(PROSE_MARKDOWN_MAX_DEPTH / 2 + 2)}text\n`;
+  assert.throws(() => renderProseMarkdown(reversed), (error) => {
+    return error instanceof ProseRenderError && error.code === 'PROSE_MARKDOWN_TOO_DEEP';
+  });
+});
+
+test('P5 limits: mixed hyphen and asterisk marker run fails closed', () => {
+  const mixed = `${'- * '.repeat(40)}text\n`;
+  assert.throws(() => renderProseMarkdown(mixed), (error) => {
     return error instanceof ProseRenderError && error.code === 'PROSE_MARKDOWN_TOO_DEEP';
   });
 });

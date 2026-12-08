@@ -1,11 +1,20 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
 import { measure } from './measure-cms-core.mjs';
+
+const scriptDir = dirname(fileURLToPath(import.meta.url));
+
+test('runtime log states blocks/server cap is approved (mutation: proposal wording fails)', () => {
+  const source = readFileSync(join(scriptDir, 'measure-cms-core.mjs'), 'utf8');
+  assert.doesNotMatch(source, /cap is a proposal/);
+  assert.match(source, /approved cap/);
+});
 
 test('measures every built entry and rejects a breached combined cap', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'cms-budget-'));
