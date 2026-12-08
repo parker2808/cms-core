@@ -1,4 +1,4 @@
-export { type CreateBlockMetaOptions,createBlockMetaPort } from './block-meta';
+export { type CreateBlockMetaOptions, createBlockMetaPort } from './block-meta';
 export {
   type BuilderActions,
   type BuilderMeta,

@@ -1,4 +1,4 @@
-import { type ComponentRegistry,starterComponentSchemas } from '@parker2808/cms-core/tree';
+import { type ComponentRegistry, starterComponentSchemas } from '@parker2808/cms-core/tree';
 
 /** Merge cms-core starter component schemas with host registry entries. */
 export function mergeBuilderRegistry(host: ComponentRegistry = {}): ComponentRegistry {

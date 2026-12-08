@@ -5,7 +5,7 @@ import {
   type TreeOperation,
 } from '@parker2808/cms-core/tree';
 
-import { type BuilderCommand,reduceBuilderCommand } from '../canvas/commands';
+import { type BuilderCommand, reduceBuilderCommand } from '../canvas/commands';
 import { type CompositionResult, findNode, outline, type Slot } from '../canvas/model';
 
 export function commitComposition(
