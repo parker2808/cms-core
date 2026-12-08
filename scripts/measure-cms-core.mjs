@@ -13,8 +13,8 @@ const caps = {
   react: 35 * 1024,
   release: 8 * 1024,
   blocks: 8 * 1024,
-  /** Proposal for Grok: 1719 gzip measured plus 25% rounded up (S1d). */
-  blocksServer: 2149,
+  /** Proposal for Grok: 1958 gzip measured times 1.25 rounded up (S1d fix round). */
+  blocksServer: 2448,
 };
 
 export function measure({
@@ -59,6 +59,12 @@ export function measure({
       specifiers.push(match[1]);
     }
     for (const match of source.matchAll(/(?<![@/"'])import\s*["']([^"']+)["']/g)) {
+      specifiers.push(match[1]);
+    }
+    for (const match of source.matchAll(/import\s*\(\s*["']([^"']+)["']\s*\)/g)) {
+      specifiers.push(match[1]);
+    }
+    for (const match of source.matchAll(/require\s*\(\s*["']([^"']+)["']\s*\)/g)) {
       specifiers.push(match[1]);
     }
     return specifiers;

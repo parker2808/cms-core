@@ -81,6 +81,9 @@
       ],
       "blocks": [
         "dist/blocks.d.ts"
+      ],
+      "blocks/server": [
+        "dist/blocks/server.d.ts"
       ]
     }
   },

@@ -45,7 +45,12 @@ test('packed tarball installs with only subpath exports', { timeout: 60_000 }, (
     );
     execFileSync(
       'pnpm',
-      ['install', '--ignore-scripts', '--config.auto-install-peers=false'],
+      [
+        'install',
+        '--prefer-offline',
+        '--ignore-scripts',
+        '--config.auto-install-peers=false',
+      ],
       {
         cwd: consumerDirectory,
         stdio: 'pipe',

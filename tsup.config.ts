@@ -216,7 +216,6 @@ export default defineConfig({
     'rehype-sanitize',
     'rehype-stringify',
     'unist-util-visit',
-    'hast-util-sanitize',
   ],
   onSuccess: async () => {
     copyFileSync('src/theme/theme.css', 'dist/theme.css');

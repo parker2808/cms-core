@@ -44,7 +44,9 @@ non-null value.
 `./blocks/server` is server runtime only (Node.js 22+ or matching Next.js Node runtimes). It
 exports `renderProseMarkdown` for the `prose` block using pinned `unified`, `remark-parse`,
 `remark-rehype`, `rehype-sanitize`, `rehype-stringify`, and `unist-util-visit`. Browser entries
-do not import those packages. EN/VI field labels remain deferred to S1e.
+do not import those packages. Prose markdown allows `h2` through `h4` only: `h1` and `h5` or
+deeper headings render as plain text without heading tags. EN/VI field labels remain deferred
+to S1e.
 
 Deep export and gate detail: [docs/agent-rules.md](docs/agent-rules.md).
 

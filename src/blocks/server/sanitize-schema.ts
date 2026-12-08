@@ -1,3 +1,5 @@
+import { defaultSchema } from 'rehype-sanitize';
+
 type SanitizeSchema = {
   tagNames: string[];
   attributes: Record<string, string[]>;
@@ -26,6 +28,7 @@ export function buildProseSanitizeSchema(includeImages: boolean): SanitizeSchema
   ];
   if (includeImages) tagNames.push('img');
   return {
+    ...defaultSchema,
     tagNames,
     attributes: {
       a: ['href'],
@@ -35,8 +38,8 @@ export function buildProseSanitizeSchema(includeImages: boolean): SanitizeSchema
       href: ['https'],
       ...(includeImages ? { src: ['https'] } : {}),
     },
-    clobber: [],
-    clobberPrefix: '',
-    strip: [],
+    clobber: defaultSchema.clobber ?? [],
+    clobberPrefix: defaultSchema.clobberPrefix ?? '',
+    strip: defaultSchema.strip ?? ['script'],
   };
 }

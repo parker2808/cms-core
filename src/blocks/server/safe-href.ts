@@ -1,13 +1,16 @@
 const DANGEROUS_SCHEME =
   /^(?:javascript|data|vbscript)\s*:/i;
 
+const BIDI_AND_FORMAT_CHARS =
+  /[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff\ufffd]/g;
+
 function stripControlChars(value: string): string {
   let out = '';
   for (let index = 0; index < value.length; index += 1) {
     const code = value.charCodeAt(index);
     if (code > 0x1f && code !== 0x7f) out += value[index];
   }
-  return out;
+  return out.replace(BIDI_AND_FORMAT_CHARS, '');
 }
 
 function collapseHrefWhitespace(value: string): string {
@@ -32,28 +35,54 @@ function tryPercentDecode(value: string): string {
   }
 }
 
+function prepareSurface(raw: string): string {
+  return collapseHrefWhitespace(stripControlChars(decodeHrefEntities(raw.trim())));
+}
+
+function decodedForValidation(surface: string): string {
+  return collapseHrefWhitespace(tryPercentDecode(surface));
+}
+
+function validateHref(decoded: string): boolean {
+  if (!decoded) return false;
+  if (BIDI_AND_FORMAT_CHARS.test(decoded)) return false;
+  const normalized = collapseHrefWhitespace(stripControlChars(decoded));
+  if (!normalized) return false;
+  if (normalized.startsWith('//') || normalized.startsWith('/\\')) return false;
+  if (DANGEROUS_SCHEME.test(normalized)) return false;
+  const lower = normalized.toLowerCase();
+  if (
+    lower.startsWith('javascript:') ||
+    lower.startsWith('data:') ||
+    lower.startsWith('vbscript:')
+  ) {
+    return false;
+  }
+  if (normalized.startsWith('/')) {
+    if (normalized.length === 1 || normalized[1] === '/' || normalized[1] === '\\') return false;
+    if (normalized.includes('\\')) return false;
+    return true;
+  }
+  if (!lower.startsWith('https:')) return false;
+  const httpsMatch = /^https:\/\/[^/?#\s]+/i.exec(normalized);
+  if (!httpsMatch) return false;
+  const tail = normalized.slice(httpsMatch[0].length);
+  const decodedTail = collapseHrefWhitespace(tryPercentDecode(tail));
+  if (decodedTail.startsWith('//') || decodedTail.includes('\\')) return false;
+  if (/[^\u0020-\u007e]/.test(tail)) return false;
+  return true;
+}
+
 /** P5-R7: only `https:` or a single leading slash relative path. */
 export function normalizeProseHref(raw: string): string | null {
   if (!raw || typeof raw !== 'string') return null;
-  let href = collapseHrefWhitespace(stripControlChars(decodeHrefEntities(raw.trim())));
-  if (!href) return null;
-  href = tryPercentDecode(href);
-  href = collapseHrefWhitespace(stripControlChars(href));
-  if (href.startsWith('//') || href.startsWith('/\\')) return null;
-  if (DANGEROUS_SCHEME.test(href)) return null;
-  const lower = href.toLowerCase();
-  if (lower.startsWith('javascript:') || lower.startsWith('data:') || lower.startsWith('vbscript:')) {
-    return null;
-  }
-  if (href.startsWith('/')) {
-    if (href.length === 1 || href[1] === '/' || href[1] === '\\') return null;
-    return href;
-  }
-  if (!lower.startsWith('https:')) return null;
-  const httpsMatch = /^https:\/\/[^/?#\s]+/i.exec(href);
-  if (!httpsMatch) return null;
-  const tail = href.slice(httpsMatch[0].length).replace(/[^\u0020-\u007e]/g, '');
-  return httpsMatch[0] + tail;
+  const surface = prepareSurface(raw);
+  if (!surface) return null;
+  const decoded = decodedForValidation(surface);
+  if (!validateHref(decoded)) return null;
+  if (surface.startsWith('/')) return surface;
+  if (/^https:\/\//i.test(surface)) return surface;
+  return null;
 }
 
 export function isExternalHttpsHref(href: string): boolean {

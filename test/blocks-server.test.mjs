@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, URL } from 'node:url';
@@ -38,8 +39,23 @@ function collectImportSpecifiers(code) {
   const specifiers = new Set();
   for (const match of code.matchAll(/from\s*["']([^"']+)["']/g)) specifiers.add(match[1]);
   for (const match of code.matchAll(/import\s*["']([^"']+)["']/g)) specifiers.add(match[1]);
+  for (const match of code.matchAll(/import\s*\(\s*["']([^"']+)["']\s*\)/g)) specifiers.add(match[1]);
   for (const match of code.matchAll(/require\s*\(\s*["']([^"']+)["']\s*\)/g)) specifiers.add(match[1]);
   return specifiers;
+}
+
+function scanBuiltEntryForForbiddenImports(entry, files) {
+  const hits = [];
+  for (const file of files) {
+    const code = readFileSync(file, 'utf8');
+    for (const specifier of collectImportSpecifiers(code)) {
+      const root = specifier.split('/')[0];
+      if (serverDependencyRoots.includes(root) || serverDependencyRoots.includes(specifier)) {
+        hits.push({ file, specifier });
+      }
+    }
+  }
+  return hits;
 }
 
 function entryImportsForbidden(entry) {
@@ -70,18 +86,26 @@ test('P5-R6 browser entries built dist never import remark, rehype, or unified',
   }
 });
 
-test('mutation: browser dist scan fails when blocks entry imports unified', () => {
-  const original = readFileSync(join(distRoot, 'blocks.js'), 'utf8');
-  const poisoned = `${original}\nimport "unified";\n`;
-  const hits = [];
-  for (const specifier of collectImportSpecifiers(poisoned)) {
-    const root = specifier.split('/')[0];
-    if (serverDependencyRoots.includes(root) || serverDependencyRoots.includes(specifier)) {
-      hits.push(specifier);
+test('mutation: browser dist scan fails when built blocks copy adds server imports', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'cms-core-blocks-scan-'));
+  const copyPath = join(scratch, 'blocks-poison.js');
+  try {
+    copyFileSync(join(distRoot, 'blocks.js'), copyPath);
+    const appendVariants = [
+      '\nimport("unified");\n',
+      "\nimport('remark-parse');\n",
+      '\nrequire("remark-parse");\n',
+      '\nimport x from "rehype-sanitize";\n',
+    ];
+    assert.deepEqual(entryImportsForbidden('blocks'), []);
+    for (const snippet of appendVariants) {
+      writeFileSync(copyPath, readFileSync(join(distRoot, 'blocks.js'), 'utf8') + snippet);
+      const hits = scanBuiltEntryForForbiddenImports('blocks', [copyPath]);
+      assert.ok(hits.length > 0, snippet);
     }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
   }
-  assert.ok(hits.length > 0);
-  assert.deepEqual(entryImportsForbidden('blocks'), []);
 });
 
 test('P5-R5 renders allowed markdown to sanitized HTML', () => {
@@ -121,6 +145,69 @@ test('P5-T2 data: and vbscript: links are stripped', () => {
     assert.doesNotMatch(html, /<a\s/i);
     assert.doesNotMatch(html, new RegExp(scheme.split(':')[0], 'i'));
   }
+});
+
+test('normalizeProseHref keeps percent-encoding in returned href', () => {
+  const relative = '/a%20b?q=a%26b%23c';
+  assert.equal(normalizeProseHref(relative), relative);
+  const absolute = 'https://example.test/p%20q?x=a%26b%23c';
+  assert.equal(normalizeProseHref(absolute), absolute);
+  assert.equal(normalizeProseHref('/%2F%2Fevil.test'), null);
+  assert.equal(normalizeProseHref('/safe%5Csegment'), null);
+  assert.equal(normalizeProseHref('https://example.test/%2F%2Ftail'), null);
+  assert.equal(normalizeProseHref('https%3A%2F%2Fevil.test/'), null);
+});
+
+test('normalizeProseHref rejects http, mailto, hash-only, and bare relative paths', () => {
+  assert.equal(normalizeProseHref('http://example.test/a'), null);
+  assert.equal(normalizeProseHref('mailto:user@example.test'), null);
+  assert.equal(normalizeProseHref('#fragment'), null);
+  assert.equal(normalizeProseHref('relative/path'), null);
+  const html = renderProseMarkdown(
+    'Visit http://evil.test or mailto:evil@x.test or <https://allowed.example/>\n\n[hash](#only)',
+  );
+  assert.doesNotMatch(html, /href="http:/i);
+  assert.doesNotMatch(html, /href="mailto:/i);
+  assert.doesNotMatch(html, /href="#only"/);
+  assert.match(html, /href="https:\/\/allowed\.example\/"/);
+});
+
+test('normalizeProseHref strips literal bidi on relative paths and rejects encoded bidi on https', () => {
+  assert.equal(normalizeProseHref(`/\u202eevil`), '/evil');
+  assert.equal(normalizeProseHref('https://example.test/%E2%80%AE/x'), null);
+});
+
+test('sanitize schema keeps default script strip list', () => {
+  const source = readFileSync(
+    join(fileURLToPath(new URL('../src/', import.meta.url)), 'blocks/server/sanitize-schema.ts'),
+    'utf8',
+  );
+  assert.doesNotMatch(source, /strip:\s*\[\s*\]/);
+  assert.match(source, /defaultSchema\.strip/);
+});
+
+test('prose markdown unwraps h1 and h5 or deeper headings to plain text', () => {
+  const html = renderProseMarkdown('# Title one\n\n## Allowed\n\n##### Deep\n\n###### Deeper');
+  assert.doesNotMatch(html, /<h1\b/i);
+  assert.doesNotMatch(html, /<h5\b/i);
+  assert.doesNotMatch(html, /<h6\b/i);
+  assert.match(html, /<h2>Allowed<\/h2>/);
+  assert.match(html, /Title one/);
+  assert.match(html, /Deep/);
+});
+
+test('P5 limits: list-blockquote chains beyond depth fail closed', () => {
+  const deep = `${'- > '.repeat(PROSE_MARKDOWN_MAX_DEPTH / 2 + 2)}text\n`;
+  assert.throws(() => renderProseMarkdown(deep), (error) => {
+    return error instanceof ProseRenderError && error.code === 'PROSE_MARKDOWN_TOO_DEEP';
+  });
+});
+
+test('P5 limits: long list marker run fails closed before remark', () => {
+  const run = `${'- '.repeat(2001)}text\n`;
+  assert.throws(() => renderProseMarkdown(run), (error) => {
+    return error instanceof ProseRenderError && error.code === 'PROSE_MARKDOWN_TOO_DEEP';
+  });
 });
 
 test('P5-R7 protocol relative and backslash paths are rejected', () => {
@@ -166,7 +253,7 @@ test('P5-R8 images drop without allowlist and honor host allowlist', () => {
 test('P5-T1 unicode and entity obfuscation in URLs', () => {
   const rtl = '[x](https://example.com/%E2%80%AE/evil)';
   const html = renderProseMarkdown(rtl);
-  assert.match(html, /href="https:\/\/example\.com/);
+  assert.doesNotMatch(html, /<a\s/i);
   assert.doesNotMatch(html, /javascript:/i);
 });
 
