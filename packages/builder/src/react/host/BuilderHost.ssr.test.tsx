@@ -2,7 +2,7 @@
  * @vitest-environment node
  */
 import { renderToString } from 'react-dom/server';
-import { expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 
 import { createHostTestDraft, createHostTestPorts, emptyTree } from '../test/host-test-ports';
 import { BuilderHost } from './BuilderHost';
