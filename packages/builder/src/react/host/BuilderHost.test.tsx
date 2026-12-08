@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { createDefaultTranslate } from '../messages/default-messages';
+import type { BuilderDraftResponse } from '../../core/autosave/transport';
 import {
   createHostTestDraft,
   createHostTestPorts,
@@ -28,8 +29,9 @@ it('publishes only the acknowledged tree revision and refreshes it before furthe
   fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
   await screen.findByText('Published · draft is ready for further edits');
   expect(draft.publish).toHaveBeenCalled();
-  expect(draft.publish.mock.calls[0]?.[0]).toBe('ideas');
-  expect(draft.publish.mock.calls[0]?.[1]).toBe('8');
+  const publishCall = vi.mocked(draft.publish).mock.calls[0];
+  expect(publishCall?.[0]).toBe('ideas');
+  expect(publishCall?.[1]).toBe('8');
   expect(draft.load).toHaveBeenCalledTimes(3);
 });
 
@@ -239,13 +241,13 @@ it('restores a dirty edit after unmount before the debounce can save it', async 
 it('reconciles edits made during activation before clearing recovery', async () => {
   const draft = createHostTestDraft();
   vi.mocked(draft.load).mockResolvedValue({ mode: 'legacy', revision: '8', tree: null });
-  let finishActivation!: (draft: { tree: typeof emptyTree; revision: string }) => void;
+  let finishActivation!: (draft: BuilderDraftResponse) => void;
   vi.mocked(draft.activate).mockReturnValue(
-    new Promise((resolve) => {
+    new Promise<BuilderDraftResponse>((resolve) => {
       finishActivation = resolve;
     }),
   );
-  let finishSave!: (draft: { tree: typeof emptyTree; revision: string }) => void;
+  let finishSave!: (draft: BuilderDraftResponse) => void;
   vi.mocked(draft.save).mockImplementation(
     () =>
       new Promise((resolve) => {

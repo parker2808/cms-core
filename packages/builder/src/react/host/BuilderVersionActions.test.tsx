@@ -1,5 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, type Mock, vi } from 'vitest';
+
+import type { ListVersionsFn } from '../ports';
 
 import type { BuilderState } from '../../core/canvas/commands';
 import { BuilderProvider } from '../context/builder-context';
@@ -16,7 +18,7 @@ const emptyState: BuilderState = {
 };
 
 function renderVersionActions(
-  listVersions: ReturnType<typeof vi.fn>,
+  listVersions: Mock<ListVersionsFn>,
   props?: Partial<Parameters<typeof BuilderVersionActions>[0]>,
 ) {
   const draft = createHostTestDraft();

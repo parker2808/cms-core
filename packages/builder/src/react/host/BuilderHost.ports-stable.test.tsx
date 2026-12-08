@@ -47,7 +47,7 @@ it('keeps debounced save after rerender with inline ports', async () => {
     <BuilderHost pageKey="ideas" userId={10} ports={createHostTestPorts({ draft })} />,
   );
   await waitFor(
-    () => expect(draft.save.mock.calls.length).toBeGreaterThan(savesBeforeRerender),
+    () => expect(vi.mocked(draft.save).mock.calls.length).toBeGreaterThan(savesBeforeRerender),
     { timeout: 2500 },
   );
   expect(draft.save).toHaveBeenCalledTimes(savesBeforeRerender + 1);
