@@ -8,7 +8,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const source = join(root, 'src');
 const dist = join(root, 'dist');
 const packageFile = join(root, 'package.json');
-const caps = { browser: 60 * 1024, react: 35 * 1024 };
+const caps = { browser: 60 * 1024, react: 35 * 1024, release: 8 * 1024 };
 
 export function measure({
   sourceDir = source,
@@ -43,10 +43,28 @@ export function measure({
   const entries = ['contracts', 'engine', 'react'];
   if (packageExports['./tree']) entries.push('tree');
   if (packageExports['./react/server']) entries.push('react/server');
+  if (packageExports['./release']) entries.push('release');
+  const releaseAllowedPeers = new Set(['zod', 'crypto']);
+  const importSpecifiers = (source) => {
+    const specifiers = [];
+    for (const match of source.matchAll(/import\s*(?:\{[^}]*\}\s*)?from\s*["']([^"']+)["']/g)) {
+      specifiers.push(match[1]);
+    }
+    for (const match of source.matchAll(/(?<![@/"'])import\s*["']([^"']+)["']/g)) {
+      specifiers.push(match[1]);
+    }
+    return specifiers;
+  };
   for (const name of entries) {
-    const code = readFileSync(join(distDir, `${name}.js`));
-    const imports = code.toString().matchAll(/(?:from\s*|import\s*\(|import\s*)["']([^"']+)["']/g);
-    for (const [, specifier] of imports) {
+    const code = readFileSync(join(distDir, `${name}.js`)).toString();
+    for (const specifier of importSpecifiers(code)) {
+      if (name === 'release') {
+        const peer = specifier.split('/')[0];
+        if (releaseAllowedPeers.has(peer) || specifier === 'node:crypto') {
+          continue;
+        }
+        throw new Error(`Unexpected unbundled import in release: ${specifier}`);
+      }
       const peer = specifier.split('/')[0];
       if (!['react', 'react-dom', 'zod'].includes(peer) || !peerDependencies[peer]) {
         throw new Error(`Unexpected unbundled import in ${name}: ${specifier}`);
@@ -68,6 +86,11 @@ export function measure({
       throw new Error(`${surface} exceeds ${limits[surface]} bytes gzip: ${bytes} bytes`);
     }
   }
+  if (packageExports['./release'] && sizes.release !== undefined) {
+    if (sizes.release > limits.release) {
+      throw new Error(`release exceeds ${limits.release} bytes gzip: ${sizes.release} bytes`);
+    }
+  }
   return { sizes, totals, limits };
 }
 
@@ -81,6 +104,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     }
     if (result.sizes.css !== undefined) {
       console.log(`cms-core theme.css: ${result.sizes.css} bytes gzip (separate from JS caps)`);
+    }
+    if (result.sizes.release !== undefined) {
+      console.log(`cms-core release: ${result.sizes.release}/${caps.release} bytes gzip`);
     }
   } catch (error) {
     console.error(error);

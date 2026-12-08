@@ -11,6 +11,7 @@ test('root package specifier is not exported for ESM or CommonJS', () => {
     './engine',
     './react',
     './react/server',
+    './release',
     './theme.css',
     './tree',
   ]);
@@ -22,7 +23,7 @@ test('root package specifier is not exported for ESM or CommonJS', () => {
 
 test('built subpaths resolve independently with their expected exports', async () => {
   const require = createRequire(import.meta.url);
-  for (const subpath of ['contracts', 'engine', 'tree', 'react']) {
+  for (const subpath of ['contracts', 'engine', 'tree', 'react', 'release']) {
     const specifier = `@parker2808/cms-core/${subpath}`;
     assert.match(require.resolve(specifier), new RegExp(`/dist/${subpath}\\.cjs$`));
     assert.match(import.meta.resolve(specifier), new RegExp(`/dist/${subpath}\\.js$`));
@@ -45,6 +46,10 @@ test('built subpaths resolve independently with their expected exports', async (
     } else if (subpath === 'tree') {
       assert.equal(typeof entry.readTree, 'function');
       assert.equal(typeof required.readTree, 'function');
+    } else if (subpath === 'release') {
+      assert.equal(typeof entry.readRelease, 'function');
+      assert.equal(typeof entry.TOKEN_SCHEMA, 'object');
+      assert.equal(typeof required.readRelease, 'function');
     }
     assert.match(
       readFileSync(new URL(`../dist/${subpath}.d.ts`, import.meta.url), 'utf8'),
