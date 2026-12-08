@@ -108,6 +108,83 @@ it('shows the localized Select trigger label for the stored value', () => {
   expect(screen.getByRole('combobox', { name: 'Spacing' })).toHaveTextContent('Small');
 });
 
+it('does not close and reopen the Sheet when a parent re-renders with the dialog open', () => {
+  const closeSpy = vi.spyOn(HTMLDialogElement.prototype, 'close');
+  const showModalSpy = vi.spyOn(HTMLDialogElement.prototype, 'showModal');
+
+  function Demo() {
+    const [tick, setTick] = useState(0);
+    return (
+      <div>
+        <button type="button" onClick={() => setTick((value) => value + 1)}>
+          Bump {tick}
+        </button>
+        <Sheet open>
+          <SheetContent>
+            <SheetTitle>History</SheetTitle>
+            <input aria-label="Draft note" />
+          </SheetContent>
+        </Sheet>
+      </div>
+    );
+  }
+
+  render(<Demo />);
+  const dialog = screen.getByRole('dialog');
+  const input = screen.getByLabelText('Draft note');
+  input.focus();
+  expect(document.activeElement).toBe(input);
+  expect(showModalSpy).toHaveBeenCalledTimes(1);
+  closeSpy.mockClear();
+  showModalSpy.mockClear();
+
+  fireEvent.click(screen.getByRole('button', { name: /Bump/ }));
+  expect(closeSpy).not.toHaveBeenCalled();
+  expect(showModalSpy).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(input);
+  expect(dialog).toHaveAttribute('open');
+
+  closeSpy.mockRestore();
+  showModalSpy.mockRestore();
+});
+
+it('does not close and reopen the AlertDialog when a parent re-renders', () => {
+  const closeSpy = vi.spyOn(HTMLDialogElement.prototype, 'close');
+  const showModalSpy = vi.spyOn(HTMLDialogElement.prototype, 'showModal');
+
+  function Demo() {
+    const [tick, setTick] = useState(0);
+    return (
+      <div>
+        <button type="button" onClick={() => setTick((value) => value + 1)}>
+          Bump {tick}
+        </button>
+        <AlertDialog open>
+          <AlertDialogContent>
+            <AlertDialogTitle>Restore</AlertDialogTitle>
+            <input aria-label="Confirm note" />
+          </AlertDialogContent>
+        </AlertDialog>
+      </div>
+    );
+  }
+
+  render(<Demo />);
+  const input = screen.getByLabelText('Confirm note');
+  input.focus();
+  expect(showModalSpy).toHaveBeenCalledTimes(1);
+  closeSpy.mockClear();
+  showModalSpy.mockClear();
+
+  fireEvent.click(screen.getByRole('button', { name: /Bump/ }));
+  expect(closeSpy).not.toHaveBeenCalled();
+  expect(showModalSpy).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(input);
+
+  closeSpy.mockRestore();
+  showModalSpy.mockRestore();
+});
+
 it('closes the default Select on Escape and outside click', () => {
   render(
     <div>

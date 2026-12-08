@@ -9,7 +9,7 @@ host replaceable ports.
 | Subpath | Role |
 | --- | --- |
 | `./core` | Canvas model and commands, history adapter, layers keyboard, properties editor model, palette catalog, autosave recovery and transport (all host-injected ports) |
-| `./react` | `BuilderProvider`, default UI kit (seven component families), i18n and block meta ports, `PropertiesPanel` |
+| `./react` | `BuilderProvider`, default UI kit (21 `BuilderUiKit` slots in `ports.ts`), i18n and block meta ports, `PropertiesPanel` |
 | `./react/styles.css` | Builder-only `--builder-*` token defaults (`cms-builder-` classes) |
 
 ## Ports
@@ -27,6 +27,15 @@ Hosts supply:
   `listVersions` for version history (B2c).
 
 There is no module singleton registry in this package.
+
+`BuilderUiKit` slots: Button, Input, Textarea, Select, SelectTrigger, SelectValue, SelectContent,
+SelectItem, Switch, Sheet, SheetTrigger, SheetContent, SheetTitle, AlertDialog, AlertDialogContent,
+AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogAction,
+AlertDialogCancel. Hosts may replace any slot.
+
+`DefaultSelectValue` shows `ctx.itemLabels[ctx.value]` when a matching `SelectItem` has registered a
+string or number label. Until registration runs, or when item `children` are not a plain string or
+number, it falls back to the raw `value` string.
 
 ## Development
 

@@ -194,3 +194,24 @@ test('live workspace boundary includes packages/builder', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   assert.deepEqual(checkAllDependencyBoundaries(root), []);
 });
+
+test('builder policy scans fixtures trees for forbidden host imports', () => {
+  const builderRoot = mkdtempSync(join(tmpdir(), 'cms-builder-fixtures-'));
+  const fixturesDir = join(builderRoot, 'test', 'fixtures', 'bad');
+  mkdirSync(fixturesDir, { recursive: true });
+  writeFileSync(
+    join(builderRoot, 'package.json'),
+    JSON.stringify({
+      name: '@parker2808/cms-builder',
+      dependencies: { '@parker2808/cms-core': 'workspace:*' },
+    }),
+  );
+  mkdirSync(join(builderRoot, 'src'), { recursive: true });
+  writeFileSync(join(builderRoot, 'src', 'entry.ts'), 'export {};');
+  writeFileSync(join(fixturesDir, 'host-leak.ts'), "import x from '@portfolio/ui';\nexport { x };");
+  const failures = checkDependencies(builderRoot, 'builder');
+  assert.ok(
+    failures.some((line) => line.includes('host-leak.ts') && line.includes('@portfolio/ui')),
+    failures.join('\n'),
+  );
+});

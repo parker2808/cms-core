@@ -9,6 +9,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -94,18 +95,20 @@ export function DefaultSelect({ value, onValueChange, disabled, children }: Buil
   }, []);
   const rootRef = useRef<HTMLDivElement>(null);
 
+  const closeSelect = useCallback(() => setOpen(false), []);
+
   useEffect(() => {
     if (!open) return;
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         event.preventDefault();
-        setOpen(false);
+        closeSelect();
       }
     }
     function onPointerDown(event: globalThis.MouseEvent) {
       const root = rootRef.current;
       if (root && event.target instanceof Node && !root.contains(event.target)) {
-        setOpen(false);
+        closeSelect();
       }
     }
     document.addEventListener('keydown', onKeyDown);
@@ -114,26 +117,38 @@ export function DefaultSelect({ value, onValueChange, disabled, children }: Buil
       document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('mousedown', onPointerDown);
     };
-  }, [open]);
+  }, [closeSelect, open]);
+
+  const onValueChangeStable = useCallback(
+    (next: string) => {
+      if (disabled) return;
+      onValueChange(next);
+    },
+    [disabled, onValueChange],
+  );
+  const setOpenStable = useCallback(
+    (next: boolean) => {
+      if (disabled) return;
+      setOpen(next);
+    },
+    [disabled],
+  );
+
+  const contextValue = useMemo(
+    () => ({
+      value,
+      onValueChange: onValueChangeStable,
+      open: disabled ? false : open,
+      setOpen: setOpenStable,
+      listId,
+      itemLabels,
+      registerItemLabel,
+    }),
+    [disabled, itemLabels, listId, onValueChangeStable, open, registerItemLabel, setOpenStable, value],
+  );
 
   return (
-    <SelectContext
-      value={{
-        value,
-        onValueChange: (next) => {
-          if (disabled) return;
-          onValueChange(next);
-        },
-        open: disabled ? false : open,
-        setOpen: (next) => {
-          if (disabled) return;
-          setOpen(next);
-        },
-        listId,
-        itemLabels,
-        registerItemLabel,
-      }}
-    >
+    <SelectContext value={contextValue}>
       <div ref={rootRef} className="cms-builder-select">
         {children}
       </div>
@@ -191,20 +206,20 @@ export function DefaultSelectContent({ children }: BuilderSelectContentProps) {
 }
 
 export function DefaultSelectItem({ value, children }: BuilderSelectItemProps) {
-  const ctx = useSelectContext();
+  const { registerItemLabel, value: selected, onValueChange, setOpen } = useSelectContext();
   const label = typeof children === 'string' || typeof children === 'number' ? String(children) : value;
   useEffect(() => {
-    ctx.registerItemLabel(value, label);
-  }, [ctx, value, label]);
+    registerItemLabel(value, label);
+  }, [label, registerItemLabel, value]);
   return (
     <button
       type="button"
       role="option"
-      aria-selected={ctx.value === value}
+      aria-selected={selected === value}
       className="cms-builder-select-item"
       onClick={() => {
-        ctx.onValueChange(value);
-        ctx.setOpen(false);
+        onValueChange(value);
+        setOpen(false);
       }}
     >
       {children}
@@ -252,21 +267,35 @@ function useModalDialog(
   dialogRef: React.RefObject<HTMLDialogElement | null>,
 ) {
   const triggerRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const modalActiveRef = useRef(false);
+
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (!open || !dialog) return;
-    triggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (typeof dialog.showModal === 'function') dialog.showModal();
-    else dialog.setAttribute('open', '');
+    if (!open || !dialog) {
+      if (!open) modalActiveRef.current = false;
+      return;
+    }
+
+    const opening = !modalActiveRef.current;
+    if (opening) {
+      triggerRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (typeof dialog.showModal === 'function') dialog.showModal();
+      else dialog.setAttribute('open', '');
+      modalActiveRef.current = true;
+    }
+
     function handleCancel(event: Event) {
       event.preventDefault();
-      onClose();
+      onCloseRef.current();
     }
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
       }
     }
     dialog.addEventListener('cancel', handleCancel);
@@ -274,11 +303,13 @@ function useModalDialog(
     return () => {
       dialog.removeEventListener('cancel', handleCancel);
       dialog.removeEventListener('keydown', handleKeyDown);
+      if (!modalActiveRef.current) return;
       if (typeof dialog.close === 'function') dialog.close();
       else dialog.removeAttribute('open');
       triggerRef.current?.focus();
+      modalActiveRef.current = false;
     };
-  }, [dialogRef, onClose, open]);
+  }, [dialogRef, open]);
 }
 
 export function DefaultSheet({ open: controlled, onOpenChange, children }: BuilderSheetProps) {
