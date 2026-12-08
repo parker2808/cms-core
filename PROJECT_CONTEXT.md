@@ -19,7 +19,7 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 - **Studio v2 implementation (9 Dec 2026):** S0 scope docs and S1 merged on `main`. B1 (core, cap,
   trial pack) merged on `main`. B2a (`./react` foundation and `PropertiesPanel`) is in progress on
   `feat/builder-b2a-react-foundation` (review round 3 addresses modal effect, `check-deps` fixtures,
-  and `BuilderUiKit` slot docs on PR #36). S2 through S11 are not dispatched. `./release` and `./blocks/server`
+  Grok nine-component default kit record, and `BuilderUiKit` slot docs on PR #36). S2 through S11 are not dispatched. `./release` and `./blocks/server`
   are server runtime only (remark/rehype deps are not browser bundled). `./release` helpers
   including `createDeliveryClient` and `verifyWebhook` are server runtime only, not for browser or
   edge bundles. Plan index and open questions:

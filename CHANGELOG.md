@@ -5,6 +5,10 @@
 Package version in `package.json` is `0.2.0` after S1e. Parker deferred git tag,
 `release-asset.yml` publish, and registry steps until the full Studio v2 plan is ready.
 
+- 9 Dec 2026 (B2a, pre-review correction): Record Grok nine-component default kit decision (seven lil.p
+  `@portfolio/ui` imports plus Sheet and AlertDialog) in `docs/plans/studio-v2/01-kien-truc-tong.md`
+  UI row and `packages/builder/README.md`; keep P1-N4 core gzip at 6366/6972 B via `measure-builder.mjs`
+  (level 9, `mtime: 0`).
 - 9 Dec 2026 (B2a, review round 3): Stabilize default Sheet and AlertDialog modal effects so parent
   re-renders do not call `close`/`showModal` again; scan builder `test/fixtures` in `check-deps`;
   document 21 `BuilderUiKit` slots and `DefaultSelectValue` label fallback.

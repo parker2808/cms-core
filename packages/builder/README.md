@@ -9,7 +9,7 @@ host replaceable ports.
 | Subpath | Role |
 | --- | --- |
 | `./core` | Canvas model and commands, history adapter, layers keyboard, properties editor model, palette catalog, autosave recovery and transport (all host-injected ports) |
-| `./react` | `BuilderProvider`, default UI kit (21 `BuilderUiKit` slots in `ports.ts`), i18n and block meta ports, `PropertiesPanel` |
+| `./react` | `BuilderProvider`, default UI kit (nine host components per plan Grok 2026-12-09; 21 `BuilderUiKit` slots in `ports.ts`), i18n and block meta ports, `PropertiesPanel` |
 | `./react/styles.css` | Builder-only `--builder-*` token defaults (`cms-builder-` classes) |
 
 ## Ports
@@ -28,10 +28,12 @@ Hosts supply:
 
 There is no module singleton registry in this package.
 
-`BuilderUiKit` slots: Button, Input, Textarea, Select, SelectTrigger, SelectValue, SelectContent,
-SelectItem, Switch, Sheet, SheetTrigger, SheetContent, SheetTitle, AlertDialog, AlertDialogContent,
-AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogAction,
-AlertDialogCancel. Hosts may replace any slot.
+Grok (2026-12-09): hosts should supply nine default kit components, the seven lil.p `@portfolio/ui`
+imports plus Sheet and AlertDialog for version actions. `BuilderUiKit` lists 21 replaceable slots:
+Button; Input; Textarea; Select (Select, SelectTrigger, SelectValue, SelectContent, SelectItem);
+Switch; Sheet (Sheet, SheetTrigger, SheetContent, SheetTitle); AlertDialog (AlertDialog,
+AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter,
+AlertDialogAction, AlertDialogCancel). Hosts may replace any slot.
 
 `DefaultSelectValue` shows `ctx.itemLabels[ctx.value]` when a matching `SelectItem` has registered a
 string or number label. Until registration runs, or when item `children` are not a plain string or
