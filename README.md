@@ -6,6 +6,11 @@ Private repository for `@parker2808/cms-core`, the standalone library (`src/`, `
 lil.p. Package layout and boundaries are in
 [STRUCTURE.md](STRUCTURE.md) and [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md).
 
+**Temporary visibility (Parker, 9 Dec 2026 ICT):** The GitHub repository is public until
+Studio v2 in `docs/plans/studio-v2` is fully implemented. Parker will return it to private
+afterward. Agents must not raise findings about public visibility or about docs that still
+call the repository private.
+
 ## Package
 
 | Path | Package | Role |

@@ -8,6 +8,10 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 
 ## 7. Active work and ownership
 
+- **Temporary visibility (Parker, 9 Dec 2026 ICT):** The GitHub repository is public until
+  Studio v2 in `docs/plans/studio-v2` is fully implemented. Parker will return it to private
+  afterward. Agents must not raise findings about public visibility or about docs that still
+  call the repository private.
 - **Scope (Parker, 9 Dec 2026, supersedes the 5 Dec 2026 21:49 ICT scope):** This repository ships the publishable package `@parker2808/cms-core` (UI primitives, tree/renderer/editor logic, contracts, `theme.css`, generic block definitions and the release contract), `packages/builder` (shared builder logic and React UI, extracted from the lil.p builder) and `apps/studio`, a private Next.js app that manages design tokens, component configuration, page templates and immutable releases for host projects. Studio owns its own database and delivery API. Host projects such as lil.p keep their content, content CMS, content API, host policy, database and any project-specific blocks, which they add through the `defineBlock` and `createRegistry` extension points. **Dependency direction (Parker, 9 Dec 2026):** host projects such as lil.p depend on cms-core and reuse its packages. cms-core, including the root package, `packages/builder` and `apps/studio`, never imports, copies at runtime or depends on lil.p code, and Studio never relies on lil.p to learn which blocks exist. **Goal B** (independent content CMS API, content admin site, Page content migration) stays **dropped**; `docs/archive/` stays historical.
 - lil.p merged C3 (`77a1350`, 5 Dec 2026): removes in-repo `packages/cms-core`, pins `vendor/cms-core/parker2808-cms-core-0.1.0.tgz` (`v0.1.0`, SHA-256 checked). Consumer switch only — not a production cutover.
 - Process rule (Parker, 24 Nov 2026): hands-on fixes follow the standard process; Cursor via T3 writes code and Claude only plans and reviews.
