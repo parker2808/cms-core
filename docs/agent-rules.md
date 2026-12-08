@@ -23,12 +23,14 @@ switched to this artifact by this release.
 
 `@parker2808/cms-core` exports independently built ESM/CJS subpaths:
 `./contracts`, `./engine`, `./tree`, `./react`, `./react/server`, `./release`,
-`./blocks`, and `./theme.css`. S1c adds `./blocks` (schema-only generic blocks
+`./blocks`, `./blocks/server`, and `./theme.css`. S1c adds `./blocks` (schema-only generic blocks
 `page-header`, `prose`, `cta-band`, `slot`, pure `renderTree`, slot map guards,
 `FORBIDDEN_SLOT_KEYS`, `localizedTextRequiredSchema`, `genericBlockPropSchemas`, and
 tree errors `DUPLICATE_SLOT`, `MISSING_REQUIRED_SLOT`, `INVALID_SLOTS_MAP`). React
 `renderTree` accepts optional `slots` and renders `slot` nodes only; `page-header`
-counts as H1 in `genericComponentRegistry` for publish checks. S1a and S1b add
+counts as H1 in `genericComponentRegistry` for publish checks. S1d adds `./blocks/server`
+(server-only `renderProseMarkdown` for `prose`; pinned remark/rehype runtime deps, external to
+browser bundles). S1a and S1b add
 `./release` (Studio v2 phase S1): release envelope parsing,
 token schema and CSS helpers, component config zod docs, `resolveNodeProps`,
 `createDeliveryClient`, and `verifyWebhook`. It stays React-free and is server runtime only

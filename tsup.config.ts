@@ -198,13 +198,25 @@ export default defineConfig({
     'react/server': 'src/react/server.ts',
     release: 'src/release.ts',
     blocks: 'src/blocks.ts',
+    'blocks/server': 'src/blocks-server.ts',
   },
   format: ['esm', 'cjs'],
   dts: true,
   clean: true,
   minify: true,
   splitting: false,
-  external: ['react', 'react-dom', 'zod', 'node:crypto'],
+  external: [
+    'react',
+    'react-dom',
+    'zod',
+    'node:crypto',
+    'unified',
+    'remark-parse',
+    'remark-rehype',
+    'rehype-sanitize',
+    'rehype-stringify',
+    'unist-util-visit',
+  ],
   onSuccess: async () => {
     copyFileSync('src/theme/theme.css', 'dist/theme.css');
     for (const releaseBundle of ['dist/release.js', 'dist/release.cjs']) {

@@ -41,12 +41,19 @@ test('blocks sources do not import react', () => {
   const reactImport = /(?:import|export)\s[^'"]*['"]react(?:\/|['"])/;
   const files = [
     join(root, 'src/blocks.ts'),
+    join(root, 'src/blocks-server.ts'),
     join(root, 'src/blocks/shared.ts'),
     join(root, 'src/blocks/schemas.ts'),
     join(root, 'src/blocks/definitions.ts'),
     join(root, 'src/blocks/registry.ts'),
     join(root, 'src/blocks/slots.ts'),
     join(root, 'src/blocks/render-tree.ts'),
+    join(root, 'src/blocks/server/constants.ts'),
+    join(root, 'src/blocks/server/safe-href.ts'),
+    join(root, 'src/blocks/server/sanitize-schema.ts'),
+    join(root, 'src/blocks/server/markdown-depth.ts'),
+    join(root, 'src/blocks/server/rehype-secure-resources.ts'),
+    join(root, 'src/blocks/server/render-prose-markdown.ts'),
   ];
   for (const file of files) {
     const source = readFileSync(file, 'utf8');

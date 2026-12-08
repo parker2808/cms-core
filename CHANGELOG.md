@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- 9 Dec 2026 (S1d): Add server-only `./blocks/server` with `renderProseMarkdown` (remark,
+  rehype, strict sanitize, safe links, optional image host allowlist). Six pinned runtime
+  dependencies are server-only: `unified`, `remark-parse`, `remark-rehype`, `rehype-sanitize`,
+  `rehype-stringify`, `unist-util-visit`. Browser subpaths stay free of those imports. Measured
+  gzip for `./blocks/server` is 1958 bytes; approved cap in `measure-cms-core.mjs` is 2448 bytes
+  (1958 measured times 1.25 rounded up, P1-N3). Plan drift fix in
+  `docs/plans/studio-v2/07-pages.md` for P7-R4 and P7-E3. No version bump.
 - 9 Dec 2026 (S1c): Add `./blocks` with schema-only generic blocks `page-header`, `prose`,
   `cta-band`, and `slot`; pure `renderTree` with slot map guards; `validateTreeForPublish`
   counts `providesH1`; React `renderTree` accepts `slots`. Additive export map and 8 KiB gzip

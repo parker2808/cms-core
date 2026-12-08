@@ -20,7 +20,7 @@ call the repository private.
 | `apps/studio` | private | Studio app, not published |
 
 Public subpaths: `./contracts`, `./engine`, `./tree`, `./react`, `./react/server`,
-`./release`, `./blocks`, and `./theme.css`. The `./release` subpath depends on `node:crypto` for
+`./release`, `./blocks`, `./blocks/server`, and `./theme.css`. The `./release` subpath depends on `node:crypto` for
 checksums. It is server runtime only: use it from Node.js 22+ (see `engines` in
 `package.json`) or matching Next.js Node runtimes, not from browser or edge bundles.
 `createDeliveryClient` (optional `timeoutMs`, default 5000 per request) and `verifyWebhook`
@@ -39,7 +39,14 @@ guards (`FORBIDDEN_SLOT_KEYS`, `assertSafeSlotsMap`). Slot render errors:
 `DUPLICATE_SLOT`, `MISSING_REQUIRED_SLOT`, and `INVALID_SLOTS_MAP`. React
 `renderTree` accepts optional `slots` and renders `slot` nodes only (generic blocks
 stay schema-only until the host renderer). Required slots need an own map key with a
-non-null value. The `prose` Markdown renderer and EN/VI field labels are deferred to S1d.
+non-null value.
+
+`./blocks/server` is server runtime only (Node.js 22+ or matching Next.js Node runtimes). It
+exports `renderProseMarkdown` for the `prose` block using pinned `unified`, `remark-parse`,
+`remark-rehype`, `rehype-sanitize`, `rehype-stringify`, and `unist-util-visit`. Browser entries
+do not import those packages. Prose markdown allows `h2` through `h4` only: `h1` and `h5` or
+deeper headings render as plain text without heading tags. EN/VI field labels remain deferred
+to S1e.
 
 Deep export and gate detail: [docs/agent-rules.md](docs/agent-rules.md).
 
