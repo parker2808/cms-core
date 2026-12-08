@@ -1,22 +1,28 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { URL } from 'node:url';
 
 import {
+  ComponentConfigError,
   computeReleaseChecksum,
   CONTRAST_PAIRS,
   contrastReport,
+  createDeliveryClient,
   listBuilderTokenNamesFromThemeCss,
+  parseComponentConfigDoc,
+  parseComponentOverrideDoc,
   readPackageTokenDefaults,
   readRelease,
   ReleaseReadError,
   renderTokenCss,
+  resolveNodeProps,
   resolveTokens,
   TOKEN_SCHEMA,
   TokenCssSafetyError,
   UNSAFE_PATTERNS,
+  verifyWebhook,
 } from '../dist/release.js';
 
 const themeSource = readFileSync(
@@ -271,4 +277,389 @@ test('P1-R20 readRelease invalid envelope fails zod parse', () => {
     assert.equal(error.code, 'INVALID');
     return true;
   });
+});
+
+function validCreatedAt() {
+  return '2026-12-09T00:00:00.000Z';
+}
+
+function sharedButtonConfig(overrides = {}) {
+  return {
+    schemaVersion: 1,
+    componentType: 'button',
+    componentVersion: 1,
+    defaults: { label: 'Default', tone: 'neutral' },
+    variants: [
+      {
+        key: 'primary',
+        label: { en: 'Primary', vi: 'Chinh' },
+        props: { tone: 'accent' },
+      },
+    ],
+    sizes: { sm: true, md: true, lg: true },
+    sizeProps: { md: { padding: 'md' } },
+    tokenBindings: {},
+    enabled: true,
+    ...overrides,
+  };
+}
+
+test('P5.2 ComponentConfigDoc rejects more than 12 variants', () => {
+  const variants = Array.from({ length: 13 }, (_, index) => ({
+    key: `v${index}`,
+    label: { en: `V${index}`, vi: `V${index}` },
+    props: {},
+  }));
+  assert.throws(
+    () => parseComponentConfigDoc(sharedButtonConfig({ variants })),
+    (error) => error instanceof ComponentConfigError && error.code === 'INVALID',
+  );
+});
+
+test('P5.2 ComponentConfigDoc rejects unknown top-level keys', () => {
+  assert.throws(
+    () => parseComponentConfigDoc({ ...sharedButtonConfig(), extra: true }),
+    (error) => error instanceof ComponentConfigError,
+  );
+});
+
+test('P5.3 override cannot add a variant key', () => {
+  const shared = parseComponentConfigDoc(sharedButtonConfig());
+  assert.throws(
+    () =>
+      parseComponentOverrideDoc(shared, {
+        schemaVersion: 1,
+        variants: { ghost: { tone: 'ghost' } },
+      }),
+    (error) => error instanceof ComponentConfigError && error.code === 'UNKNOWN_VARIANT',
+  );
+});
+
+test('P5.3 override cannot toggle components via enabled field', () => {
+  const shared = parseComponentConfigDoc(sharedButtonConfig());
+  assert.throws(
+    () =>
+      parseComponentOverrideDoc(shared, {
+        schemaVersion: 1,
+        enabled: false,
+      }),
+    (error) => error instanceof ComponentConfigError && error.code === 'INVALID',
+  );
+});
+
+test('P5-E3 resolveNodeProps uses defaults when variant is missing', () => {
+  const shared = parseComponentConfigDoc(sharedButtonConfig());
+  const resolved = resolveNodeProps(
+    { label: 'Package' },
+    shared,
+    undefined,
+    { variant: 'removed', props: { base: { label: 'Node' } } },
+    'mobile',
+  );
+  assert.equal(resolved.label, 'Node');
+  assert.equal(resolved.tone, 'neutral');
+});
+
+test('P5-R4 resolveNodeProps merges package, shared, override, variant, size, and node layers', () => {
+  const shared = parseComponentConfigDoc(sharedButtonConfig());
+  const override = parseComponentOverrideDoc(shared, {
+    schemaVersion: 1,
+    defaults: { tone: 'override-default' },
+    variants: { primary: { tone: 'override-variant' } },
+  });
+  const resolved = resolveNodeProps(
+    { label: 'Package', tone: 'package' },
+    shared,
+    override,
+    {
+      variant: 'primary',
+      size: 'md',
+      props: { base: { label: 'Node' }, mobile: { tone: 'mobile' } },
+    },
+    'mobile',
+  );
+  assert.deepEqual({ ...resolved }, {
+    label: 'Node',
+    tone: 'mobile',
+    padding: 'md',
+  });
+});
+
+test('P5-T3 resolveNodeProps blocks prototype pollution keys', () => {
+  const shared = parseComponentConfigDoc(sharedButtonConfig());
+  const pollutedBase = JSON.parse('{"__proto__":{"polluted":true},"label":"x"}');
+  assert.throws(
+    () =>
+      resolveNodeProps(
+        {},
+        shared,
+        undefined,
+        { props: { base: pollutedBase } },
+        'mobile',
+      ),
+    /forbidden prop key/,
+  );
+});
+
+function mockDeliveryResponse(status, body, headers = {}) {
+  const normalized = Object.fromEntries(
+    Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]),
+  );
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: {
+      get(name) {
+        return normalized[name.toLowerCase()] ?? null;
+      },
+    },
+    async json() {
+      return body;
+    },
+  };
+}
+
+function signedWebhook(secret, timestamp, body) {
+  const signature = createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');
+  return `t=${timestamp},v1=${signature}`;
+}
+
+test('P9-R23 verifyWebhook accepts a valid signature', () => {
+  const secret = 'whsec_test';
+  const body = '{"event":"release.published"}';
+  const now = 1_700_000_000;
+  assert.equal(
+    verifyWebhook(
+      { headers: { 'x-cms-signature': signedWebhook(secret, now, body) }, rawBody: body },
+      secret,
+      now,
+    ),
+    true,
+  );
+});
+
+test('P9-E10 verifyWebhook rejects drift over 300 s in the past', () => {
+  const secret = 'whsec_test';
+  const body = '{}';
+  const timestamp = 1_700_000_000;
+  assert.equal(
+    verifyWebhook(
+      { headers: { 'x-cms-signature': signedWebhook(secret, timestamp, body) }, rawBody: body },
+      secret,
+      timestamp + 301,
+    ),
+    false,
+  );
+});
+
+test('P9-E10 verifyWebhook rejects drift over 300 s in the future', () => {
+  const secret = 'whsec_test';
+  const body = '{}';
+  const timestamp = 1_700_000_000;
+  assert.equal(
+    verifyWebhook(
+      { headers: { 'x-cms-signature': signedWebhook(secret, timestamp, body) }, rawBody: body },
+      secret,
+      timestamp - 301,
+    ),
+    false,
+  );
+});
+
+test('P9-T4 verifyWebhook rejects wrong signature', () => {
+  const secret = 'whsec_test';
+  const body = '{}';
+  const timestamp = 1_700_000_000;
+  assert.equal(
+    verifyWebhook(
+      {
+        headers: { 'x-cms-signature': `t=${timestamp},v1=${'ab'.repeat(32)}` },
+        rawBody: body,
+      },
+      secret,
+      timestamp,
+    ),
+    false,
+  );
+});
+
+test('P9-T4 verifyWebhook rejects wrong signature length', () => {
+  const secret = 'whsec_test';
+  const body = '{}';
+  const timestamp = 1_700_000_000;
+  assert.equal(
+    verifyWebhook(
+      { headers: { 'x-cms-signature': `t=${timestamp},v1=abc` }, rawBody: body },
+      secret,
+      timestamp,
+    ),
+    false,
+  );
+});
+
+test('P9-T4 verifyWebhook rejects missing signature header', () => {
+  assert.equal(verifyWebhook({ headers: {}, rawBody: '{}' }, 'secret', 1), false);
+});
+
+test('P9-E9 verifyWebhook accepts previous secret during overlap', () => {
+  const body = '{"event":"channel.moved"}';
+  const timestamp = 1_700_000_100;
+  const previous = 'old-secret';
+  assert.equal(
+    verifyWebhook(
+      {
+        headers: { 'x-cms-signature': signedWebhook(previous, timestamp, body) },
+        rawBody: body,
+      },
+      'new-secret',
+      timestamp,
+      { previousSecret: previous },
+    ),
+    true,
+  );
+});
+
+test('P9-R9 createDeliveryClient sends X-CMS-Package and Bearer auth', async () => {
+  const valid = envelope();
+  const token = 'cmsd_test_token_never_leak';
+  let seenAuth;
+  let seenPackage;
+  const client = createDeliveryClient({
+    baseUrl: 'https://studio.example',
+    token,
+    project: 'demo',
+    channel: 'production',
+    packageVersion: '0.2.0',
+    bundledSnapshot: valid,
+    fetch: async (_url, init) => {
+      seenAuth = init?.headers?.Authorization;
+      seenPackage = init?.headers?.['X-CMS-Package'];
+      return mockDeliveryResponse(200, valid, { etag: '"demo.production.etag"' });
+    },
+  });
+  const result = await client.get();
+  assert.equal(result.source, 'network');
+  assert.equal(seenAuth, `Bearer ${token}`);
+  assert.equal(seenPackage, '0.2.0');
+});
+
+test('P9-T7 createDeliveryClient rejects lower seq via readRelease and falls back', async () => {
+  const bundled = envelope({ release: { id: 'bundled', seq: 1, minPackage: '0.1.0', createdAt: validCreatedAt() } });
+  const stale = envelope({ release: { id: 'stale', seq: 4, minPackage: '0.1.0', createdAt: validCreatedAt() } });
+  const fresh = envelope();
+  const token = 'cmsd_seq_test_token';
+  let call = 0;
+  const client = createDeliveryClient({
+    baseUrl: 'https://studio.example',
+    token,
+    project: 'demo',
+    channel: 'production',
+    packageVersion: '0.2.0',
+    bundledSnapshot: bundled,
+    fetch: async () => {
+      call += 1;
+      if (call === 1) {
+        return mockDeliveryResponse(200, fresh);
+      }
+      return mockDeliveryResponse(200, stale);
+    },
+  });
+  await client.get();
+  const second = await client.get();
+  assert.equal(second.source, 'cache');
+  assert.equal(second.envelope.release.seq, 5);
+});
+
+test('P8-E10 createDeliveryClient rejects bad checksum and uses bundled fallback', async () => {
+  const bundled = envelope({ project: 'demo', channel: 'production', release: { id: 'bundle', seq: 1, minPackage: '0.1.0', createdAt: validCreatedAt() } });
+  const bad = envelope();
+  bad.release.checksum = createHash('sha256').update('bad').digest('hex');
+  const token = 'cmsd_checksum_token';
+  const client = createDeliveryClient({
+    baseUrl: 'https://studio.example',
+    token,
+    project: 'demo',
+    channel: 'production',
+    packageVersion: '0.2.0',
+    bundledSnapshot: bundled,
+    fetch: async () => mockDeliveryResponse(200, bad),
+  });
+  const result = await client.get();
+  assert.equal(result.source, 'bundled');
+  assert.equal(result.envelope.release.id, 'bundle');
+});
+
+test('P9-T1 createDeliveryClient never leaks token in fallback warnings', async () => {
+  const bundled = envelope();
+  const token = 'cmsd_super_secret_value_xyz';
+  const client = createDeliveryClient({
+    baseUrl: 'https://studio.example',
+    token,
+    project: 'demo',
+    channel: 'production',
+    packageVersion: '0.2.0',
+    bundledSnapshot: bundled,
+    fetch: async () => {
+      throw new Error(`upstream failed with ${token}`);
+    },
+  });
+  const result = await client.get();
+  assert.equal(result.source, 'bundled');
+  for (const warning of result.warnings ?? []) {
+    assert.doesNotMatch(warning, /cmsd_super_secret_value_xyz/);
+  }
+});
+
+test('createDeliveryClient handles 304 with cache and 401 with fallback', async () => {
+  const bundled = envelope();
+  const token = 'cmsd_cache_token';
+  let call = 0;
+  const client = createDeliveryClient({
+    baseUrl: 'https://studio.example',
+    token,
+    project: 'demo',
+    channel: 'production',
+    packageVersion: '0.2.0',
+    bundledSnapshot: bundled,
+    fetch: async () => {
+      call += 1;
+      if (call === 1) {
+        return mockDeliveryResponse(200, bundled, { etag: '"etag-1"' });
+      }
+      if (call === 2) {
+        return mockDeliveryResponse(304, null);
+      }
+      return mockDeliveryResponse(401, { error: { code: 'UNAUTHORIZED' } });
+    },
+  });
+  const first = await client.get();
+  assert.equal(first.source, 'network');
+  const cached = await client.get();
+  assert.equal(cached.source, 'cache');
+  const unauthorized = await client.get();
+  assert.equal(unauthorized.source, 'cache');
+});
+
+test('P9-E7 createDeliveryClient treats 5xx as fallback to cache', async () => {
+  const bundled = envelope();
+  const token = 'cmsd_5xx_token';
+  let call = 0;
+  const client = createDeliveryClient({
+    baseUrl: 'https://studio.example',
+    token,
+    project: 'demo',
+    channel: 'production',
+    packageVersion: '0.2.0',
+    bundledSnapshot: bundled,
+    fetch: async () => {
+      call += 1;
+      if (call === 1) {
+        return mockDeliveryResponse(200, bundled);
+      }
+      return mockDeliveryResponse(500, { error: { code: 'INTEGRITY' } });
+    },
+  });
+  await client.get();
+  const failed = await client.get();
+  assert.equal(failed.source, 'cache');
 });

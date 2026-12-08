@@ -21,7 +21,14 @@ call the repository private.
 
 Public subpaths: `./contracts`, `./engine`, `./tree`, `./react`, `./react/server`,
 `./release`, and `./theme.css`. The `./release` subpath depends on `node:crypto` for
-checksums and is intended for Node (server) runtimes only, not browser or edge bundles.
+checksums. It is server runtime only: use it from Node 20+ or Next.js Node runtimes, not
+from browser or edge bundles. `createDeliveryClient` and `verifyWebhook` belong there too.
+
+Key `./release` symbols: `ReleaseEnvelope`, `readRelease`, `TOKEN_SCHEMA`, `resolveTokens`,
+`renderTokenCss`, `contrastReport`, `STUDIO_COMPONENTS`, `ComponentConfigDoc`,
+`ComponentOverrideDoc`, `parseComponentConfigDoc`, `parseComponentOverrideDoc`,
+`resolveNodeProps`, `createDeliveryClient`, and `verifyWebhook`.
+
 Deep export and gate detail: [docs/agent-rules.md](docs/agent-rules.md).
 
 ## Quick start
