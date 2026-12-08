@@ -39,7 +39,12 @@
       "import": "./dist/react/server.js",
       "require": "./dist/react/server.cjs"
     },
-    "./theme.css": "./dist/theme.css"
+    "./theme.css": "./dist/theme.css",
+    "./release": {
+      "types": "./dist/release.d.ts",
+      "import": "./dist/release.js",
+      "require": "./dist/release.cjs"
+    }
   },
   "sideEffects": [
     "./dist/theme.css"
@@ -60,6 +65,9 @@
       ],
       "react/server": [
         "dist/react/server.d.ts"
+      ],
+      "release": [
+        "dist/release.d.ts"
       ]
     }
   },

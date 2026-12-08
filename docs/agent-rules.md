@@ -22,7 +22,9 @@ the package is not published to a public registry. The host applications are not
 switched to this artifact by this release.
 
 `@parker2808/cms-core` exports independently built ESM/CJS subpaths:
-`./contracts`, `./engine`, `./react`, and `./react/server`. B4 provides generic Zod
+`./contracts`, `./engine`, `./tree`, `./react`, `./react/server`, `./release`, and
+`./theme.css`. S1a adds `./release` (Studio v2 phase S1): release envelope parsing,
+token schema and CSS helpers; it stays React-free. B4 provides generic Zod
 page/block/locale/snapshot contracts, `defineBlock`, `createRegistry`, and the
 host-keyed page-allowance predicate through `./contracts`. The host keeps all
 20 block definitions and composes its finite block-type schema from them.

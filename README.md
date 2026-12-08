@@ -15,12 +15,12 @@ call the repository private.
 
 | Path | Package | Role |
 | --- | --- | --- |
-| `.` | `@parker2808/cms-core` | Contracts, engine, tree, React server/client subpaths; packed release artifact |
+| `.` | `@parker2808/cms-core` | Contracts, engine, tree, release, React server/client subpaths; packed release artifact |
 | `packages/builder` | private | Shared builder logic and React UI |
 | `apps/studio` | private | Studio app, not published |
 
 Public subpaths: `./contracts`, `./engine`, `./tree`, `./react`, `./react/server`,
-and `./theme.css`. Deep export and gate detail: [docs/agent-rules.md](docs/agent-rules.md).
+`./release`, and `./theme.css`. Deep export and gate detail: [docs/agent-rules.md](docs/agent-rules.md).
 
 ## Quick start
 
