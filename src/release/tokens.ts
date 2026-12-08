@@ -1,12 +1,18 @@
 import { PACKAGE_TOKEN_DEFAULTS_BUILTINS } from './builtins.generated';
+import { colorToContrastHex, contrastRatioFromHex } from './color-contrast';
 import { CONTRAST_PAIRS, type ContrastPairKind } from './contrast-pairs';
-import { assertSafeCssIdentifier, assertSafeCssScalar } from './css-safety';
-import { TOKEN_SCHEMA, type TokenSchema } from './token-schema';
+import {
+  assertSafeCssIdentifier,
+  assertSafeCssScalar,
+  TokenCssSafetyError,
+} from './css-safety';
+import { TOKEN_SCHEMA, type TokenSchema, type TokenSchemaEntry } from './token-schema';
 import {
   colorValueSchema,
   durationValueSchema,
   fontStackValueSchema,
   lengthValueSchema,
+  shadowValueSchema,
   type TokenSetDoc,
   tokenSetDocSchema,
   type TokenValue,
@@ -85,40 +91,49 @@ export function resolveTokens(
   return Object.freeze(out);
 }
 
-function renderValue(value: TokenValue): string {
+function renderValidatedValue(entry: TokenSchemaEntry, value: TokenValue): string {
   if (typeof value === 'string') {
     assertSafeCssScalar(value);
-    if (colorValueSchema.safeParse(value).success) {
-      return value;
+  }
+  if (typeof value === 'object' && value !== null && 'color' in value) {
+    const shadowColor = (value as { color: unknown }).color;
+    if (typeof shadowColor === 'string') {
+      assertSafeCssScalar(shadowColor);
     }
-    if (fontStackValueSchema.safeParse(value).success) {
-      const css = FONT_STACK_CSS[value] ?? FONT_STACK_CSS['system-sans'];
+  }
+  const validated = validatorForEntry(entry).parse(value);
+  if (typeof validated === 'string') {
+    assertSafeCssScalar(validated);
+    if (colorValueSchema.safeParse(validated).success) {
+      return validated;
+    }
+    if (fontStackValueSchema.safeParse(validated).success) {
+      const css = FONT_STACK_CSS[validated] ?? FONT_STACK_CSS['system-sans'];
       assertSafeCssScalar(css ?? '');
       return css ?? '';
     }
-    throw new Error('unsupported scalar');
+    throw new TokenCssSafetyError('UNSUPPORTED_SCALAR', 'unsupported scalar');
   }
-  if (durationValueSchema.safeParse(value).success) {
-    const rendered = `${value}ms`;
+  if (durationValueSchema.safeParse(validated).success) {
+    const rendered = `${validated}ms`;
     assertSafeCssScalar(rendered);
     return rendered;
   }
-  if (lengthValueSchema.safeParse(value).success) {
-    const length = lengthValueSchema.parse(value);
+  if (lengthValueSchema.safeParse(validated).success) {
+    const length = lengthValueSchema.parse(validated);
     const rendered = `${length.value}${length.unit}`;
     assertSafeCssScalar(rendered);
     return rendered;
   }
-  const shadow = value as {
-    offsetX: { value: number; unit: string };
-    offsetY: { value: number; unit: string };
-    blur: { value: number; unit: string };
-    spread: { value: number; unit: string };
-    color: string;
-  };
-  const rendered = `${shadow.offsetX.value}px ${shadow.offsetY.value}px ${shadow.blur.value}px ${shadow.spread.value}px ${shadow.color}`;
-  assertSafeCssScalar(rendered);
-  return rendered;
+  if (shadowValueSchema.safeParse(validated).success) {
+    const shadow = shadowValueSchema.parse(validated);
+    const color = colorValueSchema.parse(shadow.color);
+    assertSafeCssScalar(color);
+    const rendered = `${shadow.offsetX.value}px ${shadow.offsetY.value}px ${shadow.blur.value}px ${shadow.spread.value}px ${color}`;
+    assertSafeCssScalar(rendered);
+    return rendered;
+  }
+  throw new TokenCssSafetyError('UNSUPPORTED_SCALAR', 'unsupported scalar');
 }
 
 export function renderTokenCss(tokens: ResolvedTokens, schema: TokenSchema = TOKEN_SCHEMA): string {
@@ -126,10 +141,11 @@ export function renderTokenCss(tokens: ResolvedTokens, schema: TokenSchema = TOK
   const darkDecls: string[] = [];
   for (const name of Object.keys(schema)) {
     const entry = tokens[name];
-    if (!entry) continue;
+    const schemaEntry = schema[name];
+    if (!entry || !schemaEntry) continue;
     assertSafeCssIdentifier(name);
-    const lightCss = renderValue(entry.light);
-    const darkCss = renderValue(entry.dark);
+    const lightCss = renderValidatedValue(schemaEntry, entry.light);
+    const darkCss = renderValidatedValue(schemaEntry, entry.dark);
     lightDecls.push(`--${name}:${lightCss}`);
     darkDecls.push(`--${name}:${darkCss}`);
   }
@@ -142,33 +158,19 @@ export type ContrastIssue = {
   severity: 'block' | 'warn';
 };
 
-function luminance(hex: string): number {
-  const normalized = hex.replace('#', '');
-  const expanded =
-    normalized.length === 3
-      ? [...normalized].map((digit) => digit.repeat(2)).join('')
-      : normalized;
-  const rgb = expanded.match(/[\da-f]{2}/gi)?.map((part) => parseInt(part, 16) / 255);
-  if (!rgb || rgb.length !== 3) return 0;
-  const linear = rgb.map((channel) =>
-    channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
-  );
-  return 0.2126 * (linear[0] ?? 0) + 0.7152 * (linear[1] ?? 0) + 0.0722 * (linear[2] ?? 0);
-}
-
-function contrastRatio(foreground: string, background: string): number {
-  if (!foreground.startsWith('#') || !background.startsWith('#')) return 21;
-  const values = [luminance(foreground), luminance(background)].sort((left, right) => right - left);
-  return ((values[0] ?? 0) + 0.05) / ((values[1] ?? 0) + 0.05);
-}
-
 function colorForContrast(value: TokenValue, mode: ResolvedMode, tokens: ResolvedTokens): string {
-  const resolved = typeof value === 'string' && value.startsWith('#') ? value : undefined;
-  if (resolved) return resolved;
-  if (typeof value === 'string' && colorValueSchema.safeParse(value).success) return value;
+  if (typeof value === 'string') {
+    const hex = colorToContrastHex(value);
+    if (hex) return hex;
+  }
+  if (shadowValueSchema.safeParse(value).success) {
+    const shadow = shadowValueSchema.parse(value);
+    const hex = colorToContrastHex(shadow.color);
+    if (hex) return hex;
+  }
   return mode === 'dark'
-    ? ((tokens['builder-surface']?.dark as string) ?? '#000000')
-    : ((tokens['builder-surface']?.light as string) ?? '#ffffff');
+    ? colorToContrastHex((tokens['builder-surface']?.dark as string) ?? '#000000') ?? '#000000'
+    : colorToContrastHex((tokens['builder-surface']?.light as string) ?? '#ffffff') ?? '#ffffff';
 }
 
 export function contrastReport(
@@ -182,7 +184,7 @@ export function contrastReport(
     if (!fgEntry || !bgEntry) continue;
     const fg = colorForContrast(fgEntry, mode, tokens);
     const bg = colorForContrast(bgEntry, mode, tokens);
-    const ratio = contrastRatio(fg, bg);
+    const ratio = contrastRatioFromHex(fg, bg);
     const threshold = pair.kind === 'text' ? 4.5 : 3;
     if (ratio < threshold) {
       issues.push({

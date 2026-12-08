@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- 9 Dec 2026 (S1a): Add `./release` subpath with `ReleaseEnvelope`, `readRelease`, `TOKEN_SCHEMA`, `CONTRAST_PAIRS`, `resolveTokens`, `renderTokenCss`, and `contrastReport` (React-free, zod only). Additive export map; no version bump.
+- 9 Dec 2026 (S1a): Add `./release` subpath with `ReleaseEnvelope`, `readRelease`, `TOKEN_SCHEMA`, `CONTRAST_PAIRS`, `resolveTokens`, `renderTokenCss`, and `contrastReport` (React-free, zod only; Node server runtime via `node:crypto`). Additive export map; no version bump.
+- 9 Dec 2026 (S1a R2): Harden `renderTokenCss` re-validation and CSS denylist; oklch contrast conversion; theme shadow defaults; release bundle import allowlist in `measure-cms-core`.
 
 - 9 Dec 2026: Document Studio scope and the supersession of the package-only scope. Docs only; no workspace, code, CI, Vercel, database, or deploy change. Same date: note temporary public GitHub visibility until Studio v2 (`docs/plans/studio-v2`) is fully implemented.
 

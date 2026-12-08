@@ -16,6 +16,7 @@ import {
   resolveTokens,
   TOKEN_SCHEMA,
   TokenCssSafetyError,
+  UNSAFE_PATTERNS,
 } from '../dist/release.js';
 
 const themeSource = readFileSync(
@@ -94,19 +95,96 @@ test('P4-T1 renderTokenCss keeps declarations closed for safe overrides', () => 
   assert.ok(!css.includes('url('));
 });
 
-const attackStrings = ['}', ';', '/*', '</style>', 'url(', '@import', '\n'];
+const defaultsForAttack = readPackageTokenDefaults();
 
-for (const fragment of attackStrings) {
-  test(`P4-T1 renderTokenCss rejects attack string ${JSON.stringify(fragment)} in value`, () => {
-    const shared = {
-      schemaVersion: 1,
-      values: {
-        'builder-muted': { light: `#aaaaaa${fragment}` },
+for (const pattern of UNSAFE_PATTERNS) {
+  test(`P4-T1 renderTokenCss rejects attack pattern ${JSON.stringify(pattern)} in value`, () => {
+    const poisoned = {
+      ...defaultsForAttack,
+      'builder-muted': {
+        light: `#aaaaaa${pattern}`,
+        dark: defaultsForAttack['builder-muted']?.dark ?? '#000000',
       },
     };
-    assert.throws(() => renderTokenCss(resolveTokens(shared)));
+    assert.throws(
+      () => renderTokenCss(poisoned),
+      (error) => error instanceof TokenCssSafetyError && error.code === 'UNSAFE_VALUE',
+    );
   });
 }
+
+test('P4-T1 renderTokenCss rejects unsafe token names and case-variant injection', () => {
+  const evilSchema = {
+    'builder-evil;}': { type: 'color', group: 'color' },
+  };
+  const tokens = {
+    'builder-evil;}': { light: '#101010', dark: '#202020' },
+  };
+  assert.throws(
+    () => renderTokenCss(tokens, evilSchema),
+    (error) => error instanceof TokenCssSafetyError && error.code === 'INVALID_NAME',
+  );
+
+  const casePoisoned = {
+    ...defaultsForAttack,
+    'builder-shadow': {
+      light: {
+        offsetX: { value: 0, unit: 'px' },
+        offsetY: { value: 1, unit: 'px' },
+        blur: { value: 2, unit: 'px' },
+        spread: { value: 0, unit: 'px' },
+        color: '</STYLE><script>',
+      },
+      dark: defaultsForAttack['builder-shadow']?.dark,
+    },
+  };
+  assert.throws(
+    () => renderTokenCss(casePoisoned),
+    (error) => error instanceof TokenCssSafetyError && error.code === 'UNSAFE_VALUE',
+  );
+
+  const urlPoisoned = {
+    ...defaultsForAttack,
+    'builder-muted': {
+      light: 'URL(https://evil.example)',
+      dark: defaultsForAttack['builder-muted']?.dark ?? '#000000',
+    },
+  };
+  assert.throws(
+    () => renderTokenCss(urlPoisoned),
+    (error) => error instanceof TokenCssSafetyError && error.code === 'UNSAFE_VALUE',
+  );
+});
+
+test('P4-T3 contrastReport blocks low-contrast oklch body text pairs', () => {
+  const oklchLow = {
+    ...defaultsForAttack,
+    'builder-surface': { light: 'oklch(20% 0.02 260)', dark: 'oklch(20% 0.02 260)' },
+    'builder-text': { light: 'oklch(22% 0.02 260)', dark: 'oklch(22% 0.02 260)' },
+  };
+  const issues = contrastReport(oklchLow, 'dark').filter((issue) => issue.pair.kind === 'text');
+  assert.ok(issues.some((issue) => issue.severity === 'block'));
+});
+
+test('P4-R4 every TOKEN_SCHEMA key has a package default and builder-shadow round-trips', () => {
+  const defaults = readPackageTokenDefaults();
+  for (const name of Object.keys(TOKEN_SCHEMA)) {
+    assert.ok(defaults[name], `missing package default for ${name}`);
+  }
+  assert.ok(defaults['builder-shadow']?.light);
+  const shared = {
+    schemaVersion: 1,
+    values: {
+      'builder-shadow': {
+        light: defaults['builder-shadow'].light,
+        dark: defaults['builder-shadow'].dark,
+      },
+    },
+  };
+  const resolved = resolveTokens(shared);
+  const css = renderTokenCss(resolved);
+  assert.match(css, /--builder-shadow:/);
+});
 
 test('P4-T3 and P4.4 contrastReport blocks body text under 4.5:1 and warns ui under 3:1', () => {
   const defaults = readPackageTokenDefaults();
@@ -144,6 +222,31 @@ test('P8-E10 and P8-T2 readRelease rejects checksum mismatch', () => {
     assert.equal(error.code, 'CHECKSUM');
     return true;
   });
+});
+
+test('readRelease rejects tampered channelRevision with unchanged checksum', () => {
+  const valid = envelope();
+  const tampered = JSON.parse(JSON.stringify(valid));
+  tampered.channelRevision = valid.channelRevision + 1;
+  assert.throws(
+    () => readRelease(tampered),
+    (error) => error instanceof ReleaseReadError && error.code === 'CHECKSUM',
+  );
+});
+
+test('readRelease rejects tampered items with unchanged checksum', () => {
+  const valid = envelope();
+  const tampered = JSON.parse(JSON.stringify(valid));
+  tampered.items.push({
+    kind: 'tokens',
+    scope: 'shared',
+    key: 'extra',
+    doc: { schemaVersion: 1 },
+  });
+  assert.throws(
+    () => readRelease(tampered),
+    (error) => error instanceof ReleaseReadError && error.code === 'CHECKSUM',
+  );
 });
 
 test('readRelease rejects lower seq than last seen', () => {

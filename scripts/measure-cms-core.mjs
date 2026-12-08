@@ -44,15 +44,30 @@ export function measure({
   if (packageExports['./tree']) entries.push('tree');
   if (packageExports['./react/server']) entries.push('react/server');
   if (packageExports['./release']) entries.push('release');
+  const releaseAllowedPeers = new Set(['zod', 'crypto']);
+  const importSpecifiers = (source) => {
+    const specifiers = [];
+    for (const match of source.matchAll(/import\s*(?:\{[^}]*\}\s*)?from\s*["']([^"']+)["']/g)) {
+      specifiers.push(match[1]);
+    }
+    for (const match of source.matchAll(/(?<![@/"'])import\s*["']([^"']+)["']/g)) {
+      specifiers.push(match[1]);
+    }
+    return specifiers;
+  };
   for (const name of entries) {
-    const code = readFileSync(join(distDir, `${name}.js`));
-    if (name !== 'release') {
-      const imports = code.toString().matchAll(/(?:from\s*|import\s*\(|import\s*)["']([^"']+)["']/g);
-      for (const [, specifier] of imports) {
+    const code = readFileSync(join(distDir, `${name}.js`)).toString();
+    for (const specifier of importSpecifiers(code)) {
+      if (name === 'release') {
         const peer = specifier.split('/')[0];
-        if (!['react', 'react-dom', 'zod'].includes(peer) || !peerDependencies[peer]) {
-          throw new Error(`Unexpected unbundled import in ${name}: ${specifier}`);
+        if (releaseAllowedPeers.has(peer) || specifier === 'node:crypto') {
+          continue;
         }
+        throw new Error(`Unexpected unbundled import in release: ${specifier}`);
+      }
+      const peer = specifier.split('/')[0];
+      if (!['react', 'react-dom', 'zod'].includes(peer) || !peerDependencies[peer]) {
+        throw new Error(`Unexpected unbundled import in ${name}: ${specifier}`);
       }
     }
     sizes[name] = gzipSync(code, { level: 9, mtime: 0 }).byteLength;

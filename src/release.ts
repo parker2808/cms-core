@@ -1,3 +1,4 @@
+/** `./release` uses `node:crypto` for checksums; Node (server) runtime only, not browser or edge. */
 export * from './release/canonical-json';
 export * from './release/contrast-pairs';
 export * from './release/css-safety';

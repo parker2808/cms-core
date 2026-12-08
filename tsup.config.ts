@@ -59,28 +59,88 @@ function parseDuration(raw: string) {
   return Number(match[1]);
 }
 
-function parseShadow(raw: string) {
-  const match =
-    /^(\d+)px\s+(\d+)px\s+(\d+)px\s+(\d+)px\s+rgb\((\d+)\s+(\d+)\s+(\d+)\s*\/\s*([^)]+)\)$/.exec(
-      raw.trim(),
-    );
+function parseAlpha(part: string) {
+  const trimmed = part.trim();
+  if (trimmed.endsWith('%')) {
+    return Math.min(1, Math.max(0, Number(trimmed.slice(0, -1)) / 100));
+  }
+  return Math.min(1, Math.max(0, Number(trimmed)));
+}
+
+function blendRgbOverBackdrop(
+  r: number,
+  g: number,
+  b: number,
+  alpha: number,
+  backdropHex: string,
+) {
+  const backdrop = backdropHex.replace('#', '');
+  const br = parseInt(backdrop.slice(0, 2), 16);
+  const bg = parseInt(backdrop.slice(2, 4), 16);
+  const bb = parseInt(backdrop.slice(4, 6), 16);
+  const mix = (fg: number, back: number) => alpha * fg + (1 - alpha) * back;
+  const toByte = (value: number) => Math.round(value).toString(16).padStart(2, '0');
+  return `#${toByte(mix(r, br))}${toByte(mix(g, bg))}${toByte(mix(b, bb))}`;
+}
+
+function parseShadowColor(raw: string, backdropHex: string) {
+  const trimmed = raw.trim();
+  const hex = expandHex(trimmed);
+  if (/^#[0-9a-f]{6}$/i.test(hex)) return hex;
+  const rgb =
+    /^rgb\(\s*(\d+)\s+(\d+)\s+(\d+)\s*\/\s*([^)]+)\)$/i.exec(trimmed) ??
+    /^rgb\(\s*(\d+)\s+(\d+)\s+(\d+)\s*\)$/i.exec(trimmed);
+  if (!rgb) return undefined;
+  const alpha = rgb[4] !== undefined ? parseAlpha(rgb[4]) : 1;
+  return blendRgbOverBackdrop(
+    Number(rgb[1]),
+    Number(rgb[2]),
+    Number(rgb[3]),
+    alpha,
+    backdropHex,
+  );
+}
+
+function parseShadow(raw: string, backdropHex = '#ffffff') {
+  const trimmed = raw.trim();
+  const len = '(\\d+(?:\\.\\d+)?)(?:px)?';
+  const four = new RegExp(`^${len}\\s+${len}\\s+${len}\\s+${len}\\s+(.+)$`, 'i').exec(trimmed);
+  const three = four
+    ? null
+    : new RegExp(`^${len}\\s+${len}\\s+${len}\\s+(.+)$`, 'i').exec(trimmed);
+  const match = four ?? three;
   if (!match) return undefined;
-  const toByte = (part: string) => Number(part).toString(16).padStart(2, '0');
-  const color = `#${toByte(match[5] ?? '0')}${toByte(match[6] ?? '0')}${toByte(match[7] ?? '0')}`;
-  const unit = (value: string) => ({ value: Number(value), unit: 'px' as const });
+  const toLen = (value: string) => ({ value: Number(value), unit: 'px' as const });
+  const color = parseShadowColor(match[match.length - 1] ?? '', backdropHex);
+  if (!color) return undefined;
+  if (four) {
+    return {
+      offsetX: toLen(four[1] ?? '0'),
+      offsetY: toLen(four[2] ?? '0'),
+      blur: toLen(four[3] ?? '0'),
+      spread: toLen(four[4] ?? '0'),
+      color,
+    };
+  }
   return {
-    offsetX: unit(match[1] ?? '0'),
-    offsetY: unit(match[2] ?? '0'),
-    blur: unit(match[3] ?? '0'),
-    spread: unit(match[4] ?? '0'),
+    offsetX: toLen(three![1] ?? '0'),
+    offsetY: toLen(three![2] ?? '0'),
+    blur: toLen(three![3] ?? '0'),
+    spread: { value: 0, unit: 'px' as const },
     color,
   };
 }
 
-function parsePackageValue(name: string, raw: string, schema: Record<string, { type: string }>) {
+function parsePackageValue(
+  name: string,
+  raw: string,
+  schema: Record<string, { type: string }>,
+  mode: 'light' | 'dark',
+) {
   const entry = schema[name];
   if (!entry) return undefined;
   const trimmed = raw.trim();
+  const shadowBackdrop = mode === 'dark' ? '#202735' : '#ffffff';
   switch (entry.type) {
     case 'color': {
       const expanded = expandHex(trimmed);
@@ -91,7 +151,7 @@ function parsePackageValue(name: string, raw: string, schema: Record<string, { t
     case 'duration':
       return parseDuration(trimmed);
     case 'shadow':
-      return parseShadow(trimmed);
+      return parseShadow(trimmed, shadowBackdrop);
     case 'fontStack':
       return name.endsWith('-mono') ? 'system-mono' : 'system-sans';
     default:
@@ -111,9 +171,11 @@ function buildPackageDefaults(css: string, schema: Record<string, { type: string
     const darkMatch = varPattern.exec(darkBlock);
     const lightRaw = lightMatch?.[1];
     if (!lightRaw) continue;
-    const light = parsePackageValue(name, lightRaw, schema);
+    const light = parsePackageValue(name, lightRaw, schema, 'light');
     if (light === undefined) continue;
-    const darkParsed = darkMatch?.[1] ? parsePackageValue(name, darkMatch[1], schema) : undefined;
+    const darkParsed = darkMatch?.[1]
+      ? parsePackageValue(name, darkMatch[1], schema, 'dark')
+      : undefined;
     resolved[name] = { light, dark: darkParsed ?? light };
   }
   return resolved;

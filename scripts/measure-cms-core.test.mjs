@@ -69,6 +69,22 @@ test('measures every built entry and rejects a breached combined cap', () => {
       }),
     );
     assert.throws(() => measure({ sourceDir, distDir, manifest }), /Host-specific import/);
+    writeFileSync(join(sourceDir, 'engine.ts'), 'export {};');
+    writeFileSync(
+      manifest,
+      JSON.stringify({
+        exports: { './release': './dist/release.js' },
+        peerDependencies: {
+          react: '^19.0.0',
+          'react-dom': '^19.0.0',
+          zod: '^4.0.0',
+        },
+      }),
+    );
+    writeFileSync(join(distDir, 'release.js'), 'import "zod";\nimport "node:crypto";\n');
+    assert.ok(measure({ sourceDir, distDir, manifest }).sizes.release);
+    writeFileSync(join(distDir, 'release.js'), 'import "fs";\n');
+    assert.throws(() => measure({ sourceDir, distDir, manifest }), /Unexpected unbundled import in release/);
   } finally {
     rmSync(fixture, { recursive: true, force: true });
   }
