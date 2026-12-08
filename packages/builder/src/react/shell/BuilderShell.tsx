@@ -19,6 +19,7 @@ import { defaultUiKit } from '../ui/default-ui-kit';
 import { BuilderShellView } from './BuilderShellView';
 import { builderNodeLabels } from './labels';
 import { ShellCanvasNode } from './shell-canvas';
+import { ShellChromeProvider } from './shell-chrome-context';
 import {
   type BuilderMount,
   type BuilderShellHostProps,
@@ -69,6 +70,8 @@ export type BuilderShellProps = {
   listVersions?: BuilderHostPorts['listVersions'];
   catalog?: BlockCatalog;
   hostRegistry?: ComponentRegistry;
+  /** When true, shows a host-labeled theme preview toggle (off by default). */
+  brandPreview?: boolean;
 } & BuilderShellHostProps;
 
 const emptyCatalog: BlockCatalog = {
@@ -90,12 +93,18 @@ function BuilderShellProviders({
   listVersions,
   catalog = emptyCatalog,
   hostRegistry,
+  brandPreview = false,
   children,
   ...host
 }: BuilderShellProps & { children: ReactNode }) {
+  const messageOverridesKey = messageOverrides ? JSON.stringify(messageOverrides) : '';
   const t = useMemo(
-    () => createDefaultTranslate({ ...defaultMessages, ...messageOverrides }),
-    [messageOverrides],
+    () =>
+      createDefaultTranslate({
+        ...defaultMessages,
+        ...(messageOverrides ?? {}),
+      }),
+    [messageOverridesKey],
   );
   const blockMeta = useMemo(
     () => createBlockMetaPort(catalog, { hostRegistry, componentLabels, hostFieldLabels }),
@@ -120,7 +129,9 @@ function BuilderShellProviders({
       meta={{ pageKey }}
       ports={ports}
     >
-      <BuilderShellHostProvider value={host}>{children}</BuilderShellHostProvider>
+      <BuilderShellHostProvider value={host}>
+        <ShellChromeProvider value={{ brandPreview }}>{children}</ShellChromeProvider>
+      </BuilderShellHostProvider>
     </BuilderProvider>
   );
 }
@@ -153,10 +164,10 @@ export function BuilderShellLayout() {
   return <BuilderShellView shell={useShellInner()} />;
 }
 
-export function BuilderShell(props: BuilderShellProps) {
+export function BuilderShell({ children, ...props }: BuilderShellProps & { children?: ReactNode }) {
   return (
     <BuilderShellProviders {...props}>
-      <BuilderShellRoot />
+      <BuilderShellRoot>{children}</BuilderShellRoot>
     </BuilderShellProviders>
   );
 }

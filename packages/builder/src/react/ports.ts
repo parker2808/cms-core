@@ -4,6 +4,7 @@ import type {
   InputHTMLAttributes,
   KeyboardEvent,
   ReactNode,
+  Ref,
   TextareaHTMLAttributes,
 } from 'react';
 
@@ -45,7 +46,9 @@ export type BuilderMessageKey =
   | 'shell.layoutGroup'
   | 'shell.contentGroup'
   | 'shell.coreBrand'
+  | 'shell.altBrand'
   | 'shell.switchBrand'
+  | 'shell.readOnly'
   | 'shell.publishDisabled'
   | 'palette.page'
   | 'palette.section'
@@ -140,6 +143,7 @@ export type ListVersionsFn = (pageKey: string) => Promise<readonly BuilderVersio
 
 export type BuilderButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: 'default' | 'outline' | 'ghost';
+  ref?: Ref<HTMLButtonElement>;
 };
 
 export type BuilderInputProps = InputHTMLAttributes<HTMLInputElement>;

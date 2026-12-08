@@ -295,6 +295,9 @@ function useModalDialog(
       if (closeOnceRef.current) return;
       closeOnceRef.current = true;
       onCloseRef.current();
+      queueMicrotask(() => {
+        closeOnceRef.current = false;
+      });
     }
     function handleCancel(event: Event) {
       event.preventDefault();

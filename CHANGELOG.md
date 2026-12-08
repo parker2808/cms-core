@@ -5,6 +5,9 @@
 Package version in `package.json` is `0.2.0` after S1e. Parker deferred git tag,
 `release-asset.yml` publish, and registry steps until the full Studio v2 plan is ready.
 
+- 9 Dec 2026 (B2b, review round 2): SSR-safe viewport via `useSyncExternalStore`, stable properties
+  sheet focus, read-only layers keyboard, host `children` composition API, neutral brand messages,
+  kit Escape guard tests with cancel events, and built-in vs kit sheet docs.
 - 9 Dec 2026 (B2b): Add compound `BuilderShell` under `packages/builder/src/react/shell` (palette,
   canvas, layers, toolbar breakpoints, desktop inspector, mobile or tablet properties via default
   `Sheet`). Extend neutral shell message keys, port lil.p `BuilderShell` vitest fidelity cases, and

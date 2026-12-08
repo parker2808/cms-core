@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode,useEffect } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 
 import { useBuilderUi } from '../context/builder-context';
 import { ShellCanvasNode } from './shell-canvas';
@@ -19,6 +19,7 @@ export function BuilderShellView({ shell }: { shell: ShellState }) {
     theme,
     brand,
     setBrand,
+    brandPreview,
     device,
     viewport,
     compact,
@@ -55,35 +56,16 @@ export function BuilderShellView({ shell }: { shell: ShellState }) {
 
   const propertiesTitle = t('properties.title');
   const statusText = status ?? t('shell.unsaved');
-
-  function trapSheetTab(event: KeyboardEvent<HTMLDialogElement>) {
-    if (event.key !== 'Tab') return;
-    const items = Array.from(
-      event.currentTarget.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex="0"]',
-      ),
-    );
-    const first = items[0];
-    const last = items.at(-1);
-    if (event.shiftKey && globalThis.document.activeElement === first) {
-      event.preventDefault();
-      last?.focus();
-    } else if (!event.shiftKey && globalThis.document.activeElement === last) {
-      event.preventDefault();
-      first?.focus();
-    }
-  }
+  const propertiesKitCancelRef = useRef<HTMLButtonElement>(null);
+  const propertiesKitWasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!propertiesKitOpen) return;
-    const dialog = globalThis.document.querySelector<HTMLDialogElement>(
-      `dialog[aria-label="${propertiesTitle}"]`,
-    );
-    const cancel = dialog?.querySelector<HTMLButtonElement>(
-      `button[aria-label="${t('shell.cancel')}"]`,
-    );
-    cancel?.focus();
-  }, [propertiesKitOpen, propertiesTitle, t]);
+    const wasOpen = propertiesKitWasOpenRef.current;
+    propertiesKitWasOpenRef.current = propertiesKitOpen;
+    if (propertiesKitOpen && !wasOpen) {
+      propertiesKitCancelRef.current?.focus();
+    }
+  }, [propertiesKitOpen]);
 
   return (
     <section
@@ -109,14 +91,16 @@ export function BuilderShellView({ shell }: { shell: ShellState }) {
               {propertiesTitle}
             </button>
           )}
-          <button
-            type="button"
-            className="cms-builder-shell-brand-button"
-            aria-label={`${brand === 'neutral' ? t('shell.coreBrand') : 'lil.p'} · ${t('shell.switchBrand')}`}
-            onClick={() => setBrand(brand === 'neutral' ? 'lilp' : 'neutral')}
-          >
-            {brand === 'neutral' ? t('shell.coreBrand') : 'lil.p'}
-          </button>
+          {brandPreview && (
+            <button
+              type="button"
+              className="cms-builder-shell-brand-button"
+              aria-label={`${brand === 'neutral' ? t('shell.coreBrand') : t('shell.altBrand')} · ${t('shell.switchBrand')}`}
+              onClick={() => setBrand(brand === 'neutral' ? 'alt' : 'neutral')}
+            >
+              {brand === 'neutral' ? t('shell.coreBrand') : t('shell.altBrand')}
+            </button>
+          )}
           {historyControls}
           <span className="cms-builder-shell-status" aria-live="polite">
             {statusText}
@@ -338,11 +322,7 @@ export function BuilderShellView({ shell }: { shell: ShellState }) {
 
       {renderProperties && (
         <Sheet open={propertiesKitOpen} onOpenChange={(open) => !open && closeSheet()}>
-          <SheetContent
-            aria-label={propertiesTitle}
-            className="cms-builder-shell-sheet-kit"
-            onKeyDownCapture={trapSheetTab}
-          >
+          <SheetContent aria-label={propertiesTitle} className="cms-builder-shell-sheet-kit">
             <div className="cms-builder-shell-sheet-title-row">
               <div className="cms-builder-shell-sheet-heading">
                 <h2>{propertiesTitle}</h2>
@@ -350,7 +330,13 @@ export function BuilderShellView({ shell }: { shell: ShellState }) {
                   {statusText}
                 </span>
               </div>
-              <Button type="button" variant="ghost" aria-label={t('shell.cancel')} onClick={closeSheet}>
+              <Button
+                ref={propertiesKitCancelRef}
+                type="button"
+                variant="ghost"
+                aria-label={t('shell.cancel')}
+                onClick={closeSheet}
+              >
                 {t('shell.cancel')}
               </Button>
             </div>

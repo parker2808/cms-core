@@ -29,8 +29,15 @@ import {
   useBuilderState,
 } from '../context/builder-context';
 import { nodeLabel, paletteLabel } from './labels';
+import { useShellChromeOptions } from './shell-chrome-context';
 import { useBuilderShellHost } from './shell-host-context';
-import { compactWorkspace, documentTheme, subscribeTheme, viewportDevice } from './viewport';
+import {
+  compactWorkspace,
+  documentTheme,
+  subscribeTheme,
+  subscribeViewport,
+  viewportDevice,
+} from './viewport';
 
 export function useShellState() {
   const { document, selectedId } = useBuilderState();
@@ -40,18 +47,11 @@ export function useShellState() {
   const { pageKey } = useBuilderMeta();
   const { onDispatch, renderProperties, status, historyControls, versionControls, versionPending } =
     useBuilderShellHost();
+  const { brandPreview } = useShellChromeOptions();
 
   const theme = useSyncExternalStore(subscribeTheme, documentTheme, () => 'light');
-  const [{ viewport, compact }, setViewportLayout] = useState(() => ({
-    viewport: viewportDevice(),
-    compact: compactWorkspace(),
-  }));
-  useEffect(() => {
-    const onResize = () =>
-      setViewportLayout({ viewport: viewportDevice(), compact: compactWorkspace() });
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
+  const viewport = useSyncExternalStore(subscribeViewport, viewportDevice, () => 'mobile');
+  const compact = useSyncExternalStore(subscribeViewport, compactWorkspace, () => true);
 
   const [sheet, setSheet] = useState<'components' | 'layers' | 'properties' | null>(null);
   const [query, setQuery] = useState('');
@@ -70,7 +70,7 @@ export function useShellState() {
     null,
   );
   const setChosenDevice = setChosenDeviceState;
-  const [brand, setBrand] = useState<'neutral' | 'lilp'>('neutral');
+  const [brand, setBrand] = useState<'neutral' | 'alt'>('neutral');
 
   const device = chosenDevice ?? viewport;
   const registry = blockMeta.registry;
@@ -369,7 +369,6 @@ export function useShellState() {
 
   const keyTree = useCallback(
     (event: KeyboardEvent<HTMLDivElement>, id: string) => {
-      if (!canEdit) return;
       const items = visibleItems();
       const index = items.findIndex((item) => item.id === id);
       const current = items[index];
@@ -417,11 +416,7 @@ export function useShellState() {
         }
         return;
       }
-      if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-        event.preventDefault();
-        apply({ type: 'reorder', id, direction: event.key === 'ArrowUp' ? -1 : 1 });
-        focusTree(id);
-      } else if (
+      if (
         event.key === 'ArrowDown' ||
         event.key === 'ArrowUp' ||
         event.key === 'Home' ||
@@ -429,7 +424,9 @@ export function useShellState() {
       ) {
         event.preventDefault();
         focusTree(navigateOutline(document, expanded, id, event.key).focusId);
-      } else if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+        return;
+      }
+      if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
         event.preventDefault();
         const next = navigateOutline(
           document,
@@ -440,10 +437,19 @@ export function useShellState() {
         );
         setExpanded(next.expanded);
         focusTree(next.focusId);
-      } else if (event.key === 'Enter') {
+        return;
+      }
+      if (event.key === 'Enter') {
         event.preventDefault();
         apply({ type: 'select', id });
         setAnnouncement(`${t('shell.selected')}: ${labelFor(current.node)}`);
+        return;
+      }
+      if (!canEdit) return;
+      if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+        event.preventDefault();
+        apply({ type: 'reorder', id, direction: event.key === 'ArrowUp' ? -1 : 1 });
+        focusTree(id);
       } else if (event.key === ' ' && id !== 'page') {
         event.preventDefault();
         const destinations = validDestinations(document, id, registry);
@@ -490,6 +496,7 @@ export function useShellState() {
     theme,
     brand,
     setBrand,
+    brandPreview,
     device,
     setChosenDevice,
     viewport,

@@ -6,6 +6,11 @@ afterEach(() => {
   cleanup();
 });
 
+function dismissDialogWithEscape(dialog: HTMLElement) {
+  fireEvent.keyDown(dialog, { key: 'Escape' });
+  dialog.dispatchEvent(new Event('cancel', { bubbles: true, cancelable: true }));
+}
+
 import {
   DefaultSelect,
   DefaultSelectContent,
@@ -45,7 +50,7 @@ it('opens and closes the default Sheet and returns focus to the trigger', () => 
   fireEvent.click(trigger);
   expect(screen.getByRole('dialog')).toBeInTheDocument();
   expect(screen.getByText('Version history')).toBeInTheDocument();
-  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+  dismissDialogWithEscape(screen.getByRole('dialog'));
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(document.activeElement).toBe(trigger);
 });
@@ -204,7 +209,7 @@ it('calls onOpenChange once when Escape closes the default Sheet', () => {
     );
   }
   render(<Demo />);
-  fireEvent.keyDown(screen.getByRole('dialog', { name: 'Properties' }), { key: 'Escape' });
+  dismissDialogWithEscape(screen.getByRole('dialog', { name: 'Properties' }));
   expect(onOpenChange).toHaveBeenCalledTimes(1);
   expect(onOpenChange).toHaveBeenCalledWith(false);
 });
@@ -228,9 +233,38 @@ it('calls onOpenChange once when Escape closes the default AlertDialog', () => {
     );
   }
   render(<Demo />);
-  fireEvent.keyDown(screen.getByRole('alertdialog'), { key: 'Escape' });
+  dismissDialogWithEscape(screen.getByRole('alertdialog'));
   expect(onOpenChange).toHaveBeenCalledTimes(1);
   expect(onOpenChange).toHaveBeenCalledWith(false);
+});
+
+it('allows a second Escape after a controlled host vetoes close', async () => {
+  const onOpenChange = vi.fn();
+  function Demo() {
+    const [open, setOpen] = useState(true);
+    return (
+      <Sheet
+        open={open}
+        onOpenChange={(next) => {
+          onOpenChange(next);
+          if (next) setOpen(next);
+        }}
+      >
+        <SheetContent aria-label="Properties">
+          <SheetTitle>Properties</SheetTitle>
+        </SheetContent>
+      </Sheet>
+    );
+  }
+  render(<Demo />);
+  const dialog = screen.getByRole('dialog', { name: 'Properties' });
+  dismissDialogWithEscape(dialog);
+  await Promise.resolve();
+  dismissDialogWithEscape(dialog);
+  expect(onOpenChange).toHaveBeenCalledTimes(2);
+  expect(onOpenChange).toHaveBeenNthCalledWith(1, false);
+  expect(onOpenChange).toHaveBeenNthCalledWith(2, false);
+  expect(dialog).toHaveAttribute('open');
 });
 
 it('closes the default Select on Escape and outside click', () => {

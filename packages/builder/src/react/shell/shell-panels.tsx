@@ -12,7 +12,7 @@ function tileIcon(kind: string) {
   if (kind === 'paragraph') return '≡';
   if (kind === 'image') return '▧';
   if (kind === 'button') return '▭';
-  if (kind === 'divider') return '—';
+  if (kind === 'divider') return '\u2014';
   return '↕';
 }
 
@@ -58,10 +58,13 @@ export function ShellComponentsPanel({ shell }: { shell: ShellState }): ReactNod
                     .includes(query.toLocaleLowerCase(locale)),
               )
               .map((kind) => {
-                const available = canEdit && locations(kind).length > 0;
-                const reason = document.root.sections.length
-                  ? t('shell.invalid')
-                  : t('shell.addSectionFirst');
+                const slotAvailable = locations(kind).length > 0;
+                const available = canEdit && slotAvailable;
+                const reason = !canEdit
+                  ? t('shell.readOnly')
+                  : document.root.sections.length
+                    ? t('shell.invalid')
+                    : t('shell.addSectionFirst');
                 return (
                   <button
                     key={kind}

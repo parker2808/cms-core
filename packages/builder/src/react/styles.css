@@ -183,28 +183,7 @@
   border: 1px solid var(--builder-border);
   border-radius: var(--builder-radius-lg);
 }
-.cms-builder-shell[data-brand='lilp'] {
-  --builder-accent: #a44520;
-  --builder-accent-text: #fff;
-  --builder-accent-soft: #fff0e6;
-  --builder-success: #326c48;
-  --builder-selection: #af4d24;
-  --builder-drop: #a44520;
-  --builder-focus: #a44520;
-  --builder-art: #f4dfc7;
-  --builder-art-ink: #7a4934;
-}
-.cms-builder-shell[data-brand='lilp'][data-theme='dark'] {
-  --builder-accent: #ffb587;
-  --builder-accent-text: #392011;
-  --builder-accent-soft: #513323;
-  --builder-success: #98dcb0;
-  --builder-selection: #ffc39e;
-  --builder-drop: #ffc39e;
-  --builder-focus: #ffc39e;
-  --builder-art: #4a352b;
-  --builder-art-ink: #f7bb91;
-}
+/* Hosts may set alternate --builder-* tokens on `.cms-builder-shell[data-brand='alt']`. */
 .cms-builder-shell button,
 .cms-builder-shell input {
   font: inherit;

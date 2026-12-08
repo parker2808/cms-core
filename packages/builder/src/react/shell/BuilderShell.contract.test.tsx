@@ -8,7 +8,12 @@ import { type BuilderState,reduceBuilderCommand } from '../../core/canvas/comman
 import { createDefaultTranslate } from '../messages/default-messages';
 import { testHostCatalog, testHostComponentLabelsVi, testHostRegistry } from '../test/host-fixtures';
 import { defaultUiKit } from '../ui/default-ui-kit';
-import { builderNodeLabels, BuilderShell, BuilderShellPalette } from './BuilderShell';
+import {
+  builderNodeLabels,
+  BuilderShell,
+  BuilderShellCanvas,
+  BuilderShellPalette,
+} from './BuilderShell';
 
 const state: BuilderState = {
   document: {
@@ -119,6 +124,27 @@ it('throws when a compound shell part renders outside BuilderShell.Root', () => 
   expect(() => render(<BuilderShellPalette />)).toThrow(
     /BuilderShell compound parts must render inside BuilderShell\.Root/,
   );
+});
+
+it('composes a custom subset of shell parts under BuilderShell', () => {
+  render(
+    <BuilderShell
+      pageKey="home"
+      state={state}
+      catalog={testHostCatalog}
+      hostRegistry={testHostRegistry()}
+      onDispatch={(command) => reduceBuilderCommand(state, command, testHostRegistry())}
+    >
+      <div className="custom-shell">
+        <BuilderShellPalette />
+        <BuilderShellCanvas />
+      </div>
+    </BuilderShell>,
+  );
+  expect(screen.getByRole('textbox', { name: 'Search components' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Section' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Select Page' })).toBeInTheDocument();
+  expect(screen.queryByRole('tree', { name: 'Layers' })).toBeNull();
 });
 
 it('exposes builderNodeLabels through the i18n port', () => {
