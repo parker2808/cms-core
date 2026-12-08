@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, use } from 'react';
 
-import type { CompositionResult } from '../../core/canvas/model';
 import type { BuilderCommand, BuilderState } from '../../core/canvas/commands';
+import type { CompositionResult } from '../../core/canvas/model';
 
 export type BuilderMount = (props: {
   state: BuilderState;

@@ -4,11 +4,11 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import type { ComponentProps } from 'react';
 import { afterEach, expect, it } from 'vitest';
 
-import { reduceBuilderCommand, type BuilderState } from '../../core/canvas/commands';
-import { builderNodeLabels, BuilderShell, BuilderShellPalette } from './BuilderShell';
+import { type BuilderState,reduceBuilderCommand } from '../../core/canvas/commands';
 import { createDefaultTranslate } from '../messages/default-messages';
-import { defaultUiKit } from '../ui/default-ui-kit';
 import { testHostCatalog, testHostComponentLabelsVi, testHostRegistry } from '../test/host-fixtures';
+import { defaultUiKit } from '../ui/default-ui-kit';
+import { builderNodeLabels, BuilderShell, BuilderShellPalette } from './BuilderShell';
 
 const state: BuilderState = {
   document: {

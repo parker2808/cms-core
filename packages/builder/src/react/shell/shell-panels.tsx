@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 
-import type { PaletteKind } from '../../core/palette/catalog';
 import { children, findNode } from '../../core/canvas/model';
+import type { PaletteKind } from '../../core/palette/catalog';
 import type { ShellState } from './use-shell-state';
 
 function tileIcon(kind: string) {
@@ -98,7 +98,7 @@ export function ShellComponentsPanel({ shell }: { shell: ShellState }): ReactNod
 }
 
 export function ShellPropertiesPanel({ shell }: { shell: ShellState }): ReactNode {
-  const { t, document, selectedId, labelFor, renderProperties, onDispatch, status } = shell;
+  const { t, document, selectedId, labelFor, renderProperties, onDispatch } = shell;
   if (!renderProperties) return null;
   return (
     <div className="cms-builder-shell-panel-body">

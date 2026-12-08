@@ -3,8 +3,7 @@ import '../styles.css';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { reduceBuilderCommand, type BuilderState } from '../../core/canvas/commands';
-import { BuilderShell } from './BuilderShell';
+import { type BuilderState,reduceBuilderCommand } from '../../core/canvas/commands';
 import {
   BLOCK_REGISTRY,
   shellMessageOverridesVi,
@@ -12,6 +11,7 @@ import {
   testHostComponentLabelsVi,
   testHostRegistry,
 } from '../test/host-fixtures';
+import { BuilderShell } from './BuilderShell';
 
 const state: BuilderState = {
   document: {

@@ -1,5 +1,5 @@
 import type { ComponentRegistry, DraftTransport } from '@parker2808/cms-core/tree';
-import { createContext, type ReactElement, type ReactNode, use, useMemo } from 'react';
+import { createContext, type ReactNode, use, useMemo } from 'react';
 
 import type { BuilderState } from '../../core/canvas/commands';
 import type { CompositionResult } from '../../core/canvas/model';
@@ -19,12 +19,12 @@ import { defaultUiKit } from '../ui/default-ui-kit';
 import { BuilderShellView } from './BuilderShellView';
 import { builderNodeLabels } from './labels';
 import { ShellCanvasNode } from './shell-canvas';
-import { ShellComponentsPanel, ShellLayersPanel, ShellPropertiesPanel } from './shell-panels';
 import {
-  BuilderShellHostProvider,
   type BuilderMount,
   type BuilderShellHostProps,
+  BuilderShellHostProvider,
 } from './shell-host-context';
+import { ShellComponentsPanel, ShellLayersPanel, ShellPropertiesPanel } from './shell-panels';
 import type { ShellState } from './use-shell-state';
 import { useShellState } from './use-shell-state';
 
@@ -168,5 +168,5 @@ BuilderShell.Layers = BuilderShellLayers;
 BuilderShell.Canvas = BuilderShellCanvas;
 BuilderShell.Inspector = BuilderShellInspector;
 
-export { builderNodeLabels, type BuilderMount };
+export { type BuilderMount,builderNodeLabels };
 export type { CompositionResult };

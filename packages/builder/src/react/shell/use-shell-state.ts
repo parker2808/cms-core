@@ -1,26 +1,26 @@
 import type { TreeNode } from '@parker2808/cms-core/tree';
 import {
+  type KeyboardEvent,
   useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
-  type KeyboardEvent,
 } from 'react';
 
+import type { BuilderCommand } from '../../core/canvas/commands';
 import {
   children,
+  type Destination,
   findNode,
   insertNode,
   outline,
   validDestinations,
-  type Destination,
 } from '../../core/canvas/model';
-import type { BuilderCommand } from '../../core/canvas/commands';
+import { navigateOutline, visibleOutline } from '../../core/layers/keyboard';
 import type { PaletteKind } from '../../core/palette/catalog';
 import { newNode, paletteKinds } from '../../core/palette/catalog';
-import { navigateOutline, visibleOutline } from '../../core/layers/keyboard';
 import {
   useBuilderBlockMeta,
   useBuilderI18n,
@@ -30,7 +30,7 @@ import {
 } from '../context/builder-context';
 import { nodeLabel, paletteLabel } from './labels';
 import { useBuilderShellHost } from './shell-host-context';
-import { compactWorkspace, documentTheme, subscribeTheme, subscribeViewport, viewportDevice } from './viewport';
+import { compactWorkspace, documentTheme, subscribeTheme, viewportDevice } from './viewport';
 
 export function useShellState() {
   const { document, selectedId } = useBuilderState();

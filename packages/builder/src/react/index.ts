@@ -30,15 +30,15 @@ export type {
 } from './ports';
 export { PropertiesPanel, type PropertiesPanelProps } from './PropertiesPanel';
 export {
+  type BuilderMount,
+  builderNodeLabels,
   BuilderShell,
   BuilderShellCanvas,
   BuilderShellInspector,
   BuilderShellLayers,
   BuilderShellLayout,
   BuilderShellPalette,
-  BuilderShellRoot,
-  builderNodeLabels,
-  type BuilderMount,
   type BuilderShellProps,
+  BuilderShellRoot,
 } from './shell/BuilderShell';
 export { defaultUiKit } from './ui/default-ui-kit';

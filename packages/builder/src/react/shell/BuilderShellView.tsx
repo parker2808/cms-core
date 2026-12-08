@@ -1,4 +1,4 @@
-import { useEffect, type KeyboardEvent, type ReactNode } from 'react';
+import { type KeyboardEvent, type ReactNode,useEffect } from 'react';
 
 import { useBuilderUi } from '../context/builder-context';
 import { ShellCanvasNode } from './shell-canvas';
@@ -16,7 +16,6 @@ export function BuilderShellView({ shell }: { shell: ShellState }) {
   const { Sheet, SheetContent, Button } = useBuilderUi();
   const {
     t,
-    locale,
     theme,
     brand,
     setBrand,
@@ -43,7 +42,6 @@ export function BuilderShellView({ shell }: { shell: ShellState }) {
     historyControls,
     versionControls,
     versionPending,
-    triggerRef,
     inspectorRef,
     propertiesTriggerRef,
     sheetRef,
