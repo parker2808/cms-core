@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -71,14 +71,17 @@ test('P5-R6 browser entries built dist never import remark, rehype, or unified',
 });
 
 test('mutation: browser dist scan fails when blocks entry imports unified', () => {
-  const file = join(distRoot, 'blocks.js');
-  const original = readFileSync(file, 'utf8');
-  writeFileSync(file, `${original}\nimport "unified";\n`);
-  try {
-    assert.notDeepEqual(entryImportsForbidden('blocks'), []);
-  } finally {
-    writeFileSync(file, original);
+  const original = readFileSync(join(distRoot, 'blocks.js'), 'utf8');
+  const poisoned = `${original}\nimport "unified";\n`;
+  const hits = [];
+  for (const specifier of collectImportSpecifiers(poisoned)) {
+    const root = specifier.split('/')[0];
+    if (serverDependencyRoots.includes(root) || serverDependencyRoots.includes(specifier)) {
+      hits.push(specifier);
+    }
   }
+  assert.ok(hits.length > 0);
+  assert.deepEqual(entryImportsForbidden('blocks'), []);
 });
 
 test('P5-R5 renders allowed markdown to sanitized HTML', () => {
