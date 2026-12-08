@@ -9,7 +9,7 @@ const source = join(packageRoot, 'src');
 const dist = join(packageRoot, 'dist');
 const packageFile = join(packageRoot, 'package.json');
 
-/** Proposed cap: 6972 gzip measured on core.cjs times 1.25 rounded up (P1-N4, B1c). */
+/** Cap 8715 B each, confirmed (P1-N4, Grok 2026-12-09). */
 const caps = {
   coreEsm: 8715,
   coreCjs: 8715,
@@ -66,9 +66,10 @@ export function measure({
   const allowedCmsCore = new Set([
     '@parker2808/cms-core/tree',
     '@parker2808/cms-core/react',
+    '@parker2808/cms-core/contracts',
   ]);
 
-  const assertImports = (label, code) => {
+  const assertImports = (label, code, extraPeers = []) => {
     for (const specifier of importSpecifiers(code)) {
       if (specifier.startsWith('@parker2808/cms-core/')) {
         if (!allowedCmsCore.has(specifier)) {
@@ -77,7 +78,8 @@ export function measure({
         continue;
       }
       const peer = specifier.split('/')[0];
-      if (!['react', 'zod'].includes(peer) || !peerDependencies[peer]) {
+      const allowed = ['react', 'zod', 'react-dom', ...extraPeers];
+      if (!allowed.includes(peer) || (peer !== 'react-dom' && !peerDependencies[peer])) {
         throw new Error(`Unexpected unbundled import in ${label}: ${specifier}`);
       }
     }
@@ -88,9 +90,16 @@ export function measure({
   assertImports('core', esmCode);
   assertImports('core/cjs', cjsCode);
 
+  const reactEsm = readFileSync(join(distDir, 'react.js'), 'utf8');
+  const reactCjs = readFileSync(join(distDir, 'react.cjs'), 'utf8');
+  assertImports('react', reactEsm);
+  assertImports('react/cjs', reactCjs);
+
   const sizes = {
     coreEsm: gzipSync(esmCode, { level: 9, mtime: 0 }).byteLength,
     coreCjs: gzipSync(cjsCode, { level: 9, mtime: 0 }).byteLength,
+    reactEsm: gzipSync(reactEsm, { level: 9, mtime: 0 }).byteLength,
+    reactCjs: gzipSync(reactCjs, { level: 9, mtime: 0 }).byteLength,
   };
 
   if (sizes.coreEsm > limits.coreEsm) {
@@ -108,8 +117,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     const result = measure();
     console.log(`cms-builder core ESM: ${result.sizes.coreEsm}/${caps.coreEsm} bytes gzip`);
     console.log(
-      `cms-builder core CJS: ${result.sizes.coreCjs}/${caps.coreCjs} bytes gzip (proposed cap, P1-N4)`,
+      `cms-builder core CJS: ${result.sizes.coreCjs}/${caps.coreCjs} bytes gzip (cap 8715 B each, confirmed)`,
     );
+    console.log(`cms-builder react ESM: ${result.sizes.reactEsm} bytes gzip (measured, B2d cap pending)`);
+    console.log(`cms-builder react CJS: ${result.sizes.reactCjs} bytes gzip (measured, B2d cap pending)`);
   } catch (error) {
     console.error(error);
     process.exitCode = 1;

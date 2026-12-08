@@ -50,6 +50,9 @@ const BUILDER_BARE_IMPORTS = new Set(['react', 'react-dom', 'zod']);
 
 export function checkBuilderSpecifier(specifier, file, packageRoot) {
   if (specifier.startsWith('node:')) return null;
+  if (specifier === 'next-intl' || specifier.startsWith('next-intl/')) {
+    return HOST_PREFIX_FAILURE(specifier, file);
+  }
   if (isHostOrMonorepoSpecifier(specifier)) {
     return HOST_PREFIX_FAILURE(specifier, file);
   }

@@ -12,7 +12,9 @@
     "forceConsistentCasingInFileNames": true,
     "isolatedModules": true,
     "resolveJsonModule": true,
-    "verbatimModuleSyntax": true
+    "verbatimModuleSyntax": true,
+    "jsx": "react-jsx"
   },
-  "include": ["src"]
+  "include": ["src", "vitest.config.ts"],
+  "exclude": ["test/**", "src/react/**/*.test.tsx", "src/react/test/**"]
 }

@@ -103,6 +103,16 @@ test('builder package rejects forbidden imports and allows cms-core subpaths', (
     1,
   );
   assert.equal(
+    scanSource("import { useTranslations } from 'next-intl';", file, builderRoot, checkBuilderSpecifier)
+      .length,
+    1,
+  );
+  assert.equal(
+    scanSource("import { Button } from '@portfolio/ui';", file, builderRoot, checkBuilderSpecifier)
+      .length,
+    1,
+  );
+  assert.equal(
     scanSource("import type { z } from 'zod';", file, builderRoot, checkBuilderSpecifier).length,
     0,
   );

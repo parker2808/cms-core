@@ -1,13 +1,16 @@
 # @parker2808/cms-builder
 
-Private workspace package for shared Studio builder logic and React UI. B1b ships pure logic on
-`./core` with host ports; B2 adds compound React UI.
+Private workspace package for shared Studio builder logic and React UI. B1 ships pure logic on
+`./core` with host ports. B2a adds the `./react` compound UI entry with `PropertiesPanel` and
+host replaceable ports.
 
 ## Entry
 
 | Subpath | Role |
 | --- | --- |
 | `./core` | Canvas model and commands, history adapter, layers keyboard, properties editor model, palette catalog, autosave recovery and transport (all host-injected ports) |
+| `./react` | `BuilderProvider`, default UI kit (9 slots), i18n and block meta ports, `PropertiesPanel` |
+| `./react/styles.css` | Builder-only `--builder-*` token defaults (`cms-builder-` classes) |
 
 ## Ports
 
@@ -17,6 +20,9 @@ Hosts supply:
 - `BlockCatalog` for palette `newNode` / `paletteKinds` (replaces a host block registry constant).
 - `LoadBuilderDraft` and related loaders for draft transport (replaces app API client wiring).
 - `RecoveryStorage` for client recovery (for example `localStorage`).
+- `./react` adds `BuilderHostPorts`: `t()` messages (English defaults ship in the package), UI kit,
+  block meta, capability flags (`canEdit`, `canPublish`, `canRestore`), `DraftTransport`, optional
+  `listVersions` for version history (B2c).
 
 There is no module singleton registry in this package.
 

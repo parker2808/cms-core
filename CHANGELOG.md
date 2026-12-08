@@ -5,6 +5,12 @@
 Package version in `package.json` is `0.2.0` after S1e. Parker deferred git tag,
 `release-asset.yml` publish, and registry steps until the full Studio v2 plan is ready.
 
+- 9 Dec 2026 (B2a): Add `packages/builder` `./react` entry with `BuilderProvider`, host ports,
+  default UI kit (Button, Input, Textarea, Select, Switch, Sheet, AlertDialog), English default
+  messages, `PropertiesPanel`, and `./react/styles.css`. Extend `check-deps` for builder `react`
+  sources (`next-intl`, `@portfolio/*`). Confirm P1-N4 gzip cap 8715 B on `./core` only; measure
+  `./react` without a cap (B2d).
+
 - 9 Dec 2026 (B1c): Add `packages/builder/scripts/measure-builder.mjs` with gzip caps on
   `./core` ESM and CJS dist artifacts (measured 6366 B and 6972 B gzip; proposed cap 8715 B each,
   6972 times 1.25 rounded up, P1-N4). Wire measure into builder `pnpm build`, add root
