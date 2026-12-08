@@ -5,6 +5,11 @@
 Package version in `package.json` is `0.2.0` after S1e. Parker deferred git tag,
 `release-asset.yml` publish, and registry steps until the full Studio v2 plan is ready.
 
+- 9 Dec 2026 (B1a): Add pnpm workspace member `packages/builder` (`@parker2808/cms-builder`,
+  private) with `./core` type ports (`BuilderRegistry`, `DraftTransport`), per-package
+  dependency-boundary checks, root `builder:*` scripts, and P1-R11 packed-tarball exclusions for
+  `apps/` and `packages/`. No root version or export map change.
+
 - 9 Dec 2026 (S1e): Add `STUDIO_FIELD_LABELS` and `getStudioLabel` on `./release` (P5-R3 EN/VI
   labels for every editable field on the 10 Studio components). Bump package version to
   `0.2.0` without tag or publish. Mark the `./blocks/server` gzip cap as approved in

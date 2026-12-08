@@ -16,7 +16,7 @@ call the repository private.
 | Path | Package | Role |
 | --- | --- | --- |
 | `.` | `@parker2808/cms-core` | Contracts, engine, tree, release, React server/client subpaths; packed release artifact |
-| `packages/builder` | private | Shared builder logic and React UI |
+| `packages/builder` | `@parker2808/cms-builder` (private) | Builder package; B1a exposes `./core` port types only |
 | `apps/studio` | private | Studio app, not published |
 
 Public subpaths: `./contracts`, `./engine`, `./tree`, `./react`, `./react/server`,

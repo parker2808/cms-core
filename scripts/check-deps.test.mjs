@@ -5,7 +5,12 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { checkDependencies, scanSource } from './check-deps.mjs';
+import {
+  checkAllDependencyBoundaries,
+  checkBuilderSpecifier,
+  checkDependencies,
+  scanSource,
+} from './check-deps.mjs';
 
 test('rejects host imports across static, side-effect, re-export, type and dynamic forms', () => {
   const root = '/tmp/standalone-cms-core';
@@ -21,6 +26,15 @@ test('rejects host imports across static, side-effect, re-export, type and dynam
   ]) {
     assert.equal(scanSource(source, file, root).length, 1, source);
   }
+});
+
+test('root policy rejects bare @parker2808/cms-core package entry import', () => {
+  const root = '/tmp/standalone-cms-core';
+  const file = join(root, 'src', 'entry.ts');
+  assert.equal(
+    scanSource("import type { x } from '@parker2808/cms-core';", file, root).length,
+    1,
+  );
 });
 
 test('allows local modules, peers, built output and package self-references', () => {
@@ -79,4 +93,76 @@ test('standalone manifest and source reject workspace dependencies and host impo
   );
   writeFileSync(join(root, 'src', 'entry.ts'), "import { z } from 'zod';");
   assert.deepEqual(checkDependencies(root), []);
+});
+
+test('builder package rejects forbidden imports and allows cms-core subpaths', () => {
+  const builderRoot = '/tmp/builder-cms-core';
+  const file = join(builderRoot, 'src', 'core.ts');
+  assert.equal(
+    scanSource("import x from 'lil.p/foo';", file, builderRoot, checkBuilderSpecifier).length,
+    1,
+  );
+  assert.equal(
+    scanSource("import type { z } from 'zod';", file, builderRoot, checkBuilderSpecifier).length,
+    0,
+  );
+  assert.deepEqual(
+    scanSource(
+      "import type { ComponentRegistry } from '@parker2808/cms-core/tree';",
+      file,
+      builderRoot,
+      checkBuilderSpecifier,
+    ),
+    [],
+  );
+  assert.equal(
+    scanSource("import x from '../../apps/web';", file, builderRoot, checkBuilderSpecifier).length,
+    1,
+  );
+  assert.equal(
+    scanSource("import x from '@parker2808/cms-core';", file, builderRoot, checkBuilderSpecifier)
+      .length,
+    1,
+  );
+});
+
+test('builder manifest allows workspace cms-core dependency only', () => {
+  const builderRoot = mkdtempSync(join(tmpdir(), 'cms-builder-deps-'));
+  mkdirSync(join(builderRoot, 'src'));
+  writeFileSync(
+    join(builderRoot, 'package.json'),
+    JSON.stringify({
+      name: '@parker2808/cms-builder',
+      dependencies: { '@parker2808/cms-core': 'workspace:*', 'lil.p': '1.0.0' },
+    }),
+  );
+  writeFileSync(join(builderRoot, 'src', 'entry.ts'), 'export {};');
+  assert.ok(
+    checkDependencies(builderRoot, 'builder').some((line) => line.includes('lil.p')),
+  );
+  writeFileSync(
+    join(builderRoot, 'package.json'),
+    JSON.stringify({
+      name: '@parker2808/cms-builder',
+      dependencies: { '@parker2808/cms-core': 'workspace:*' },
+    }),
+  );
+  writeFileSync(
+    join(builderRoot, 'src', 'entry.ts'),
+    "import type { DraftTransport } from '@parker2808/cms-core/tree';\nexport type { DraftTransport };",
+  );
+  assert.deepEqual(checkDependencies(builderRoot, 'builder'), []);
+  writeFileSync(
+    join(builderRoot, 'package.json'),
+    JSON.stringify({
+      name: '@parker2808/cms-builder',
+      dependencies: { '@parker2808/cms-other': 'workspace:*' },
+    }),
+  );
+  assert.ok(checkDependencies(builderRoot, 'builder').length >= 1);
+});
+
+test('live workspace boundary includes packages/builder', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  assert.deepEqual(checkAllDependencyBoundaries(root), []);
 });

@@ -16,11 +16,15 @@ Existing review, privacy, CI, and deployment gates still apply.
 This is the private, standalone package (`package.json` version `0.2.0` after S1e; last
 published tarball remains `0.1.0` until Parker runs release steps). Pull requests and `main` run
 `.github/workflows/release-gate.yml` with a frozen install, typecheck, lint,
-dependency-boundary gate, package tests, exact 26-file tarball allowlist,
+dependency-boundary gate (root `src` and `packages/builder`), package tests, exact tarball
+allowlist plus P1-R11 exclusions for `apps/` and `packages/` paths,
 installed ESM/CJS subpath and rejected-root checks, and a redacted retained-history
 Gitleaks scan. A private GitHub Release tarball is the distribution artifact;
 the package is not published to a public registry. The host applications are not
-switched to this artifact by this release.
+switched to this artifact by this release. B1a adds private `@parker2808/cms-builder`
+with `./core` type ports; root `pnpm test` stays root-only. Use `pnpm builder:typecheck`,
+`pnpm builder:test`, and `pnpm builder:build` for the workspace package. CI standalone does
+not run those builder steps yet (S2 `studio-gate` will cover `packages/builder`).
 
 `@parker2808/cms-core` exports independently built ESM/CJS subpaths:
 `./contracts`, `./engine`, `./tree`, `./react`, `./react/server`, `./release`,
