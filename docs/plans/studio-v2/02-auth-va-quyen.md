@@ -14,7 +14,7 @@ Item status vocabulary: **decided**, **default pending**, **proposed**.
 - **P2-R6** Audit is append-only, written in the same transaction as the action, with a **peppered HMAC IP** in a separate table.
 - **P2-R7** Delivery read tokens were deferred here; Part 9 now designs them. O is void so there is no write token.
 
-Revision notes. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14). rev3 (8 Dec): P2.9 marked default pending (90 days, rotate pepper every 12 months or on suspected leak); delivery token design now in [Part 9](09-delivery-api.md). rev2 (t48u, 8 Dec): P2.1 to P2.8 recorded; P2.6 and P2.7 differ from the proposed defaults; ADR-10 and ADR-13 became decided; ADR-14 (CSRF token) and ADR-15 (hashed IP) added; schema adds `Session.csrfHash` and `AuditIp`; threats T6, T9, T12 changed and T19, T20 added.
+Revision notes. 9 Dec 2026: phased plan and round-3 follow-ups. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14). rev3 (8 Dec): P2.9 marked default pending (90 days, rotate pepper every 12 months or on suspected leak); delivery token design now in [Part 9](09-delivery-api.md). rev2 (t48u, 8 Dec): P2.1 to P2.8 recorded; P2.6 and P2.7 differ from the proposed defaults; ADR-10 and ADR-13 became decided; ADR-14 (CSRF token) and ADR-15 (hashed IP) added; schema adds `Session.csrfHash` and `AuditIp`; threats T6, T9, T12 changed and T19, T20 added.
 
 ## 2. Decisions and scope
 
@@ -173,7 +173,7 @@ Figure (proposed). Every request to `/api/studio/*` passes one wrapper `defineRo
 | P2-R42 | No CORS, JSON | `/api/studio/*` | Custom header `X-Studio-Csrf` forces preflight; without CORS cross-site fetch is blocked |
 | P2-R43 | Server actions | all actions | Next compares `Origin` with `Host`; still go through `defineAction`, token check and `can()` |
 | P2-R44 | Auth library endpoints | `/api/auth/*` | Use the library's own CSRF token; do not mix with Studio's |
-| P2-R45 | State-free GET | all routes | Sign-out is POST; an automated test blocks GETs with side effects |
+| P2-R45 | State-free GET | all routes | Sign-out is POST; an automated test blocks GETs with side effects. Exception: `GET /api/cron/housekeeping` (P2-R64) deletes expired rows because Vercel Cron only calls GET. It requires `CRON_SECRET` and is idempotent. The side-effect GET test allowlists only this route. |
 
 | Token lifecycle | Design |
 |---|---|

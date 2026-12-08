@@ -2,7 +2,7 @@
 
 Status: PROPOSAL, not approved. Part 10 of 10. Index: [00-tong-quan.md](00-tong-quan.md). Open questions: [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md).
 
-Revision notes. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14).
+Revision notes. 9 Dec 2026: phased plan and round-3 follow-ups. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14).
 
 ## 1. Summary and scope
 
@@ -78,7 +78,7 @@ Branch rule settings for `main`: require a pull request before merging. Require 
 Classifier (`scripts/check-migrations.mjs`), same script in CI and in the Vercel Production build:
 
 - Input is the set of new migration directories under `prisma/migrations` versus the PR base (or, in the Vercel build, every pending migration `prisma migrate deploy` would apply).
-- Allowed expand statements: `CREATE TABLE`, `ADD` of a nullable column or a column with a default, `CREATE INDEX`, `ADD FOREIGN KEY` auto-runs only with `-- fk-check: empty`. `empty` means both tables are created in the same release, or are provably empty. The CI TiDB job applies migrations on fixture data only. It does not hold Production rows, so it cannot detect orphan rows in Production. Any foreign key on a populated table goes to `prisma/manual/`, where the owner first runs a read-only orphan query and records the result in the PR. The Channel to Release foreign key is the `empty` case (Parts 3 and 8). Release and the FK land in the same S5 migration, and `releaseId` is null on every Channel row until the first publish. The migration asserts that with a guard query comment.
+- Allowed expand statements: `CREATE TABLE`, `ADD` of a nullable column or a column with a default, `CREATE INDEX`, `ADD FOREIGN KEY` auto-runs only with `-- fk-check: empty`. `empty` means both tables are created in the same release, or are provably empty, or every existing value in the new foreign key column is null (for example Channel `releaseId` before the first publish). A violation fails the single atomic `ADD FOREIGN KEY`; the build stops and the P3009 runbook applies. The CI TiDB job applies migrations on fixture data only. It does not hold Production rows, so it cannot detect orphan rows in Production. Any foreign key on a populated table goes to `prisma/manual/`, where the owner first runs a read-only orphan query and records the result in the PR. The Channel to Release foreign key is the `empty` case (Parts 3 and 8). Release and the FK land in the same S5 migration, and `releaseId` is null on every Channel row until the first publish. The migration asserts that with a guard query comment.
 - Blocked statements: `DROP`, `RENAME`, `MODIFY` or `CHANGE` of a column type, `ALTER` that sets `NOT NULL` without a default, `TRUNCATE`, `DELETE`, and `UPDATE` data migrations. Studio uses no DB enums; `MODIFY` stays blocked.
 - Unparseable SQL fails the script. There is no allow-by-default path. Any `-- fk-check` note other than `empty` fails.
 - Fixtures, one file per rule, live next to the script and run in unit tests: each allowed statement passes, each blocked statement fails, a missing `-- fk-check` comment fails, a note other than `empty` fails, and a file that is not valid SQL fails.
@@ -166,12 +166,12 @@ GET /api/studio/ops/export/manifest   -> { exportedAt, schemaVersion, files: [{ 
 
 - **P10-R20 Log**: one JSON line per request with `rid`; never tokens, cookies, secrets, raw IPs, draft content. Hobby runtime log retention is short (verify the window in S2). Log Drains are a paid feature. Logs are not the monitoring source.
 - **P10-R21 Health**: `/api/health` for DB and migrations; no error detail leak. The Studio proxy matcher excludes this path (Part 2 P2-R30).
-- **P10-R28 Cron auth**: `GET /api/cron/housekeeping` is the daily Vercel Hobby cron. It accepts only `Authorization: Bearer <CRON_SECRET>`, compared with `timingSafeEqual`, otherwise 401. Deletes are bounded and idempotent: expired `Session`, old `RateLimitBucket`, `AuditIp` past retention, and `OpsError` beyond N. It is not behind `defineRoute`. `check-routes` allowlists it, and a test rejects a missing or wrong secret. It is excluded from the P2-R30 proxy matcher. `CRON_SECRET` is a Vercel Production secret.
 - **P10-R22 Monitoring**: Operations screen reads `OpsCounter` histogram buckets for an approximate p95 and a capped `OpsError` table (last N errors, no secrets, no raw IP) for incidents. A GitHub Actions scheduled workflow runs every 6 hours, calls `/api/health`, and fails the job so GitHub emails the owner. Minute cost is `(24 / 6)` runs per day times the days in the month times the measured job duration. Measure the job in S2. Do not record a guessed number. On a public repo those minutes are free. On a private repo they use the monthly free budget (P10.2). GitHub disables a scheduled workflow in a public repo after 60 days without repository activity. The owner re-enables it. The Operations screen shows the date of the last successful scheduled check if available.
 - **P10-R23 DB down**: Studio shows "Studio unavailable". Sign-in and session lookup need the DB and fail closed. Delivery returns 503 `UNAVAILABLE`. Projects keep their last good copy or bundled snapshot.
 - **P10-R24 Bad release**: roll back the channel first (Part 8, one action), fix afterwards.
 - **P10-R25 Bad deploy**: promote the previous deployment on Vercel (owner does it); no hot fixes.
 - **P10-R26 Token or key leak**: revoke or rotate, read the audit, record it in a CHANGELOG security entry (no values).
+- **P10-R28 Cron auth**: `GET /api/cron/housekeeping` is the daily Vercel Hobby cron. It accepts only `Authorization: Bearer <CRON_SECRET>`, compared with `timingSafeEqual`, otherwise 401. Deletes are bounded and idempotent: expired `Session`, old `RateLimitBucket`, `AuditIp` past retention, and `OpsError` beyond N. It is not behind `defineRoute`. `check-routes` allowlists it, and a test rejects a missing or wrong secret. It is excluded from the P2-R30 proxy matcher. `CRON_SECRET` is a Vercel Production secret.
 
 ## 7. Backup and restore (P10.1 default pending)
 

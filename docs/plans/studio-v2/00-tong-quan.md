@@ -2,7 +2,7 @@
 
 Status: PROPOSAL, not approved, except items marked **decided**. This plan set is written for an AI reviewer (Claude), in English. It supersedes the earlier HTML versions of the same files.
 
-Revision notes. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14).
+Revision notes. 9 Dec 2026: phased plan and round-3 follow-ups. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14).
 
 ## 1. How to review (for Claude)
 
@@ -32,7 +32,7 @@ Read this file first, then Parts 1 to 10 and [11-cau-hoi-can-chot.md](11-cau-hoi
 
 ## 3. Scope
 
-Studio is a private Next.js app inside the cms-core repo (`apps/studio`, Vercel Hobby, TiDB, Prisma 7). It manages tokens, component configuration, fragments, page templates and **immutable releases** for projects (first: lil.p). Projects only **read** releases via delivery and **use the cms-core package**. The set has 11 files: this overview, 10 parts and the questions file.
+Studio is a private Next.js app inside the cms-core repo (`apps/studio`, Vercel Hobby, TiDB, Prisma 7). It manages tokens, component configuration, fragments, page templates and **immutable releases** for projects (first: lil.p). Projects only **read** releases via delivery and **use the cms-core package**. The set has 12 files: this overview, 10 parts, the questions file and the phased implementation plan.
 
 - This PR adds docs only. No T3 delegation yet, no DB, Vercel or deploy change.
 - Open questions use the default proposal and are marked default pending.
@@ -144,6 +144,7 @@ Full table with alternatives and notes: [11-cau-hoi-can-chot.md](11-cau-hoi-can-
 | 9 | [09-delivery-api.md](09-delivery-api.md) | new | ADR-36 to 39 | ETag delivery, read tokens, signed webhook, package client | WF-9.1, WF-9.2 | P9.1 to P9.5 |
 | 10 | [10-ha-tang-van-hanh.md](10-ha-tang-van-hanh.md) | new | ADR-40 to 43 | Environments, migration, CI, logs, health, backup, incidents | WF-10.1 | P10.1 to P10.4 |
 | 11 | [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md) | n/a | n/a | All 45 questions with defaults and alternatives | n/a | all |
+| 12 | [12-implementation-phases.md](12-implementation-phases.md) | new | n/a | Phased implementation plan S0 to S11 | n/a | n/a |
 
 Total: 22 wireframes, all proposed.
 
@@ -163,6 +164,8 @@ Total: 22 wireframes, all proposed.
 ## 9. Build order (not dispatched; no step has been delegated)
 
 Each step is its own PR and starts only on the owner's request. Every step touching Vercel, the real DB or a deploy needs owner approval each time. Briefs carry a `## Skills` section (Writer must load, Reviewer must load).
+
+Phase detail: [12-implementation-phases.md](12-implementation-phases.md).
 
 | Step | Work | Parts | Writer must load | Reviewer must load | Status |
 |---|---|---|---|---|---|

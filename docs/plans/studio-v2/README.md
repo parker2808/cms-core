@@ -4,7 +4,7 @@ Markdown plans for cms-core Studio v2, written for an AI reviewer. Status: propo
 
 Revision notes. 8 Dec 2026: round-1 review fixes (F1 to F14).
 
-Start with [00-tong-quan.md](00-tong-quan.md) (overview and "How to review"), then the parts, then [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md) (45 open questions with defaults).
+Start with [00-tong-quan.md](00-tong-quan.md) (overview and "How to review"), then the parts, then [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md) (45 open questions with defaults), then [12-implementation-phases.md](12-implementation-phases.md) (phased implementation plan S0 to S11).
 
 | File | Content |
 |---|---|
@@ -20,3 +20,4 @@ Start with [00-tong-quan.md](00-tong-quan.md) (overview and "How to review"), th
 | [09-delivery-api.md](09-delivery-api.md) | Part 9: delivery API |
 | [10-ha-tang-van-hanh.md](10-ha-tang-van-hanh.md) | Part 10: infrastructure and operations |
 | [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md) | Open questions |
+| [12-implementation-phases.md](12-implementation-phases.md) | Phased implementation plan S0 to S11 |
