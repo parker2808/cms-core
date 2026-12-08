@@ -96,7 +96,8 @@
     "builder:lint": "pnpm --filter ./packages/builder lint",
     "builder:typecheck": "pnpm build && pnpm --filter ./packages/builder typecheck",
     "builder:test": "pnpm build && pnpm --filter ./packages/builder test",
-    "builder:build": "pnpm build && pnpm --filter ./packages/builder build"
+    "builder:build": "pnpm build && pnpm --filter ./packages/builder build",
+    "builder:measure": "pnpm build && pnpm --filter ./packages/builder build"
   },
   "peerDependencies": {
     "react": "^19.0.0",

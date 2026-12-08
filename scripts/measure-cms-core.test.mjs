@@ -10,6 +10,16 @@ import { measure } from './measure-cms-core.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 
+test('does not reference packages/builder or measure builder core entry', () => {
+  const source = readFileSync(join(scriptDir, 'measure-cms-core.mjs'), 'utf8');
+  assert.doesNotMatch(source, /packages\/builder/);
+  const rootDist = join(scriptDir, '..', 'dist');
+  const rootManifest = join(scriptDir, '..', 'package.json');
+  const sizes = measure({ distDir: rootDist, manifest: rootManifest }).sizes;
+  assert.equal(sizes.core, undefined);
+  assert.ok(sizes.contracts);
+});
+
 test('runtime log states blocks/server cap is approved (mutation: proposal wording fails)', () => {
   const source = readFileSync(join(scriptDir, 'measure-cms-core.mjs'), 'utf8');
   assert.doesNotMatch(source, /cap is a proposal/);

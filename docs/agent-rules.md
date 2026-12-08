@@ -24,8 +24,10 @@ the package is not published to a public registry. The host applications are not
 switched to this artifact by this release. B1a adds private `@parker2808/cms-builder`; B1b moves
 pure builder logic onto `./core` with host ports. Root `pnpm test` stays root-only. Run
 `pnpm builder:lint`, `pnpm builder:typecheck`, `pnpm builder:test`, and `pnpm builder:build`
-after `pnpm build` (those root scripts invoke `pnpm build` first). CI standalone does not run
-builder steps yet (S2 `studio-gate` will cover `packages/builder`).
+after `pnpm build` (those root scripts invoke `pnpm build` first). `pnpm builder:build` runs
+`packages/builder/scripts/measure-builder.mjs` on `./core` ESM and CJS gzip sizes; root
+`measure-cms-core.mjs` caps stay root-only. `pnpm builder:measure` matches `pnpm builder:build` and runs the builder measure after tsup. CI
+standalone does not run builder steps yet (S2 `studio-gate` will cover `packages/builder`).
 
 `@parker2808/cms-core` exports independently built ESM/CJS subpaths:
 `./contracts`, `./engine`, `./tree`, `./react`, `./react/server`, `./release`,

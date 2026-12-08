@@ -254,7 +254,7 @@ Not in S0 (done in S2 with code): `pnpm-workspace.yaml` adds `apps/*`, eslint an
 | P1-N1 | Package browser JS (contracts + engine + tree) | Keep 60 KiB gzip cap; currently 7916 B | `measure-cms-core` in `pnpm build` | existing (5 Dec build; re-measure in S1) |
 | P1-N2 | Package `./react` plus `./react/server` | Keep 35 KiB gzip cap; currently 4644 B; `react/server` 3470 B; `theme.css` 2130 B counted separately | same | existing |
 | P1-N3 | New `./release`, `./blocks` | Schema-only, pure, React-free. Added to the measure script. Proposed cap 8 KiB gzip each. The `prose` renderer is a separate server-only entry and is excluded from these browser caps. Its cap is set after S1 measurement | `measure`, `check-deps` | proposed |
-| P1-N4 | `packages/builder` | Own cap, not added to the root caps; value set after B1 measurement | separate measure script | proposed, unmeasured |
+| P1-N4 | `packages/builder` | Own cap, not added to the root caps; measured after B1b: core ESM 6366 B and core CJS 6972 B gzip (`measure-builder.mjs`); proposed cap 8715 B each (6972 times 1.25 rounded up) for Grok to confirm | `packages/builder/scripts/measure-builder.mjs` in builder build | proposed (measured B1c) |
 | P1-N5 | Dependency direction | 0 imports from cms-core (`src`, `packages/builder`, `apps/studio`) to lil.p, `@portfolio/*`, `@/*` | extended `check-deps`, packed-exports test | rule t46u |
 | P1-N6 | Studio first-load JS | List screens max 200 KiB gzip; lazy composer max 350 KiB gzip; fixed after S2 baseline | Next bundle analyzer | proposed |
 | P1-N7 | Web Vitals of Studio screens | LCP at most 2.5 s, INP at most 200 ms, CLS at most 0.1 | Lighthouse, `web-quality-audit` | Core Web Vitals "good" |
