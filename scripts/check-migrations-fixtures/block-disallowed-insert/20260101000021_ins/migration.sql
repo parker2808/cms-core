@@ -1,0 +1,1 @@
+INSERT INTO `Widget` (`id`) VALUES ('seed');

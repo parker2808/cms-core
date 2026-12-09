@@ -22,7 +22,10 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   default modals) merged on `main` (`#37`). B2c (`BuilderHost`, `BuilderVersionActions`, host
   session ports, version and recovery tests) merged on `main` (`#38`). B2d (react gzip caps, CSS
   export proof, hermetic packed consumer, packed file list, core externalized from `./react`)
-  is in review round 3 on `feat/builder-b2d-caps-pack` (PR #39). S2 through S11 are not dispatched.
+  merged on `main` (`#39`). Studio v2 phase S2 is in progress: S2b adds
+  `scripts/check-migrations.mjs` (expand migration classifier with fixtures; PR draft
+  `feat/studio-s2b-check-migrations`). S2a (workspace skeleton), remaining S2
+  deliverables, and S3 through S11 are not fully dispatched.
   `./release` and `./blocks/server`
   are server runtime only (remark/rehype deps are not browser bundled). `./release` helpers
   including `createDeliveryClient` and `verifyWebhook` are server runtime only, not for browser or

@@ -1,6 +1,6 @@
 # Repository structure
 
-- `src/`, `test/`, `scripts/`: standalone `@parker2808/cms-core` library (`src/blocks/` holds generic block zod schemas), dependency-boundary checks, packed-export tests, and gzip budget measurement.
+- `src/`, `test/`, `scripts/`: standalone `@parker2808/cms-core` library (`src/blocks/` holds generic block zod schemas), dependency-boundary checks, migration expand classifier (`scripts/check-migrations.mjs` and `scripts/check-migrations-fixtures/`), packed-export tests, and gzip budget measurement.
 - `docs/`: package specs, agent guidance, lessons, Studio v2 proposals under `docs/plans/studio-v2/` (not approved), and archived Goal B proposals under `docs/archive/`.
 - `packages/builder/`: private `@parker2808/cms-builder` workspace package (`./core` logic, `./react`
   UI including `BuilderHost`, `BuilderShell`, `./react/styles.css`, `scripts/measure-builder.mjs`

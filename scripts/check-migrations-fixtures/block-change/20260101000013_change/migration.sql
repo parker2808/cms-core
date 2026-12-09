@@ -1,0 +1,1 @@
+ALTER TABLE `Widget` CHANGE COLUMN `label` `label` TEXT;

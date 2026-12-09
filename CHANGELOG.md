@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (Studio S2b): Add `scripts/check-migrations.mjs` expand migration
+  classifier with per-rule fixtures and `pnpm check:migrations` (Part 10 P10-R3,
+  P10-R4).
+
 Package version in `package.json` is `0.2.0` after S1e. Parker deferred git tag,
 `release-asset.yml` publish, and registry steps until the full Studio v2 plan is ready.
 
