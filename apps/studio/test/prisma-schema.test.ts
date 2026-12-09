@@ -36,4 +36,21 @@ test('P2-R17 P2-R19 P2-R21 P2-R26 P2-R46 P2-R51 P10-R3: auth and ops schema shap
   assert.match(source, /model OpsCounter/);
   assert.match(source, /model OpsError/);
   assert.doesNotMatch(source, /providerAccountId.*access_token/s);
+  const sessionBlock = source.match(/model Session \{[\s\S]*?\n\}/)?.[0] ?? '';
+  const rateLimitBlock = source.match(/model RateLimitBucket \{[\s\S]*?\n\}/)?.[0] ?? '';
+  assert.doesNotMatch(sessionBlock, /\s+ip\w*\s+/, 'Session must not store IP (P2-R26)');
+  assert.doesNotMatch(
+    sessionBlock,
+    /\s+token\s+/,
+    'Session must not store raw token column (P2-R19)',
+  );
+  assert.doesNotMatch(
+    rateLimitBlock,
+    /\s+ip\w*\s+/,
+    'RateLimitBucket must not store raw IP (P2-R51)',
+  );
+  assert.match(source, /keyVer\s+Int/);
+  assert.match(source, /@@index\(\[userId\]\)/);
+  assert.match(source, /@@index\(\[expires\]\)/);
+  assert.match(source, /@@index\(\[at\]\)/);
 });

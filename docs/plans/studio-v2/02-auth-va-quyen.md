@@ -100,6 +100,8 @@ Workspace roles: `owner`, `member`. Project roles: `editor`, `viewer` via `Proje
 - **P2-R17** Extension: adding a role is a zod change on the `String` column, one matrix row, and a test group. No migration. Studio stores no DB enums (Part 10).
 - **P2-R18** v1 has a single owner: the Add member button is hidden by default (decided P2.3). Model, `can()` and tests exist from day one.
 
+**Implementation decision (10 Dec 2026, S2d fix r2, plan drift):** For `project.read` with `scope: 'shared'`, code grants any active member who has **at least one** `ProjectMember` assignment (unassigned members stay denied). Section 4 table rows describe per-project `project.read` with a `projectId`; shared-scope reads are specified in P2-R63. WF-2.3 matrix rows use the Members screen resource shape (`draft.edit.shared` uses shared only). Keep this code behavior unless the owner narrows shared reads in a future decision.
+
 ```ts
 // server/auth/policy.ts: pure function, no DB reads, default deny.
 type Actor = { memberId: string; role: 'owner' | 'member'; projects: Record<string, 'editor' | 'viewer'> }

@@ -24,7 +24,7 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   export proof, hermetic packed consumer, packed file list, core externalized from `./react`)
   is in review round 3 on `feat/builder-b2d-caps-pack` (PR #39). S2 Studio shell: S2b2 and S2c
   merged on `main`; S2a (`apps/studio` skeleton) held in PR #41; S2d (`can()` and auth/ops Prisma
-  schema) in progress on `feat/studio-s2d-can-schema` stacked on #41; S2d2 (TiDB CI and Vercel
+  schema) fix round 2 on draft PR #44 (`feat/studio-s2d-can-schema`) stacked on #41; S2d2 (TiDB CI and Vercel
   migrate script) and S2h (Auth.js adapter spike) follow. S3 through S11 are not dispatched.
   First auth migration uses `relationMode = "prisma"` until the S2 TiDB foreign-key spike is recorded.
   `./release` and `./blocks/server`

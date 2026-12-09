@@ -42,6 +42,20 @@ export type Resource = {
   scope?: ResourceScope;
 };
 
+function assignedProjectRole(
+  actor: AuthenticatedActor,
+  projectId: string | undefined,
+): ProjectRole | undefined {
+  if (!projectId) {
+    return undefined;
+  }
+  return Object.hasOwn(actor.projects, projectId) ? actor.projects[projectId] : undefined;
+}
+
+function hasAnyProjectAssignment(actor: AuthenticatedActor): boolean {
+  return Object.keys(actor.projects).length > 0;
+}
+
 export function can(actor: Actor, action: Action, resource: Resource = {}): boolean {
   if (actor === null) {
     return false;
@@ -50,12 +64,12 @@ export function can(actor: Actor, action: Action, resource: Resource = {}): bool
     return true;
   }
 
-  const projectRole = resource.projectId ? actor.projects[resource.projectId] : undefined;
+  const projectRole = assignedProjectRole(actor, resource.projectId);
 
   switch (action) {
     case 'project.read':
       if (resource.scope === 'shared') {
-        return Object.keys(actor.projects).length > 0;
+        return hasAnyProjectAssignment(actor);
       }
       return projectRole !== undefined;
     case 'draft.edit':
