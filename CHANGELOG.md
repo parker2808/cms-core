@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-Package version in `package.json` is `0.2.0` after S1e. Parker deferred git tag,
+- 10 Dec 2026 (S2a): Add `apps/studio` Next.js 16 workspace skeleton, extend `check:deps` and
+  packed-export guards for `apps/studio`, structured server log helper, and save-time duplicate
+  slot validation via `@parker2808/cms-core/tree`.
+- Package version in `package.json` is `0.2.0` after S1e. Parker deferred git tag,
 `release-asset.yml` publish, and registry steps until the full Studio v2 plan is ready.
 
 - 9 Dec 2026 (B2d, review round 3): Hermetic packed consumer (tarball extract plus workspace

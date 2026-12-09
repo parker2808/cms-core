@@ -9,6 +9,7 @@ import {
   checkAllDependencyBoundaries,
   checkBuilderSpecifier,
   checkDependencies,
+  checkStudioSpecifier,
   scanSource,
 } from './check-deps.mjs';
 
@@ -200,9 +201,107 @@ test('builder manifest allows workspace cms-core dependency only', () => {
   assert.ok(checkDependencies(builderRoot, 'builder').length >= 1);
 });
 
-test('live workspace boundary includes packages/builder', () => {
+test('live workspace boundary includes packages/builder and apps/studio', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   assert.deepEqual(checkAllDependencyBoundaries(root), []);
+});
+
+test('studio package rejects lil.p and lil-p imports and allows cms-core subpaths', () => {
+  const studioRoot = '/tmp/studio-cms-core';
+  const file = join(studioRoot, 'src', 'entry.ts');
+  assert.equal(
+    scanSource("import x from 'lil.p/foo';", file, studioRoot, checkStudioSpecifier).length,
+    1,
+  );
+  assert.equal(
+    scanSource("import y from 'lil-p/pages';", file, studioRoot, checkStudioSpecifier).length,
+    1,
+  );
+  assert.equal(
+    scanSource("import z from '@portfolio/ui';", file, studioRoot, checkStudioSpecifier).length,
+    1,
+  );
+  assert.deepEqual(
+    scanSource(
+      "import { validateTreeForPublish } from '@parker2808/cms-core/tree';",
+      file,
+      studioRoot,
+      checkStudioSpecifier,
+    ),
+    [],
+  );
+  assert.equal(
+    scanSource("import type { x } from '@parker2808/cms-core';", file, studioRoot, checkStudioSpecifier)
+      .length,
+    1,
+  );
+  assert.deepEqual(
+    scanSource("import Link from 'next/link';", file, studioRoot, checkStudioSpecifier),
+    [],
+  );
+});
+
+test('studio manifest rejects host dependencies', () => {
+  const studioRoot = mkdtempSync(join(tmpdir(), 'cms-studio-deps-'));
+  mkdirSync(join(studioRoot, 'src'), { recursive: true });
+  writeFileSync(
+    join(studioRoot, 'package.json'),
+    JSON.stringify({
+      name: '@parker2808/cms-studio',
+      dependencies: {
+        '@parker2808/cms-core': 'workspace:*',
+        'lil-p': '1.0.0',
+        next: '16.5.1',
+        react: '19.1.7',
+        'react-dom': '19.1.7',
+      },
+    }),
+  );
+  writeFileSync(join(studioRoot, 'src', 'entry.ts'), 'export {};');
+  assert.ok(checkDependencies(studioRoot, 'studio').some((line) => line.includes('lil-p')));
+  writeFileSync(
+    join(studioRoot, 'package.json'),
+    JSON.stringify({
+      name: '@parker2808/cms-studio',
+      dependencies: {
+        '@parker2808/cms-core': 'workspace:*',
+        next: '16.5.1',
+        react: '19.1.7',
+        'react-dom': '19.1.7',
+      },
+    }),
+  );
+  writeFileSync(
+    join(studioRoot, 'src', 'entry.ts'),
+    "import { validateTreeForPublish } from '@parker2808/cms-core/tree';\nexport { validateTreeForPublish };",
+  );
+  assert.deepEqual(checkDependencies(studioRoot, 'studio'), []);
+});
+
+test('studio policy scans fixtures for forbidden host imports', () => {
+  const studioRoot = mkdtempSync(join(tmpdir(), 'cms-studio-fixtures-'));
+  const fixturesDir = join(studioRoot, 'test', 'fixtures', 'bad');
+  mkdirSync(fixturesDir, { recursive: true });
+  writeFileSync(
+    join(studioRoot, 'package.json'),
+    JSON.stringify({
+      name: '@parker2808/cms-studio',
+      dependencies: {
+        '@parker2808/cms-core': 'workspace:*',
+        next: '16.5.1',
+        react: '19.1.7',
+        'react-dom': '19.1.7',
+      },
+    }),
+  );
+  mkdirSync(join(studioRoot, 'src'), { recursive: true });
+  writeFileSync(join(studioRoot, 'src', 'entry.ts'), 'export {};');
+  writeFileSync(join(fixturesDir, 'host-leak.ts'), "import x from 'lil-p/api';\nexport { x };");
+  const failures = checkDependencies(studioRoot, 'studio');
+  assert.ok(
+    failures.some((line) => line.includes('host-leak.ts') && line.includes('lil-p')),
+    failures.join('\n'),
+  );
 });
 
 test('builder policy scans fixtures trees for forbidden host imports', () => {

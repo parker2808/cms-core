@@ -78,6 +78,15 @@ pnpm test
 pnpm build
 ```
 
+Studio app (`apps/studio`, private, not packed in the root tarball):
+
+```sh
+pnpm studio:lint
+pnpm studio:typecheck
+pnpm studio:test
+pnpm studio:build
+```
+
 Release gate and package distribution detail: [docs/agent-rules.md](docs/agent-rules.md).
 
 Optional theme import: [docs/neutral-default-theme.md](docs/neutral-default-theme.md).
