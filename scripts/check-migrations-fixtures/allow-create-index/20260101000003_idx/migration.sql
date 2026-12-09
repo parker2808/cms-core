@@ -1,0 +1,1 @@
+CREATE INDEX `Widget_label_idx` ON `Widget`(`label`);

@@ -1,0 +1,2 @@
+ALTER TABLE `Widget` ADD `c` INT # DEFAULT 1
+ NOT NULL;

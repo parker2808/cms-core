@@ -1,0 +1,1 @@
+ALTER TABLE `Widget` ADD `c` INT NOT NULL, ADD CONSTRAINT `Widget_c_fkey` FOREIGN KEY (`c`) REFERENCES `Widget`(`id`);

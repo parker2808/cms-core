@@ -1,0 +1,1 @@
+ALTER TABLE `Widget` ADD INDEX `Widget_sort_idx`(`sort`);

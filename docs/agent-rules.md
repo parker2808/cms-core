@@ -15,23 +15,38 @@ Existing review, privacy, CI, and deployment gates still apply.
 
 This is the private, standalone package (`package.json` version `0.2.0` after S1e; last
 published tarball remains `0.1.0` until Parker runs release steps). Pull requests and `main` run
-`.github/workflows/release-gate.yml` with a frozen install, typecheck, lint,
-dependency-boundary gate (root `src` and `packages/builder`), package tests, exact tarball
-allowlist plus P1-R11 exclusions for `apps/` and `packages/` paths,
-installed ESM/CJS subpath and rejected-root checks, and a redacted retained-history
-Gitleaks scan. A private GitHub Release tarball is the distribution artifact;
+`.github/workflows/release-gate.yml` (`standalone`: frozen install, typecheck, lint,
+dependency-boundary gate on root `src`, package tests, and a redacted retained-history
+Gitleaks scan) and `.github/workflows/studio-gate.yml` (always-on `changes`, conditional
+`gate` when Studio-related paths change, required `studio-gate-result`). The Studio `gate`
+job runs root and builder checks, migration classifier script and tests, `git diff --check`,
+Gitleaks, and optional `actionlint` / `zizmor` when workflow files changed; later S2 PRs add
+steps for Studio app checks, Prisma validate, TiDB jobs, and Playwright once those commands
+exist. The root `standalone` job does not run builder steps. A private GitHub Release tarball is the distribution artifact;
 the package is not published to a public registry. The host applications are not
 switched to this artifact by this release. B1a adds private `@parker2808/cms-builder`; B1b moves
-pure builder logic onto `./core` with host ports. Root `pnpm test` stays root-only. Run
+pure builder logic onto `./core` with host ports. Studio S2b adds `scripts/check-migrations.mjs`, an expand-only migration classifier that
+will be used in CI and the Production build (Part 10 P10-R3, P10-R4). Run `pnpm check:migrations` locally;
+fixtures and rule-tagged tests live under `scripts/check-migrations-fixtures/` and
+`scripts/check-migrations.test.mjs`. Shared MySQL/TiDB SQL lexing lives in `scripts/sql-tokenizer.mjs` and is reused by
+`scripts/check-migrations.mjs` for statement splitting and all comment-aware scanners;
+`checkMigrationSql` classifies from one `splitStatements` pass (no re-tokenize of reconstructed
+SQL), uses masked clause heads for `ADD` allow lists and real `ADD FOREIGN KEY` detection, and
+rejects executable comment bodies that contain `--` or `#`. Leftover narrow quote helper:
+`skipTableReference` in `check-migrations.mjs` (table name after `ALTER TABLE` only).
+The script accepts an optional migrations root path
+(default `prisma/migrations` when present).
+
+Root `pnpm test` stays root-only. Run
 `pnpm builder:lint`, `pnpm builder:typecheck`, `pnpm builder:test`, and `pnpm builder:build`
 after `pnpm build` (those root scripts invoke `pnpm build` first). `pnpm builder:build` runs
 `packages/builder/scripts/measure-builder.mjs` on `./core`, `./react`, and `./react/styles.css`
 gzip sizes (P1-N4 caps on core, react ESM/CJS, and CSS); root
 `measure-cms-core.mjs` caps stay root-only. `pnpm builder:measure` matches `pnpm builder:build` and runs the builder measure after tsup. CI
-standalone does not run builder steps yet (S2 `studio-gate` will cover `packages/builder`).
-`apps/studio` is a private Next.js workspace app (not in the root tarball). Run
-`pnpm studio:lint`, `pnpm studio:typecheck`, `pnpm studio:test`, and `pnpm studio:build`
-after the root package builds (`studio:*` scripts invoke `pnpm build` first).
+`standalone` does not run builder steps; `studio-gate` `gate` runs `pnpm builder:*` when
+Studio-related paths change. `apps/studio` is a private Next.js workspace app (not in the root
+tarball). Run `pnpm studio:lint`, `pnpm studio:typecheck`, `pnpm studio:test`, and
+`pnpm studio:build` after the root package builds (`studio:*` scripts invoke `pnpm build` first).
 
 `@parker2808/cms-core` exports independently built ESM/CJS subpaths:
 `./contracts`, `./engine`, `./tree`, `./react`, `./react/server`, `./release`,

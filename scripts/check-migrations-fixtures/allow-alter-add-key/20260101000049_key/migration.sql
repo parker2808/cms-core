@@ -1,0 +1,1 @@
+ALTER TABLE `Widget` ADD KEY `Widget_label_key` (`label`);

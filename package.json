@@ -91,6 +91,7 @@
     "build": "tsup && node scripts/measure-cms-core.mjs",
     "lint": "eslint .",
     "check:deps": "node scripts/check-deps.mjs && node --test scripts/check-deps.test.mjs",
+    "check:migrations": "node scripts/check-migrations.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "pnpm build && node --test test/*.test.mjs scripts/*.test.mjs",
     "builder:lint": "pnpm --filter ./packages/builder lint",

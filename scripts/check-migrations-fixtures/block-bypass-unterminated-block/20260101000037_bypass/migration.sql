@@ -1,0 +1,1 @@
+CREATE TABLE `a`(`x` INT); /* DROP TABLE `a`;
