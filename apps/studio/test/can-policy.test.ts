@@ -7,13 +7,13 @@ import {
   wouldRemoveLastActiveOwner,
 } from '../src/server/auth/invariants.ts';
 import {
+  type Action,
+  type AuthenticatedActor,
   buildPermissionMatrix,
   can,
   canForResolvedScope,
-  STUDIO_ACTIONS,
-  type Action,
-  type AuthenticatedActor,
   type Resource,
+  STUDIO_ACTIONS,
 } from '../src/server/auth/policy.ts';
 
 const PROJECT = 'proj_lilp';
@@ -207,7 +207,13 @@ test('P2-R16: owner remains and role change invariants', () => {
     { memberId: 'b', role: 'member' as const, status: 'active' as const },
   ];
   assert.equal(wouldRemoveLastActiveOwner(roster, 'b'), false);
-  assert.equal(wouldRemoveLastActiveOwner([roster[0]], 'a'), true);
+  assert.equal(
+    wouldRemoveLastActiveOwner(
+      [{ memberId: 'a', role: 'owner', status: 'active' }],
+      'a',
+    ),
+    true,
+  );
   assert.equal(memberCannotChangeOwnRole('x', 'x'), true);
   assert.equal(memberCannotChangeOwnRole('x', 'y'), false);
   assert.equal(onlyOwnerMayChangeRoles('owner'), true);
