@@ -1,10 +1,10 @@
 /**
  * @vitest-environment node
  */
+import { type BuilderState, reduceBuilderCommand } from '@parker2808/cms-builder/core';
 import { renderToString } from 'react-dom/server';
 import { expect, it } from 'vitest';
 
-import { type BuilderState, reduceBuilderCommand } from '../../core/canvas/commands';
 import { testHostCatalog, testHostRegistry } from '../test/host-fixtures';
 import { BuilderShell } from './BuilderShell';
 

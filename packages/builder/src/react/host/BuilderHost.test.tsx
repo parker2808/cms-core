@@ -1,7 +1,7 @@
+import type { BuilderDraftResponse } from '@parker2808/cms-builder/core';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import type { BuilderDraftResponse } from '../../core/autosave/transport';
 import { createDefaultTranslate } from '../messages/default-messages';
 import {
   createHostTestDraft,
@@ -147,7 +147,9 @@ it('announces a localized restore failure inside the active VI confirmation', as
   expect(await within(dialog).findByRole('alert')).toHaveTextContent(
     viHostMessages['host.versionConflict'],
   );
-  expect(within(dialog).getByRole('button', { name: 'Hủy' })).toHaveFocus();
+  await waitFor(() => {
+    expect(within(dialog).getByRole('button', { name: 'Hủy' })).toHaveFocus();
+  });
   expect(screen.queryByText('Raw server error')).toBeNull();
 });
 
@@ -444,6 +446,38 @@ it('does not offer recovery restore when canEdit is false', async () => {
   const recovery = await screen.findByRole('region', { name: 'Restore local edits' });
   expect(within(recovery).queryByRole('button', { name: 'Restore local edits' })).toBeNull();
   expect(document.querySelectorAll('[data-node-type="section"]')).toHaveLength(0);
+});
+
+it('hides the status-bar Retry control when canEdit is false during conflict', async () => {
+  const draft = createHostTestDraft();
+  vi.mocked(draft.load).mockResolvedValue({ mode: 'tree', revision: '8', tree: emptyTree });
+  vi.mocked(draft.save).mockRejectedValue({ status: 409 });
+  const { rerender } = render(
+    <BuilderHost pageKey="ideas" userId={10} ports={createHostTestPorts({ draft })} />,
+  );
+  await screen.findByText('Draft saved');
+  fireEvent.click(
+    within(screen.getByRole('complementary', { name: 'Components' })).getByRole('button', {
+      name: 'Section',
+    }),
+  );
+  await screen.findByText('Conflict · your edits are kept locally');
+  const hostActions = document.querySelector('.cms-builder-host-actions');
+  expect(hostActions).toBeInstanceOf(HTMLElement);
+  const actions = hostActions as HTMLElement;
+  expect(within(actions).getByRole('button', { name: 'Retry' })).toBeVisible();
+  rerender(
+    <BuilderHost
+      pageKey="ideas"
+      userId={10}
+      ports={createHostTestPorts({
+        draft,
+        permissions: { canEdit: false, canPublish: false, canRestore: false },
+      })}
+    />,
+  );
+  expect(within(actions).queryByRole('button', { name: 'Retry' })).toBeNull();
+  expect(within(actions).queryAllByRole('button', { name: 'Retry' })).toHaveLength(0);
 });
 
 it('hides retry and reload controls for read-only users while review is open', async () => {

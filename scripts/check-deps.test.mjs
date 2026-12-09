@@ -143,6 +143,16 @@ test('builder package rejects forbidden imports and allows cms-core subpaths', (
     ),
     [],
   );
+  const coreFile = join(builderRoot, 'src', 'core', 'index.ts');
+  assert.equal(
+    scanSource("import x from '@parker2808/cms-builder/core';", coreFile, builderRoot, checkBuilderSpecifier)
+      .length,
+    1,
+  );
+  assert.equal(
+    scanSource("import { useState } from 'react';", coreFile, builderRoot, checkBuilderSpecifier).length,
+    1,
+  );
   assert.equal(
     scanSource("import x from '../../apps/web';", file, builderRoot, checkBuilderSpecifier).length,
     1,

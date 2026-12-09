@@ -5,6 +5,16 @@
 Package version in `package.json` is `0.2.0` after S1e. Parker deferred git tag,
 `release-asset.yml` publish, and registry steps until the full Studio v2 plan is ready.
 
+- 9 Dec 2026 (B2d, review round 3): Hermetic packed consumer (tarball extract plus workspace
+  symlinks, no npm install), independent core cap check (`8715 === ceil(6972 x 1.25)`), dual-package
+  hazard assertion in consumer verify.
+- 9 Dec 2026 (B2d, review round 2): Fix react/CSS cap arithmetic (`ceil(measured x 1.25)`), remove
+  unused core singleton exports, strengthen externalization and packed-consumer tests
+  (`file:` peers, exports-map CSS resolve), and tighten `check-deps` for `src/core`.
+- 9 Dec 2026 (B2d): Externalize `@parker2808/cms-builder/core` from the `./react` bundle; add react
+  ESM/CJS and `react/styles.css` gzip caps in `measure-builder.mjs`; packed-tarball allowlist and
+  consumer tests (CSS, ESM and CJS); `check-deps` allows the builder self-reference from `./react`;
+  follow-up read-only and version-permission tests.
 - 9 Dec 2026 (B2c, review round 3): Read-only host tests for legacy activate, session handler guards,
   and hidden retry/reload controls; lazy `TreeHistory` ref init; layers selection regression.
 - 9 Dec 2026 (B2c, review round 2): Gate host mutations on `permissions.canEdit` (recovery apply,

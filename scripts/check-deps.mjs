@@ -59,6 +59,11 @@ function isBuilderTestSourceFile(file, packageRoot) {
   return relativePath.startsWith(reactTestDir) || relativePath.includes(`${sep}${reactTestDir}`);
 }
 
+function isBuilderCoreSourceFile(file, packageRoot) {
+  const relativePath = relative(packageRoot, file);
+  return relativePath === `src${sep}core` || relativePath.startsWith(`src${sep}core${sep}`);
+}
+
 export function checkBuilderSpecifier(specifier, file, packageRoot) {
   if (specifier.startsWith('node:')) return null;
   if (specifier === 'next-intl' || specifier.startsWith('next-intl/')) {
@@ -68,6 +73,12 @@ export function checkBuilderSpecifier(specifier, file, packageRoot) {
     return HOST_PREFIX_FAILURE(specifier, file);
   }
   if (specifier.startsWith('@parker2808/')) {
+    if (specifier === '@parker2808/cms-builder/core') {
+      if (isBuilderCoreSourceFile(file, packageRoot)) {
+        return `${file}: core must not import @parker2808/cms-builder/core`;
+      }
+      return null;
+    }
     if (!specifier.startsWith('@parker2808/cms-core/')) {
       return HOST_PREFIX_FAILURE(specifier, file);
     }
@@ -75,6 +86,9 @@ export function checkBuilderSpecifier(specifier, file, packageRoot) {
   }
   if (!specifier.startsWith('.')) {
     const bare = specifier.split('/')[0];
+    if (isBuilderCoreSourceFile(file, packageRoot) && (bare === 'react' || bare === 'react-dom')) {
+      return `${file}: core must not import ${specifier}`;
+    }
     if (isBuilderTestSourceFile(file, packageRoot)) {
       if (
         BUILDER_BARE_IMPORTS.has(bare) ||

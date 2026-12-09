@@ -1,3 +1,15 @@
+import type { BuilderCommand } from '@parker2808/cms-builder/core';
+import type { PaletteKind } from '@parker2808/cms-builder/core';
+import {
+  children,
+  type Destination,
+  findNode,
+  insertNode,
+  outline,
+  validDestinations,
+} from '@parker2808/cms-builder/core';
+import { navigateOutline, visibleOutline } from '@parker2808/cms-builder/core';
+import { newNode, paletteKinds } from '@parker2808/cms-builder/core';
 import type { TreeNode } from '@parker2808/cms-core/tree';
 import {
   type KeyboardEvent,
@@ -9,18 +21,6 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import type { BuilderCommand } from '../../core/canvas/commands';
-import {
-  children,
-  type Destination,
-  findNode,
-  insertNode,
-  outline,
-  validDestinations,
-} from '../../core/canvas/model';
-import { navigateOutline, visibleOutline } from '../../core/layers/keyboard';
-import type { PaletteKind } from '../../core/palette/catalog';
-import { newNode, paletteKinds } from '../../core/palette/catalog';
 import {
   useBuilderBlockMeta,
   useBuilderI18n,

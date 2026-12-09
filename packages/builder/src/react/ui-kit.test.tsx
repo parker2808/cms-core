@@ -190,18 +190,11 @@ it('does not close and reopen the AlertDialog when a parent re-renders', () => {
   showModalSpy.mockRestore();
 });
 
-it('calls onOpenChange once when Escape closes the default Sheet', () => {
+it('invokes onOpenChange once when Escape and cancel both fire on an open default Sheet', () => {
   const onOpenChange = vi.fn();
   function Demo() {
-    const [open, setOpen] = useState(true);
     return (
-      <Sheet
-        open={open}
-        onOpenChange={(next) => {
-          onOpenChange(next);
-          setOpen(next);
-        }}
-      >
+      <Sheet open onOpenChange={onOpenChange}>
         <SheetContent aria-label="Properties">
           <SheetTitle>Properties</SheetTitle>
         </SheetContent>
@@ -209,23 +202,18 @@ it('calls onOpenChange once when Escape closes the default Sheet', () => {
     );
   }
   render(<Demo />);
-  dismissDialogWithEscape(screen.getByRole('dialog', { name: 'Properties' }));
+  const dialog = screen.getByRole('dialog', { name: 'Properties' });
+  dismissDialogWithEscape(dialog);
   expect(onOpenChange).toHaveBeenCalledTimes(1);
   expect(onOpenChange).toHaveBeenCalledWith(false);
+  expect(dialog).toHaveAttribute('open');
 });
 
-it('calls onOpenChange once when Escape closes the default AlertDialog', () => {
+it('invokes onOpenChange once when Escape and cancel both fire on an open default AlertDialog', () => {
   const onOpenChange = vi.fn();
   function Demo() {
-    const [open, setOpen] = useState(true);
     return (
-      <AlertDialog
-        open={open}
-        onOpenChange={(next) => {
-          onOpenChange(next);
-          setOpen(next);
-        }}
-      >
+      <AlertDialog open onOpenChange={onOpenChange}>
         <AlertDialogContent>
           <AlertDialogTitle>Restore draft</AlertDialogTitle>
         </AlertDialogContent>
@@ -233,9 +221,11 @@ it('calls onOpenChange once when Escape closes the default AlertDialog', () => {
     );
   }
   render(<Demo />);
-  dismissDialogWithEscape(screen.getByRole('alertdialog'));
+  const dialog = screen.getByRole('alertdialog');
+  dismissDialogWithEscape(dialog);
   expect(onOpenChange).toHaveBeenCalledTimes(1);
   expect(onOpenChange).toHaveBeenCalledWith(false);
+  expect(dialog).toHaveAttribute('open');
 });
 
 it('allows a second Escape after a controlled host vetoes close', async () => {

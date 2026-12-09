@@ -20,9 +20,9 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   trial pack) merged on `main`. B2a (`./react` foundation and `PropertiesPanel`) merged on `main`
   (`#36`). B2b (`BuilderShell` compound layout, shell CSS, kit Sheet inspector, Escape once on
   default modals) merged on `main` (`#37`). B2c (`BuilderHost`, `BuilderVersionActions`, host
-  session ports, version and recovery tests; review round 3 adds mutation-backed read-only guard tests)
-  is on `feat/builder-b2c-host` (PR #38). S2 through
-  S11 are not dispatched.
+  session ports, version and recovery tests) merged on `main` (`#38`). B2d (react gzip caps, CSS
+  export proof, hermetic packed consumer, packed file list, core externalized from `./react`)
+  is in review round 3 on `feat/builder-b2d-caps-pack` (PR #39). S2 through S11 are not dispatched.
   `./release` and `./blocks/server`
   are server runtime only (remark/rehype deps are not browser bundled). `./release` helpers
   including `createDeliveryClient` and `verifyWebhook` are server runtime only, not for browser or

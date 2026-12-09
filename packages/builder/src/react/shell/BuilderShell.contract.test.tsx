@@ -1,10 +1,10 @@
 import '../styles.css';
 
+import { type BuilderState,reduceBuilderCommand } from '@parker2808/cms-builder/core';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, expect, it } from 'vitest';
 
-import { type BuilderState,reduceBuilderCommand } from '../../core/canvas/commands';
 import { createDefaultTranslate } from '../messages/default-messages';
 import { testHostCatalog, testHostComponentLabelsVi, testHostRegistry } from '../test/host-fixtures';
 import { defaultUiKit } from '../ui/default-ui-kit';

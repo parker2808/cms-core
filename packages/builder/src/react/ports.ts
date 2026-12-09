@@ -1,3 +1,12 @@
+import type {
+  ActivateBuilderDraft,
+  BuilderDraftResponse,
+  LoadBuilderDraft,
+  PublishBuilderDraft,
+  RestoreBuilderVersion,
+  SaveBuilderDraft,
+} from '@parker2808/cms-builder/core';
+import type { BlockCatalog, BuilderPorts, RecoveryStorage } from '@parker2808/cms-builder/core';
 import type { DraftTransport } from '@parker2808/cms-core/tree';
 import type {
   ButtonHTMLAttributes,
@@ -7,16 +16,6 @@ import type {
   Ref,
   TextareaHTMLAttributes,
 } from 'react';
-
-import type {
-  ActivateBuilderDraft,
-  BuilderDraftResponse,
-  LoadBuilderDraft,
-  PublishBuilderDraft,
-  RestoreBuilderVersion,
-  SaveBuilderDraft,
-} from '../core/autosave/transport';
-import type { BlockCatalog, BuilderPorts, RecoveryStorage } from '../core/ports';
 
 export type BuilderLocale = 'en' | 'vi';
 

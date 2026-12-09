@@ -1,3 +1,8 @@
+import type { BuilderState } from '@parker2808/cms-builder/core';
+import { commitProperty } from '@parker2808/cms-builder/core';
+import { newNode } from '@parker2808/cms-builder/core';
+import { propertyFields } from '@parker2808/cms-builder/core';
+import { mergeBuilderRegistry } from '@parker2808/cms-builder/core';
 import {
   applyTreeOperation,
   createTreeHistory,
@@ -13,11 +18,6 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import type { BuilderState } from '../core/canvas/commands';
-import { commitProperty } from '../core/history/adapter';
-import { newNode } from '../core/palette/catalog';
-import { propertyFields } from '../core/properties/editor-model';
-import { mergeBuilderRegistry } from '../core/properties/registry';
 import { PropertiesPanel, type PropertyDraft } from './PropertiesPanel';
 import {
   BLOCK_REGISTRY,

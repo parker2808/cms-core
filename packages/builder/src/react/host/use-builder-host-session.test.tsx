@@ -203,6 +203,34 @@ it('blocks reload when canEdit is false during review', async () => {
   expect(JSON.stringify(result.current.state.document)).toBe(documentBefore);
 });
 
+it('does not call draft.publish when canPublish is false despite a saved active draft', async () => {
+  const { result, draft } = renderSession({
+    canEdit: true,
+    canPublish: false,
+    canRestore: true,
+  });
+  await waitFor(() => expect(result.current.mode).toBe('active'));
+  await waitFor(() => expect(result.current.status).toBe('saved'));
+  await act(async () => {
+    await result.current.changeVersion('publish');
+  });
+  expect(draft.publish).not.toHaveBeenCalled();
+});
+
+it('does not call draft.restore when canRestore is false despite a saved active draft', async () => {
+  const { result, draft } = renderSession({
+    canEdit: true,
+    canPublish: true,
+    canRestore: false,
+  });
+  await waitFor(() => expect(result.current.mode).toBe('active'));
+  await waitFor(() => expect(result.current.status).toBe('saved'));
+  await act(async () => {
+    await result.current.changeVersion('restore', 3);
+  });
+  expect(draft.restore).not.toHaveBeenCalled();
+});
+
 it('blocks property edits and mutating composition when canEdit is false', async () => {
   const { result } = renderSession(readOnlyPermissions);
   await waitFor(() => expect(result.current.mode).toBe('active'));

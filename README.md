@@ -16,7 +16,7 @@ call the repository private.
 | Path | Package | Role |
 | --- | --- | --- |
 | `.` | `@parker2808/cms-core` | Contracts, engine, tree, release, React server/client subpaths; packed release artifact |
-| `packages/builder` | `@parker2808/cms-builder` (private) | Builder package; `./core` logic, B2c `./react` UI (`BuilderHost`, `BuilderShell`, `PropertiesPanel`, nine default kit components, 21 `BuilderUiKit` slots) |
+| `packages/builder` | `@parker2808/cms-builder` (private) | Builder package; `./core` logic and `./react` UI (`BuilderHost`, `BuilderShell`, `PropertiesPanel`, `./react/styles.css`, measured gzip caps on core, react, and CSS) |
 | `apps/studio` | private | Studio app, not published |
 
 Public subpaths: `./contracts`, `./engine`, `./tree`, `./react`, `./react/server`,

@@ -13,7 +13,10 @@
     "isolatedModules": true,
     "resolveJsonModule": true,
     "verbatimModuleSyntax": true,
-    "jsx": "react-jsx"
+    "jsx": "react-jsx",
+    "paths": {
+      "@parker2808/cms-builder/core": ["./src/core/index.ts"]
+    }
   },
   "include": ["src", "vitest.config.ts", "test/setup-vitest.ts"]
 }

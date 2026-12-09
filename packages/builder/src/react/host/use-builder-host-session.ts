@@ -1,5 +1,16 @@
 'use client';
 
+import type { BuilderCommand } from '@parker2808/cms-builder/core';
+import type { CompositionResult } from '@parker2808/cms-builder/core';
+import { clearRecovery, readRecovery, recoveryKey, writeRecovery } from '@parker2808/cms-builder/core';
+import {
+  activateBuilderDraft,
+  publishBuilderDraft,
+  readActiveBuilderDraft,
+  restoreBuilderVersion,
+  saveBuilderDraft,
+} from '@parker2808/cms-builder/core';
+import { commitComposition, commitProperty } from '@parker2808/cms-builder/core';
 import {
   type AutosaveState,
   type BuilderDraftSnapshot,
@@ -15,17 +26,6 @@ import {
 } from '@parker2808/cms-core/tree';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
-import { clearRecovery, readRecovery, recoveryKey, writeRecovery } from '../../core/autosave/recovery';
-import {
-  activateBuilderDraft,
-  publishBuilderDraft,
-  readActiveBuilderDraft,
-  restoreBuilderVersion,
-  saveBuilderDraft,
-} from '../../core/autosave/transport';
-import type { BuilderCommand } from '../../core/canvas/commands';
-import type { CompositionResult } from '../../core/canvas/model';
-import { commitComposition, commitProperty } from '../../core/history/adapter';
 import type { PropertyDraft } from '../context/builder-context';
 import type { BuilderHostInputPorts, BuilderTranslate } from '../ports';
 import { canonicalTree, editableTarget, readOnline, subscribeOnline } from './host-utils';
