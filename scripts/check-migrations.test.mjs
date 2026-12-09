@@ -44,6 +44,14 @@ const passingFixtures = [
   ['P10-R3: allows comment-only migration.sql with no DDL', 'allow-comments-only'],
   ['P10-R3: allows nullable ADD COLUMN named key', 'allow-add-nullable-key'],
   ['P10-R3: allows ALTER TABLE ADD KEY', 'allow-alter-add-key'],
+  [
+    'P10-R3: allows ADD COLUMN parenthesized nullable mix (P2 parenthesized)',
+    'allow-add-paren-nullable-mix',
+  ],
+  [
+    'P10-R3: allows ADD parenthesized NOT NULL with DEFAULT (P2 parenthesized)',
+    'allow-add-paren-not-null-with-default',
+  ],
 ];
 
 for (const [title, name] of passingFixtures) {
@@ -175,6 +183,16 @@ const failingFixtures = [
     'block-not-null-after-index',
     NOT_NULL_RULE,
   ],
+  [
+    'P10-R3: blocks ADD COLUMN parenthesized NOT NULL with sibling DEFAULT (P2)',
+    'block-add-paren-not-null-sibling-column',
+    NOT_NULL_RULE,
+  ],
+  [
+    'P10-R3: blocks ADD parenthesized NOT NULL with sibling DEFAULT (P2)',
+    'block-add-paren-not-null-sibling',
+    NOT_NULL_RULE,
+  ],
 ];
 
 for (const [title, name, pattern] of failingFixtures) {
@@ -223,6 +241,26 @@ test('P10-R3: clause probes use SET_NOT_NULL rule on masked ADD COLUMN (P1-R2)',
     'ALTER TABLE `Widget` ADD UNIQUE KEY `u`(`a`);',
     'ALTER TABLE `Widget` ADD COLUMN `key` VARCHAR(191) NULL;',
     'ALTER TABLE `Widget` ADD COLUMN `key` VARCHAR(191) NOT NULL DEFAULT \'\';',
+  ];
+  for (const sql of allowed) {
+    const result = checkMigrationSql(sql, 'probe');
+    assert.equal(result.ok, true, result.message ?? sql);
+  }
+});
+
+test('P10-R3: parenthesized ADD column list uses SET_NOT_NULL per column (P2)', () => {
+  const blocked = [
+    'ALTER TABLE `t` ADD COLUMN (`a` INT NOT NULL, `b` INT DEFAULT 1);',
+    'ALTER TABLE `t` ADD (`a` INT NOT NULL, `b` INT DEFAULT 1);',
+  ];
+  for (const sql of blocked) {
+    const result = checkMigrationSql(sql, 'probe');
+    assert.equal(result.ok, false, sql);
+    assert.match(result.message, NOT_NULL_RULE, sql);
+  }
+  const allowed = [
+    'ALTER TABLE `t` ADD COLUMN (`a` INT NULL, `b` INT DEFAULT 1);',
+    'ALTER TABLE `t` ADD (`a` INT NOT NULL DEFAULT 0);',
   ];
   for (const sql of allowed) {
     const result = checkMigrationSql(sql, 'probe');

@@ -290,13 +290,90 @@ function clauseHeadIsAddIndexOrKey(clause) {
   return false;
 }
 
+function hasDefaultKeyword(masked) {
+  return /\bDEFAULT\s/i.test(masked);
+}
+
+function columnSpecIsNotNullWithoutDefault(spec) {
+  const masked = maskQuotedRegions(normalizeStatement(spec));
+  if (!/\bNOT\s+NULL\b/i.test(masked)) return false;
+  if (hasDefaultKeyword(masked)) return false;
+  return true;
+}
+
+function looksLikeColumnSpec(spec) {
+  const masked = maskQuotedRegions(normalizeStatement(spec));
+  return /^(?:`[^`]*`|"[^"]*"|'[^']*'|\w+)\b/i.test(masked.trim());
+}
+
+/**
+ * @returns {string | null | undefined} inner list, null if not ADD (COLUMN)? (...), undefined if unclosed
+ */
+function tryAddParenthesizedColumnListInner(clause) {
+  const normalized = normalizeStatement(clause);
+  if (clauseHeadIsAddIndexOrKey(normalized)) {
+    return null;
+  }
+  const masked = maskQuotedRegions(normalized);
+  if (!/^\s*ADD\s+(?:COLUMN\s+)?\(/i.test(masked)) {
+    return null;
+  }
+  const addPrefix = /^\s*ADD\s+(?:COLUMN\s+)?/i.exec(normalized);
+  if (!addPrefix) return null;
+  let i = addPrefix[0].length;
+  while (i < normalized.length && /\s/.test(normalized[i])) i++;
+  if (normalized[i] !== '(') return null;
+  const start = i + 1;
+  let depth = 1;
+  i++;
+  while (i < normalized.length && depth > 0) {
+    const ch = normalized[i];
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const r = scanDelimiter(normalized, i, ch, ch);
+      i = r.end;
+      continue;
+    }
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth === 0) {
+        return normalized.slice(start, i);
+      }
+    }
+    i++;
+  }
+  return undefined;
+}
+
+function classifyAddParenthesizedColumnList(clause) {
+  const inner = tryAddParenthesizedColumnListInner(clause);
+  if (inner === null) return null;
+  if (inner === undefined) {
+    return { kind: 'disallowed' };
+  }
+  const parts = splitTopLevelCommas(inner);
+  if (parts.length === 0) {
+    return { kind: 'disallowed' };
+  }
+  for (const part of parts) {
+    if (!looksLikeColumnSpec(part)) {
+      return { kind: 'disallowed' };
+    }
+    if (columnSpecIsNotNullWithoutDefault(part)) {
+      return { kind: 'blocked', rule: 'SET_NOT_NULL' };
+    }
+  }
+  return { kind: 'allowed' };
+}
+
 function clauseIsAddNotNullWithoutDefault(clause) {
   if (!/\bADD\b/i.test(clause)) return false;
   if (containsForeignKey(clause)) return false;
   if (clauseHeadIsAddIndexOrKey(clause)) return false;
+  if (tryAddParenthesizedColumnListInner(clause) !== null) return false;
   const masked = maskQuotedRegions(normalizeStatement(clause));
   if (!/\bNOT\s+NULL\b/i.test(masked)) return false;
-  if (/\bDEFAULT\b/i.test(masked)) return false;
+  if (hasDefaultKeyword(masked)) return false;
   return true;
 }
 
@@ -323,6 +400,10 @@ function classifyAlterClause(clause) {
     return { kind: 'allowed' };
   }
   if (/\bADD\b/i.test(normalized)) {
+    const parenList = classifyAddParenthesizedColumnList(clause);
+    if (parenList !== null) {
+      return parenList;
+    }
     if (clauseIsAddNotNullWithoutDefault(normalized)) {
       return { kind: 'blocked', rule: 'SET_NOT_NULL' };
     }
