@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (Studio S2b, review round 2): Harden migration classifier (fail-closed
+  comments, per-clause ALTER checks, bypass regression fixtures).
 - 10 Dec 2026 (Studio S2b): Add `scripts/check-migrations.mjs` expand migration
   classifier with per-rule fixtures and `pnpm check:migrations` (Part 10 P10-R3,
   P10-R4).

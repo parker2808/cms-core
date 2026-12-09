@@ -22,6 +22,12 @@ function runCli(migrationsRoot) {
   });
 }
 
+function assertFailure(result, expectedSubstring) {
+  assert.equal(result.ok, false);
+  assert.equal(result.failures.length, 1, result.failures?.join('\n'));
+  assert.match(result.failures[0], expectedSubstring);
+}
+
 const passingFixtures = [
   ['P10-R3: allows CREATE TABLE expand migration', 'allow-create-table'],
   ['P10-R3: allows ADD nullable column', 'allow-add-nullable'],
@@ -42,31 +48,112 @@ for (const [title, name] of passingFixtures) {
 }
 
 const failingFixtures = [
-  ['P10-R3: blocks DROP', 'block-drop'],
-  ['P10-R3: blocks RENAME', 'block-rename'],
-  ['P10-R3: blocks MODIFY column type', 'block-modify'],
-  ['P10-R3: blocks CHANGE column type', 'block-change'],
-  ['P10-R3: blocks ADD NOT NULL without DEFAULT', 'block-not-null-no-default'],
-  ['P10-R3: blocks ALTER COLUMN SET NOT NULL', 'block-alter-set-not-null'],
-  ['P10-R3: blocks TRUNCATE', 'block-truncate'],
-  ['P10-R3: blocks DELETE data migration', 'block-delete'],
-  ['P10-R3: blocks UPDATE data migration', 'block-update'],
-  ['P10-R4: rejects ADD FOREIGN KEY without fk-check comment', 'block-fk-missing-check'],
-  ['P10-R4: rejects fk-check value other than empty', 'block-fk-check-other'],
-  ['P10-R3: fails unparseable SQL', 'block-unparseable'],
-  ['P10-R3: rejects statements outside the allow list', 'block-disallowed-insert'],
+  ['P10-R3: blocks DROP', 'block-drop', /blocked DROP \(P10-R3/],
+  ['P10-R3: blocks RENAME', 'block-rename', /blocked RENAME/],
+  ['P10-R3: blocks MODIFY column type', 'block-modify', /blocked column type change MODIFY\/CHANGE/],
+  ['P10-R3: blocks CHANGE column type', 'block-change', /blocked column type change MODIFY\/CHANGE/],
+  [
+    'P10-R3: blocks ADD NOT NULL without DEFAULT',
+    'block-not-null-no-default',
+    /blocked NOT NULL without DEFAULT/,
+  ],
+  ['P10-R3: blocks ALTER COLUMN SET NOT NULL', 'block-alter-set-not-null', /blocked NOT NULL without DEFAULT/],
+  ['P10-R3: blocks TRUNCATE', 'block-truncate', /blocked TRUNCATE/],
+  ['P10-R3: blocks DELETE data migration', 'block-delete', /blocked DELETE data migration/],
+  ['P10-R3: blocks UPDATE data migration', 'block-update', /blocked UPDATE data migration/],
+  [
+    'P10-R4: rejects ADD FOREIGN KEY without fk-check comment',
+    'block-fk-missing-check',
+    /ADD FOREIGN KEY requires -- fk-check: empty/,
+  ],
+  [
+    'P10-R4: rejects fk-check value other than empty',
+    'block-fk-check-other',
+    /-- fk-check must be "empty" when present/,
+  ],
+  ['P10-R3: fails unparseable SQL', 'block-unparseable', /migration SQL is not parseable/],
+  [
+    'P10-R3: rejects statements outside the allow list',
+    'block-disallowed-insert',
+    /statement not in the expand allow list/,
+  ],
+  [
+    'P10-R3: blocks DROP hidden in MySQL executable comment (P1-1)',
+    'block-bypass-mysql-exec-comment',
+    /blocked DROP \(P10-R3/,
+  ],
+  [
+    'P10-R3: blocks DROP hidden in TiDB executable comment (P1-1)',
+    'block-bypass-tidb-exec-comment',
+    /blocked DROP \(P10-R3/,
+  ],
+  [
+    'P10-R3: blocks NOT NULL spliced with block comment (P1-2)',
+    'block-bypass-comment-splice-not-null',
+    /blocked NOT NULL without DEFAULT/,
+  ],
+  [
+    'P10-R3: blocks comma-separated ADD NOT NULL with allowed sibling (P1-3)',
+    'block-bypass-comma-not-null-sibling',
+    /blocked NOT NULL without DEFAULT/,
+  ],
+  [
+    'P10-R3: blocks ADD NOT NULL with COMMENT default word (P1-3)',
+    'block-bypass-not-null-comment-literal',
+    /blocked NOT NULL without DEFAULT/,
+  ],
+  [
+    'P10-R3: blocks ADD INDEX then ADD NOT NULL in one ALTER (P1-3)',
+    'block-bypass-comma-index-then-not-null',
+    /blocked NOT NULL without DEFAULT/,
+  ],
+  [
+    'P10-R3: blocks ADD NOT NULL before ADD FOREIGN KEY without note (P1-3)',
+    'block-bypass-comma-not-null-then-fk',
+    /blocked NOT NULL without DEFAULT/,
+  ],
+  [
+    'P10-R3: fails unterminated block comment (P2-4)',
+    'block-bypass-unterminated-block',
+    /migration SQL is not parseable \(unclosed delimiter\)/,
+  ],
+  [
+    'P10-R3: blocks NOT NULL with MySQL hash comment (P2-5)',
+    'block-bypass-hash-comment-not-null',
+    /blocked NOT NULL without DEFAULT/,
+  ],
+  [
+    'P10-R3: blocks NOT NULL with backtick identifier (P2-5)',
+    'block-bypass-backtick-not-null',
+    /blocked NOT NULL without DEFAULT/,
+  ],
+  [
+    'P10-R3: blocks RENAME spliced with block comment (P1-2)',
+    'block-bypass-rename-comment-splice',
+    /blocked RENAME/,
+  ],
+  [
+    'P10-R4: rejects fk-check note inside block comment (P3-8)',
+    'block-fk-check-in-block-comment',
+    /ADD FOREIGN KEY requires -- fk-check: empty/,
+  ],
 ];
 
-for (const [title, name] of failingFixtures) {
+for (const [title, name, pattern] of failingFixtures) {
   test(title, () => {
     const result = checkMigrationsRoot(fixturePath(name));
-    assert.equal(result.ok, false);
-    assert.ok(result.failures.length > 0);
+    assertFailure(result, pattern);
     const cli = runCli(fixturePath(name));
     assert.notEqual(cli.status, 0, 'expected non-zero exit');
-    assert.match(cli.stderr, /Migration classifier failed/);
+    assert.match(cli.stderr, pattern);
   });
 }
+
+test('P10-R3: migration directory without migration.sql fails (P3-9)', () => {
+  const result = checkMigrationsRoot(fixturePath('block-missing-migration-sql'));
+  assert.equal(result.ok, false);
+  assert.match(result.failures.join('\n'), /missing migration\.sql in migration directory/);
+});
 
 test('P10-R3: missing migrations root passes (no pending migrations)', () => {
   const emptyDir = mkdtempSync(join(tmpdir(), 'cms-migrations-empty-'));

@@ -1,0 +1,1 @@
+ALTER TABLE `Widget` ADD `c` INT, RENAME/**/COLUMN `x` TO `y`;
