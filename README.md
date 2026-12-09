@@ -79,6 +79,15 @@ pnpm test
 pnpm build
 ```
 
+Studio app (`apps/studio`, private, not packed in the root tarball):
+
+```sh
+pnpm studio:lint
+pnpm studio:typecheck
+pnpm studio:test
+pnpm studio:build
+```
+
 Pull requests and `main` run `release-gate.yml` (`standalone`) and `studio-gate.yml`
 (`studio-gate-result` is the required Studio check once enabled on the branch rule). Details:
 [docs/agent-rules.md](docs/agent-rules.md).

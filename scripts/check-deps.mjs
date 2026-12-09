@@ -16,6 +16,8 @@ function isHostOrMonorepoSpecifier(specifier) {
   return (
     specifier === 'lil.p' ||
     specifier.startsWith('lil.p/') ||
+    specifier === 'lil-p' ||
+    specifier.startsWith('lil-p/') ||
     specifier.startsWith('@portfolio/') ||
     specifier.startsWith('@/') ||
     specifier.startsWith('apps/') ||
@@ -102,6 +104,27 @@ export function checkBuilderSpecifier(specifier, file, packageRoot) {
       return HOST_PREFIX_FAILURE(specifier, file);
     }
     return null;
+  }
+  return relativeEscape(specifier, file, packageRoot);
+}
+
+const STUDIO_BARE_IMPORTS = new Set(['next', 'react', 'react-dom']);
+
+export function checkStudioSpecifier(specifier, file, packageRoot) {
+  if (specifier.startsWith('node:')) return null;
+  if (isHostOrMonorepoSpecifier(specifier)) {
+    return HOST_PREFIX_FAILURE(specifier, file);
+  }
+  if (specifier.startsWith('@parker2808/')) {
+    if (specifier === '@parker2808/cms-core' || !specifier.startsWith('@parker2808/cms-core/')) {
+      return HOST_PREFIX_FAILURE(specifier, file);
+    }
+    return null;
+  }
+  if (!specifier.startsWith('.')) {
+    const bare = specifier.split('/')[0];
+    if (STUDIO_BARE_IMPORTS.has(bare)) return null;
+    return HOST_PREFIX_FAILURE(specifier, file);
   }
   return relativeEscape(specifier, file, packageRoot);
 }
@@ -193,6 +216,42 @@ function checkBuilderManifest(manifest) {
   return failures;
 }
 
+function checkStudioManifest(manifest) {
+  const failures = [];
+  for (const section of [
+    'dependencies',
+    'devDependencies',
+    'peerDependencies',
+    'optionalDependencies',
+  ]) {
+    for (const [name, version] of Object.entries(manifest[section] ?? {})) {
+      if (name === 'lil.p' || name.startsWith('lil.p/') || name === 'lil-p' || name.startsWith('lil-p/')) {
+        failures.push(`${section}: package-specific dependency ${name}`);
+        continue;
+      }
+      if (name.startsWith('@portfolio/')) {
+        failures.push(`${section}: package-specific dependency ${name}`);
+        continue;
+      }
+      if (name === '@parker2808/cms-core') {
+        if (section === 'dependencies' && version === 'workspace:*') continue;
+        if (version.startsWith('workspace:') || version.startsWith('link:') || version.startsWith('file:')) {
+          failures.push(`${section}: package-specific dependency ${name}`);
+        }
+        continue;
+      }
+      if (name.startsWith('@parker2808/')) {
+        failures.push(`${section}: package-specific dependency ${name}`);
+        continue;
+      }
+      if (version.startsWith('workspace:') || version.startsWith('link:') || version.startsWith('file:')) {
+        failures.push(`${section}: package-specific dependency ${name}`);
+      }
+    }
+  }
+  return failures;
+}
+
 function scanPackageTree(packageRoot, checkFn) {
   const failures = [];
   const roots = ['src', 'test', 'scripts'];
@@ -214,12 +273,46 @@ function scanPackageTree(packageRoot, checkFn) {
   return failures;
 }
 
+function scanStudioTree(packageRoot, checkFn) {
+  const failures = [];
+  const roots = ['app', 'src', 'test'];
+  const pending = roots
+    .map((directory) => join(packageRoot, directory))
+    .filter((directory) => existsSync(directory));
+  while (pending.length) {
+    const directory = pending.pop();
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const file = join(directory, entry.name);
+      if (entry.isDirectory()) pending.push(file);
+      else if (entry.isFile() && /\.[cm]?[jt]sx?$/.test(entry.name)) {
+        failures.push(
+          ...scanSource(readFileSync(file, 'utf8'), file, packageRoot, checkFn),
+        );
+      }
+    }
+  }
+  return failures;
+}
+
 export function checkDependencies(packageRoot = root, policy = 'cms-core') {
   const manifest = JSON.parse(readFileSync(join(packageRoot, 'package.json'), 'utf8'));
-  const manifestFailures =
-    policy === 'builder' ? checkBuilderManifest(manifest) : checkCmsCoreManifest(manifest);
-  const checkFn = policy === 'builder' ? checkBuilderSpecifier : checkCmsCoreSpecifier;
-  return [...manifestFailures, ...scanPackageTree(packageRoot, checkFn)];
+  let manifestFailures;
+  let checkFn;
+  if (policy === 'builder') {
+    manifestFailures = checkBuilderManifest(manifest);
+    checkFn = checkBuilderSpecifier;
+  } else if (policy === 'studio') {
+    manifestFailures = checkStudioManifest(manifest);
+    checkFn = checkStudioSpecifier;
+  } else {
+    manifestFailures = checkCmsCoreManifest(manifest);
+    checkFn = checkCmsCoreSpecifier;
+  }
+  const sourceFailures =
+    policy === 'studio'
+      ? scanStudioTree(packageRoot, checkFn)
+      : scanPackageTree(packageRoot, checkFn);
+  return [...manifestFailures, ...sourceFailures];
 }
 
 export function checkAllDependencyBoundaries(workspaceRoot = root) {
@@ -227,6 +320,10 @@ export function checkAllDependencyBoundaries(workspaceRoot = root) {
   const builderRoot = join(workspaceRoot, 'packages/builder');
   if (existsSync(join(builderRoot, 'package.json'))) {
     targets.push({ dir: builderRoot, policy: 'builder' });
+  }
+  const studioRoot = join(workspaceRoot, 'apps/studio');
+  if (existsSync(join(studioRoot, 'package.json'))) {
+    targets.push({ dir: studioRoot, policy: 'studio' });
   }
   const failures = [];
   for (const { dir, policy } of targets) {

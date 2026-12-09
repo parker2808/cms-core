@@ -44,7 +44,9 @@ after `pnpm build` (those root scripts invoke `pnpm build` first). `pnpm builder
 gzip sizes (P1-N4 caps on core, react ESM/CJS, and CSS); root
 `measure-cms-core.mjs` caps stay root-only. `pnpm builder:measure` matches `pnpm builder:build` and runs the builder measure after tsup. CI
 `standalone` does not run builder steps; `studio-gate` `gate` runs `pnpm builder:*` when
-Studio-related paths change.
+Studio-related paths change. `apps/studio` is a private Next.js workspace app (not in the root
+tarball). Run `pnpm studio:lint`, `pnpm studio:typecheck`, `pnpm studio:test`, and
+`pnpm studio:build` after the root package builds (`studio:*` scripts invoke `pnpm build` first).
 
 `@parker2808/cms-core` exports independently built ESM/CJS subpaths:
 `./contracts`, `./engine`, `./tree`, `./react`, `./react/server`, `./release`,

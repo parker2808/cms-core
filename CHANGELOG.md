@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (S2a): Add `apps/studio` Next.js 16 workspace skeleton, extend `check:deps` for
+  `apps/studio`, structured server log helper, and save-time duplicate slot validation via
+  `@parker2808/cms-core/blocks` (`prepareSlotsForRender`) and `@parker2808/cms-core/tree` (`readTree`).
 - 10 Dec 2026 (Studio S2c fix round 2, PR #43): Harden `studio-gate.yml` change detection
   (fail-closed missing base, `git cat-file`, `--no-renames` and `-z` diff), pin zizmor tarball
   sha256 without GitHub API, scope zizmor to `studio-gate.yml`, `persist-credentials: false` on

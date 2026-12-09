@@ -28,10 +28,11 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   comment-aware scanners (draft PR supersedes blocked `#40`, branch
   `feat/studio-s2b2-check-migrations-tokenizer`; fix round 2 on draft PR #42 hardens masked ALTER
   heads, single-pass statement classification, and executable-comment fail-closed rules; merged as
-  `#42` on `main`). S2a (`apps/studio` workspace skeleton) is open and not merged. S2c adds
-  `studio-gate.yml` and `studio-gate-result` with gate steps for commands that exist on `main`
-  today; Studio app CI, Prisma validate, TiDB jobs, and Playwright land in later S2 PRs. Remaining S2
-  deliverables and S3 through S11 are not fully dispatched.
+  `#42` on `main`). S2a (`apps/studio` workspace skeleton) is open on draft PR #41 (main merged
+  into branch). S2c adds `studio-gate.yml` and `studio-gate-result` with gate steps for commands
+  that exist on `main` today (merged as `#43`); Studio app CI, Prisma validate, TiDB jobs, and
+  Playwright land in later S2 PRs. Remaining S2 deliverables and S3 through S11 are not fully
+  dispatched.
   `./release` and `./blocks/server`
   are server runtime only (remark/rehype deps are not browser bundled). `./release` helpers
   including `createDeliveryClient` and `verifyWebhook` are server runtime only, not for browser or

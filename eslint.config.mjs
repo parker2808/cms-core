@@ -12,6 +12,7 @@ export default tseslint.config(
       'graphify-out/**',
       '**/next-env.d.ts',
       'packages/builder/**',
+      'apps/studio/**',
     ],
   },
   eslint.configs.recommended,

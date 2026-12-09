@@ -98,7 +98,11 @@
     "builder:typecheck": "pnpm build && pnpm --filter ./packages/builder typecheck",
     "builder:test": "pnpm build && pnpm --filter ./packages/builder test",
     "builder:build": "pnpm build && pnpm --filter ./packages/builder build",
-    "builder:measure": "pnpm build && pnpm --filter ./packages/builder build"
+    "builder:measure": "pnpm build && pnpm --filter ./packages/builder build",
+    "studio:lint": "pnpm --filter @parker2808/cms-studio lint",
+    "studio:typecheck": "pnpm --filter @parker2808/cms-studio typecheck",
+    "studio:test": "pnpm build && pnpm --filter @parker2808/cms-studio test",
+    "studio:build": "pnpm build && pnpm --filter @parker2808/cms-studio build"
   },
   "peerDependencies": {
     "react": "^19.0.0",

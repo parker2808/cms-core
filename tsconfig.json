@@ -15,5 +15,5 @@
     "verbatimModuleSyntax": true
   },
   "include": ["src"],
-  "exclude": ["packages/builder"]
+  "exclude": ["packages/builder", "apps/studio"]
 }
