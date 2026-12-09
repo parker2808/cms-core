@@ -11,6 +11,7 @@ import {
   checkMigrationsRoot,
   runCheckMigrationsCli,
 } from './check-migrations.mjs';
+import { hasUnclosedDelimiters, splitStatements, stripSqlComments, tokenizeSql } from './sql-tokenizer.mjs';
 
 const NOT_NULL_RULE = /blocked NOT NULL without DEFAULT \(expand classifier\)/;
 
@@ -55,6 +56,18 @@ const passingFixtures = [
   [
     'P10-R3: allows DEFAULT with double-dash arithmetic and line comments (P2 lexer)',
     'allow-double-dash-arithmetic-comment',
+  ],
+  [
+    'P10-R3: allows apostrophe in string without fake statement merge (P10-R3 splitter)',
+    'allow-split-string-apostrophe-semicolon',
+  ],
+  [
+    'P10-R3: allows semicolon inside line comment without statement split (P10-R3 splitter)',
+    'allow-comment-semicolon-no-split',
+  ],
+  [
+    'P10-R3: allows nested executable comment unwrap in statement split (P10-R3 splitter)',
+    'allow-nested-executable-comment-split',
   ],
 ];
 
@@ -262,6 +275,31 @@ const failingFixtures = [
     'block-bypass-hash-in-string-not-null',
     NOT_NULL_RULE,
   ],
+  [
+    'P10-R3: blocks UPDATE after apostrophe in double-dash comment fakes merge (P10-R3 splitter)',
+    'block-split-dash-comment-apostrophe',
+    /blocked UPDATE data migration/,
+  ],
+  [
+    'P10-R3: blocks UPDATE after apostrophe in hash comment fakes merge (P10-R3 splitter)',
+    'block-split-hash-comment-apostrophe',
+    /blocked UPDATE data migration/,
+  ],
+  [
+    'P10-R3: blocks UPDATE after apostrophe in block comment fakes merge (P10-R3 splitter)',
+    'block-split-block-comment-apostrophe',
+    /blocked UPDATE data migration/,
+  ],
+  [
+    'P10-R3: blocks UPDATE after ADD INDEX when comment split was wrong (P10-R3 splitter)',
+    'block-split-index-then-update',
+    /blocked UPDATE data migration/,
+  ],
+  [
+    'P10-R3: blocks INSERT after CREATE TABLE when statements merged (P10-R3 splitter)',
+    'block-split-create-then-insert',
+    /statement not in the expand allow list/,
+  ],
 ];
 
 for (const [title, name, pattern] of failingFixtures) {
@@ -404,4 +442,89 @@ test('P10-R3: shared MySQL lexer probes for dash comments and quoted literals (P
     const result = checkMigrationSql(sql, 'probe');
     assert.equal(result.ok, true, result.message ?? sql);
   }
+});
+
+function referenceSplitOnTokenizerCodeSemicolons(sql) {
+  const statements = [];
+  let current = '';
+  for (const token of tokenizeSql(sql)) {
+    if (token.kind === 'code') {
+      const text = token.text ?? '';
+      let from = 0;
+      for (let j = 0; j < text.length; j++) {
+        if (text[j] === ';') {
+          current += text.slice(from, j);
+          const trimmed = current.trim();
+          if (trimmed) statements.push(trimmed);
+          current = '';
+          from = j + 1;
+        }
+      }
+      current += text.slice(from);
+      continue;
+    }
+    if (token.kind === 'string' || token.kind === 'identifier') {
+      current += token.raw ?? '';
+    }
+  }
+  const tail = current.trim();
+  if (tail) statements.push(tail);
+  return statements;
+}
+
+function mulberry32(seed) {
+  let t = seed >>> 0;
+  return () => {
+    t += 0x6d2b79f5;
+    let r = Math.imul(t ^ (t >>> 15), 1 | t);
+    r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function fuzzSqlPiece(rand) {
+  const pieces = [
+    'CREATE TABLE t (a INT)',
+    'ALTER TABLE t ADD COLUMN b INT NULL',
+    "-- it is\n",
+    '# hash\n',
+    '/* block */',
+    "DEFAULT 'don''t'",
+    'DEFAULT "a;\\"b"',
+    '`id`',
+    '/*!50000 ADD */',
+    '/*T![auto] x */',
+    ';',
+    "'",
+    '"',
+    '`',
+    '\\',
+    '--',
+    '/*',
+    '*/',
+  ];
+  const count = 1 + Math.floor(rand() * 4);
+  let out = '';
+  for (let i = 0; i < count; i++) {
+    out += pieces[Math.floor(rand() * pieces.length)];
+  }
+  return out;
+}
+
+test('P10-R3: statement splitter matches tokenizer code semicolons seeded fuzz (P10-R3 splitter)', () => {
+  const rand = mulberry32(0x5a2b1c3d);
+  const iterations = 12_000;
+  const start = Date.now();
+  for (let n = 0; n < iterations; n++) {
+    const sql = fuzzSqlPiece(rand);
+    const a = splitStatements(sql);
+    const b = referenceSplitOnTokenizerCodeSemicolons(sql);
+    assert.deepEqual(a, b, `mismatch at iteration ${n}: ${JSON.stringify(sql).slice(0, 120)}`);
+    const stripped = stripSqlComments(sql);
+    if (stripped.ok) {
+      assert.equal(hasUnclosedDelimiters(stripped.sql), false, `unclosed after strip at ${n}`);
+    }
+  }
+  const elapsed = Date.now() - start;
+  assert.ok(elapsed < 15_000, `fuzz too slow: ${elapsed}ms`);
 });

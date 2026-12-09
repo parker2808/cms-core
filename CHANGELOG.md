@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (Studio S2b2, supersedes PR #40): Add `scripts/sql-tokenizer.mjs` as the single
+  MySQL/TiDB SQL tokenizer for the migration classifier; statement splitting and all
+  comment-aware scanners (`hasUnclosedDelimiters`, `stripSqlComments`,
+  `walkSqlOutsideLiterals`, `statementHasFkCheckEmpty`) use it so apostrophes inside
+  comments cannot merge statements; regression fixtures and seeded fuzz tests for P10-R3
+  splitter rules.
 - 10 Dec 2026 (Studio S2b, final lexer delta): Share MySQL line-comment and quoted-literal
   helpers across migration classifier scanners; treat `--` as a comment only when followed by
   whitespace, a control character, or EOF (so `1--1` stays code); backslash escapes in strings;

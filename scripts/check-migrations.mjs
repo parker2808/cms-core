@@ -3,6 +3,18 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import {
+  hasUnclosedDelimiters,
+  maskQuotedRegions,
+  skipQuotedAt,
+  splitRawStatements,
+  splitStatements,
+  splitTopLevelCommas,
+  statementHasFkCheckEmpty as tokenizerStatementHasFkCheckEmpty,
+  stripSqlComments,
+  walkSqlOutsideLiterals,
+} from './sql-tokenizer.mjs';
+
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(scriptDir, '..');
 const defaultMigrationsRoot = join(repoRoot, 'prisma', 'migrations');
@@ -10,256 +22,7 @@ const defaultMigrationsRoot = join(repoRoot, 'prisma', 'migrations');
 const FK_CHECK_EMPTY_LINE = /^\s*--\s*fk-check:\s*empty\s*$/i;
 const FK_CHECK_LINE_VALUE = /^\s*--\s*fk-check:\s*(\S+)\s*$/i;
 
-function isMariaDbBlockComment(sql, i) {
-  return (
-    sql[i] === '/' &&
-    sql[i + 1] === '*' &&
-    sql[i + 2] === 'M' &&
-    sql[i + 3] === '!'
-  );
-}
-
-function isExecutableBlockComment(sql, i) {
-  if (sql[i] !== '/' || sql[i + 1] !== '*') return false;
-  if (isMariaDbBlockComment(sql, i)) return false;
-  if (sql[i + 2] === '!') return true;
-  return sql[i + 2] === 'T' && sql[i + 3] === '!';
-}
-
-/**
- * @returns {{ ok: true, bodyStart: number, end: number } | { ok: false, message: string }}
- */
-function locateExecutableCommentBody(sql, i) {
-  let pos = i + 2;
-  if (sql[pos] === '!') {
-    pos++;
-    while (pos < sql.length && /\d/.test(sql[pos])) pos++;
-  } else if (sql[pos] === 'T' && sql[pos + 1] === '!') {
-    pos += 2;
-    if (sql[pos] === '[') {
-      pos++;
-      while (pos < sql.length && sql[pos] !== ']') pos++;
-      if (pos < sql.length) pos++;
-    }
-  } else {
-    return { ok: false, message: 'not an executable block comment' };
-  }
-  const bodyStart = pos;
-  while (pos < sql.length && !(sql[pos] === '*' && sql[pos + 1] === '/')) pos++;
-  if (pos >= sql.length) {
-    return { ok: false, message: 'unclosed block comment' };
-  }
-  return { ok: true, bodyStart, end: pos + 2 };
-}
-
-function isMysqlDoubleDashLineComment(sql, i) {
-  if (sql[i] !== '-' || sql[i + 1] !== '-') return false;
-  const next = sql[i + 2];
-  if (next === undefined) return true;
-  const code = next.charCodeAt(0);
-  if (code <= 32) return true;
-  return false;
-}
-
-/**
- * @returns {{ skipped: true, line: string, start: number, end: number } | { skipped: false }}
- */
-function trySkipMysqlLineComment(sql, i) {
-  if (sql[i] === '#') {
-    const start = i;
-    while (i < sql.length && sql[i] !== '\n') i++;
-    return { skipped: true, line: sql.slice(start, i), start, end: i };
-  }
-  if (isMysqlDoubleDashLineComment(sql, i)) {
-    const start = i;
-    while (i < sql.length && sql[i] !== '\n') i++;
-    return { skipped: true, line: sql.slice(start, i), start, end: i };
-  }
-  return { skipped: false };
-}
-
-function scanSqlQuoted(sql, i) {
-  const openChar = sql[i];
-  const useBackslashEscape = openChar === "'" || openChar === '"';
-  let pos = i + 1;
-  while (pos < sql.length) {
-    const ch = sql[pos];
-    if (useBackslashEscape && ch === '\\') {
-      pos += 2;
-      if (pos > sql.length) break;
-      continue;
-    }
-    if (ch === openChar) {
-      if (sql[pos + 1] === openChar) {
-        pos += 2;
-        continue;
-      }
-      return { closed: true, end: pos + 1 };
-    }
-    pos++;
-  }
-  return { closed: false, end: pos };
-}
-
-/** Shared lexer walk for code outside quotes and MySQL line comments (not block comments). */
-function walkSqlOutsideLiteralsAndLineComments(sql, visitor) {
-  let i = 0;
-  while (i < sql.length) {
-    const ch = sql[i];
-    if (ch === "'" || ch === '"' || ch === '`') {
-      const r = scanSqlQuoted(sql, i);
-      if (!r.closed) visitor.onUnclosedQuote?.(ch);
-      i = r.end;
-      continue;
-    }
-    const lineComment = trySkipMysqlLineComment(sql, i);
-    if (lineComment.skipped) {
-      visitor.onLineComment?.(lineComment.line);
-      i = lineComment.end;
-      continue;
-    }
-    if (ch === '/' && sql[i + 1] === '*') {
-      const start = i;
-      const executable = isExecutableBlockComment(sql, i);
-      i += 2;
-      while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i++;
-      if (i >= sql.length) {
-        visitor.onUnclosedBlockComment?.();
-      } else {
-        i += 2;
-      }
-      visitor.onBlockComment?.(sql.slice(start, i), { executable });
-      continue;
-    }
-    visitor.onCode?.(ch, i);
-    i++;
-  }
-}
-
-function scanDelimiter(sql, i, openChar, closeChar) {
-  if (openChar !== closeChar || sql[i] !== openChar) {
-    return scanSqlQuoted(sql, i);
-  }
-  return scanSqlQuoted(sql, i);
-}
-
-function hasUnclosedDelimiters(sql) {
-  let unclosed = false;
-  walkSqlOutsideLiteralsAndLineComments(sql, {
-    onUnclosedQuote() {
-      unclosed = true;
-    },
-    onUnclosedBlockComment() {
-      unclosed = true;
-    },
-  });
-  return unclosed;
-}
-
-/**
- * @returns {{ ok: true, sql: string } | { ok: false, message: string }}
- */
-function stripSqlComments(sql) {
-  let out = '';
-  let i = 0;
-  while (i < sql.length) {
-    if (sql[i] === "'" || sql[i] === '"' || sql[i] === '`') {
-      const quote = sql[i];
-      out += quote;
-      const r = scanSqlQuoted(sql, i);
-      out += sql.slice(i + 1, r.end);
-      if (!r.closed) {
-        const label =
-          quote === "'"
-            ? 'unclosed single-quoted string'
-            : quote === '"'
-              ? 'unclosed double-quoted string'
-              : 'unclosed backtick identifier';
-        return { ok: false, message: label };
-      }
-      i = r.end;
-      continue;
-    }
-    const lineComment = trySkipMysqlLineComment(sql, i);
-    if (lineComment.skipped) {
-      i = lineComment.end;
-      continue;
-    }
-    if (sql[i] === '/' && sql[i + 1] === '*') {
-      if (isMariaDbBlockComment(sql, i)) {
-        return { ok: false, message: 'mariaDB executable comment' };
-      }
-      if (isExecutableBlockComment(sql, i)) {
-        const located = locateExecutableCommentBody(sql, i);
-        if (!located.ok) return located;
-        out += ' ';
-        const body = sql.slice(located.bodyStart, located.end - 2);
-        const inner = stripSqlComments(body);
-        if (!inner.ok) return inner;
-        out += inner.sql;
-        out += ' ';
-        i = located.end;
-        continue;
-      }
-      out += ' ';
-      i += 2;
-      while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i++;
-      if (i >= sql.length) {
-        return { ok: false, message: 'unclosed block comment' };
-      }
-      i += 2;
-      continue;
-    }
-    out += sql[i++];
-  }
-  return { ok: true, sql: out };
-}
-
-function splitStatements(sql) {
-  const statements = [];
-  let current = '';
-  let i = 0;
-  while (i < sql.length) {
-    const ch = sql[i];
-    if (ch === "'") {
-      current += ch;
-      const r = scanDelimiter(sql, i, "'", "'");
-      current += sql.slice(i + 1, r.end);
-      i = r.end;
-      continue;
-    }
-    if (ch === '"') {
-      current += ch;
-      const r = scanDelimiter(sql, i, '"', '"');
-      current += sql.slice(i + 1, r.end);
-      i = r.end;
-      continue;
-    }
-    if (ch === '`') {
-      current += ch;
-      const r = scanDelimiter(sql, i, '`', '`');
-      current += sql.slice(i + 1, r.end);
-      i = r.end;
-      continue;
-    }
-    if (ch === ';') {
-      const trimmed = current.trim();
-      if (trimmed) statements.push(trimmed);
-      current = '';
-      i++;
-      continue;
-    }
-    current += ch;
-    i++;
-  }
-  const tail = current.trim();
-  if (tail) statements.push(tail);
-  return statements;
-}
-
-function splitRawStatements(sql) {
-  return splitStatements(sql);
-}
+export { splitStatements, splitRawStatements } from './sql-tokenizer.mjs';
 
 function normalizeStatement(stmt) {
   return stmt.replace(/\s+/g, ' ').trim();
@@ -267,75 +30,6 @@ function normalizeStatement(stmt) {
 
 function containsForeignKey(stmt) {
   return /\bFOREIGN\s+KEY\b/i.test(stmt);
-}
-
-function splitTopLevelCommas(segment) {
-  const parts = [];
-  let current = '';
-  let depth = 0;
-  let i = 0;
-  while (i < segment.length) {
-    const ch = segment[i];
-    if (ch === "'") {
-      const r = scanDelimiter(segment, i, "'", "'");
-      current += segment.slice(i, r.end);
-      i = r.end;
-      continue;
-    }
-    if (ch === '"') {
-      const r = scanDelimiter(segment, i, '"', '"');
-      current += segment.slice(i, r.end);
-      i = r.end;
-      continue;
-    }
-    if (ch === '`') {
-      const r = scanDelimiter(segment, i, '`', '`');
-      current += segment.slice(i, r.end);
-      i = r.end;
-      continue;
-    }
-    if (ch === '(') {
-      depth++;
-      current += ch;
-      i++;
-      continue;
-    }
-    if (ch === ')') {
-      depth--;
-      current += ch;
-      i++;
-      continue;
-    }
-    if (ch === ',' && depth === 0) {
-      const t = current.trim();
-      if (t) parts.push(t);
-      current = '';
-      i++;
-      continue;
-    }
-    current += ch;
-    i++;
-  }
-  const tail = current.trim();
-  if (tail) parts.push(tail);
-  return parts;
-}
-
-function maskQuotedRegions(sql) {
-  let out = '';
-  let i = 0;
-  while (i < sql.length) {
-    const ch = sql[i];
-    if (ch === "'" || ch === '"' || ch === '`') {
-      const r = scanDelimiter(sql, i, ch, ch);
-      out += ' '.repeat(r.end - i);
-      i = r.end;
-      continue;
-    }
-    out += ch;
-    i++;
-  }
-  return out;
 }
 
 function clauseHeadIsAddIndexOrKey(clause) {
@@ -393,8 +87,7 @@ function tryAddParenthesizedColumnListInner(clause) {
   while (i < normalized.length && depth > 0) {
     const ch = normalized[i];
     if (ch === "'" || ch === '"' || ch === '`') {
-      const r = scanDelimiter(normalized, i, ch, ch);
-      i = r.end;
+      i = skipQuotedAt(normalized, i);
       continue;
     }
     if (ch === '(') depth++;
@@ -558,69 +251,6 @@ function classifyStatement(stmt) {
   return { kind: 'unparseable' };
 }
 
-function walkSqlOutsideLiterals(sql, visitor) {
-  walkSqlOutsideLiteralsAndLineComments(sql, {
-    onLineComment(line) {
-      visitor.onLineComment(line);
-    },
-    onCode(ch) {
-      visitor.onCode(ch);
-    },
-    onBlockComment(slice, info) {
-      if (info.executable) {
-        for (const ch of slice) visitor.onCode(ch);
-      }
-    },
-  });
-}
-
-function statementHasFkCheckEmpty(rawStmt) {
-  if (!containsForeignKey(rawStmt)) {
-    return true;
-  }
-
-  let sawEmpty = false;
-  let i = 0;
-  const len = rawStmt.length;
-
-  while (i < len) {
-    while (i < len && /\s/.test(rawStmt[i])) i++;
-    if (i >= len) break;
-
-    const lineComment = trySkipMysqlLineComment(rawStmt, i);
-    if (lineComment.skipped) {
-      if (FK_CHECK_EMPTY_LINE.test(lineComment.line)) sawEmpty = true;
-      i = lineComment.end;
-      if (i < len && rawStmt[i] === '\n') i++;
-      continue;
-    }
-
-    if (rawStmt[i] === '/' && rawStmt[i + 1] === '*') {
-      if (isExecutableBlockComment(rawStmt, i)) {
-        return false;
-      }
-      i += 2;
-      while (i < len && !(rawStmt[i] === '*' && rawStmt[i + 1] === '/')) i++;
-      i += 2;
-      continue;
-    }
-
-    if (rawStmt[i] === "'" || rawStmt[i] === '"' || rawStmt[i] === '`') {
-      const r = scanSqlQuoted(rawStmt, i);
-      i = r.end;
-      continue;
-    }
-
-    const rest = rawStmt.slice(i);
-    if (/^ALTER\s+TABLE\b/i.test(rest)) {
-      return sawEmpty;
-    }
-    return false;
-  }
-
-  return false;
-}
-
 function validateFkCheckComments(sql, migrationLabel) {
   const badValues = [];
   walkSqlOutsideLiterals(sql, {
@@ -709,7 +339,7 @@ export function checkMigrationSql(sql, migrationLabel = 'migration') {
       return { ok: false, message: blockedMessage(migrationLabel, kind.rule), rule: kind.rule };
     }
     if (kind.kind === 'foreign_key') {
-      if (!statementHasFkCheckEmpty(rawStmt)) {
+      if (!tokenizerStatementHasFkCheckEmpty(rawStmt, containsForeignKey, FK_CHECK_EMPTY_LINE)) {
         return {
           ok: false,
           message: `${migrationLabel}: ADD FOREIGN KEY requires -- fk-check: empty (P10-R4)`,
