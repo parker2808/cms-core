@@ -8,7 +8,6 @@ import {
   maskQuotedRegions,
   skipQuotedAt,
   splitRawStatements,
-  splitStatements,
   splitTopLevelCommas,
   statementHasFkCheckEmpty as tokenizerStatementHasFkCheckEmpty,
   stripSqlComments,
@@ -22,7 +21,7 @@ const defaultMigrationsRoot = join(repoRoot, 'prisma', 'migrations');
 const FK_CHECK_EMPTY_LINE = /^\s*--\s*fk-check:\s*empty\s*$/i;
 const FK_CHECK_LINE_VALUE = /^\s*--\s*fk-check:\s*(\S+)\s*$/i;
 
-export { splitStatements, splitRawStatements } from './sql-tokenizer.mjs';
+export { splitRawStatements, splitStatements } from './sql-tokenizer.mjs';
 
 function normalizeStatement(stmt) {
   return stmt.replace(/\s+/g, ' ').trim();
