@@ -22,11 +22,14 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   default modals) merged on `main` (`#37`). B2c (`BuilderHost`, `BuilderVersionActions`, host
   session ports, version and recovery tests) merged on `main` (`#38`). B2d (react gzip caps, CSS
   export proof, hermetic packed consumer, packed file list, core externalized from `./react`)
-  is in review round 3 on `feat/builder-b2d-caps-pack` (PR #39). S2 Studio shell: S2b2 and S2c
-  merged on `main`; S2a (`apps/studio` skeleton) held in PR #41; S2d (`can()` and auth/ops Prisma
-  schema) fix round 2 on draft PR #44 (`feat/studio-s2d-can-schema`) stacked on #41; S2d2 (TiDB CI and Vercel
-  migrate script) and S2h (Auth.js adapter spike) follow. S3 through S11 are not dispatched.
-  First auth migration uses `relationMode = "prisma"` until the S2 TiDB foreign-key spike is recorded.
+  merged on `main` (`#39`). Studio v2 phase S2 is in progress: S0, S1, B1, and B2 merged on
+  `main`; S2b2 (`scripts/sql-tokenizer.mjs`, migration classifier hardening) merged as `#42`;
+  S2a (`apps/studio` workspace skeleton) merged as `#41` (`55504cf` squash on `main`); S2c
+  (`studio-gate.yml`, `studio-gate-result`) merged as `#43`. S2d (`can()` and auth/ops Prisma
+  schema) fix round 2 on draft PR #44 (`feat/studio-s2d-can-schema`, base `main` after merge);
+  S2d2 (TiDB CI and Vercel migrate script) and S2h (Auth.js adapter spike) follow. S3 through
+  S11 are not dispatched. First auth migration uses `relationMode = "prisma"` until the S2 TiDB
+  foreign-key spike is recorded.
   `./release` and `./blocks/server`
   are server runtime only (remark/rehype deps are not browser bundled). `./release` helpers
   including `createDeliveryClient` and `verifyWebhook` are server runtime only, not for browser or
@@ -39,6 +42,8 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 ## 9. Verification and handoff
 
 - Local gate: frozen `pnpm install`, `pnpm typecheck`, `pnpm lint`, `pnpm check:deps`, `pnpm test`, `pnpm build`, and `git diff --check` from the repository root (see [AGENTS.md](AGENTS.md)).
-- CI: `.github/workflows/release-gate.yml` mirrors the root package gate; `release-asset.yml` publishes the private tarball on tagged releases.
+- CI: `.github/workflows/release-gate.yml` (`standalone`) mirrors the root package gate;
+  `.github/workflows/studio-gate.yml` adds `changes`, conditional `gate`, and required
+  `studio-gate-result`; `release-asset.yml` publishes the private tarball on tagged releases.
 - `pnpm test` runs `pnpm build` then `node --test` over `test/*.test.mjs` and `scripts/*.test.mjs`, including packed-export assertions. The package gate is unchanged. Studio adds its own gate: typecheck, lint, unit tests, tests against a disposable local database, and Playwright against a production build. Local Playwright runs on the Mac use Chrome with `--use-mock-keychain` and `--password-store=basic`. Production migrations for Studio run only from the Vercel production build via `prisma migrate deploy` when `VERCEL_ENV=production` and `VERCEL_GIT_COMMIT_REF=main`, after the expand classifier (never for previews). Agents never run migrations and never connect to a production database.
 - Never read `~/.config/cms-core/db.env` or any `.env` file; never connect agents to a production database.

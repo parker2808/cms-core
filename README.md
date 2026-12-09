@@ -74,6 +74,7 @@ pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm lint
 pnpm check:deps
+pnpm check:migrations
 pnpm test
 pnpm build
 ```
@@ -89,7 +90,9 @@ pnpm studio:prisma:validate
 pnpm check:migrations
 ```
 
-Release gate and package distribution detail: [docs/agent-rules.md](docs/agent-rules.md).
+Pull requests and `main` run `release-gate.yml` (`standalone`) and `studio-gate.yml`
+(`studio-gate-result` is the required Studio check once enabled on the branch rule). Details:
+[docs/agent-rules.md](docs/agent-rules.md).
 
 Optional theme import: [docs/neutral-default-theme.md](docs/neutral-default-theme.md).
 
