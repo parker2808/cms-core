@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (Studio S2b, review round 3): Classify ADD INDEX/KEY only from masked
+  clause heads so ADD COLUMN NOT NULL cannot bypass via key/index identifiers or literals.
 - 10 Dec 2026 (Studio S2b, review round 2): Harden migration classifier (fail-closed
   comments, per-clause ALTER checks, bypass regression fixtures).
 - 10 Dec 2026 (Studio S2b): Add `scripts/check-migrations.mjs` expand migration

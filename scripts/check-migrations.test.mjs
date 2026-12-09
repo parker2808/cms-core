@@ -6,7 +6,13 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { checkMigrationsRoot, runCheckMigrationsCli } from './check-migrations.mjs';
+import {
+  checkMigrationSql,
+  checkMigrationsRoot,
+  runCheckMigrationsCli,
+} from './check-migrations.mjs';
+
+const NOT_NULL_RULE = /blocked NOT NULL without DEFAULT \(expand classifier\)/;
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const fixturesRoot = join(scriptDir, 'check-migrations-fixtures');
@@ -36,6 +42,8 @@ const passingFixtures = [
   ['P10-R3: allows ALTER TABLE ADD INDEX', 'allow-alter-add-index'],
   ['P10-R4: allows ADD FOREIGN KEY with fk-check empty', 'allow-fk-empty'],
   ['P10-R3: allows comment-only migration.sql with no DDL', 'allow-comments-only'],
+  ['P10-R3: allows nullable ADD COLUMN named key', 'allow-add-nullable-key'],
+  ['P10-R3: allows ALTER TABLE ADD KEY', 'allow-alter-add-key'],
 ];
 
 for (const [title, name] of passingFixtures) {
@@ -137,6 +145,36 @@ const failingFixtures = [
     'block-fk-check-in-block-comment',
     /ADD FOREIGN KEY requires -- fk-check: empty/,
   ],
+  [
+    'P10-R3: blocks ADD COLUMN `key` NOT NULL (masked clause head P1-R2)',
+    'block-not-null-column-key',
+    NOT_NULL_RULE,
+  ],
+  [
+    'P10-R3: blocks ADD COLUMN `index` NOT NULL (masked clause head P1-R2)',
+    'block-not-null-column-index',
+    NOT_NULL_RULE,
+  ],
+  [
+    'P10-R3: blocks ADD NOT NULL PRIMARY KEY column (masked clause head P1-R2)',
+    'block-not-null-primary-key-column',
+    NOT_NULL_RULE,
+  ],
+  [
+    'P10-R3: blocks ADD NOT NULL UNIQUE KEY column (masked clause head P1-R2)',
+    'block-not-null-unique-key-column',
+    NOT_NULL_RULE,
+  ],
+  [
+    'P10-R3: blocks ADD NOT NULL with COMMENT key literal (masked clause head P1-R2)',
+    'block-not-null-comment-key',
+    NOT_NULL_RULE,
+  ],
+  [
+    'P10-R3: blocks ADD NOT NULL AFTER index column (masked clause head P1-R2)',
+    'block-not-null-after-index',
+    NOT_NULL_RULE,
+  ],
 ];
 
 for (const [title, name, pattern] of failingFixtures) {
@@ -163,4 +201,31 @@ test('P10-R3: missing migrations root passes (no pending migrations)', () => {
 test('check:migrations entry runs the classifier script', () => {
   const passing = runCli(fixturePath('allow-create-table'));
   assert.equal(passing.status, 0);
+});
+
+test('P10-R3: clause probes use SET_NOT_NULL rule on masked ADD COLUMN (P1-R2)', () => {
+  const blocked = [
+    'ALTER TABLE `Setting` ADD COLUMN `key` VARCHAR(191) NOT NULL;',
+    'ALTER TABLE `T` ADD COLUMN `index` INTEGER NOT NULL;',
+    'ALTER TABLE `t` ADD COLUMN `a` INT NOT NULL PRIMARY KEY;',
+    'ALTER TABLE `t` ADD COLUMN `a` INT NOT NULL UNIQUE KEY;',
+    "ALTER TABLE `t` ADD COLUMN `a` INT NOT NULL COMMENT 'key';",
+    'ALTER TABLE `t` ADD COLUMN `a` INT NOT NULL AFTER `index`;',
+  ];
+  for (const sql of blocked) {
+    const result = checkMigrationSql(sql, 'probe');
+    assert.equal(result.ok, false, sql);
+    assert.match(result.message, NOT_NULL_RULE, sql);
+  }
+  const allowed = [
+    'ALTER TABLE `Widget` ADD INDEX `i`(`a`);',
+    'ALTER TABLE `Widget` ADD KEY `k`(`a`);',
+    'ALTER TABLE `Widget` ADD UNIQUE KEY `u`(`a`);',
+    'ALTER TABLE `Widget` ADD COLUMN `key` VARCHAR(191) NULL;',
+    'ALTER TABLE `Widget` ADD COLUMN `key` VARCHAR(191) NOT NULL DEFAULT \'\';',
+  ];
+  for (const sql of allowed) {
+    const result = checkMigrationSql(sql, 'probe');
+    assert.equal(result.ok, true, result.message ?? sql);
+  }
 });

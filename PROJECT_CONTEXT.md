@@ -24,7 +24,8 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   export proof, hermetic packed consumer, packed file list, core externalized from `./react`)
   merged on `main` (`#39`). Studio v2 phase S2 is in progress: S2b adds
   `scripts/check-migrations.mjs` (expand migration classifier with fixtures; PR draft
-  `feat/studio-s2b-check-migrations`). S2a (workspace skeleton), remaining S2
+  `#40` on `feat/studio-s2b-check-migrations`, round 3 masks ADD INDEX/KEY clause heads).
+  S2a (workspace skeleton), remaining S2
   deliverables, and S3 through S11 are not fully dispatched.
   `./release` and `./blocks/server`
   are server runtime only (remark/rehype deps are not browser bundled). `./release` helpers

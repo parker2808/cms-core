@@ -274,13 +274,27 @@ function maskQuotedRegions(sql) {
   return out;
 }
 
+function clauseHeadIsAddIndexOrKey(clause) {
+  const masked = maskQuotedRegions(normalizeStatement(clause));
+  if (
+    /^\s*ADD\s+(CONSTRAINT\s+\S+\s+)?(UNIQUE\s+|FULLTEXT\s+|SPATIAL\s+)?(INDEX|KEY)\b/i.test(masked)
+  ) {
+    return true;
+  }
+  if (/^\s*ADD\s+PRIMARY\s+KEY\b/i.test(masked)) {
+    return true;
+  }
+  if (/^\s*ADD\s+CONSTRAINT\s+\S+\s+UNIQUE\b/i.test(masked)) {
+    return true;
+  }
+  return false;
+}
+
 function clauseIsAddNotNullWithoutDefault(clause) {
   if (!/\bADD\b/i.test(clause)) return false;
   if (containsForeignKey(clause)) return false;
-  if (/\b(INDEX|KEY)\b/i.test(clause) && /\bADD\s+(UNIQUE\s+)?(INDEX|KEY)\b/i.test(clause)) {
-    return false;
-  }
-  const masked = maskQuotedRegions(clause);
+  if (clauseHeadIsAddIndexOrKey(clause)) return false;
+  const masked = maskQuotedRegions(normalizeStatement(clause));
   if (!/\bNOT\s+NULL\b/i.test(masked)) return false;
   if (/\bDEFAULT\b/i.test(masked)) return false;
   return true;
@@ -305,7 +319,7 @@ function classifyAlterClause(clause) {
   if (containsForeignKey(normalized)) {
     return { kind: 'foreign_key' };
   }
-  if (/\bADD\b/i.test(normalized) && /\b(INDEX|KEY)\b/i.test(normalized)) {
+  if (clauseHeadIsAddIndexOrKey(normalized)) {
     return { kind: 'allowed' };
   }
   if (/\bADD\b/i.test(normalized)) {
