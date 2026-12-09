@@ -70,7 +70,11 @@ const VERIFY_SCRIPT = [
   '',
   'const coreEsmNs = await import("@parker2808/cms-builder/core");',
   'const coreCjsNs = require("@parker2808/cms-builder/core");',
-  'assert.notStrictEqual(coreEsmNs, coreCjsNs, "dual package: ESM and CJS core namespaces are not identical");',
+  'assert.notStrictEqual(',
+  '  coreEsmNs.reduceBuilderCommand,',
+  '  coreCjsNs.reduceBuilderCommand,',
+  '  "dual package: ESM and CJS core must not share one reduceBuilderCommand identity",',
+  ');',
   'assert.strictEqual(typeof coreEsmNs.reduceBuilderCommand, "function");',
   'assert.strictEqual(typeof coreCjsNs.reduceBuilderCommand, "function");',
   '',
@@ -199,20 +203,55 @@ function assembleHermeticConsumer({ scratchDirectory, builderTarball, coreTarbal
   return consumerDirectory;
 }
 
-function runConsumerVerify(consumerDirectory, { homeDirectory, extraEnv = {} } = {}) {
-  const emptyHome = homeDirectory ?? mkdtempSync(join(tmpdir(), 'cms-builder-home-'));
-  const poisonedNpmrc = join(emptyHome, '.npmrc');
-  writeFileSync(poisonedNpmrc, 'registry=http://127.0.0.1:9\n');
-  const env = {
+function createIsolatedToolEnv(homeDirectory) {
+  mkdirSync(homeDirectory, { recursive: true });
+  const userconfig = join(homeDirectory, '.npmrc');
+  writeFileSync(userconfig, '');
+  mkdirSync(join(homeDirectory, '.config'), { recursive: true });
+  mkdirSync(join(homeDirectory, '.cache'), { recursive: true });
+  return {
     PATH: process.env.PATH ?? '',
-    HOME: emptyHome,
-    USERPROFILE: emptyHome,
+    HOME: homeDirectory,
+    USERPROFILE: homeDirectory,
+    npm_config_userconfig: userconfig,
+    XDG_CONFIG_HOME: join(homeDirectory, '.config'),
+    XDG_CACHE_HOME: join(homeDirectory, '.cache'),
+    PNPM_HOME: join(homeDirectory, '.pnpm-home'),
+    COREPACK_ENABLE: '0',
+  };
+}
+
+function createPoisonedVerifyEnv(homeDirectory) {
+  const poisonedNpmrc = join(homeDirectory, '.npmrc');
+  writeFileSync(poisonedNpmrc, 'registry=http://127.0.0.1:9\n');
+  return {
+    ...createIsolatedToolEnv(homeDirectory),
     npm_config_userconfig: poisonedNpmrc,
     npm_config_registry: 'http://127.0.0.1:9',
     npm_config_offline: 'true',
     CMS_BUILDER_PACKED_FORBID_NPM: '1',
-    ...extraEnv,
   };
+}
+
+function runPnpmPack(cwd, packDestination, { homeDirectory, extraEnv = {} } = {}) {
+  const home = homeDirectory ?? mkdtempSync(join(tmpdir(), 'cms-builder-pack-home-'));
+  const env = { ...createIsolatedToolEnv(home), ...extraEnv };
+  try {
+    execFileSync('pnpm', ['pack', '--pack-destination', packDestination], {
+      cwd,
+      stdio: 'pipe',
+      env,
+    });
+  } finally {
+    if (!homeDirectory) {
+      rmSync(home, { recursive: true, force: true });
+    }
+  }
+}
+
+function runConsumerVerify(consumerDirectory, { homeDirectory, extraEnv = {} } = {}) {
+  const emptyHome = homeDirectory ?? mkdtempSync(join(tmpdir(), 'cms-builder-home-'));
+  const env = { ...createPoisonedVerifyEnv(emptyHome), ...extraEnv };
   try {
     execFileSync(process.execPath, ['verify.mjs'], {
       cwd: consumerDirectory,
@@ -259,20 +298,39 @@ test('packed builder tarball matches the dist allowlist', { timeout: 60_000 }, (
   }
 });
 
+function findInstallSpawnViolation(source) {
+  for (const match of source.matchAll(
+    /(?:execFileSync|execSync|exec|spawnSync|spawn)\s*\([^)]{0,240}\)/g,
+  )) {
+    const snippet = match[0];
+    if (!/(?:^|[^a-z])(?:npm|npx|pnpm|yarn)(?:[^a-z]|$)/.test(snippet)) {
+      continue;
+    }
+    if (/\b(?:install|add|ci)\b/i.test(snippet)) {
+      return snippet;
+    }
+    if (/\[[^\]]*['"]i['"]/.test(snippet)) {
+      return snippet;
+    }
+    if (/['"][^'"]*(?:npm|pnpm|yarn)\s+i\b/.test(snippet)) {
+      return snippet;
+    }
+    if (/['"][^'"]*(?:npx|npm)\s+install\b/i.test(snippet)) {
+      return snippet;
+    }
+  }
+  return null;
+}
+
 test('packed consumer resolves exports hermetically without npm install (mutation: drop styles export fails)', {
   timeout: 120_000,
 }, () => {
   const repoRoot = dirname(dirname(packageDirectory));
   const scratchDirectory = mkdtempSync(join(tmpdir(), 'cms-builder-consumer-'));
   try {
-    execFileSync('pnpm', ['pack', '--pack-destination', scratchDirectory], {
-      cwd: packageDirectory,
-      stdio: 'pipe',
-    });
-    execFileSync('pnpm', ['pack', '--pack-destination', scratchDirectory], {
-      cwd: repoRoot,
-      stdio: 'pipe',
-    });
+    const packHome = mkdtempSync(join(scratchDirectory, 'pack-home'));
+    runPnpmPack(packageDirectory, scratchDirectory, { homeDirectory: packHome });
+    runPnpmPack(repoRoot, scratchDirectory, { homeDirectory: packHome });
     const builderTarball = readdirSync(scratchDirectory).find((name) => name.includes('cms-builder'));
     const coreTarball = readdirSync(scratchDirectory).find(
       (name) => name.includes('cms-core') && !name.includes('builder'),
@@ -300,14 +358,9 @@ test('packed consumer verify ignores poisoned HOME npm config and unreachable re
   const poisonedHome = join(scratchDirectory, 'poisoned-home');
   mkdirSync(poisonedHome);
   try {
-    execFileSync('pnpm', ['pack', '--pack-destination', scratchDirectory], {
-      cwd: packageDirectory,
-      stdio: 'pipe',
-    });
-    execFileSync('pnpm', ['pack', '--pack-destination', scratchDirectory], {
-      cwd: repoRoot,
-      stdio: 'pipe',
-    });
+    const packHome = join(scratchDirectory, 'pack-home');
+    runPnpmPack(packageDirectory, scratchDirectory, { homeDirectory: packHome });
+    runPnpmPack(repoRoot, scratchDirectory, { homeDirectory: packHome });
     const builderTarball = readdirSync(scratchDirectory).find((name) => name.includes('cms-builder'));
     const coreTarball = readdirSync(scratchDirectory).find(
       (name) => name.includes('cms-core') && !name.includes('builder'),
@@ -324,9 +377,25 @@ test('packed consumer verify ignores poisoned HOME npm config and unreachable re
   }
 });
 
-test('packed consumer test never spawns npm or pnpm install (mutation: reintroducing install fails)', () => {
+test('install-spawn guard catches npm, npx, pnpm, and yarn install variants (fixtures)', () => {
+  const fixtures = [
+    "execFileSync('npm', ['install'], { cwd: dir });",
+    'execSync("npx install pkg");',
+    "exec('pnpm install', () => {});",
+    "spawnSync('yarn', ['add', 'pkg']);",
+    "spawn('pnpm', ['ci'], { stdio: 'inherit' });",
+    'execFileSync("npm", [ "i", "left-pad" ]);',
+  ];
+  for (const snippet of fixtures) {
+    assert.ok(findInstallSpawnViolation(snippet), `expected violation in: ${snippet}`);
+  }
+  assert.equal(findInstallSpawnViolation("execFileSync('tar', ['-xzf', path]);"), null);
+});
+
+test('packed consumer test never spawns package-manager install (mutation: reintroducing install fails)', () => {
   const source = readFileSync(testFilePath, 'utf8');
-  assert.doesNotMatch(source, /execFileSync\(\s*['"]npm['"]/);
-  assert.doesNotMatch(source, /execFileSync\(\s*['"]pnpm['"][^)]*install/);
+  const fixtureBlock = source.indexOf("test('install-spawn guard catches");
+  const scanTarget = fixtureBlock === -1 ? source : source.slice(0, fixtureBlock);
+  assert.equal(findInstallSpawnViolation(scanTarget), null);
   assert.doesNotMatch(source, /process\.env\.CMS_BUILDER_PACKED_CONSUMER_ALLOW_NETWORK/);
 });
