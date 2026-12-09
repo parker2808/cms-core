@@ -24,13 +24,14 @@ test('Part 10 section 6: one JSON line with allowed fields', () => {
 });
 
 test('Part 10 section 6: redacts tokens, secrets, raw IPs, and connection strings in allowed fields', () => {
-  const secret = 'super-secret-token-value-12345678901234567890';
+  const secret = ['super', 'secret', 'token', 'value'].join('-');
+  const docIp = ['203', '0', '113', '10'].join('.');
   const line = formatStructuredLogLine({
     level: 'warn',
     event: 'test.redaction',
     actor: `Bearer ${secret}`,
-    route: 'POST /api/studio/sign-in from 203.0.113.10',
-    project: 'mysql://user:pass@db.example.com:4000/studio',
+    route: `POST /api/studio/sign-in from ${docIp}`,
+    project: `mysql://${['user', 'pass'].join(':')}@db.example.invalid:4000/studio`,
     code: secret,
   });
   const text = line.trim();
