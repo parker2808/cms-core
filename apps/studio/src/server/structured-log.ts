@@ -25,34 +25,42 @@ const SENSITIVE_KEY =
 const TIME_LIKE = /^\d{1,2}:\d{2}(:\d{2})?$/;
 
 const IPV4 =
-  /\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)\b/;
+  /\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]\d|\d)\b/g;
 
-const IPV6_COMPRESSED = /(?:[0-9a-f]{1,4}:){2,}[0-9a-f]{0,4}/i;
+const IPV6_COMPRESSED = /(?:[0-9a-f]{1,4}:){2,}[0-9a-f]{0,4}/gi;
 
-function ipv4ShouldRedact(match: string): boolean {
-  const octets = match.split('.').map((part) => Number(part));
-  if (octets.length !== 4 || octets.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
-    return false;
-  }
-  if (octets.every((n) => n <= 10)) return false;
-  return true;
+const WHOLE_VALUE_VERSION_ONLY = /^\d+(?:\.\d+){0,2}$/;
+
+function skipEmbeddedIpRedaction(value: string, field?: string): boolean {
+  if (field === 'version') return true;
+  return WHOLE_VALUE_VERSION_ONLY.test(value);
 }
 
 function ipv6FragmentShouldRedact(match: string): boolean {
   if (TIME_LIKE.test(match)) return false;
   if (match.length < 8) return false;
-  if (!IPV6_COMPRESSED.test(match)) return false;
+  if (!/(?:[0-9a-f]{1,4}:){2,}[0-9a-f]{0,4}/i.test(match)) return false;
   const colonCount = (match.match(/:/g) ?? []).length;
   if (colonCount < 2) return false;
   if (match.includes('::') && match.replace(/::/g, '').length < 3) return false;
   return true;
 }
 
-function redactEmbeddedNetworkAddresses(value: string): string {
-  const withoutIpv4 = value.replace(IPV4, (match) => (ipv4ShouldRedact(match) ? REDACTED : match));
-  return withoutIpv4.replace(IPV6_COMPRESSED, (match) =>
-    ipv6FragmentShouldRedact(match) ? REDACTED : match,
-  );
+function redactEmbeddedNetworkAddresses(value: string, field?: string): string {
+  if (skipEmbeddedIpRedaction(value, field)) {
+    return value;
+  }
+  IPV4.lastIndex = 0;
+  let result = value.replace(IPV4, () => REDACTED);
+  for (let pass = 0; pass < 8; pass += 1) {
+    IPV6_COMPRESSED.lastIndex = 0;
+    const next = result.replace(IPV6_COMPRESSED, (match) =>
+      ipv6FragmentShouldRedact(match) ? REDACTED : match,
+    );
+    if (next === result) break;
+    result = next;
+  }
+  return result;
 }
 
 function redactKey(key: string): boolean {
@@ -63,7 +71,7 @@ function redactStringValue(value: string, field?: string): unknown {
   if (value.includes('mysql://') || value.includes('postgres://') || value.includes('tidb://')) {
     return REDACTED;
   }
-  value = redactEmbeddedNetworkAddresses(value);
+  value = redactEmbeddedNetworkAddresses(value, field);
   if (value.startsWith('Bearer ')) {
     return REDACTED;
   }

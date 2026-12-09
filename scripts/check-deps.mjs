@@ -108,7 +108,7 @@ export function checkBuilderSpecifier(specifier, file, packageRoot) {
   return relativeEscape(specifier, file, packageRoot);
 }
 
-const STUDIO_BARE_IMPORTS = new Set(['next', 'react', 'react-dom', 'zod']);
+const STUDIO_BARE_IMPORTS = new Set(['next', 'react', 'react-dom']);
 
 export function checkStudioSpecifier(specifier, file, packageRoot) {
   if (specifier.startsWith('node:')) return null;
@@ -124,7 +124,6 @@ export function checkStudioSpecifier(specifier, file, packageRoot) {
   if (!specifier.startsWith('.')) {
     const bare = specifier.split('/')[0];
     if (STUDIO_BARE_IMPORTS.has(bare)) return null;
-    if (specifier.startsWith('next/')) return null;
     return HOST_PREFIX_FAILURE(specifier, file);
   }
   return relativeEscape(specifier, file, packageRoot);

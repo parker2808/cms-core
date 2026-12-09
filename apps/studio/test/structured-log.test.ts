@@ -64,11 +64,55 @@ test('Part 10 section 6: avoids redacting time-like and short version-shaped str
     level: 'debug',
     event: 'build.trace',
     route: 'GET / at 12:30:45',
-    project: '1.2.3.4',
+    project: '1.2.3',
     code: 'a::b',
   });
   const parsed = JSON.parse(line.trim()) as Record<string, unknown>;
   assert.equal(parsed.route, 'GET / at 12:30:45');
-  assert.equal(parsed.project, '1.2.3.4');
+  assert.equal(parsed.project, '1.2.3');
   assert.equal(parsed.code, 'a::b');
+});
+
+test('Part 10 section 6: redacts every embedded IPv4 including private and multiple matches', () => {
+  const first = ['203', '0', '113', '10'].join('.');
+  const second = ['198', '51', '100', '7'].join('.');
+  const privateIp = ['10', '0', '0', '1'].join('.');
+  const line = formatStructuredLogLine({
+    level: 'info',
+    event: 'request.forwarded',
+    route: `${first} and ${second}`,
+    project: `${privateIp}, ${first}`,
+  });
+  const text = line.trim();
+  assert.doesNotMatch(text, new RegExp(first.replace(/\./g, '\\.')));
+  assert.doesNotMatch(text, new RegExp(second.replace(/\./g, '\\.')));
+  assert.doesNotMatch(text, new RegExp(privateIp.replace(/\./g, '\\.')));
+  assert.equal((text.match(/\[REDACTED\]/g) ?? []).length, 4);
+});
+
+test('Part 10 section 6: redacts multiple IPv6 fragments in one string', () => {
+  const v6a = '2001:0db8:0001:0002:0003:0004:0005:0006';
+  const v6b = '2001:0db8:0001:0002:0003:0004:0005:0007';
+  const line = formatStructuredLogLine({
+    level: 'info',
+    event: 'request.peer',
+    route: `peers ${v6a} ${v6b}`,
+  });
+  const text = line.trim();
+  assert.doesNotMatch(text, /2001:0db8:0001:0002:0003:0004:0005:0006/);
+  assert.doesNotMatch(text, /2001:0db8:0001:0002:0003:0004:0005:0007/);
+  assert.equal((text.match(/\[REDACTED\]/g) ?? []).length, 2);
+});
+
+test('Part 10 section 6: dotted event name and requestId survive IP-style redaction', () => {
+  const line = formatStructuredLogLine({
+    level: 'info',
+    event: 'studio.release.published',
+    requestId: REQUEST_ID,
+    project: '2.10.0',
+  });
+  const parsed = JSON.parse(line.trim()) as Record<string, unknown>;
+  assert.equal(parsed.event, 'studio.release.published');
+  assert.equal(parsed.rid, REQUEST_ID);
+  assert.equal(parsed.project, '2.10.0');
 });
