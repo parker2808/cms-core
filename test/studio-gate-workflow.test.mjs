@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, execSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -88,6 +88,55 @@ function runResultDecision(env) {
   }
 }
 
+function assertStudioGateWorkflowStructure(source) {
+  assert.match(source, /^permissions:\s*\n\s*contents:\s*read/m);
+  const jobsSection = source.slice(source.indexOf('jobs:'));
+  assert.doesNotMatch(jobsSection, /\n    permissions:/);
+
+  assert.match(source, /group: studio-gate-\$\{\{ github\.ref \}\}/);
+  assert.match(source, /cancel-in-progress: true/);
+
+  const onSection = source.slice(source.indexOf('on:'), source.indexOf('permissions:'));
+  assert.match(onSection, /pull_request:/);
+  assert.match(onSection, /push:\s*\n\s*branches: \[main\]/);
+  assert.doesNotMatch(onSection, /^\s+paths:/m);
+
+  for (const line of source.split('\n')) {
+    const usesMatch = line.match(/^\s*- uses: ([^@\s]+)@([0-9a-f]{40})\b/);
+    if (usesMatch) {
+      assert.equal(usesMatch[2].length, 40, `unpinned action: ${line.trim()}`);
+    }
+  }
+
+  const changesTimeout = source.match(/^\s{2}changes:\n[\s\S]*?timeout-minutes: (\d+)/m);
+  assert.ok(changesTimeout, 'changes job timeout');
+  assert.equal(changesTimeout[1], '10');
+
+  const gateTimeout = source.match(/^\s{2}gate:\n[\s\S]*?timeout-minutes: (\d+)/m);
+  assert.ok(gateTimeout, 'gate job timeout');
+  assert.equal(gateTimeout[1], '30');
+
+  const resultTimeout = source.match(/^\s{2}studio-gate-result:\n[\s\S]*?timeout-minutes: (\d+)/m);
+  assert.ok(resultTimeout, 'studio-gate-result job timeout');
+  assert.equal(resultTimeout[1], '10');
+
+  assert.match(source, /studio-gate-result:[\s\S]*?needs: \[changes, gate\]/m);
+  assert.match(source, /studio-gate-result:[\s\S]*?if: always\(\)/m);
+  assert.match(source, /^\s{2}gate:\n[\s\S]*?if: needs\.changes\.outputs\.studio == 'true'/m);
+
+  const checkoutUses = [...source.matchAll(/actions\/checkout@[0-9a-f]{40}[^\n]*/g)];
+  assert.equal(checkoutUses.length, 2, 'expected two checkout steps');
+  for (const match of checkoutUses) {
+    const slice = source.slice(match.index, match.index + 400);
+    assert.match(slice, /persist-credentials: false/);
+  }
+}
+
+function assertStructureMutationThrows(mutator, label) {
+  const mutant = mutator(workflowSource);
+  assert.throws(() => assertStudioGateWorkflowStructure(mutant), label);
+}
+
 test('studio path detection: docs-only diff yields studio=false', () => {
   const dir = mkdtempSync(join(tmpdir(), 'studio-gate-'));
   initTempRepo(dir);
@@ -98,6 +147,86 @@ test('studio path detection: docs-only diff yields studio=false', () => {
   const { studio, workflows } = runChangesDetection(dir, base);
   assert.equal(studio, 'false');
   assert.equal(workflows, 'false');
+});
+
+test('studio path detection: empty DIFF_BASE fails closed with studio=true', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'studio-gate-'));
+  initTempRepo(dir);
+  writeFileSync(join(dir, 'README.md'), 'docs\n', 'utf8');
+  commitAll(dir, 'base');
+  const { studio, workflows } = runChangesDetection(dir, '');
+  assert.equal(studio, 'true');
+  assert.equal(workflows, 'true');
+});
+
+test('studio path detection: all-zero DIFF_BASE fails closed with studio=true', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'studio-gate-'));
+  initTempRepo(dir);
+  writeFileSync(join(dir, 'README.md'), 'docs\n', 'utf8');
+  commitAll(dir, 'base');
+  const zeroBase = '0'.repeat(40);
+  const { studio, workflows } = runChangesDetection(dir, zeroBase);
+  assert.equal(studio, 'true');
+  assert.equal(workflows, 'true');
+});
+
+test('studio path detection: unknown base SHA fails closed with studio=true', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'studio-gate-'));
+  initTempRepo(dir);
+  writeRepoFile(dir, 'src/unknown-base.ts', 'export {};\n');
+  commitAll(dir, 'src touch');
+  const unknownBase = 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef';
+  const { studio, workflows } = runChangesDetection(dir, unknownBase);
+  assert.equal(studio, 'true');
+  assert.equal(workflows, 'true');
+});
+
+test('studio path detection: rename src to docs yields studio=true', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'studio-gate-'));
+  initTempRepo(dir);
+  writeRepoFile(dir, 'src/a.ts', 'export {};\n');
+  const base = commitAll(dir, 'base');
+  mkdirSync(join(dir, 'docs'), { recursive: true });
+  const env = { ...process.env, ...gitEnv };
+  execSync('git mv src/a.ts docs/a.md', { cwd: dir, stdio: 'ignore', env });
+  commitAll(dir, 'rename to docs');
+  const { studio } = runChangesDetection(dir, base);
+  assert.equal(studio, 'true');
+});
+
+test('studio path detection: delete under src yields studio=true', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'studio-gate-'));
+  initTempRepo(dir);
+  writeRepoFile(dir, 'src/remove-me.ts', 'export {};\n');
+  const base = commitAll(dir, 'base');
+  rmSync(join(dir, 'src/remove-me.ts'));
+  const env = { ...process.env, ...gitEnv };
+  execSync('git add -A', { cwd: dir, stdio: 'ignore', env });
+  commitAll(dir, 'delete src file');
+  const { studio } = runChangesDetection(dir, base);
+  assert.equal(studio, 'true');
+});
+
+test('studio path detection: non-ASCII path under src yields studio=true', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'studio-gate-'));
+  initTempRepo(dir);
+  writeFileSync(join(dir, 'README.md'), 'base\n', 'utf8');
+  const base = commitAll(dir, 'base');
+  writeRepoFile(dir, 'src/caf\u00e9.ts', 'export {};\n');
+  commitAll(dir, 'non-ascii path');
+  const { studio } = runChangesDetection(dir, base);
+  assert.equal(studio, 'true');
+});
+
+test('studio path detection: path with spaces under src yields studio=true', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'studio-gate-'));
+  initTempRepo(dir);
+  writeFileSync(join(dir, 'README.md'), 'base\n', 'utf8');
+  const base = commitAll(dir, 'base');
+  writeRepoFile(dir, 'src/my file.ts', 'export {};\n');
+  commitAll(dir, 'spaced path');
+  const { studio } = runChangesDetection(dir, base);
+  assert.equal(studio, 'true');
 });
 
 test('studio path detection: push-to-main parent commit diff', () => {
@@ -198,6 +327,32 @@ test('studio-gate-result fails closed on missing outputs', () => {
     0,
   );
 });
+
+test('studio-gate.yml satisfies plan structural rules', () => {
+  assertStudioGateWorkflowStructure(workflowSource);
+});
+
+const structureMutations = [
+  ['workflow permissions widened', (s) => s.replace('contents: read', 'contents: write')],
+  ['job-level permissions added', (s) => s.replace('runs-on: ubuntu-latest\n    timeout-minutes: 10', 'runs-on: ubuntu-latest\n    permissions: contents: write\n    timeout-minutes: 10', 1)],
+  ['concurrency group wrong', (s) => s.replace('studio-gate-${{ github.ref }}', 'studio-gate-wrong')],
+  ['cancel-in-progress disabled', (s) => s.replace('cancel-in-progress: true', 'cancel-in-progress: false')],
+  ['on.paths filter added', (s) => s.replace('on:\n  pull_request:', 'on:\n  pull_request:\n    paths:\n      - docs/**')],
+  ['unpinned action ref', (s) => s.replace('@11d5960a326750d5838078e36cf38b85af677262', '@v4')],
+  ['changes timeout wrong', (s) => s.replace(/^\s{2}changes:\n([\s\S]*?)timeout-minutes: 10/m, (m) => m.replace('timeout-minutes: 10', 'timeout-minutes: 99'))],
+  ['gate timeout wrong', (s) => s.replace(/^\s{2}gate:\n([\s\S]*?)timeout-minutes: 30/m, (m) => m.replace('timeout-minutes: 30', 'timeout-minutes: 99'))],
+  ['result timeout wrong', (s) => s.replace(/^\s{2}studio-gate-result:\n([\s\S]*?)timeout-minutes: 10/m, (m) => m.replace('timeout-minutes: 10', 'timeout-minutes: 99'))],
+  ['studio-gate-result missing always()', (s) => s.replace('if: always()', 'if: success()')],
+  ['studio-gate-result needs wrong', (s) => s.replace('needs: [changes, gate]', 'needs: [changes]')],
+  ['gate missing studio if', (s) => s.replace("if: needs.changes.outputs.studio == 'true'", 'if: true')],
+  ['checkout persist-credentials missing', (s) => s.replace(/persist-credentials: false\n/g, '')],
+];
+
+for (const [label, mutator] of structureMutations) {
+  test(`structural rule detects mutation: ${label}`, () => {
+    assertStructureMutationThrows(mutator, label);
+  });
+}
 
 test('P10-R7 release-gate.yml matches origin/main byte-for-byte', () => {
   let mainContents;

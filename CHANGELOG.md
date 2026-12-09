@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (Studio S2c fix round 2, PR #43): Harden `studio-gate.yml` change detection
+  (fail-closed missing base, `git cat-file`, `--no-renames` and `-z` diff), pin zizmor tarball
+  sha256 without GitHub API, scope zizmor to `studio-gate.yml`, `persist-credentials: false` on
+  checkout, version comments on pinned actions; drop redundant `pnpm build` after `pnpm test`;
+  extend `test/studio-gate-workflow.test.mjs` regression and structural assertions.
 - 10 Dec 2026 (Studio S2c): Add `.github/workflows/studio-gate.yml` with `changes`, conditional
   `gate`, and required `studio-gate-result` (Part 10 P10-R7); gate runs root and builder checks,
   migration classifier, `git diff --check`, Gitleaks, and optional actionlint/zizmor when workflow
