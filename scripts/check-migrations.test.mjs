@@ -52,6 +52,10 @@ const passingFixtures = [
     'P10-R3: allows ADD parenthesized NOT NULL with DEFAULT (P2 parenthesized)',
     'allow-add-paren-not-null-with-default',
   ],
+  [
+    'P10-R3: allows DEFAULT with double-dash arithmetic and line comments (P2 lexer)',
+    'allow-double-dash-arithmetic-comment',
+  ],
 ];
 
 for (const [title, name] of passingFixtures) {
@@ -233,6 +237,31 @@ const failingFixtures = [
     'block-mariadb-exec-comment',
     /migration SQL is not parseable/,
   ],
+  [
+    'P10-R3: blocks DROP hidden after CHECK double-dash arithmetic (P2 lexer)',
+    'block-bypass-double-dash-check-drop',
+    /blocked DROP \(P10-R3/,
+  ],
+  [
+    'P10-R3: blocks DROP hidden after DEFAULT double-dash arithmetic (P2 lexer)',
+    'block-bypass-double-dash-default-drop',
+    /blocked DROP \(P10-R3/,
+  ],
+  [
+    'P10-R3: blocks NOT NULL sibling after double-dash DEFAULT arithmetic (P2 lexer)',
+    'block-bypass-double-dash-add-not-null',
+    NOT_NULL_RULE,
+  ],
+  [
+    'P10-R3: blocks NOT NULL after double-dash tab line comment (P2 lexer)',
+    'block-bypass-double-dash-tab-not-null',
+    NOT_NULL_RULE,
+  ],
+  [
+    'P10-R3: blocks NOT NULL with hash inside COMMENT string (P2 lexer)',
+    'block-bypass-hash-in-string-not-null',
+    NOT_NULL_RULE,
+  ],
 ];
 
 for (const [title, name, pattern] of failingFixtures) {
@@ -336,4 +365,43 @@ test('P10-R3: unwraps MySQL and TiDB executable comments for parenthesized ADD (
   const mariaResult = checkMigrationSql(maria, 'probe');
   assert.equal(mariaResult.ok, false, maria);
   assert.match(mariaResult.message, /migration SQL is not parseable/);
+});
+
+test('P10-R3: shared MySQL lexer probes for dash comments and quoted literals (P2 lexer)', () => {
+  const dropRule = /blocked DROP \(P10-R3/;
+  const blockedDash = [
+    'ALTER TABLE `t` ADD CONSTRAINT `c` CHECK (`a` > 1--1), DROP COLUMN `b`;',
+    'ALTER TABLE `t` ADD `x` INT--x NOT NULL;',
+    'ALTER TABLE `t` ADD `y` INT DEFAULT (2--1), ADD `z` INT NOT NULL;',
+    'ALTER TABLE `t` ADD `w` INT DEFAULT 0, DROP COLUMN `w`--DROP',
+  ];
+  for (const sql of blockedDash) {
+    const result = checkMigrationSql(sql, 'probe');
+    assert.equal(result.ok, false, sql);
+    const pattern = /DROP COLUMN/.test(sql) ? dropRule : NOT_NULL_RULE;
+    assert.match(result.message, pattern, sql);
+  }
+
+  const blockedLiterals = [
+    "ALTER TABLE `t` ADD `c` INT NOT NULL COMMENT 'hash # inside';",
+    'ALTER TABLE `t` ADD `c` INT NOT NULL COMMENT \'quote \\\' end\';',
+    'ALTER TABLE `t` ADD COLUMN `a``b` INT NOT NULL;',
+  ];
+  for (const sql of blockedLiterals) {
+    const result = checkMigrationSql(sql, 'probe');
+    assert.equal(result.ok, false, sql);
+    assert.match(result.message, NOT_NULL_RULE, sql);
+  }
+
+  const allowed = [
+    'ALTER TABLE `t` ADD COLUMN `c` INT NULL DEFAULT \'a--b\';',
+    "ALTER TABLE `t` ADD COLUMN `c` INT NULL DEFAULT 'don''t';",
+    'ALTER TABLE `t` ADD COLUMN `col` INT NULL;',
+    '-- only metadata\n',
+    'ALTER TABLE `t` ADD `n` INT NULL DEFAULT (1--1)--\n',
+  ];
+  for (const sql of allowed) {
+    const result = checkMigrationSql(sql, 'probe');
+    assert.equal(result.ok, true, result.message ?? sql);
+  }
 });

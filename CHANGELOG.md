@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (Studio S2b, final lexer delta): Share MySQL line-comment and quoted-literal
+  helpers across migration classifier scanners; treat `--` as a comment only when followed by
+  whitespace, a control character, or EOF (so `1--1` stays code); backslash escapes in strings;
+  regression fixtures for double-dash bypass cases.
 - 10 Dec 2026 (Studio S2b, review P2 root cause): Unwrap MySQL/TiDB executable block
   comments in `stripSqlComments` so parenthesized ADD lists and SET_NOT_NULL cannot bypass;
   reject `ADD COLUMN IF NOT EXISTS (...)` and MariaDB `/*M!*/` as UNPARSEABLE; regression

@@ -24,8 +24,10 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   export proof, hermetic packed consumer, packed file list, core externalized from `./react`)
   merged on `main` (`#39`). Studio v2 phase S2 is in progress: S2b adds
   `scripts/check-migrations.mjs` (expand migration classifier with fixtures; PR draft
-  `#40` on `feat/studio-s2b-check-migrations`, P2 root cause unwraps MySQL/TiDB executable
-  comments in `stripSqlComments` for parenthesized ADD / SET_NOT_NULL).
+  `#40` on `feat/studio-s2b-check-migrations`, final lexer delta shares
+  `walkSqlOutsideLiteralsAndLineComments` / `trySkipMysqlLineComment` / `scanSqlQuoted` across
+  delimiter, comment-strip, fk-check, and fk-check-empty scanners; MySQL `--` needs whitespace or
+  control after the dashes).
   S2a (workspace skeleton), remaining S2
   deliverables, and S3 through S11 are not fully dispatched.
   `./release` and `./blocks/server`

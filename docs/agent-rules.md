@@ -25,7 +25,9 @@ switched to this artifact by this release. B1a adds private `@parker2808/cms-bui
 pure builder logic onto `./core` with host ports. Studio S2b adds `scripts/check-migrations.mjs`, an expand-only migration classifier that
 will be used in CI and the Production build (Part 10 P10-R3, P10-R4). Run `pnpm check:migrations` locally;
 fixtures and rule-tagged tests live under `scripts/check-migrations-fixtures/` and
-`scripts/check-migrations.test.mjs`. The script accepts an optional migrations root path
+`scripts/check-migrations.test.mjs`. Shared MySQL lexing (line comments, quoted literals)
+lives in `walkSqlOutsideLiteralsAndLineComments` and is reused by all comment-aware scanners.
+The script accepts an optional migrations root path
 (default `prisma/migrations` when present).
 
 Root `pnpm test` stays root-only. Run

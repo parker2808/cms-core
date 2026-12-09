@@ -52,14 +52,48 @@ function locateExecutableCommentBody(sql, i) {
   return { ok: true, bodyStart, end: pos + 2 };
 }
 
-function scanDelimiter(sql, i, openChar, closeChar) {
+function isMysqlDoubleDashLineComment(sql, i) {
+  if (sql[i] !== '-' || sql[i + 1] !== '-') return false;
+  const next = sql[i + 2];
+  if (next === undefined) return true;
+  const code = next.charCodeAt(0);
+  if (code <= 32) return true;
+  return false;
+}
+
+/**
+ * @returns {{ skipped: true, line: string, start: number, end: number } | { skipped: false }}
+ */
+function trySkipMysqlLineComment(sql, i) {
+  if (sql[i] === '#') {
+    const start = i;
+    while (i < sql.length && sql[i] !== '\n') i++;
+    return { skipped: true, line: sql.slice(start, i), start, end: i };
+  }
+  if (isMysqlDoubleDashLineComment(sql, i)) {
+    const start = i;
+    while (i < sql.length && sql[i] !== '\n') i++;
+    return { skipped: true, line: sql.slice(start, i), start, end: i };
+  }
+  return { skipped: false };
+}
+
+function scanSqlQuoted(sql, i) {
+  const openChar = sql[i];
+  const useBackslashEscape = openChar === "'" || openChar === '"';
   let pos = i + 1;
   while (pos < sql.length) {
-    if (sql[pos] === openChar && sql[pos + 1] === openChar) {
+    const ch = sql[pos];
+    if (useBackslashEscape && ch === '\\') {
       pos += 2;
+      if (pos > sql.length) break;
       continue;
     }
-    if (sql[pos] === closeChar) {
+    if (ch === openChar) {
+      if (sql[pos + 1] === openChar) {
+        pos += 2;
+        continue;
+      }
       return { closed: true, end: pos + 1 };
     }
     pos++;
@@ -67,53 +101,59 @@ function scanDelimiter(sql, i, openChar, closeChar) {
   return { closed: false, end: pos };
 }
 
-function hasUnclosedDelimiters(sql) {
+/** Shared lexer walk for code outside quotes and MySQL line comments (not block comments). */
+function walkSqlOutsideLiteralsAndLineComments(sql, visitor) {
   let i = 0;
   while (i < sql.length) {
     const ch = sql[i];
-    if (ch === "'") {
-      const r = scanDelimiter(sql, i, "'", "'");
-      if (!r.closed) return true;
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const r = scanSqlQuoted(sql, i);
+      if (!r.closed) visitor.onUnclosedQuote?.(ch);
       i = r.end;
       continue;
     }
-    if (ch === '"') {
-      const r = scanDelimiter(sql, i, '"', '"');
-      if (!r.closed) return true;
-      i = r.end;
-      continue;
-    }
-    if (ch === '`') {
-      const r = scanDelimiter(sql, i, '`', '`');
-      if (!r.closed) return true;
-      i = r.end;
-      continue;
-    }
-    if (ch === '-' && sql[i + 1] === '-') {
-      while (i < sql.length && sql[i] !== '\n') i++;
-      continue;
-    }
-    if (ch === '#') {
-      while (i < sql.length && sql[i] !== '\n') i++;
+    const lineComment = trySkipMysqlLineComment(sql, i);
+    if (lineComment.skipped) {
+      visitor.onLineComment?.(lineComment.line);
+      i = lineComment.end;
       continue;
     }
     if (ch === '/' && sql[i + 1] === '*') {
-      if (isExecutableBlockComment(sql, i)) {
-        i += 2;
-        while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i++;
-        if (i >= sql.length) return true;
-        i += 2;
-        continue;
-      }
+      const start = i;
+      const executable = isExecutableBlockComment(sql, i);
       i += 2;
       while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i++;
-      if (i >= sql.length) return true;
-      i += 2;
+      if (i >= sql.length) {
+        visitor.onUnclosedBlockComment?.();
+      } else {
+        i += 2;
+      }
+      visitor.onBlockComment?.(sql.slice(start, i), { executable });
       continue;
     }
+    visitor.onCode?.(ch, i);
     i++;
   }
-  return false;
+}
+
+function scanDelimiter(sql, i, openChar, closeChar) {
+  if (openChar !== closeChar || sql[i] !== openChar) {
+    return scanSqlQuoted(sql, i);
+  }
+  return scanSqlQuoted(sql, i);
+}
+
+function hasUnclosedDelimiters(sql) {
+  let unclosed = false;
+  walkSqlOutsideLiteralsAndLineComments(sql, {
+    onUnclosedQuote() {
+      unclosed = true;
+    },
+    onUnclosedBlockComment() {
+      unclosed = true;
+    },
+  });
+  return unclosed;
 }
 
 /**
@@ -123,42 +163,26 @@ function stripSqlComments(sql) {
   let out = '';
   let i = 0;
   while (i < sql.length) {
-    if (sql[i] === "'") {
-      out += sql[i];
-      const r = scanDelimiter(sql, i, "'", "'");
+    if (sql[i] === "'" || sql[i] === '"' || sql[i] === '`') {
+      const quote = sql[i];
+      out += quote;
+      const r = scanSqlQuoted(sql, i);
       out += sql.slice(i + 1, r.end);
       if (!r.closed) {
-        return { ok: false, message: 'unclosed single-quoted string' };
+        const label =
+          quote === "'"
+            ? 'unclosed single-quoted string'
+            : quote === '"'
+              ? 'unclosed double-quoted string'
+              : 'unclosed backtick identifier';
+        return { ok: false, message: label };
       }
       i = r.end;
       continue;
     }
-    if (sql[i] === '"') {
-      out += sql[i];
-      const r = scanDelimiter(sql, i, '"', '"');
-      out += sql.slice(i + 1, r.end);
-      if (!r.closed) {
-        return { ok: false, message: 'unclosed double-quoted string' };
-      }
-      i = r.end;
-      continue;
-    }
-    if (sql[i] === '`') {
-      out += sql[i];
-      const r = scanDelimiter(sql, i, '`', '`');
-      out += sql.slice(i + 1, r.end);
-      if (!r.closed) {
-        return { ok: false, message: 'unclosed backtick identifier' };
-      }
-      i = r.end;
-      continue;
-    }
-    if (sql[i] === '-' && sql[i + 1] === '-') {
-      while (i < sql.length && sql[i] !== '\n') i++;
-      continue;
-    }
-    if (sql[i] === '#') {
-      while (i < sql.length && sql[i] !== '\n') i++;
+    const lineComment = trySkipMysqlLineComment(sql, i);
+    if (lineComment.skipped) {
+      i = lineComment.end;
       continue;
     }
     if (sql[i] === '/' && sql[i + 1] === '*') {
@@ -535,55 +559,19 @@ function classifyStatement(stmt) {
 }
 
 function walkSqlOutsideLiterals(sql, visitor) {
-  let i = 0;
-  while (i < sql.length) {
-    const ch = sql[i];
-    if (ch === "'") {
-      const r = scanDelimiter(sql, i, "'", "'");
-      i = r.end;
-      continue;
-    }
-    if (ch === '"') {
-      const r = scanDelimiter(sql, i, '"', '"');
-      i = r.end;
-      continue;
-    }
-    if (ch === '`') {
-      const r = scanDelimiter(sql, i, '`', '`');
-      i = r.end;
-      continue;
-    }
-    if (ch === '-' && sql[i + 1] === '-') {
-      const lineStart = i;
-      while (i < sql.length && sql[i] !== '\n') i++;
-      const line = sql.slice(lineStart, i);
+  walkSqlOutsideLiteralsAndLineComments(sql, {
+    onLineComment(line) {
       visitor.onLineComment(line);
-      continue;
-    }
-    if (ch === '#') {
-      const lineStart = i;
-      while (i < sql.length && sql[i] !== '\n') i++;
-      const line = sql.slice(lineStart, i);
-      visitor.onLineComment(line);
-      continue;
-    }
-    if (ch === '/' && sql[i + 1] === '*') {
-      const start = i;
-      if (isExecutableBlockComment(sql, i)) {
-        i += 2;
-        while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i++;
-        i += 2;
-        visitor.onCode(sql.slice(start, i));
-        continue;
+    },
+    onCode(ch) {
+      visitor.onCode(ch);
+    },
+    onBlockComment(slice, info) {
+      if (info.executable) {
+        for (const ch of slice) visitor.onCode(ch);
       }
-      i += 2;
-      while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i++;
-      i += 2;
-      continue;
-    }
-    visitor.onCode(ch);
-    i++;
-  }
+    },
+  });
 }
 
 function statementHasFkCheckEmpty(rawStmt) {
@@ -599,18 +587,11 @@ function statementHasFkCheckEmpty(rawStmt) {
     while (i < len && /\s/.test(rawStmt[i])) i++;
     if (i >= len) break;
 
-    if (rawStmt[i] === '-' && rawStmt[i + 1] === '-') {
-      const lineStart = i;
-      while (i < len && rawStmt[i] !== '\n') i++;
-      const line = rawStmt.slice(lineStart, i);
-      if (FK_CHECK_EMPTY_LINE.test(line)) sawEmpty = true;
-      if (i < len) i++;
-      continue;
-    }
-
-    if (rawStmt[i] === '#') {
-      while (i < len && rawStmt[i] !== '\n') i++;
-      if (i < len) i++;
+    const lineComment = trySkipMysqlLineComment(rawStmt, i);
+    if (lineComment.skipped) {
+      if (FK_CHECK_EMPTY_LINE.test(lineComment.line)) sawEmpty = true;
+      i = lineComment.end;
+      if (i < len && rawStmt[i] === '\n') i++;
       continue;
     }
 
@@ -625,8 +606,7 @@ function statementHasFkCheckEmpty(rawStmt) {
     }
 
     if (rawStmt[i] === "'" || rawStmt[i] === '"' || rawStmt[i] === '`') {
-      const quote = rawStmt[i];
-      const r = scanDelimiter(rawStmt, i, quote, quote);
+      const r = scanSqlQuoted(rawStmt, i);
       i = r.end;
       continue;
     }
