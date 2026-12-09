@@ -32,7 +32,13 @@ jobs:
           studio=false
           workflows=false
           # studio-gate-changes-begin
-          if [ -z "${DIFF_BASE}" ] || [ "${DIFF_BASE}" = "0000000000000000000000000000000000000000" ]; then
+          diff_base_missing=false
+          if [ -z "${DIFF_BASE}" ]; then
+            diff_base_missing=true
+          elif [ "${#DIFF_BASE}" -eq 40 ] && [ "${DIFF_BASE//0/}" = "" ]; then
+            diff_base_missing=true
+          fi
+          if [ "$diff_base_missing" = true ]; then
             studio=true
             workflows=true
           else
@@ -99,7 +105,10 @@ jobs:
           DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
-          if [ -z "${DIFF_BASE}" ] || [ "${DIFF_BASE}" = "0000000000000000000000000000000000000000" ]; then
+          if [ -z "${DIFF_BASE}" ]; then
+            exit 0
+          fi
+          if [ "${#DIFF_BASE}" -eq 40 ] && [ "${DIFF_BASE//0/}" = "" ]; then
             exit 0
           fi
           git diff --check "${DIFF_BASE}" HEAD
@@ -120,13 +129,15 @@ jobs:
         if: needs.changes.outputs.workflows == 'true'
         env:
           ZIZMOR_VERSION: v1.33.1
-          ZIZMOR_SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
         run: |
           set -euo pipefail
           asset="zizmor-x86_64-unknown-linux-gnu.tar.gz"
           url="https://github.com/zizmorcore/zizmor/releases/download/${ZIZMOR_VERSION}/${asset}"
+          release_api="https://api.github.com/repos/zizmorcore/zizmor/releases/tags/${ZIZMOR_VERSION}"
+          expected_digest=$(python3 -c "import json,sys,urllib.request; data=json.load(urllib.request.urlopen(sys.argv[1])); print(next(a['digest'].removeprefix('sha256:') for a in data['assets'] if a['name']==sys.argv[2]))" "${release_api}" "${asset}")
           curl -fsSL -o "/tmp/${asset}" "${url}"
-          echo "${ZIZMOR_SHA256}  /tmp/${asset}" | sha256sum -c -
+          actual_digest=$(sha256sum "/tmp/${asset}" | awk '{print $1}')
+          test "${expected_digest}" = "${actual_digest}"
           tar -xzf "/tmp/${asset}" -C /tmp
           /tmp/zizmor --format=github .
 
