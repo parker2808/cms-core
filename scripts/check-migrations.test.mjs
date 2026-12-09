@@ -10,6 +10,7 @@ import {
   checkMigrationSql,
   checkMigrationsRoot,
   runCheckMigrationsCli,
+  splitRawStatements,
 } from './check-migrations.mjs';
 import { hasUnclosedDelimiters, splitStatements, stripSqlComments, tokenizeSql } from './sql-tokenizer.mjs';
 
@@ -465,6 +466,12 @@ function referenceSplitOnTokenizerCodeSemicolons(sql) {
     }
     if (token.kind === 'string' || token.kind === 'identifier') {
       current += token.raw ?? '';
+      continue;
+    }
+    if (token.kind === 'comment') {
+      if (!token.line && !token.executable && !token.mariaDb) {
+        current += ' ';
+      }
     }
   }
   const tail = current.trim();
@@ -478,7 +485,7 @@ function mulberry32(seed) {
     t += 0x6d2b79f5;
     let r = Math.imul(t ^ (t >>> 15), 1 | t);
     r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
-    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+    return ((r ^ (r >>> 14)) >>> 0) / 2 ** 32;
   };
 }
 
@@ -510,6 +517,153 @@ function fuzzSqlPiece(rand) {
   }
   return out;
 }
+
+test('P10-R3 R2 P1-1: COMMENT FOREIGN KEY still blocked NOT NULL with fk-check note (P10-R3)', () => {
+  const sql = `-- fk-check: empty
+ALTER TABLE t ADD a INT NOT NULL COMMENT 'FOREIGN KEY';`;
+  const result = checkMigrationSql(sql, 'probe');
+  assert.equal(result.ok, false);
+  assert.match(result.message, NOT_NULL_RULE);
+});
+
+test('P10-R3 R2 P1-1: parenthesized COMMENT FOREIGN KEY blocked NOT NULL with fk-check (P10-R3)', () => {
+  const sql = `-- fk-check: empty
+ALTER TABLE t ADD (a INT NOT NULL COMMENT 'FOREIGN KEY');`;
+  const result = checkMigrationSql(sql, 'probe');
+  assert.equal(result.ok, false);
+  assert.match(result.message, NOT_NULL_RULE);
+});
+
+test('P10-R3 R2 P1-1: column named FOREIGN KEY blocked NOT NULL with fk-check (P10-R3)', () => {
+  const sql = `-- fk-check: empty
+ALTER TABLE t ADD \`FOREIGN KEY\` INT NOT NULL;`;
+  const result = checkMigrationSql(sql, 'probe');
+  assert.equal(result.ok, false);
+  assert.match(result.message, NOT_NULL_RULE);
+});
+
+test('P10-R3 R2 P1-1: ENGINE COMMENT FOREIGN KEY disallowed not FK bypass (P10-R3)', () => {
+  const sql = `-- fk-check: empty
+ALTER TABLE t ENGINE=MyISAM COMMENT='FOREIGN KEY';`;
+  const result = checkMigrationSql(sql, 'probe');
+  assert.equal(result.ok, false);
+  assert.match(result.message, /statement not in the expand allow list/);
+});
+
+test('P10-R3 R2 P1-1: EXCHANGE PARTITION COMMENT FOREIGN KEY disallowed (P10-R3)', () => {
+  const sql = `-- fk-check: empty
+ALTER TABLE t EXCHANGE PARTITION p WITH TABLE x COMMENT 'FOREIGN KEY';`;
+  const result = checkMigrationSql(sql, 'probe');
+  assert.equal(result.ok, false);
+  assert.match(result.message, /statement not in the expand allow list/);
+});
+
+test('P10-R3 R2 P2-2: ALTER ENGINE=add disallowed explicit ADD head (P10-R3)', () => {
+  const blocked = [
+    'ALTER TABLE t ENGINE=add;',
+    "ALTER TABLE t COMMENT='add';",
+    'ALTER TABLE t EXCHANGE PARTITION p WITH TABLE add;',
+    'ALTER TABLE t CONVERT TO CHARACTER SET utf8mb4 COLLATE add;',
+    "ALTER TABLE t ALTER COLUMN a SET DEFAULT 'add';",
+  ];
+  for (const sql of blocked) {
+    const result = checkMigrationSql(sql, 'probe');
+    assert.equal(result.ok, false, sql);
+    assert.match(result.message, /statement not in the expand allow list/, sql);
+  }
+});
+
+test('P10-R3 R2 P2-2: legit ADD COLUMN with add word in string passes (P10-R3)', () => {
+  const sql = "ALTER TABLE t ADD COLUMN c VARCHAR(10) NULL COMMENT 'add column';";
+  const result = checkMigrationSql(sql, 'probe');
+  assert.equal(result.ok, true, result.message ?? sql);
+});
+
+test('P10-R4 R2: legit ADD FOREIGN KEY with fk-check on valid clause passes (P10-R4)', () => {
+  const sql = `-- fk-check: empty
+ALTER TABLE t ADD CONSTRAINT fk_t FOREIGN KEY (a) REFERENCES o(id);`;
+  const result = checkMigrationSql(sql, 'probe');
+  assert.equal(result.ok, true, result.message ?? sql);
+});
+
+test('P10-R3 R2 P2-3: executable comment body with double-dash fails closed (P10-R3)', () => {
+  const sql = 'CREATE TABLE a (i INT);\n/*! -- */ DROP TABLE a;';
+  const result = checkMigrationSql(sql, 'probe');
+  assert.equal(result.ok, false);
+  assert.match(result.message, /migration SQL is not parseable/);
+});
+
+test('P10-R3 R2 P2-3: executable comment body with hash fails closed in ALTER (P10-R3)', () => {
+  const sql = 'ALTER TABLE t ADD a INT NULL /*! # */ , DROP COLUMN b;';
+  const result = checkMigrationSql(sql, 'probe');
+  assert.equal(result.ok, false);
+  assert.match(result.message, /migration SQL is not parseable/);
+});
+
+test('P10-R3 R2 P2-3: single-pass split blocks DROP after CREATE with exec dash (P10-R3)', () => {
+  const sql = 'CREATE TABLE a (i INT);\n/*! -- */ DROP TABLE a;';
+  const stmts = splitStatements(sql);
+  assert.equal(stmts.length, 2);
+  assert.match(stmts[1], /DROP TABLE/i);
+});
+
+test('P10-R3 R2: apostrophe inside DEFAULT string on allowed ADD passes (P10-R3)', () => {
+  const sql = "ALTER TABLE t ADD COLUMN c VARCHAR(10) NOT NULL DEFAULT 'won''t';";
+  const result = checkMigrationSql(sql, 'probe');
+  assert.equal(result.ok, true, result.message ?? sql);
+});
+
+function fuzzMigrationInvariantPiece(rand) {
+  const noise = [
+    "DEFAULT 'a;\\'b'",
+    '`x`',
+    '/* block */',
+    '--\n',
+    '#\n',
+    "COMMENT 'noise'",
+    "'",
+    '/*!50000 */',
+  ];
+  const prefix = noise[Math.floor(rand() * noise.length)];
+  return `${prefix}; DROP TABLE fuzz_hidden;`;
+}
+
+test('P10-R3 R2 P3-4: splitRawStatements and checkMigrationSql flag hidden DROP (P10-R3)', () => {
+  const rand = mulberry32(0x9e3779b1);
+  const start = Date.now();
+  for (let n = 0; n < 4000; n++) {
+    const sql = fuzzMigrationInvariantPiece(rand);
+    const raw = splitRawStatements(sql);
+    assert.ok(raw.length >= 1, `raw empty at ${n}`);
+    const result = checkMigrationSql(sql, 'probe');
+    assert.equal(result.ok, false, `expected block at ${n}: ${JSON.stringify(sql).slice(0, 80)}`);
+    assert.match(
+      result.message,
+      /blocked DROP \(P10-R3|migration SQL is not parseable/,
+      result.message,
+    );
+  }
+  const elapsed = Date.now() - start;
+  assert.ok(elapsed < 15_000, `invariant fuzz too slow: ${elapsed}ms`);
+});
+
+test('P10-R3 R2 P3-4: noise around allowed DDL only passes (P10-R3)', () => {
+  const rand = mulberry32(0x6a09e667);
+  const allowed = [
+    'CREATE TABLE t (id INT PRIMARY KEY)',
+    'ALTER TABLE t ADD COLUMN c INT NULL',
+    'CREATE INDEX i ON t (c)',
+  ];
+  const start = Date.now();
+  for (let n = 0; n < 2000; n++) {
+    const stmt = allowed[Math.floor(rand() * allowed.length)];
+    const sql = `/* ${n} */ ${stmt};`;
+    const result = checkMigrationSql(sql, 'probe');
+    assert.equal(result.ok, true, `${n}: ${result.message ?? sql}`);
+  }
+  const elapsed = Date.now() - start;
+  assert.ok(elapsed < 10_000, `allowed fuzz too slow: ${elapsed}ms`);
+});
 
 test('P10-R3: statement splitter matches tokenizer code semicolons seeded fuzz (P10-R3 splitter)', () => {
   const rand = mulberry32(0x5a2b1c3d);

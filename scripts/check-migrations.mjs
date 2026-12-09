@@ -4,13 +4,17 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  executableCommentBodiesContainLineCommentOpener,
   hasUnclosedDelimiters,
   maskQuotedRegions,
-  skipQuotedAt,
+  normalizeStatementText,
+  scanQuotedLiteral,
   splitRawStatements,
+  splitStatements,
   splitTopLevelCommas,
   statementHasFkCheckEmpty as tokenizerStatementHasFkCheckEmpty,
   stripSqlComments,
+  tokenizeSql,
   walkSqlOutsideLiterals,
 } from './sql-tokenizer.mjs';
 
@@ -24,17 +28,22 @@ const FK_CHECK_LINE_VALUE = /^\s*--\s*fk-check:\s*(\S+)\s*$/i;
 export { splitRawStatements, splitStatements } from './sql-tokenizer.mjs';
 
 function normalizeStatement(stmt) {
-  return stmt.replace(/\s+/g, ' ').trim();
+  return normalizeStatementText(stmt);
 }
 
-function containsForeignKey(stmt) {
-  return /\bFOREIGN\s+KEY\b/i.test(stmt);
+function maskedClause(clause) {
+  return maskQuotedRegions(normalizeStatement(clause));
+}
+
+function maskedClauseHeadIsAddForeignKey(clause) {
+  const masked = maskedClause(clause).trim();
+  return /^\s*ADD\s+(?:CONSTRAINT\s+)?FOREIGN\s+KEY\b/i.test(masked);
 }
 
 function clauseHeadIsAddIndexOrKey(clause) {
-  const masked = maskQuotedRegions(normalizeStatement(clause));
+  const masked = maskedClause(clause);
   if (
-    /^\s*ADD\s+(CONSTRAINT\s+\S+\s+)?(UNIQUE\s+|FULLTEXT\s+|SPATIAL\s+)?(INDEX|KEY)\b/i.test(masked)
+    /^\s*ADD\s+(?:CONSTRAINT\s+\S+\s+)?(UNIQUE\s+|FULLTEXT\s+|SPATIAL\s+)?(INDEX|KEY)\b/i.test(masked)
   ) {
     return true;
   }
@@ -52,57 +61,64 @@ function hasDefaultKeyword(masked) {
 }
 
 function columnSpecIsNotNullWithoutDefault(spec) {
-  const masked = maskQuotedRegions(normalizeStatement(spec));
+  const masked = maskedClause(spec);
   if (!/\bNOT\s+NULL\b/i.test(masked)) return false;
   if (hasDefaultKeyword(masked)) return false;
   return true;
 }
 
 function looksLikeColumnSpec(spec) {
-  const masked = maskQuotedRegions(normalizeStatement(spec));
-  return /^(?:`[^`]*`|"[^"]*"|'[^']*'|\w+)\b/i.test(masked.trim());
+  const masked = maskedClause(spec).trim();
+  if (!masked) return false;
+  return /^(?:\s{2,}|\w|`)/i.test(masked);
 }
 
 /**
  * @returns {string | null | undefined} inner list, null if not ADD (COLUMN)? (...), undefined if unclosed
  */
 function tryAddParenthesizedColumnListInner(clause) {
-  const normalized = normalizeStatement(clause);
-  if (clauseHeadIsAddIndexOrKey(normalized)) {
+  const masked = maskedClause(clause);
+  if (clauseHeadIsAddIndexOrKey(clause)) {
     return null;
   }
-  const masked = maskQuotedRegions(normalized);
   if (!/^\s*ADD\s+(?:COLUMN\s+)?\(/i.test(masked)) {
     return null;
   }
-  const addPrefix = /^\s*ADD\s+(?:COLUMN\s+)?/i.exec(normalized);
-  if (!addPrefix) return null;
-  let i = addPrefix[0].length;
-  while (i < normalized.length && /\s/.test(normalized[i])) i++;
-  if (normalized[i] !== '(') return null;
-  const start = i + 1;
-  let depth = 1;
-  i++;
-  while (i < normalized.length && depth > 0) {
-    const ch = normalized[i];
-    if (ch === "'" || ch === '"' || ch === '`') {
-      i = skipQuotedAt(normalized, i);
-      continue;
-    }
-    if (ch === '(') depth++;
-    else if (ch === ')') {
-      depth--;
-      if (depth === 0) {
-        return normalized.slice(start, i);
+
+  let depth = 0;
+  let started = false;
+  let inner = '';
+  for (const token of tokenizeSql(clause)) {
+    if (token.kind === 'comment') continue;
+    const text = token.kind === 'code' ? (token.text ?? '') : (token.raw ?? '');
+    for (let j = 0; j < text.length; j++) {
+      const ch = text[j];
+      if (ch === '(') {
+        if (!started) {
+          started = true;
+          depth = 1;
+          continue;
+        }
+        depth++;
+        if (depth > 1) inner += ch;
+      } else if (ch === ')') {
+        depth--;
+        if (depth === 0 && started) {
+          return inner;
+        }
+        if (started && depth >= 1) {
+          inner += ch;
+        }
+      } else if (started && depth >= 1) {
+        inner += ch;
       }
     }
-    i++;
   }
-  return undefined;
+  return started ? undefined : null;
 }
 
 function addClauseHasIfNotExistsParenthesizedList(clause) {
-  const masked = maskQuotedRegions(normalizeStatement(clause));
+  const masked = maskedClause(clause);
   return /^\s*ADD\s+(?:COLUMN\s+)?IF\s+NOT\s+EXISTS\s+\(/i.test(masked);
 }
 
@@ -131,89 +147,179 @@ function classifyAddParenthesizedColumnList(clause) {
 }
 
 function clauseIsAddNotNullWithoutDefault(clause) {
-  if (!/\bADD\b/i.test(clause)) return false;
-  if (containsForeignKey(clause)) return false;
+  const masked = maskedClause(clause);
+  if (!/^\s*ADD\b/i.test(masked)) return false;
+  if (maskedClauseHeadIsAddForeignKey(clause)) return false;
   if (clauseHeadIsAddIndexOrKey(clause)) return false;
   if (tryAddParenthesizedColumnListInner(clause) !== null) return false;
-  const masked = maskQuotedRegions(normalizeStatement(clause));
   if (!/\bNOT\s+NULL\b/i.test(masked)) return false;
   if (hasDefaultKeyword(masked)) return false;
   return true;
+}
+
+/**
+ * @returns {'paren_add' | 'add_column' | 'allowed_add' | 'foreign_key' | 'not_add' | 'disallowed'}
+ */
+function classifyAlterAddHead(clause) {
+  const masked = maskedClause(clause).trim();
+  if (!/^\s*ADD\b/i.test(masked)) {
+    return 'not_add';
+  }
+  if (/^\s*ADD\s+(?:COLUMN\s+)?IF\s+NOT\s+EXISTS\b/i.test(masked)) {
+    return 'disallowed';
+  }
+  if (/^\s*ADD\s+(?:COLUMN\s+)?\(/i.test(masked)) {
+    return 'paren_add';
+  }
+  if (/^\s*ADD\s+(?:CONSTRAINT\s+)?FOREIGN\s+KEY\b/i.test(masked)) {
+    return 'foreign_key';
+  }
+  if (/^\s*ADD\s+CONSTRAINT\s+\S+\s+(UNIQUE|CHECK)\b/i.test(masked)) {
+    return 'allowed_add';
+  }
+  if (/^\s*ADD\s+CHECK\b/i.test(masked)) {
+    return 'allowed_add';
+  }
+  if (clauseHeadIsAddIndexOrKey(clause)) {
+    return 'allowed_add';
+  }
+  if (/^\s*ADD\s+(?:COLUMN\s+)?(?:`|\w)/i.test(masked)) {
+    return 'add_column';
+  }
+  return 'disallowed';
 }
 
 function classifyAlterClause(clause) {
   const normalized = normalizeStatement(clause);
   if (!normalized) return { kind: 'empty' };
 
-  if (/\bDROP\b/i.test(normalized)) {
+  const masked = maskedClause(clause);
+
+  if (/\bDROP\b/i.test(masked)) {
     return { kind: 'blocked', rule: 'DROP' };
   }
-  if (/\bRENAME\b/i.test(normalized)) {
+  if (/\bRENAME\b/i.test(masked)) {
     return { kind: 'blocked', rule: 'RENAME' };
   }
-  if (/\b(MODIFY|CHANGE)\b/i.test(normalized)) {
+  if (/\b(MODIFY|CHANGE)\b/i.test(masked)) {
     return { kind: 'blocked', rule: 'MODIFY_OR_CHANGE' };
   }
-  if (/\bALTER\s+COLUMN\b/i.test(normalized) && /\bNOT\s+NULL\b/i.test(normalized)) {
+  if (/\bALTER\s+COLUMN\b/i.test(masked) && /\bNOT\s+NULL\b/i.test(masked)) {
     return { kind: 'blocked', rule: 'SET_NOT_NULL' };
   }
-  if (containsForeignKey(normalized)) {
+
+  const head = classifyAlterAddHead(clause);
+  if (head === 'not_add') {
+    return { kind: 'disallowed' };
+  }
+  if (head === 'foreign_key') {
     return { kind: 'foreign_key' };
   }
-  if (clauseHeadIsAddIndexOrKey(normalized)) {
-    return { kind: 'allowed' };
+  if (head === 'disallowed') {
+    return { kind: 'disallowed' };
   }
-  if (/\bADD\b/i.test(normalized)) {
+  if (head === 'paren_add') {
     const parenList = classifyAddParenthesizedColumnList(clause);
     if (parenList !== null) {
       return parenList;
     }
-    if (clauseIsAddNotNullWithoutDefault(normalized)) {
-      return { kind: 'blocked', rule: 'SET_NOT_NULL' };
-    }
+    return { kind: 'disallowed' };
+  }
+  if (clauseIsAddNotNullWithoutDefault(clause)) {
+    return { kind: 'blocked', rule: 'SET_NOT_NULL' };
+  }
+  if (head === 'add_column' || head === 'allowed_add') {
     return { kind: 'allowed' };
   }
   return { kind: 'disallowed' };
 }
 
+function skipTableReference(sql, i) {
+  if (i >= sql.length) return i;
+  const ch = sql[i];
+  if (ch === '`' || ch === '"' || ch === "'") {
+    return scanQuotedLiteral(sql, i).end;
+  }
+  while (i < sql.length && !/\s/.test(sql[i])) {
+    i++;
+  }
+  return i;
+}
+
 function extractAlterTableBody(stmt) {
-  const match = /^\s*ALTER\s+TABLE\s+(?:`[^`]*`|"[^"]*"|'[^']*'|\S+)\s+(.*)$/is.exec(stmt);
-  if (!match) return null;
-  return match[1];
+  let pieces = '';
+  for (const token of tokenizeSql(stmt)) {
+    if (token.kind === 'comment') continue;
+    if (token.kind === 'code') {
+      pieces += token.text ?? '';
+    } else if (token.kind === 'string' || token.kind === 'identifier') {
+      pieces += token.raw ?? '';
+    }
+  }
+  const masked = maskQuotedRegions(pieces);
+  if (!/^\s*ALTER\s+TABLE\b/i.test(masked.replace(/\s+/g, ' '))) {
+    return null;
+  }
+  const prefix = /^\s*ALTER\s+TABLE\s+/i.exec(pieces);
+  if (!prefix) return null;
+  let idx = prefix[0].length;
+  idx = skipTableReference(pieces, idx);
+  while (idx < pieces.length && /\s/.test(pieces[idx])) idx++;
+  if (idx >= pieces.length) return null;
+  return pieces.slice(idx);
+}
+
+function statementMaskedHasAddForeignKey(stmt) {
+  const normalized = normalizeStatement(stmt);
+  const masked = maskQuotedRegions(normalized);
+  if (!/^\s*ALTER\s+TABLE\b/i.test(masked.replace(/\s+/g, ' '))) {
+    return false;
+  }
+  const body = extractAlterTableBody(stmt);
+  if (body === null) {
+    return false;
+  }
+  for (const clause of splitTopLevelCommas(body)) {
+    if (maskedClauseHeadIsAddForeignKey(clause)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function classifyStatement(stmt) {
   const normalized = normalizeStatement(stmt);
+  const masked = maskQuotedRegions(normalized);
 
   if (!normalized) return { kind: 'empty' };
 
-  if (/\bDROP\b/i.test(normalized)) {
+  if (/\bDROP\b/i.test(masked)) {
     return { kind: 'blocked', rule: 'DROP' };
   }
-  if (/\bRENAME\b/i.test(normalized)) {
+  if (/\bRENAME\b/i.test(masked)) {
     return { kind: 'blocked', rule: 'RENAME' };
   }
-  if (/\bTRUNCATE\b/i.test(normalized)) {
+  if (/\bTRUNCATE\b/i.test(masked)) {
     return { kind: 'blocked', rule: 'TRUNCATE' };
   }
-  if (/^\s*DELETE\b/i.test(normalized)) {
+  if (/^\s*DELETE\b/i.test(masked)) {
     return { kind: 'blocked', rule: 'DELETE' };
   }
-  if (/^\s*UPDATE\b/i.test(normalized)) {
+  if (/^\s*UPDATE\b/i.test(masked)) {
     return { kind: 'blocked', rule: 'UPDATE' };
   }
-  if (/\b(MODIFY|CHANGE)\b/i.test(normalized) && !/^\s*ALTER\s+TABLE\b/i.test(normalized)) {
+  if (/\b(MODIFY|CHANGE)\b/i.test(masked) && !/^\s*ALTER\s+TABLE\b/i.test(masked)) {
     return { kind: 'blocked', rule: 'MODIFY_OR_CHANGE' };
   }
 
-  if (/^\s*CREATE\s+TABLE\b/i.test(normalized)) {
+  if (/^\s*CREATE\s+TABLE\b/i.test(masked)) {
     return { kind: 'allowed' };
   }
-  if (/^\s*CREATE\s+(UNIQUE\s+)?INDEX\b/i.test(normalized)) {
+  if (/^\s*CREATE\s+(UNIQUE\s+)?INDEX\b/i.test(masked)) {
     return { kind: 'allowed' };
   }
 
-  if (/^\s*ALTER\s+TABLE\b/i.test(normalized)) {
+  if (/^\s*ALTER\s+TABLE\b/i.test(masked)) {
     const body = extractAlterTableBody(stmt);
     if (body === null) {
       return { kind: 'unparseable' };
@@ -243,7 +349,7 @@ function classifyStatement(stmt) {
     return { kind: 'allowed' };
   }
 
-  if (/^\s*(INSERT|REPLACE|GRANT|REVOKE|CALL|SET)\b/i.test(normalized)) {
+  if (/^\s*(INSERT|REPLACE|GRANT|REVOKE|CALL|SET)\b/i.test(masked)) {
     return { kind: 'disallowed' };
   }
 
@@ -296,6 +402,14 @@ export function checkMigrationSql(sql, migrationLabel = 'migration') {
     return { ok: false, message: `${migrationLabel}: migration SQL is not parseable (unclosed delimiter)` };
   }
 
+  if (executableCommentBodiesContainLineCommentOpener(sql)) {
+    return {
+      ok: false,
+      message: `${migrationLabel}: migration SQL is not parseable`,
+      rule: 'UNPARSEABLE',
+    };
+  }
+
   const fkCheckResult = validateFkCheckComments(sql, migrationLabel);
   if (!fkCheckResult.ok) return fkCheckResult;
 
@@ -310,35 +424,25 @@ export function checkMigrationSql(sql, migrationLabel = 'migration') {
     }
     return { ok: false, message: `${migrationLabel}: migration SQL is not parseable (unclosed delimiter)` };
   }
-  const withoutComments = stripResult.sql;
 
-  if (!withoutComments.trim()) {
+  if (!stripResult.sql.trim()) {
     return { ok: true };
   }
 
   const rawStatements = splitRawStatements(sql);
+  const statements = splitStatements(sql);
 
-  for (const rawStmt of rawStatements) {
-    const perStrip = stripSqlComments(rawStmt);
-    if (!perStrip.ok) {
-      if (perStrip.message === 'mariaDB executable comment') {
-        return {
-          ok: false,
-          message: `${migrationLabel}: migration SQL is not parseable`,
-          rule: 'UNPARSEABLE',
-        };
-      }
-      return { ok: false, message: `${migrationLabel}: migration SQL is not parseable (unclosed delimiter)` };
-    }
-    const stmt = perStrip.sql.trim();
+  for (let i = 0; i < statements.length; i++) {
+    const stmt = statements[i].trim();
     if (!stmt) continue;
+    const rawStmt = rawStatements[i] ?? stmt;
     const kind = classifyStatement(stmt);
     if (kind.kind === 'empty') continue;
     if (kind.kind === 'blocked') {
       return { ok: false, message: blockedMessage(migrationLabel, kind.rule), rule: kind.rule };
     }
     if (kind.kind === 'foreign_key') {
-      if (!tokenizerStatementHasFkCheckEmpty(rawStmt, containsForeignKey, FK_CHECK_EMPTY_LINE)) {
+      if (!tokenizerStatementHasFkCheckEmpty(rawStmt, statementMaskedHasAddForeignKey, FK_CHECK_EMPTY_LINE)) {
         return {
           ok: false,
           message: `${migrationLabel}: ADD FOREIGN KEY requires -- fk-check: empty (P10-R4)`,

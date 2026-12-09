@@ -291,6 +291,53 @@ export function hasUnclosedDelimiters(sql) {
 }
 
 /**
+ * Fail closed when a MySQL/TiDB executable comment body may contain line-comment openers.
+ * @param {string} sql
+ */
+export function executableCommentBodiesContainLineCommentOpener(sql) {
+  for (const token of tokenizeSqlSurface(sql)) {
+    if (!token.executable) continue;
+    const raw = token.raw ?? '';
+    if (raw.length < 4 || raw[0] !== '/' || raw[1] !== '*') continue;
+    const located = locateExecutableCommentBody(raw, 0);
+    if (!located.ok) continue;
+    const body = raw.slice(located.bodyStart, located.end - 2);
+    if (body.includes('--') || body.includes('#')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Collapse whitespace in code tokens only; preserve string and identifier literals.
+ * @param {string} sql
+ */
+export function normalizeStatementText(sql) {
+  let out = '';
+  let needSpace = false;
+  for (const token of tokenizeSql(sql)) {
+    if (token.kind === 'comment') {
+      continue;
+    }
+    if (token.kind === 'code') {
+      const collapsed = (token.text ?? '').replace(/\s+/g, ' ').trim();
+      if (!collapsed) continue;
+      if (needSpace) out += ' ';
+      out += collapsed;
+      needSpace = true;
+      continue;
+    }
+    if (token.kind === 'string' || token.kind === 'identifier') {
+      if (needSpace) out += ' ';
+      out += token.raw ?? '';
+      needSpace = true;
+    }
+  }
+  return out.trim();
+}
+
+/**
  * @returns {{ ok: true, sql: string } | { ok: false, message: string }}
  */
 export function stripSqlComments(sql) {
@@ -355,6 +402,12 @@ export function splitStatements(sql) {
     }
     if (token.kind === 'string' || token.kind === 'identifier') {
       current += token.raw ?? '';
+      continue;
+    }
+    if (token.kind === 'comment') {
+      if (!token.line && !token.executable && !token.mariaDb) {
+        current += ' ';
+      }
     }
   }
   const tail = current.trim();
@@ -499,8 +552,8 @@ export function skipQuotedAt(sql, i) {
  * @param {(stmt: string) => boolean} containsForeignKey
  * @param {RegExp} fkCheckEmptyLine
  */
-export function statementHasFkCheckEmpty(rawStmt, containsForeignKey, fkCheckEmptyLine) {
-  if (!containsForeignKey(rawStmt)) {
+export function statementHasFkCheckEmpty(rawStmt, hasAddForeignKeyClause, fkCheckEmptyLine) {
+  if (!hasAddForeignKeyClause(rawStmt)) {
     return true;
   }
 
