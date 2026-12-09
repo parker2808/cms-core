@@ -1,0 +1,1 @@
+ALTER TABLE `t` ADD CONSTRAINT `c` CHECK (`a` > 1--1), DROP COLUMN `b`;

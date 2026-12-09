@@ -85,6 +85,8 @@ pnpm studio:lint
 pnpm studio:typecheck
 pnpm studio:test
 pnpm studio:build
+pnpm studio:prisma:validate
+pnpm check:migrations
 ```
 
 Release gate and package distribution detail: [docs/agent-rules.md](docs/agent-rules.md).

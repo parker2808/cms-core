@@ -1,0 +1,129 @@
+// Studio auth, audit, rate limit and ops tables (Part 2 section 10, Part 10 section 6).
+// String columns hold role/status values validated with zod (P2-R17). No DB enums.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider     = "mysql"
+  relationMode = "prisma"
+}
+
+model User {
+  id        String    @id @default(cuid())
+  name      String?   @db.VarChar(120)
+  image     String?   @db.VarChar(300)
+  createdAt DateTime  @default(now())
+  accounts  Account[]
+  sessions  Session[]
+  member    Member?
+}
+
+model Account {
+  id                String @id @default(cuid())
+  userId            String
+  provider          String @db.VarChar(40)
+  providerAccountId String @db.VarChar(40)
+  user              User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  tokenHash  String   @unique @db.VarChar(64)
+  csrfHash   String   @db.VarChar(64)
+  userId     String
+  expires    DateTime
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+  uaLabel    String?  @db.VarChar(80)
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expires])
+}
+
+model Member {
+  id          String          @id @default(cuid())
+  githubId    String          @unique @db.VarChar(20)
+  login       String          @db.VarChar(64)
+  role        String          @default("member") @db.VarChar(16)
+  status      String          @default("active") @db.VarChar(16)
+  userId      String?         @unique
+  addedById   String?
+  createdAt   DateTime        @default(now())
+  disabledAt  DateTime?
+  lastLoginAt DateTime?
+  user        User?           @relation(fields: [userId], references: [id])
+  projects    ProjectMember[]
+
+  @@index([status, role])
+}
+
+model ProjectMember {
+  memberId  String
+  projectId String
+  role      String   @db.VarChar(16)
+  createdAt DateTime @default(now())
+  member    Member   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@id([memberId, projectId])
+  @@index([projectId])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  at          DateTime @default(now())
+  actorId     String?
+  actorLogin  String?  @db.VarChar(64)
+  action      String   @db.VarChar(60)
+  targetType  String?  @db.VarChar(40)
+  targetId    String?  @db.VarChar(64)
+  projectId   String?  @db.VarChar(64)
+  outcome     String   @db.VarChar(10)
+  requestId   String?  @db.VarChar(40)
+  meta        Json?
+  ip          AuditIp?
+
+  @@index([at])
+  @@index([projectId, at])
+  @@index([actorId, at])
+  @@index([action, at])
+}
+
+model AuditIp {
+  auditId String   @id
+  ipHmac  String   @db.VarChar(64)
+  keyVer  Int
+  at      DateTime @default(now())
+  audit   AuditLog @relation(fields: [auditId], references: [id], onDelete: Cascade)
+
+  @@index([at])
+}
+
+model RateLimitBucket {
+  key         String   @id @db.VarChar(120)
+  windowStart DateTime
+  count       Int
+}
+
+model OpsCounter {
+  day   String @db.VarChar(10)
+  name  String @db.VarChar(40)
+  value Int    @default(0)
+
+  @@id([day, name])
+}
+
+model OpsError {
+  id      String   @id
+  at      DateTime @default(now())
+  route   String   @db.VarChar(80)
+  code    String   @db.VarChar(40)
+  message String   @db.VarChar(300)
+
+  @@index([at])
+}

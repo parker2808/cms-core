@@ -1,0 +1,1 @@
+ALTER TABLE `Widget` ADD COLUMN `required` INTEGER NOT NULL;

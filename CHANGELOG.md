@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (S2d): Add pure `can()` permission matrix with table tests, Prisma 7 auth/audit/ops
+  schema at `prisma/`, first expand migration (relationMode until TiDB FK spike), `studio:prisma:validate`,
+  and migration classifier alignment from `main` (S2c).
 - 10 Dec 2026 (S2a): Add `apps/studio` Next.js 16 workspace skeleton, extend `check:deps` for
   `apps/studio`, structured server log helper, and save-time duplicate slot validation via
   `@parker2808/cms-core/blocks` (`prepareSlotsForRender`) and `@parker2808/cms-core/tree` (`readTree`).

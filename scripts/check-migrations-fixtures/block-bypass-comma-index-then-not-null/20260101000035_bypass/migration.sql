@@ -1,0 +1,1 @@
+ALTER TABLE `Widget` ADD INDEX `i`(`a`), ADD `c` INT NOT NULL;

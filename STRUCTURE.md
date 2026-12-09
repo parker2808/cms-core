@@ -6,6 +6,7 @@
   UI including `BuilderHost`, `BuilderShell`, `./react/styles.css`, `scripts/measure-builder.mjs`
   gzip caps on core, react, and CSS). lil.p and Studio import it.
 - `apps/studio/`: private Next.js app (design tokens, component configuration, page templates, releases, delivery API); not part of the packed artifact.
+- `prisma/`: Studio database schema and expand-only migrations (auth, audit, ops tables); `prisma.config.ts` at the repo root targets Prisma 7 offline validate and future migrate deploy.
 - `.github/workflows/`: `release-gate.yml` (frozen install, typecheck, lint, deps, test, build, optional Gitleaks) and `release-asset.yml` (private GitHub Release tarball). No application or deploy workflows.
 
 The repository root is the publishable library package. Its `package.json` name, subpath exports, `typesVersions`, `files`, and `sideEffects` define the release artifact. Host applications and their content management, content APIs and databases live in lil.p. Studio has its own database and delivery API under `apps/studio/`. Dependencies point from lil.p to cms-core only.
