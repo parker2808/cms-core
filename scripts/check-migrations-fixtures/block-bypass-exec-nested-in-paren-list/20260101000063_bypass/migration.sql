@@ -1,0 +1,1 @@
+ALTER TABLE `t` ADD COLUMN (`a` INT NULL, /*!50000 */ `b` INT NOT NULL);

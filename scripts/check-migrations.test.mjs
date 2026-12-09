@@ -193,6 +193,46 @@ const failingFixtures = [
     'block-add-paren-not-null-sibling',
     NOT_NULL_RULE,
   ],
+  [
+    'P10-R3: blocks parenthesized ADD hidden by MySQL exec COMMENT splice (P2 root cause)',
+    'block-bypass-exec-paren-add-column',
+    NOT_NULL_RULE,
+  ],
+  [
+    'P10-R3: blocks parenthesized ADD with empty MySQL exec comment (P2 root cause)',
+    'block-bypass-exec-paren-empty',
+    NOT_NULL_RULE,
+  ],
+  [
+    'P10-R3: blocks ADD parenthesized list inside MySQL exec comment (P2 root cause)',
+    'block-bypass-exec-wrap-add-paren',
+    NOT_NULL_RULE,
+  ],
+  [
+    'P10-R3: blocks nested MySQL exec comment in parenthesized ADD (P2 root cause)',
+    'block-bypass-exec-nested-in-paren-list',
+    NOT_NULL_RULE,
+  ],
+  [
+    'P10-R3: blocks parenthesized ADD with /*!50000 ... */ splice (P2 root cause)',
+    'block-bypass-exec-50000-paren-add',
+    NOT_NULL_RULE,
+  ],
+  [
+    'P10-R3: blocks parenthesized ADD with TiDB /*T![...]*/ splice (P2 root cause)',
+    'block-bypass-tidb-exec-paren-add',
+    NOT_NULL_RULE,
+  ],
+  [
+    'P10-R3: rejects ADD COLUMN IF NOT EXISTS parenthesized list (P2 root cause)',
+    'block-add-paren-if-not-exists',
+    /statement not in the expand allow list/,
+  ],
+  [
+    'P10-R3: fails MariaDB /*M!*/ executable comment (P2 root cause)',
+    'block-mariadb-exec-comment',
+    /migration SQL is not parseable/,
+  ],
 ];
 
 for (const [title, name, pattern] of failingFixtures) {
@@ -266,4 +306,34 @@ test('P10-R3: parenthesized ADD column list uses SET_NOT_NULL per column (P2)', 
     const result = checkMigrationSql(sql, 'probe');
     assert.equal(result.ok, true, result.message ?? sql);
   }
+});
+
+test('P10-R3: unwraps MySQL and TiDB executable comments for parenthesized ADD (P2 root cause)', () => {
+  const blocked = [
+    'ALTER TABLE `t` ADD /*! COLUMN */ (`a` INT NOT NULL, `b` INT DEFAULT 1);',
+    'ALTER TABLE `t` ADD /*!*/ (`a` INT NOT NULL, `b` INT DEFAULT 1);',
+    'ALTER TABLE `t` /*! ADD (`a` INT NOT NULL, `b` INT DEFAULT 1) */;',
+    'ALTER TABLE `t` ADD COLUMN (`a` INT NULL, /*! */ `b` INT NOT NULL);',
+    'ALTER TABLE `t` ADD /*!50000 COLUMN */ (`a` INT NOT NULL, `b` INT DEFAULT 1);',
+    'ALTER TABLE `t` ADD /*T![auto_rand] COLUMN */ (`a` INT NOT NULL, `b` INT DEFAULT 1);',
+    'ALTER TABLE `t` ADD COLUMN IF NOT EXISTS (`a` INT NULL);',
+  ];
+  for (const sql of blocked) {
+    const result = checkMigrationSql(sql, 'probe');
+    assert.equal(result.ok, false, sql);
+  }
+  assert.match(
+    checkMigrationSql(blocked[0], 'probe').message,
+    NOT_NULL_RULE,
+    blocked[0],
+  );
+  assert.match(
+    checkMigrationSql(blocked[6], 'probe').message,
+    /statement not in the expand allow list/,
+    blocked[6],
+  );
+  const maria = 'ALTER TABLE `t` /*M!50701 ADD COLUMN `a` INT NULL */ ADD COLUMN `b` INT NULL;';
+  const mariaResult = checkMigrationSql(maria, 'probe');
+  assert.equal(mariaResult.ok, false, maria);
+  assert.match(mariaResult.message, /migration SQL is not parseable/);
 });

@@ -10,10 +10,46 @@ const defaultMigrationsRoot = join(repoRoot, 'prisma', 'migrations');
 const FK_CHECK_EMPTY_LINE = /^\s*--\s*fk-check:\s*empty\s*$/i;
 const FK_CHECK_LINE_VALUE = /^\s*--\s*fk-check:\s*(\S+)\s*$/i;
 
+function isMariaDbBlockComment(sql, i) {
+  return (
+    sql[i] === '/' &&
+    sql[i + 1] === '*' &&
+    sql[i + 2] === 'M' &&
+    sql[i + 3] === '!'
+  );
+}
+
 function isExecutableBlockComment(sql, i) {
   if (sql[i] !== '/' || sql[i + 1] !== '*') return false;
+  if (isMariaDbBlockComment(sql, i)) return false;
   if (sql[i + 2] === '!') return true;
   return sql[i + 2] === 'T' && sql[i + 3] === '!';
+}
+
+/**
+ * @returns {{ ok: true, bodyStart: number, end: number } | { ok: false, message: string }}
+ */
+function locateExecutableCommentBody(sql, i) {
+  let pos = i + 2;
+  if (sql[pos] === '!') {
+    pos++;
+    while (pos < sql.length && /\d/.test(sql[pos])) pos++;
+  } else if (sql[pos] === 'T' && sql[pos + 1] === '!') {
+    pos += 2;
+    if (sql[pos] === '[') {
+      pos++;
+      while (pos < sql.length && sql[pos] !== ']') pos++;
+      if (pos < sql.length) pos++;
+    }
+  } else {
+    return { ok: false, message: 'not an executable block comment' };
+  }
+  const bodyStart = pos;
+  while (pos < sql.length && !(sql[pos] === '*' && sql[pos + 1] === '/')) pos++;
+  if (pos >= sql.length) {
+    return { ok: false, message: 'unclosed block comment' };
+  }
+  return { ok: true, bodyStart, end: pos + 2 };
 }
 
 function scanDelimiter(sql, i, openChar, closeChar) {
@@ -126,15 +162,19 @@ function stripSqlComments(sql) {
       continue;
     }
     if (sql[i] === '/' && sql[i + 1] === '*') {
+      if (isMariaDbBlockComment(sql, i)) {
+        return { ok: false, message: 'mariaDB executable comment' };
+      }
       if (isExecutableBlockComment(sql, i)) {
-        const start = i;
-        i += 2;
-        while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i++;
-        if (i >= sql.length) {
-          return { ok: false, message: 'unclosed block comment' };
-        }
-        out += sql.slice(start, i + 2);
-        i += 2;
+        const located = locateExecutableCommentBody(sql, i);
+        if (!located.ok) return located;
+        out += ' ';
+        const body = sql.slice(located.bodyStart, located.end - 2);
+        const inner = stripSqlComments(body);
+        if (!inner.ok) return inner;
+        out += inner.sql;
+        out += ' ';
+        i = located.end;
         continue;
       }
       out += ' ';
@@ -345,7 +385,15 @@ function tryAddParenthesizedColumnListInner(clause) {
   return undefined;
 }
 
+function addClauseHasIfNotExistsParenthesizedList(clause) {
+  const masked = maskQuotedRegions(normalizeStatement(clause));
+  return /^\s*ADD\s+(?:COLUMN\s+)?IF\s+NOT\s+EXISTS\s+\(/i.test(masked);
+}
+
 function classifyAddParenthesizedColumnList(clause) {
+  if (addClauseHasIfNotExistsParenthesizedList(clause)) {
+    return { kind: 'disallowed' };
+  }
   const inner = tryAddParenthesizedColumnListInner(clause);
   if (inner === null) return null;
   if (inner === undefined) {
@@ -644,6 +692,13 @@ export function checkMigrationSql(sql, migrationLabel = 'migration') {
 
   const stripResult = stripSqlComments(sql);
   if (!stripResult.ok) {
+    if (stripResult.message === 'mariaDB executable comment') {
+      return {
+        ok: false,
+        message: `${migrationLabel}: migration SQL is not parseable`,
+        rule: 'UNPARSEABLE',
+      };
+    }
     return { ok: false, message: `${migrationLabel}: migration SQL is not parseable (unclosed delimiter)` };
   }
   const withoutComments = stripResult.sql;
@@ -657,6 +712,13 @@ export function checkMigrationSql(sql, migrationLabel = 'migration') {
   for (const rawStmt of rawStatements) {
     const perStrip = stripSqlComments(rawStmt);
     if (!perStrip.ok) {
+      if (perStrip.message === 'mariaDB executable comment') {
+        return {
+          ok: false,
+          message: `${migrationLabel}: migration SQL is not parseable`,
+          rule: 'UNPARSEABLE',
+        };
+      }
       return { ok: false, message: `${migrationLabel}: migration SQL is not parseable (unclosed delimiter)` };
     }
     const stmt = perStrip.sql.trim();

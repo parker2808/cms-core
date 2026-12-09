@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (Studio S2b, review P2 root cause): Unwrap MySQL/TiDB executable block
+  comments in `stripSqlComments` so parenthesized ADD lists and SET_NOT_NULL cannot bypass;
+  reject `ADD COLUMN IF NOT EXISTS (...)` and MariaDB `/*M!*/` as UNPARSEABLE; regression
+  fixtures for exec-comment splices.
 - 10 Dec 2026 (Studio S2b, review round 3): Classify ADD INDEX/KEY only from masked
   clause heads so ADD COLUMN NOT NULL cannot bypass via key/index identifiers or literals.
 - 10 Dec 2026 (Studio S2b, review round 2): Harden migration classifier (fail-closed
