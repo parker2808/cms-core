@@ -55,7 +55,10 @@ WEBHOOK_KEY_<n>, WEBHOOK_KEY_CURRENT   // webhook secret encryption (Part 9, ADR
 
 ### CI verification and required checks
 
-Workflow file (described here, not added in this docs PR): `.github/workflows/studio-gate.yml`.
+Workflow file: `.github/workflows/studio-gate.yml`. S2c lands the workflow shell (`changes`,
+`gate`, `studio-gate-result`) with gate steps whose commands exist on `main` when S2c merges;
+later S2 PRs append Studio app checks, `check-routes`, contract tests, `prisma validate`, TiDB
+jobs, and Playwright in plan order (see S2c PR body "added by later S2 PRs").
 
 Top of the file:
 

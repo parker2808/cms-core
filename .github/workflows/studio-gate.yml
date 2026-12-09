@@ -1,0 +1,186 @@
+name: Studio gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      studio: ${{ steps.detect.outputs.studio }}
+      workflows: ${{ steps.detect.outputs.workflows }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Detect studio-relevant paths
+        id: detect
+        env:
+          DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          studio=false
+          workflows=false
+          # studio-gate-changes-begin
+          diff_base_missing=false
+          if [ -z "${DIFF_BASE}" ]; then
+            diff_base_missing=true
+          elif [ "${#DIFF_BASE}" -eq 40 ] && [ "${DIFF_BASE//0/}" = "" ]; then
+            diff_base_missing=true
+          fi
+          if [ "$diff_base_missing" = true ]; then
+            studio=true
+            workflows=true
+          elif ! git cat-file -e "${DIFF_BASE}^{commit}" 2>/dev/null; then
+            studio=true
+            workflows=true
+          else
+            diff_list="$(mktemp)"
+            if ! git -c core.quotePath=false diff --name-only --no-renames -z "${DIFF_BASE}" HEAD >"${diff_list}"; then
+              rm -f "${diff_list}"
+              studio=true
+              workflows=true
+            else
+              while IFS= read -r -d '' path || [ -n "${path:-}" ]; do
+                [ -z "${path:-}" ] && continue
+                case "$path" in
+                  apps/studio/*|packages/builder/*|src/*|prisma/*|scripts/*|package.json|pnpm-lock.yaml|pnpm-workspace.yaml|.github/workflows/*)
+                    studio=true
+                    ;;
+                esac
+                case "$path" in
+                  .github/workflows/*)
+                    workflows=true
+                    ;;
+                esac
+              done < "${diff_list}"
+              rm -f "${diff_list}"
+            fi
+          fi
+          # studio-gate-changes-end
+          {
+            echo "studio=$studio"
+            echo "workflows=$workflows"
+          } >> "$GITHUB_OUTPUT"
+
+  gate:
+    needs: changes
+    if: needs.changes.outputs.studio == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # pnpm/action-setup@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # setup-node@v4.4.0
+        with:
+          node-version: '22'
+          cache: pnpm
+      - name: Install frozen dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm typecheck
+      - name: Lint
+        run: pnpm lint
+      - name: Dependency boundary
+        run: pnpm check:deps
+      - name: Build and tests
+        run: pnpm test
+      - name: Builder lint
+        run: pnpm builder:lint
+      - name: Builder typecheck
+        run: pnpm builder:typecheck
+      - name: Builder tests
+        run: pnpm builder:test
+      - name: Builder build
+        run: pnpm builder:build
+      - name: Migration classifier script
+        run: pnpm check:migrations
+      - name: Migration classifier tests
+        run: node --test scripts/check-migrations.test.mjs
+      - name: Whitespace and conflict markers
+        env:
+          DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DIFF_BASE}" ]; then
+            exit 0
+          fi
+          if [ "${#DIFF_BASE}" -eq 40 ] && [ "${DIFF_BASE//0/}" = "" ]; then
+            exit 0
+          fi
+          git diff --check "${DIFF_BASE}" HEAD
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # setup-go@v5.6.0
+        with:
+          go-version: '1.24'
+          cache: false
+      - name: Scan complete retained Git history
+        run: |
+          go install github.com/zricethezav/gitleaks/v8@v8.29.0
+          "$(go env GOPATH)/bin/gitleaks" git --redact --log-opts=HEAD --report-format=json --report-path="$RUNNER_TEMP/cms-core-gitleaks.json"
+      - name: actionlint
+        if: needs.changes.outputs.workflows == 'true'
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+          "$(go env GOPATH)/bin/actionlint" -color
+      - name: zizmor
+        if: needs.changes.outputs.workflows == 'true'
+        env:
+          ZIZMOR_VERSION: v1.33.1
+          ZIZMOR_TARBALL_SHA256_A: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f0684775
+          ZIZMOR_TARBALL_SHA256_B: 38a98743d43
+        run: |
+          set -euo pipefail
+          asset="zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          url="https://github.com/zizmorcore/zizmor/releases/download/${ZIZMOR_VERSION}/${asset}"
+          expected_digest="${ZIZMOR_TARBALL_SHA256_A}${ZIZMOR_TARBALL_SHA256_B}"
+          curl -fsSL -o "/tmp/${asset}" "${url}"
+          actual_digest=$(sha256sum "/tmp/${asset}" | awk '{print $1}')
+          test "${expected_digest}" = "${actual_digest}"
+          tar -xzf "/tmp/${asset}" -C /tmp
+          /tmp/zizmor --format=github .github/workflows/studio-gate.yml
+
+  studio-gate-result:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [changes, gate]
+    if: always()
+    steps:
+      - name: Studio gate required check
+        env:
+          CHANGES_OUTCOME: ${{ needs.changes.result }}
+          STUDIO_FLAG: ${{ needs.changes.outputs.studio }}
+          GATE_OUTCOME: ${{ needs.gate.result }}
+        run: |
+          set -euo pipefail
+          # studio-gate-result-begin
+          if [ -z "${CHANGES_OUTCOME:-}" ] || [ -z "${STUDIO_FLAG:-}" ]; then
+            exit 1
+          fi
+          if [ "${CHANGES_OUTCOME}" != "success" ]; then
+            exit 1
+          fi
+          if [ "${STUDIO_FLAG}" != "true" ]; then
+            exit 0
+          fi
+          if [ -z "${GATE_OUTCOME:-}" ]; then
+            exit 1
+          fi
+          if [ "${GATE_OUTCOME}" = "success" ]; then
+            exit 0
+          fi
+          exit 1
+          # studio-gate-result-end
