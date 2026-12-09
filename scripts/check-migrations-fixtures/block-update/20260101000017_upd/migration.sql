@@ -1,0 +1,1 @@
+UPDATE `Widget` SET `label` = 'x' WHERE `id` = 'y';

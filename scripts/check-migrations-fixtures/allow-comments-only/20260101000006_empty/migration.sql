@@ -1,0 +1,1 @@
+-- No DDL in this expand step (metadata only).

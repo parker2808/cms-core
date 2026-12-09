@@ -22,7 +22,19 @@ installed ESM/CJS subpath and rejected-root checks, and a redacted retained-hist
 Gitleaks scan. A private GitHub Release tarball is the distribution artifact;
 the package is not published to a public registry. The host applications are not
 switched to this artifact by this release. B1a adds private `@parker2808/cms-builder`; B1b moves
-pure builder logic onto `./core` with host ports. Root `pnpm test` stays root-only. Run
+pure builder logic onto `./core` with host ports. Studio S2b adds `scripts/check-migrations.mjs`, an expand-only migration classifier that
+will be used in CI and the Production build (Part 10 P10-R3, P10-R4). Run `pnpm check:migrations` locally;
+fixtures and rule-tagged tests live under `scripts/check-migrations-fixtures/` and
+`scripts/check-migrations.test.mjs`. Shared MySQL/TiDB SQL lexing lives in `scripts/sql-tokenizer.mjs` and is reused by
+`scripts/check-migrations.mjs` for statement splitting and all comment-aware scanners;
+`checkMigrationSql` classifies from one `splitStatements` pass (no re-tokenize of reconstructed
+SQL), uses masked clause heads for `ADD` allow lists and real `ADD FOREIGN KEY` detection, and
+rejects executable comment bodies that contain `--` or `#`. Leftover narrow quote helper:
+`skipTableReference` in `check-migrations.mjs` (table name after `ALTER TABLE` only).
+The script accepts an optional migrations root path
+(default `prisma/migrations` when present).
+
+Root `pnpm test` stays root-only. Run
 `pnpm builder:lint`, `pnpm builder:typecheck`, `pnpm builder:test`, and `pnpm builder:build`
 after `pnpm build` (those root scripts invoke `pnpm build` first). `pnpm builder:build` runs
 `packages/builder/scripts/measure-builder.mjs` on `./core`, `./react`, and `./react/styles.css`

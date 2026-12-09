@@ -74,6 +74,7 @@ pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm lint
 pnpm check:deps
+pnpm check:migrations
 pnpm test
 pnpm build
 ```

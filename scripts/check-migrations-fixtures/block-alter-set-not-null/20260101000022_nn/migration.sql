@@ -1,0 +1,1 @@
+ALTER TABLE `Widget` ALTER COLUMN `label` SET NOT NULL;

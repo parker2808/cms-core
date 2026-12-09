@@ -1,0 +1,2 @@
+ALTER TABLE t ADD INDEX i (a);
+UPDATE t SET a=1;

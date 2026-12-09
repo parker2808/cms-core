@@ -1,0 +1,1 @@
+ALTER TABLE `t` ADD `c` INT NOT NULL COMMENT '# not a line comment';

@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (Studio S2b2 fix round 2, PR #42): Classify ALTER clauses from masked tokenizer
+  output only; require an explicit `ADD` clause head allow list (P10-R3); detect `ADD FOREIGN KEY`
+  only on masked heads (not substring `FOREIGN KEY` in strings or identifiers); run `SET_NOT_NULL`
+  per clause even when `-- fk-check: empty` is present; single-pass `splitStatements` for
+  classification (no per-statement re-strip); fail `UNPARSEABLE` when executable comment bodies
+  contain `--` or `#`; tokenizer fuzz for hidden `DROP TABLE`; privacy fix in mulberry32 test helper.
+- 10 Dec 2026 (Studio S2b2, supersedes PR #40): Add `scripts/sql-tokenizer.mjs` as the single
+  MySQL/TiDB SQL tokenizer for the migration classifier; statement splitting and all
+  comment-aware scanners (`hasUnclosedDelimiters`, `stripSqlComments`,
+  `walkSqlOutsideLiterals`, `statementHasFkCheckEmpty`) use it so apostrophes inside
+  comments cannot merge statements; regression fixtures and seeded fuzz tests for P10-R3
+  splitter rules.
+- 10 Dec 2026 (Studio S2b, final lexer delta): Share MySQL line-comment and quoted-literal
+  helpers across migration classifier scanners; treat `--` as a comment only when followed by
+  whitespace, a control character, or EOF (so `1--1` stays code); backslash escapes in strings;
+  regression fixtures for double-dash bypass cases.
+- 10 Dec 2026 (Studio S2b, review P2 root cause): Unwrap MySQL/TiDB executable block
+  comments in `stripSqlComments` so parenthesized ADD lists and SET_NOT_NULL cannot bypass;
+  reject `ADD COLUMN IF NOT EXISTS (...)` and MariaDB `/*M!*/` as UNPARSEABLE; regression
+  fixtures for exec-comment splices.
+- 10 Dec 2026 (Studio S2b, review round 3): Classify ADD INDEX/KEY only from masked
+  clause heads so ADD COLUMN NOT NULL cannot bypass via key/index identifiers or literals.
+- 10 Dec 2026 (Studio S2b, review round 2): Harden migration classifier (fail-closed
+  comments, per-clause ALTER checks, bypass regression fixtures).
+- 10 Dec 2026 (Studio S2b): Add `scripts/check-migrations.mjs` expand migration
+  classifier with per-rule fixtures and `pnpm check:migrations` (Part 10 P10-R3,
+  P10-R4).
+
 Package version in `package.json` is `0.2.0` after S1e. Parker deferred git tag,
 `release-asset.yml` publish, and registry steps until the full Studio v2 plan is ready.
 

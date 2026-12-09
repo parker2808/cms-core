@@ -1,0 +1,1 @@
+RENAME TABLE `Widget` TO `Gadget`;

@@ -1,0 +1,2 @@
+ALTER TABLE `t` ADD `c` INT--	
+ NOT NULL;
