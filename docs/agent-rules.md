@@ -26,7 +26,11 @@ pure builder logic onto `./core` with host ports. Studio S2b adds `scripts/check
 will be used in CI and the Production build (Part 10 P10-R3, P10-R4). Run `pnpm check:migrations` locally;
 fixtures and rule-tagged tests live under `scripts/check-migrations-fixtures/` and
 `scripts/check-migrations.test.mjs`. Shared MySQL/TiDB SQL lexing lives in `scripts/sql-tokenizer.mjs` and is reused by
-`scripts/check-migrations.mjs` for statement splitting and all comment-aware scanners.
+`scripts/check-migrations.mjs` for statement splitting and all comment-aware scanners;
+`checkMigrationSql` classifies from one `splitStatements` pass (no re-tokenize of reconstructed
+SQL), uses masked clause heads for `ADD` allow lists and real `ADD FOREIGN KEY` detection, and
+rejects executable comment bodies that contain `--` or `#`. Leftover narrow quote helper:
+`skipTableReference` in `check-migrations.mjs` (table name after `ALTER TABLE` only).
 The script accepts an optional migrations root path
 (default `prisma/migrations` when present).
 

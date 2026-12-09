@@ -26,7 +26,9 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   `main`; S2b2 adds `scripts/sql-tokenizer.mjs` and refactors
   `scripts/check-migrations.mjs` so one shared tokenizer drives statement splitting and all
   comment-aware scanners (draft PR supersedes blocked `#40`, branch
-  `feat/studio-s2b2-check-migrations-tokenizer`). S2a (workspace skeleton), remaining S2
+  `feat/studio-s2b2-check-migrations-tokenizer`; fix round 2 on draft PR #42 hardens masked ALTER
+  heads, single-pass statement classification, and executable-comment fail-closed rules). S2a
+  (workspace skeleton), remaining S2
   deliverables, and S3 through S11 are not fully dispatched.
   `./release` and `./blocks/server`
   are server runtime only (remark/rehype deps are not browser bundled). `./release` helpers
