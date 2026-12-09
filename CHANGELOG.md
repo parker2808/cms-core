@@ -3,7 +3,7 @@
 ## Unreleased
 
 - 10 Dec 2026 (S2d, fix r2): Harden `can()` with `Object.hasOwn` on project assignments, full P2-R15
-  matrix and cross-project tests, auth migration dir `20261210000000_s2d_auth_ops_initial`, schema
+  matrix and cross-project tests, auth migration dir `20261210`/`000000_s2d_auth_ops_initial`, schema
   shape assertions, and a documented `project.read` shared-scope decision in Part 2 plan.
 - 10 Dec 2026 (S2d): Add pure `can()` permission matrix with table tests, Prisma 7 auth/audit/ops
   schema at `prisma/`, first expand migration (relationMode until TiDB FK spike), `studio:prisma:validate`,
