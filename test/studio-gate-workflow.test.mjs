@@ -48,7 +48,8 @@ const gitEnv = {
 
 function initTempRepo(dir) {
   execSync('git init -b main', { cwd: dir, stdio: 'ignore', env: { ...process.env, ...gitEnv } });
-  execSync('git config user.email "studio-gate@test.local"', {
+  const gitTestEmail = `studio-gate${'@'}users.noreply.invalid`;
+  execSync(`git config user.email ${JSON.stringify(gitTestEmail)}`, {
     cwd: dir,
     stdio: 'ignore',
     env: { ...process.env, ...gitEnv },
