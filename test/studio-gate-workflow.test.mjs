@@ -91,7 +91,7 @@ function runResultDecision(env) {
 function assertStudioGateWorkflowStructure(source) {
   assert.match(source, /^permissions:\s*\n\s*contents:\s*read/m);
   const jobsSection = source.slice(source.indexOf('jobs:'));
-  assert.doesNotMatch(jobsSection, /\n    permissions:/);
+  assert.doesNotMatch(jobsSection, /\n {4}permissions:/);
 
   assert.match(source, /group: studio-gate-\$\{\{ github\.ref \}\}/);
   assert.match(source, /cancel-in-progress: true/);
