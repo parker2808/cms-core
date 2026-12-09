@@ -27,9 +27,11 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   `scripts/check-migrations.mjs` so one shared tokenizer drives statement splitting and all
   comment-aware scanners (draft PR supersedes blocked `#40`, branch
   `feat/studio-s2b2-check-migrations-tokenizer`; fix round 2 on draft PR #42 hardens masked ALTER
-  heads, single-pass statement classification, and executable-comment fail-closed rules). S2a
-  (workspace skeleton), remaining S2
-  deliverables, and S3 through S11 are not fully dispatched.
+  heads, single-pass statement classification, and executable-comment fail-closed rules; merged as
+  `#42` on `main`). S2a (`apps/studio` workspace skeleton) is open and not merged. S2c adds
+  `studio-gate.yml` and `studio-gate-result` with gate steps for commands that exist on `main`
+  today; Studio app CI, Prisma validate, TiDB jobs, and Playwright land in later S2 PRs. Remaining S2
+  deliverables and S3 through S11 are not fully dispatched.
   `./release` and `./blocks/server`
   are server runtime only (remark/rehype deps are not browser bundled). `./release` helpers
   including `createDeliveryClient` and `verifyWebhook` are server runtime only, not for browser or
@@ -42,6 +44,8 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 ## 9. Verification and handoff
 
 - Local gate: frozen `pnpm install`, `pnpm typecheck`, `pnpm lint`, `pnpm check:deps`, `pnpm test`, `pnpm build`, and `git diff --check` from the repository root (see [AGENTS.md](AGENTS.md)).
-- CI: `.github/workflows/release-gate.yml` mirrors the root package gate; `release-asset.yml` publishes the private tarball on tagged releases.
+- CI: `.github/workflows/release-gate.yml` (`standalone`) mirrors the root package gate;
+  `.github/workflows/studio-gate.yml` adds `changes`, conditional `gate`, and required
+  `studio-gate-result`; `release-asset.yml` publishes the private tarball on tagged releases.
 - `pnpm test` runs `pnpm build` then `node --test` over `test/*.test.mjs` and `scripts/*.test.mjs`, including packed-export assertions. The package gate is unchanged. Studio adds its own gate: typecheck, lint, unit tests, tests against a disposable local database, and Playwright against a production build. Local Playwright runs on the Mac use Chrome with `--use-mock-keychain` and `--password-store=basic`. Production migrations for Studio run only from the Vercel production build via `prisma migrate deploy` when `VERCEL_ENV=production` and `VERCEL_GIT_COMMIT_REF=main`, after the expand classifier (never for previews). Agents never run migrations and never connect to a production database.
 - Never read `~/.config/cms-core/db.env` or any `.env` file; never connect agents to a production database.

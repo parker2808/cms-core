@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (Studio S2c): Add `.github/workflows/studio-gate.yml` with `changes`, conditional
+  `gate`, and required `studio-gate-result` (Part 10 P10-R7); gate runs root and builder checks,
+  migration classifier, `git diff --check`, Gitleaks, and optional actionlint/zizmor when workflow
+  files change; marker-extracted workflow logic covered by `test/studio-gate-workflow.test.mjs`.
 - 10 Dec 2026 (Studio S2b2 fix round 2, PR #42): Classify ALTER clauses from masked tokenizer
   output only; require an explicit `ADD` clause head allow list (P10-R3); detect `ADD FOREIGN KEY`
   only on masked heads (not substring `FOREIGN KEY` in strings or identifiers); run `SET_NOT_NULL`
