@@ -199,7 +199,6 @@ function isAddNotNullWithoutDefault(stmt) {
 
 function classifyStatement(stmt) {
   const normalized = normalizeStatement(stmt);
-  const upper = normalized.toUpperCase();
 
   if (!normalized) return { kind: 'empty' };
 
