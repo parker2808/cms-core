@@ -123,7 +123,7 @@ export function checkStudioSpecifier(specifier, file, packageRoot) {
   }
   if (!specifier.startsWith('.')) {
     const bare = specifier.split('/')[0];
-    if (STUDIO_BARE_IMPORTS.has(bare) || bare === 'next') return null;
+    if (STUDIO_BARE_IMPORTS.has(bare)) return null;
     if (specifier.startsWith('next/')) return null;
     return HOST_PREFIX_FAILURE(specifier, file);
   }

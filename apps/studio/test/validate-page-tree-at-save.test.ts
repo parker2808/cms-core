@@ -34,7 +34,7 @@ const page = (content: unknown[]) => ({
   },
 });
 
-test('P7-E3 blocks duplicate slot names at save via validateTreeForPublish', () => {
+test('P7-E3 blocks duplicate slot names at save via prepareSlotsForRender', () => {
   const dup = page([
     heading,
     slotNode('projects', 'slot-1'),
@@ -47,4 +47,35 @@ test('P7-E3 blocks duplicate slot names at save via validateTreeForPublish', () 
   }
   const unique = page([heading, slotNode('hero', 'slot-1')]);
   assert.deepEqual(validatePageTreeAtSave(unique, registry), { ok: true });
+});
+
+test('P7-E3 returns DUPLICATE_SLOT when heading rule would also fail', () => {
+  const unstableHeading = {
+    id: 'heading',
+    type: 'component',
+    componentType: 'heading',
+    responsive: {
+      base: { text: 'Hello', level: 1 },
+      tablet: { level: 2 },
+    },
+  };
+  const dup = page([
+    unstableHeading,
+    slotNode('projects', 'slot-1'),
+    slotNode('projects', 'slot-2'),
+  ]);
+  const blocked = validatePageTreeAtSave(dup, registry);
+  assert.equal(blocked.ok, false);
+  if (!blocked.ok) {
+    assert.equal(blocked.code, 'DUPLICATE_SLOT');
+  }
+});
+
+test('P7-E3 fails closed on malformed tree input', () => {
+  const malformed = { schemaVersion: 1 };
+  const blocked = validatePageTreeAtSave(malformed, registry);
+  assert.equal(blocked.ok, false);
+  if (!blocked.ok) {
+    assert.equal(blocked.code, 'INVALID_TREE');
+  }
 });
