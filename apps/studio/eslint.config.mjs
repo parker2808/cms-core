@@ -25,5 +25,16 @@ export default tseslint.config(
     files: ['test/**/*.{ts,mjs}'],
     languageOptions: { globals: { console: 'readonly', process: 'readonly' } },
   },
+  {
+    files: ['scripts/**/*.mjs'],
+    languageOptions: {
+      globals: {
+        console: 'readonly',
+        process: 'readonly',
+        setTimeout: 'readonly',
+        URL: 'readonly',
+      },
+    },
+  },
   eslintConfigPrettier,
 );

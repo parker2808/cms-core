@@ -1,6 +1,6 @@
 import { PrismaMariaDb } from '@prisma/adapter-mariadb';
-import { PrismaClient } from '../../generated/prisma/client.ts';
 
+import { PrismaClient } from '../../generated/prisma/client.ts';
 import { assertDatabaseUrl } from './assert-database-url.ts';
 
 export type StudioDbConfig = {

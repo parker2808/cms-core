@@ -68,7 +68,7 @@ try {
   const names = runGit(['ls-tree', '-d', '--name-only', `${baseRef}:prisma/migrations`]);
   baseHasMigrations = names.length > 0;
 } catch {
-  baseHasMigrations = false;
+  // baseHasMigrations stays false
 }
 
 if (!baseHasMigrations) {
