@@ -39,6 +39,7 @@ test('createDb returns a client with stub adapter and does not connect on creati
 
 test('assertDatabaseUrl requires mysql protocol and database name', () => {
   assert.throws(() => assertDatabaseUrl('http://localhost/db'), /mysql protocol/i);
+  assert.throws(() => assertDatabaseUrl('mysql2://root@localhost:4000/studio_ci'), /mysql protocol/i);
   assert.throws(() => assertDatabaseUrl('mysql://localhost/'), /database name/i);
   assert.equal(assertDatabaseUrl('mysql://root@localhost:4000/studio_ci'), 'mysql://root@localhost:4000/studio_ci');
 });

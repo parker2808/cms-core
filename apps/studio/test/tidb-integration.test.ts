@@ -10,6 +10,7 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const schemaSource = readFileSync(join(repoRoot, 'prisma', 'schema.prisma'), 'utf8');
 
 const tidbUrl = process.env.STUDIO_TIDB_TEST_URL?.trim();
+const ciEnabled = process.env.CI === 'true' || process.env.CI === '1';
 
 const EXPECTED_TABLES = [
   'Account',
@@ -26,6 +27,9 @@ const EXPECTED_TABLES = [
 
 test('TiDB integration (P10-R4 P10-R5 P2-R19 P2-R26 P2-K2): skipped without STUDIO_TIDB_TEST_URL', async (t) => {
   if (!tidbUrl) {
+    if (ciEnabled) {
+      throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+    }
     t.skip('Set STUDIO_TIDB_TEST_URL to run TiDB integration tests against a throwaway container');
     return;
   }

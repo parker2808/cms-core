@@ -12,7 +12,7 @@ export function assertDatabaseUrl(url: unknown): string {
   } catch {
     throw new Error('The database URL is not valid');
   }
-  if (parsed.protocol !== 'mysql:' && parsed.protocol !== 'mysql2:') {
+  if (parsed.protocol !== 'mysql:') {
     throw new Error('The database URL must use the mysql protocol');
   }
   if (!parsed.hostname) {
