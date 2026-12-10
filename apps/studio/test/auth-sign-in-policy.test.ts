@@ -108,7 +108,8 @@ function createPolicyDb() {
     async $queryRaw() {
       return [];
     },
-    async $transaction<T>(fn: (tx: typeof db) => Promise<T>) {
+    async $transaction<T>(fn: (tx: typeof db) => Promise<T>, options?: unknown) {
+      void options;
       return fn(db);
     },
   };

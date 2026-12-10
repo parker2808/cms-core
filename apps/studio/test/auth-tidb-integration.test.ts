@@ -228,25 +228,27 @@ test(
           },
         });
 
-        const clientA = createDb({ url: tidbUrl });
-        const clientB = createDb({ url: tidbUrl });
+        const disableOnDedicatedClient = (memberId: string, actorId: string) => {
+          const client = createDb({ url: tidbUrl });
+          return disableMember(client, memberId, actorId).finally(() => client.$disconnect());
+        };
         const results = await Promise.allSettled([
-          disableMember(clientA, ownerB.id, ownerA.id),
-          disableMember(clientB, ownerA.id, ownerB.id),
+          disableOnDedicatedClient(ownerB.id, ownerA.id),
+          disableOnDedicatedClient(ownerA.id, ownerB.id),
         ]);
-        const rejected = results.filter((result) => result.status === 'rejected');
-        assert.ok(
-          rejected.length >= 1,
-          `iteration ${iteration}: expected at least one rejected disable`,
-        );
-
         const activeOwners = await db.member.count({
           where: { role: 'owner', status: 'active' },
         });
-        assert.ok(activeOwners >= 1, `iteration ${iteration}: active owners ${activeOwners}`);
+        const rejected = results.filter((result) => result.status === 'rejected');
+        assert.ok(
+          activeOwners >= 1,
+          `iteration ${iteration}: active owners ${activeOwners} (${rejected.length} rejected)`,
+        );
+        assert.ok(
+          rejected.length >= 1,
+          `iteration ${iteration}: expected at least one rejected concurrent disable`,
+        );
 
-        await clientA.$disconnect();
-        await clientB.$disconnect();
         await db.member.deleteMany({
           where: { githubId: { in: [ownerAGithubId, ownerBGithubId] } },
         });

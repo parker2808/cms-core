@@ -313,7 +313,11 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
     async $queryRaw() {
       return [];
     },
-    async $transaction<T>(fn: (tx: AuthDb) => Promise<T>) {
+    async $executeRaw() {
+      return 0;
+    },
+    async $transaction<T>(fn: (tx: AuthDb) => Promise<T>, options?: unknown) {
+      void options;
       return fn(db as unknown as AuthDb);
     },
   };
