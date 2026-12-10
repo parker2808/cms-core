@@ -86,6 +86,8 @@ pnpm studio:lint
 pnpm studio:typecheck
 pnpm studio:test
 pnpm studio:build
+pnpm studio:prisma:validate
+pnpm check:migrations
 ```
 
 Pull requests and `main` run `release-gate.yml` (`standalone`) and `studio-gate.yml`

@@ -23,16 +23,13 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   session ports, version and recovery tests) merged on `main` (`#38`). B2d (react gzip caps, CSS
   export proof, hermetic packed consumer, packed file list, core externalized from `./react`)
   merged on `main` (`#39`). Studio v2 phase S2 is in progress: S0, S1, B1, and B2 merged on
-  `main`; S2b2 adds `scripts/sql-tokenizer.mjs` and refactors
-  `scripts/check-migrations.mjs` so one shared tokenizer drives statement splitting and all
-  comment-aware scanners (draft PR supersedes blocked `#40`, branch
-  `feat/studio-s2b2-check-migrations-tokenizer`; fix round 2 on draft PR #42 hardens masked ALTER
-  heads, single-pass statement classification, and executable-comment fail-closed rules; merged as
-  `#42` on `main`). S2a (`apps/studio` workspace skeleton) is open on draft PR #41 (main merged
-  into branch). S2c adds `studio-gate.yml` and `studio-gate-result` with gate steps for commands
-  that exist on `main` today (merged as `#43`); Studio app CI, Prisma validate, TiDB jobs, and
-  Playwright land in later S2 PRs. Remaining S2 deliverables and S3 through S11 are not fully
-  dispatched.
+  `main`; S2b2 (`scripts/sql-tokenizer.mjs`, migration classifier hardening) merged as `#42`;
+  S2a (`apps/studio` workspace skeleton) merged as `#41` (`55504cf` squash on `main`); S2c
+  (`studio-gate.yml`, `studio-gate-result`) merged as `#43`. S2d (`can()` and auth/ops Prisma
+  schema) fix round 2 on draft PR #44 (`feat/studio-s2d-can-schema`, base `main` after merge);
+  S2d2 (TiDB CI and Vercel migrate script) and S2h (Auth.js adapter spike) follow. S3 through
+  S11 are not dispatched. First auth migration uses `relationMode = "prisma"` until the S2 TiDB
+  foreign-key spike is recorded.
   `./release` and `./blocks/server`
   are server runtime only (remark/rehype deps are not browser bundled). `./release` helpers
   including `createDeliveryClient` and `verifyWebhook` are server runtime only, not for browser or
