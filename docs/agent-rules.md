@@ -45,7 +45,8 @@ gzip sizes (P1-N4 caps on core, react ESM/CJS, and CSS); root
 `measure-cms-core.mjs` caps stay root-only. `pnpm builder:measure` matches `pnpm builder:build` and runs the builder measure after tsup. CI
 `standalone` does not run builder steps; `studio-gate` `gate` runs `pnpm builder:*` when
 Studio-related paths change. `apps/studio` is a private Next.js workspace app (not in the root
-tarball). Run `pnpm studio:prisma:generate` after a clean checkout (output under
+tarball). Auth.js (`next-auth` v5) imports are allowed only under `apps/studio/src/server/auth`
+(enforced by `check:deps` and ESLint `no-restricted-imports`). Run `pnpm studio:prisma:generate` after a clean checkout (output under
 `apps/studio/src/generated/`, gitignored). Then `pnpm studio:lint`, `pnpm studio:typecheck`,
 `pnpm studio:test`, `pnpm studio:build`, `pnpm studio:vercel-build`, and `pnpm studio:prisma:validate` (`studio:*` scripts
 invoke generate and `pnpm build` first where applicable). `apps/studio` `vercel-build` runs

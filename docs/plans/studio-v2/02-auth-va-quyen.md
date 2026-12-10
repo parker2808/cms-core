@@ -481,6 +481,17 @@ Numbering continues after ADR-09 of Part 1.
 | P2-K8 | Owner loses GitHub access (lost 2FA) | mid | Recover the account at GitHub, or set `STUDIO_OWNER_GITHUB_ID` to a new numeric id and sign in. If a hostile owner row remains, set `STUDIO_OWNER_RESET=1`, sign in once, then remove it. Export audit and releases to the owner's machine (Part 10) |
 | P2-K9 | A single owner is a single point of failure | low | Accepted in v1 (solo); a second owner can be added, the model is ready |
 
+### Decision notes (10 Dec 2026, S2e implementation)
+
+- **P2-K1 / version pin:** `next-auth@5.0.0-beta.32` (ISC license) is the latest `beta` dist-tag on npm
+  and the first patched release for fail-open misconfiguration
+  [GHSA-8fpg-xm3f-6cx3](https://github.com/advisories/GHSA-8fpg-xm3f-6cx3) (fixed in beta.32; beta.0
+  through beta.31 vulnerable). Transitive `@auth/core@0.41.3`. Peers accept Next 16 and React 19.
+  Studio does not rely on middleware existence checks; wrappers and services remain the real boundary (P2-R4).
+- **P2-K2 / adapter:** `@auth/prisma-adapter` is not used. A small adapter in
+  `apps/studio/src/server/auth/studio-adapter.ts` maps Auth.js session APIs to the S2d Prisma schema
+  (`tokenHash`, no OAuth token columns, placeholder `csrfHash` until S2f).
+
 ## 16. Open questions
 
 P2.9 (default pending): see [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md).

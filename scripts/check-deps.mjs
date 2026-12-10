@@ -111,8 +111,28 @@ export function checkBuilderSpecifier(specifier, file, packageRoot) {
 const STUDIO_BARE_IMPORTS = new Set(['next', 'react', 'react-dom', 'mariadb']);
 const STUDIO_PACKAGE_IMPORT_PREFIXES = ['@prisma/'];
 
+function isStudioAuthLibraryImport(specifier) {
+  return (
+    specifier === 'next-auth' ||
+    specifier.startsWith('next-auth/') ||
+    specifier.startsWith('@auth/')
+  );
+}
+
+function isStudioAuthAllowedFile(relativePath) {
+  const authDir = join('src', 'server', 'auth');
+  return relativePath === authDir || relativePath.startsWith(authDir + sep);
+}
+
 export function checkStudioSpecifier(specifier, file, packageRoot) {
   if (specifier.startsWith('node:')) return null;
+  const relativePath = relative(packageRoot, file);
+  if (isStudioAuthLibraryImport(specifier)) {
+    if (!isStudioAuthAllowedFile(relativePath)) {
+      return `${file}: Auth.js imports are only allowed under apps/studio/src/server/auth`;
+    }
+    return null;
+  }
   if (isHostOrMonorepoSpecifier(specifier)) {
     return HOST_PREFIX_FAILURE(specifier, file);
   }

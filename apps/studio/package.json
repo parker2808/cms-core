@@ -13,8 +13,8 @@
     "vercel-build": "node scripts/vercel-build.mjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --experimental-strip-types --test test/can-policy.test.ts test/create-db.test.ts test/prisma-schema.test.ts test/structured-log.test.ts test/validate-page-tree-at-save.test.ts test/vercel-build.test.mjs",
-    "test:integration": "node --experimental-strip-types --test test/tidb-integration.test.ts",
+    "test": "node --experimental-strip-types --test test/auth-adapter.test.ts test/auth-env.test.ts test/auth-mutations.test.ts test/auth-sign-in-policy.test.ts test/can-policy.test.ts test/create-db.test.ts test/prisma-schema.test.ts test/structured-log.test.ts test/validate-page-tree-at-save.test.ts test/vercel-build.test.mjs",
+    "test:integration": "node --experimental-strip-types --test test/tidb-integration.test.ts test/auth-tidb-integration.test.ts",
     "start": "next start"
   },
   "dependencies": {
@@ -23,6 +23,7 @@
     "@prisma/client": "7.10.1",
     "mariadb": "3.5.4",
     "next": "16.5.1",
+    "next-auth": "5.0.0-beta.32",
     "react": "19.1.7",
     "react-dom": "19.1.7"
   },

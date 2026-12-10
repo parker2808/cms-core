@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (S2e): Wire Auth.js v5 (`next-auth@5.0.0-beta.32`) behind `apps/studio/src/server/auth`
+  with a custom database adapter (session token hashes only, no GitHub token storage), GitHub
+  `read:user` sign-in policy, owner recovery, session services, `/api/auth/[...nextauth]` route,
+  import-boundary enforcement, and unit/integration auth tests on the TiDB container.
 - 10 Dec 2026 (S2d3 round 3): Remove symlink-skippable `vercel-build.mjs` entry guard; entry child-process
   and source scans for env override, console leak, and missing-command fail-open; runner uses caller env only.
 - 10 Dec 2026 (S2d3 round 2): Harden Vercel build plan tests (step arg scan, sentinel leak,

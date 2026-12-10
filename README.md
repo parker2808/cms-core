@@ -95,6 +95,8 @@ pnpm check:migrations
 Generated Prisma client files live under `apps/studio/src/generated/` (gitignored). Run
 `pnpm studio:prisma:generate` after a clean checkout before Studio typecheck, test or build.
 TiDB integration tests run only when `STUDIO_TIDB_TEST_URL` points at a throwaway container.
+Auth.js (next-auth v5) is confined to `apps/studio/src/server/auth`; the App Router route
+`app/api/auth/[...nextauth]/route.ts` re-exports handlers from that module only.
 
 Pull requests and `main` run `release-gate.yml` (`standalone`) and `studio-gate.yml`
 (`studio-gate-result` is the required Studio check once enabled on the branch rule). Details:

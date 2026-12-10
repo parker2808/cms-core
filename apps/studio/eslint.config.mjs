@@ -26,6 +26,27 @@ export default tseslint.config(
     languageOptions: { globals: { console: 'readonly', process: 'readonly' } },
   },
   {
+    files: ['app/**/*.{ts,tsx}', 'src/**/*.{ts,tsx}'],
+    ignores: ['src/server/auth/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'next-auth', message: 'Import Auth.js only via src/server/auth (ADR-13).' },
+            { name: '@auth/core', message: 'Import Auth.js only via src/server/auth (ADR-13).' },
+          ],
+          patterns: [
+            {
+              group: ['next-auth/*', '@auth/*'],
+              message: 'Import Auth.js only via src/server/auth (ADR-13).',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     files: ['scripts/**/*.mjs'],
     languageOptions: {
       globals: {
