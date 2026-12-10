@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (S2e fix r4): Credential-leak spy tests (console and Auth.js logger) on auth
+  paths, `no-console` eslint gate on `src/server/auth`, `db`, and `audit`, silent default
+  Auth.js logger, and console-mutation proofs via eslint plus harness.
 - 10 Dec 2026 (S2e fix r3): Sanitize `/api/auth/session` JSON (no token or userId fields),
   pessimistic `SELECT ... FOR UPDATE` roster for last-owner checks (no snapshot `findMany`,
   no `GET_LOCK`), `disableMember` audit `actorId`, memoized auth DB handle, and expanded auth

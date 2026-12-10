@@ -1,3 +1,4 @@
+import type { LoggerInstance } from '@auth/core/types';
 import type { NextRequest } from 'next/server';
 import type { NextAuthConfig } from 'next-auth';
 import GitHub from 'next-auth/providers/github';
@@ -18,17 +19,29 @@ import {
 import { createStudioAdapter } from './studio-adapter.ts';
 import { coarseUaLabel } from './ua-label.ts';
 
+export type BuildStudioAuthConfigOptions = {
+  logger?: LoggerInstance;
+};
+
 /** Auth.js config for Studio (shared by NextAuth runtime and offline @auth/core tests). */
 export function buildStudioAuthConfig(
   env: StudioAuthEnv,
   db: AuthDb,
   request: NextRequest | undefined,
   now: () => Date,
+  options: BuildStudioAuthConfigOptions = {},
 ): NextAuthConfig {
   const ua = coarseUaLabel(request?.headers.get('user-agent'));
 
   return {
     secret: env.authSecret,
+    logger:
+      options.logger ??
+      ({
+        error() {},
+        warn() {},
+        debug() {},
+      } satisfies LoggerInstance),
     basePath: '/api/auth',
     trustHost: true,
     session: {

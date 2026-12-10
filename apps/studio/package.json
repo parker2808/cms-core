@@ -13,7 +13,7 @@
     "vercel-build": "node scripts/vercel-build.mjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --experimental-strip-types --test test/auth-adapter.test.ts test/auth-env.test.ts test/auth-member-status.test.ts test/auth-mutations.test.ts test/auth-sign-in-policy.test.ts test/auth-studio-auth.test.ts test/can-policy.test.ts test/create-db.test.ts test/prisma-schema.test.ts test/structured-log.test.ts test/validate-page-tree-at-save.test.ts test/vercel-build.test.mjs",
+    "test": "node --experimental-strip-types --test test/auth-adapter.test.ts test/auth-console-mutation.test.ts test/auth-credential-leak.test.ts test/auth-env.test.ts test/auth-eslint-policy.test.ts test/auth-member-status.test.ts test/auth-mutations.test.ts test/auth-sign-in-policy.test.ts test/auth-studio-auth.test.ts test/can-policy.test.ts test/create-db.test.ts test/prisma-schema.test.ts test/structured-log.test.ts test/validate-page-tree-at-save.test.ts test/vercel-build.test.mjs",
     "test:integration": "node --experimental-strip-types --test --test-concurrency=1 --test-timeout=180000 test/tidb-integration.test.ts test/auth-tidb-integration.test.ts",
     "start": "next start"
   },

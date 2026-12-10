@@ -26,6 +26,16 @@ export default tseslint.config(
     languageOptions: { globals: { console: 'readonly', process: 'readonly' } },
   },
   {
+    files: [
+      'src/server/auth/**/*.{ts,tsx}',
+      'src/server/db/**/*.{ts,tsx}',
+      'src/server/audit/**/*.{ts,tsx}',
+    ],
+    rules: {
+      'no-console': 'error',
+    },
+  },
+  {
     files: ['app/**/*.{ts,tsx}', 'src/**/*.{ts,tsx}'],
     ignores: ['src/server/auth/**'],
     rules: {
