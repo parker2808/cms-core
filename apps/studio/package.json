@@ -14,7 +14,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --experimental-strip-types --test test/auth-adapter.test.ts test/auth-env.test.ts test/auth-mutations.test.ts test/auth-sign-in-policy.test.ts test/can-policy.test.ts test/create-db.test.ts test/prisma-schema.test.ts test/structured-log.test.ts test/validate-page-tree-at-save.test.ts test/vercel-build.test.mjs",
-    "test:integration": "node --experimental-strip-types --test test/tidb-integration.test.ts test/auth-tidb-integration.test.ts",
+    "test:integration": "node --experimental-strip-types --test --test-concurrency=1 --test-timeout=60000 test/tidb-integration.test.ts test/auth-tidb-integration.test.ts",
     "start": "next start"
   },
   "dependencies": {

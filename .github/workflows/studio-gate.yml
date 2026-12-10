@@ -182,6 +182,7 @@ jobs:
           node apps/studio/scripts/migrate-from-previous-main.mjs
           # studio-gate-migrate-previous-main-end
       - name: Studio TiDB integration tests
+        timeout-minutes: 10
         env:
           STUDIO_TIDB_TEST_URL: mysql://root@localhost:${{ steps.tidb.outputs.database_port }}/studio_gate_chain
         run: pnpm studio:test:integration

@@ -128,6 +128,10 @@ function assertStudioGateTidbStructure(source) {
   const previousMainBlock = extractMarkedBlock('migrate-previous-main', source);
   assert.match(previousMainBlock, /reset-tidb-database\.mjs/);
   assert.match(gateSection, /name: Studio TiDB integration tests/);
+  assert.match(
+    gateSection,
+    /- name: Studio TiDB integration tests\n {8}timeout-minutes: 10\n {8}env:/,
+  );
   assert.match(gateSection, /STUDIO_TIDB_TEST_URL:/);
   assert.match(gateSection, /pnpm studio:test:integration/);
   assert.match(gateSection, /name: Studio production build/);
@@ -457,6 +461,10 @@ const structureMutations = [
       ),
   ],
   ['TiDB integration env missing', (s) => s.replace(/STUDIO_TIDB_TEST_URL:[^\n]+\n/, '')],
+  [
+    'TiDB integration step timeout missing',
+    (s) => s.replace(/\n {8}timeout-minutes: 10\n {8}env:\n {10}STUDIO_TIDB_TEST_URL:/, '\n        env:\n          STUDIO_TIDB_TEST_URL:'),
+  ],
   [
     'TiDB integration step missing',
     (s) =>

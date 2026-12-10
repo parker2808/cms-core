@@ -10,97 +10,122 @@ import { createDb } from '../src/server/db/index.ts';
 const tidbUrl = process.env.STUDIO_TIDB_TEST_URL?.trim();
 const ciEnabled = process.env.CI === 'true' || process.env.CI === '1';
 
-test('Auth adapter TiDB round trip (P2-K2 P2-R19)', async (t) => {
-  if (!tidbUrl) {
-    if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
-    t.skip('Set STUDIO_TIDB_TEST_URL for auth integration tests');
-    return;
-  }
+const INTEGRATION_TEST_TIMEOUT_MS = 60_000;
 
-  const db = createDb({ url: tidbUrl });
-  const githubId = `auth-${Date.now()}`;
-  const member = await db.member.create({
-    data: { githubId, login: 'auth-integration', role: 'member', status: 'active' },
-  });
+let githubIdSeq = 0;
 
-  try {
-    const adapter = createStudioAdapter({ db });
-    const user = await adapter.createUser!({
-      id: 'pending',
-      name: 'Auth Test',
-      email: '',
-      emailVerified: null,
-    });
-    await adapter.linkAccount!({
-      userId: user.id,
-      type: 'oauth',
-      provider: 'github',
-      providerAccountId: githubId,
-    });
-    const plain = `token-${Date.now()}`;
-    const expires = new Date(Date.now() + 60_000);
-    await adapter.createSession!({ sessionToken: plain, userId: user.id, expires });
-    const rows = await db.session.findMany({ where: { userId: user.id } });
-    assert.equal(rows.length, 1);
-    assert.equal(rows[0]!.tokenHash, hashSessionToken(plain));
-    assert.ok(!rows.some((row) => 'sessionToken' in row));
+/** Numeric GitHub user id style, unique per call, max 20 chars (Member.githubId). */
+function nextNumericGithubId(): string {
+  githubIdSeq += 1;
+  const id = `${Date.now()}${String(githubIdSeq).padStart(2, '0')}`;
+  assert.ok(id.length <= 20 && /^\d+$/.test(id), `test githubId invalid: ${id}`);
+  return id;
+}
 
-    const loaded = await adapter.getSessionAndUser!(plain);
-    assert.ok(loaded);
+test(
+  'Auth adapter TiDB round trip (P2-K2 P2-R19)',
+  { timeout: INTEGRATION_TEST_TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for auth integration tests');
+      return;
+    }
 
-    await adapter.deleteSession!(plain);
-    const after = await db.session.findMany({ where: { userId: user.id } });
-    assert.equal(after.length, 0);
+    const db = createDb({ url: tidbUrl });
+    try {
+      const githubId = nextNumericGithubId();
+      const member = await db.member.create({
+        data: { githubId, login: 'auth-integration', role: 'member', status: 'active' },
+      });
 
-    await db.session.create({
-      data: {
-        tokenHash: hashSessionToken('expired'),
-        csrfHash: '0'.repeat(64),
+      const adapter = createStudioAdapter({ db });
+      const user = await adapter.createUser!({
+        id: 'pending',
+        name: 'Auth Test',
+        email: '',
+        emailVerified: null,
+      });
+      await adapter.linkAccount!({
         userId: user.id,
-        expires: new Date(Date.now() - 60_000),
-        createdAt: new Date(Date.now() - 60_000),
-        lastSeenAt: new Date(Date.now() - 60_000),
-      },
-    });
-    const cleaned = await cleanupExpiredSessions(db, new Date(), 100);
-    assert.ok(cleaned >= 1);
-  } finally {
-    await db.member.delete({ where: { id: member.id } }).catch(() => undefined);
-    await db.$disconnect();
-  }
-});
+        type: 'oauth',
+        provider: 'github',
+        providerAccountId: githubId,
+      });
+      const plain = `token-${Date.now()}`;
+      const expires = new Date(Date.now() + 60_000);
+      await adapter.createSession!({ sessionToken: plain, userId: user.id, expires });
+      const rows = await db.session.findMany({ where: { userId: user.id } });
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0]!.tokenHash, hashSessionToken(plain));
+      assert.ok(!rows.some((row) => 'sessionToken' in row));
 
-test('owner reset transaction atomicity on TiDB (P2-R12)', async (t) => {
-  if (!tidbUrl) {
-    if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
-    t.skip('Set STUDIO_TIDB_TEST_URL for auth integration tests');
-    return;
-  }
+      const loaded = await adapter.getSessionAndUser!(plain);
+      assert.ok(loaded);
 
-  const db = createDb({ url: tidbUrl });
-  const ownerA = await db.member.create({
-    data: {
-      githubId: `owner-a-${Date.now()}`,
-      login: 'owner-a',
-      role: 'owner',
-      status: 'active',
-      userId: `u-a-${Date.now()}`,
-    },
-  });
-  const ownerBgithub = `owner-b-${Date.now()}`;
-  try {
-    await runOwnerRecoveryAndAllowlist(
-      db,
-      { ownerGithubId: ownerBgithub, ownerReset: true },
-      ownerBgithub,
-      'owner-b',
-    );
-    const refreshed = await db.member.findUnique({ where: { id: ownerA.id } });
-    assert.equal(refreshed?.status, 'disabled');
-  } finally {
-    await db.member.deleteMany({
-      where: { githubId: { in: [ownerA.githubId, ownerBgithub] } },
-    });
-    await db.$disconnect();
-  }
-});
+      await adapter.deleteSession!(plain);
+      const after = await db.session.findMany({ where: { userId: user.id } });
+      assert.equal(after.length, 0);
+
+      await db.session.create({
+        data: {
+          tokenHash: hashSessionToken('expired'),
+          csrfHash: '0'.repeat(64),
+          userId: user.id,
+          expires: new Date(Date.now() - 60_000),
+          createdAt: new Date(Date.now() - 60_000),
+          lastSeenAt: new Date(Date.now() - 60_000),
+        },
+      });
+      const cleaned = await cleanupExpiredSessions(db, new Date(), 100);
+      assert.ok(cleaned >= 1);
+
+      await db.member.delete({ where: { id: member.id } }).catch(() => undefined);
+    } finally {
+      await db.$disconnect();
+    }
+  },
+);
+
+test(
+  'owner reset transaction atomicity on TiDB (P2-R12)',
+  { timeout: INTEGRATION_TEST_TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for auth integration tests');
+      return;
+    }
+
+    const db = createDb({ url: tidbUrl });
+    const ownerAGithubId = nextNumericGithubId();
+    const ownerBGithubId = nextNumericGithubId();
+    try {
+      const ownerA = await db.member.create({
+        data: {
+          githubId: ownerAGithubId,
+          login: 'owner-a',
+          role: 'owner',
+          status: 'active',
+          userId: `user-${ownerAGithubId}`,
+        },
+      });
+
+      await runOwnerRecoveryAndAllowlist(
+        db,
+        { ownerGithubId: ownerBGithubId, ownerReset: true },
+        ownerBGithubId,
+        'owner-b',
+      );
+      const refreshed = await db.member.findUnique({ where: { id: ownerA.id } });
+      assert.equal(refreshed?.status, 'disabled');
+    } finally {
+      await db.member
+        .deleteMany({
+          where: { githubId: { in: [ownerAGithubId, ownerBGithubId] } },
+        })
+        .catch(() => undefined);
+      await db.$disconnect();
+    }
+  },
+);

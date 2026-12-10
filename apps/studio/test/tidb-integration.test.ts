@@ -25,7 +25,10 @@ const EXPECTED_TABLES = [
   'User',
 ];
 
-test('TiDB integration (P10-R4 P10-R5 P2-R19 P2-R26 P2-K2): runs when STUDIO_TIDB_TEST_URL is set', async (t) => {
+test(
+  'TiDB integration (P10-R4 P10-R5 P2-R19 P2-R26 P2-K2): runs when STUDIO_TIDB_TEST_URL is set',
+  { timeout: 60_000 },
+  async (t) => {
   if (!tidbUrl) {
     if (ciEnabled) {
       throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
@@ -103,7 +106,7 @@ test('TiDB integration (P10-R4 P10-R5 P2-R19 P2-R26 P2-K2): runs when STUDIO_TID
     assert.match(schemaSource, /@@index\(\[expires\]\)/);
     assert.match(schemaSource, /@@index\(\[at\]\)/);
 
-    const githubId = `gh-${Date.now()}`;
+    const githubId = String(Date.now()).slice(-20);
     const created = await db.member.create({
       data: {
         githubId,
@@ -135,4 +138,5 @@ test('TiDB integration (P10-R4 P10-R5 P2-R19 P2-R26 P2-K2): runs when STUDIO_TID
   } finally {
     await db.$disconnect();
   }
-});
+  },
+);
