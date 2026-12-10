@@ -131,9 +131,8 @@ jobs:
           # studio-gate-tidb-start-begin
           healthy=0
           mapped_port=""
-          tidb_bind="$(printf '%s.%s.%s.%s' 127 0 0 1)"
           docker rm -f "${STUDIO_TIDB_CONTAINER_NAME}" >/dev/null 2>&1 || true
-          docker run -d --name "${STUDIO_TIDB_CONTAINER_NAME}" -p "${tidb_bind}:0:4000" "${STUDIO_TIDB_IMAGE}" >/dev/null
+          docker run -d --name "${STUDIO_TIDB_CONTAINER_NAME}" -p localhost:0:4000 "${STUDIO_TIDB_IMAGE}" >/dev/null
           deadline=$((SECONDS + 120))
           while [ "${SECONDS}" -lt "${deadline}" ]; do
             if [ -z "${mapped_port}" ]; then

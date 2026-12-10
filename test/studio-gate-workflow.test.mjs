@@ -106,8 +106,7 @@ function assertStudioGateTidbStructure(source) {
   assert.ok(startMarker > -1 && stopMarker > startMarker, 'TiDB start must precede cleanup marker');
 
   const startBlock = extractMarkedBlock('tidb-start', source);
-  assert.match(startBlock, /printf '%s\.%s\.%s\.%s' 127 0 0 1/);
-  assert.match(startBlock, /-p "\$\{tidb_bind\}:0:4000"/);
+  assert.match(startBlock, /-p localhost:0:4000/);
   assert.match(startBlock, /healthy=0/);
   assert.match(startBlock, /healthy=1/);
   assert.match(startBlock, /if \[ "\$\{healthy\}" -ne 1 \]/);
@@ -419,10 +418,7 @@ const structureMutations = [
     'TiDB gate job services key',
     (s) => s.replace(/^\s{2}gate:\n/m, '  gate:\n    services:\n      tidb:\n        image: x\n'),
   ],
-  [
-    'TiDB publish not loopback',
-    (s) => s.replace('-p "${tidb_bind}:0:4000"', '-p 0:4000'),
-  ],
+  ['TiDB publish not loopback', (s) => s.replace('-p localhost:0:4000', '-p 0:4000')],
   [
     'TiDB health flag missing',
     (s) => s.replace('if [ "${healthy}" -ne 1 ]; then', 'if false; then'),
