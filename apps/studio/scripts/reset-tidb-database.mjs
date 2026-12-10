@@ -12,9 +12,17 @@ if (!databaseUrl) {
   process.exit(1);
 }
 
-const sql = `DROP DATABASE IF EXISTS \`${databaseName}\`; CREATE DATABASE \`${databaseName}\`;`;
-const result = spawnSync('node', [script, 'exec'], {
-  stdio: 'inherit',
-  env: { ...process.env, DATABASE_URL: databaseUrl, TIDB_ADMIN_SQL: sql },
-});
-process.exit(result.status ?? 1);
+const statements = [
+  `DROP DATABASE IF EXISTS \`${databaseName}\`;`,
+  `CREATE DATABASE \`${databaseName}\`;`,
+];
+
+for (const sql of statements) {
+  const result = spawnSync('node', [script, 'exec'], {
+    stdio: 'inherit',
+    env: { ...process.env, DATABASE_URL: databaseUrl, TIDB_ADMIN_SQL: sql },
+  });
+  if ((result.status ?? 1) !== 0) {
+    process.exit(result.status ?? 1);
+  }
+}

@@ -105,6 +105,7 @@
     "studio:typecheck": "pnpm studio:prisma:generate && pnpm --filter @parker2808/cms-studio typecheck",
     "studio:test": "pnpm studio:prisma:generate && pnpm build && pnpm --filter @parker2808/cms-studio test",
     "studio:test:integration": "pnpm studio:prisma:generate && pnpm --filter @parker2808/cms-studio test:integration",
+    "studio:gate:tidb-workflow": "node apps/studio/scripts/run-gate-tidb-workflow-sequence.mjs",
     "studio:build": "pnpm studio:prisma:generate && pnpm build && pnpm --filter @parker2808/cms-studio build"
   },
   "peerDependencies": {

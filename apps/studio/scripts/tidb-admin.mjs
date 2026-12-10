@@ -27,9 +27,21 @@ async function connect(config) {
   });
 }
 
+function waitBudgetMs() {
+  const raw = process.env.TIDB_WAIT_TIMEOUT_MS?.trim() ?? '';
+  if (raw === '') {
+    return 120_000;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < 1) {
+    return 120_000;
+  }
+  return Math.min(parsed, 120_000);
+}
+
 async function waitForDatabase(url) {
   const config = parseMysqlUrl(url);
-  const deadline = Date.now() + 120_000;
+  const deadline = Date.now() + waitBudgetMs();
   while (Date.now() < deadline) {
     try {
       const connection = await connect({ ...config, database: undefined });
