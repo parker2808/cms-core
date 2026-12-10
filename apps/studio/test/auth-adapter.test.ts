@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import type { AuthDb } from '../src/server/auth/auth-db.ts';
 import {
   SESSION_ABSOLUTE_MS,
   SESSION_REFRESH_INTERVAL_MS,
   SESSION_SLIDING_MS,
 } from '../src/server/auth/session-lifetime.ts';
-import type { AuthDb } from '../src/server/auth/auth-db.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
 import { hashSessionToken } from '../src/server/auth/token-hash.ts';
 

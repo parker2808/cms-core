@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { AuthDb } from '../src/server/auth/auth-db.ts';
 import { maybeAppendLoginDenied } from '../src/server/audit/login-denied.ts';
+import type { AuthDb } from '../src/server/auth/auth-db.ts';
 import {
   parseOwnerGithubId,
   parseOwnerReset,
