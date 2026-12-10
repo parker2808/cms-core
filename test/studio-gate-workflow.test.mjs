@@ -10,14 +10,14 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const workflowPath = join(root, '.github/workflows/studio-gate.yml');
 const workflowSource = readFileSync(workflowPath, 'utf8');
 
-function extractMarkedBlock(marker) {
+function extractMarkedBlock(marker, source = workflowSource) {
   const begin = `# studio-gate-${marker}-begin`;
   const end = `# studio-gate-${marker}-end`;
-  const start = workflowSource.indexOf(begin);
-  const stop = workflowSource.indexOf(end);
+  const start = source.indexOf(begin);
+  const stop = source.indexOf(end);
   assert.notEqual(start, -1, `missing ${begin}`);
   assert.notEqual(stop, -1, `missing ${end}`);
-  return workflowSource.slice(start + begin.length, stop).trim();
+  return source.slice(start + begin.length, stop).trim();
 }
 
 const changesScript = extractMarkedBlock('changes');
@@ -88,7 +88,66 @@ function runResultDecision(env) {
   }
 }
 
+function assertStudioGateTidbStructure(source) {
+  assert.match(source, /pingcap\/tidb:v8\.5\.[0-9]+@sha256:[0-9a-f]{64}/);
+  assert.match(source, /docker run/);
+  assert.doesNotMatch(source, /^services:\s*$/m);
+  const gateSectionForServices =
+    source.match(/^\s{2}gate:\n([\s\S]*?)^\s{2}studio-gate-result:/m)?.[1] ?? '';
+  assert.doesNotMatch(gateSectionForServices, /^\s{4}services:\s*$/m);
+
+  assert.doesNotMatch(source, /docker run[\s\S]*?--privileged/);
+  assert.doesNotMatch(source, /docker run[\s\S]*?--network\s+host/);
+  assert.doesNotMatch(source, /network_mode:\s*host/);
+  assert.doesNotMatch(source, /docker run[\s\S]*?(?:-v\b|--volume\b|--mount\b)/);
+
+  const startMarker = source.indexOf('# studio-gate-tidb-start-begin');
+  const stopMarker = source.indexOf('# studio-gate-tidb-stop-begin');
+  assert.ok(startMarker > -1 && stopMarker > startMarker, 'TiDB start must precede cleanup marker');
+
+  const startBlock = extractMarkedBlock('tidb-start', source);
+  assert.match(startBlock, /-p "127\.0\.0\.1:0:4000"/);
+  assert.doesNotMatch(startBlock, /tidb_bind/);
+  assert.match(startBlock, /healthy=0/);
+  assert.match(startBlock, /healthy=1/);
+  assert.match(startBlock, /if \[ "\$\{healthy\}" -ne 1 \]/);
+  assert.match(startBlock, /exit 1/);
+  assert.match(source, /STUDIO_TIDB_CONTAINER_NAME: cms-core-studio-gate-tidb-\$\{\{ github\.run_id \}\}/);
+
+  assert.match(source, /name: Stop TiDB container\n {8}if: always\(\)/m);
+  assert.match(source, /# studio-gate-tidb-stop-begin[\s\S]*?docker rm -f/m);
+
+  const gateSection =
+    source.match(/^\s{2}gate:\n([\s\S]*?)^\s{2}studio-gate-result:/m)?.[1] ?? '';
+  assert.match(gateSection, /name: Studio lint/);
+  assert.match(gateSection, /name: Prisma validate/);
+  assert.match(gateSection, /name: Prisma generate/);
+  assert.match(gateSection, /name: Start TiDB container/);
+  assert.match(gateSection, /name: Apply migrations from empty database/);
+  assert.match(gateSection, /name: Apply migrations from previous main schema/);
+  const previousMainBlock = extractMarkedBlock('migrate-previous-main', source);
+  assert.match(previousMainBlock, /reset-tidb-database\.mjs/);
+  assert.match(gateSection, /name: Studio TiDB integration tests/);
+  assert.match(gateSection, /STUDIO_TIDB_TEST_URL:/);
+  assert.match(gateSection, /pnpm studio:test:integration/);
+  assert.match(gateSection, /name: Studio production build/);
+  assert.doesNotMatch(gateSection, /\$\{\{\s*secrets\./);
+
+  const positions = [
+    'name: Start TiDB container',
+    'name: Apply migrations from empty database',
+    'name: Apply migrations from previous main schema',
+    'name: Studio TiDB integration tests',
+    'name: Stop TiDB container',
+    'name: Studio production build',
+  ].map((label) => gateSection.indexOf(label));
+  for (let i = 1; i < positions.length; i += 1) {
+    assert.ok(positions[i] > positions[i - 1], `step order at index ${i}`);
+  }
+}
+
 function assertStudioGateWorkflowStructure(source) {
+  assertStudioGateTidbStructure(source);
   assert.match(source, /^permissions:\s*\n\s*contents:\s*read/m);
   const jobsSection = source.slice(source.indexOf('jobs:'));
   assert.doesNotMatch(jobsSection, /\n {4}permissions:/);
@@ -342,11 +401,82 @@ const structureMutations = [
   ['changes timeout wrong', (s) => s.replace(/^\s{2}changes:\n([\s\S]*?)timeout-minutes: 10/m, (m) => m.replace('timeout-minutes: 10', 'timeout-minutes: 99'))],
   ['gate timeout wrong', (s) => s.replace(/^\s{2}gate:\n([\s\S]*?)timeout-minutes: 30/m, (m) => m.replace('timeout-minutes: 30', 'timeout-minutes: 99'))],
   ['result timeout wrong', (s) => s.replace(/^\s{2}studio-gate-result:\n([\s\S]*?)timeout-minutes: 10/m, (m) => m.replace('timeout-minutes: 10', 'timeout-minutes: 99'))],
-  ['studio-gate-result missing always()', (s) => s.replace('if: always()', 'if: success()')],
+  [
+    'studio-gate-result missing always()',
+    (s) => s.replace(/(^\s{2}studio-gate-result:\n[\s\S]*?)if: always\(\)/m, '$1if: success()'),
+  ],
   ['studio-gate-result needs wrong', (s) => s.replace('needs: [changes, gate]', 'needs: [changes]')],
   ['gate missing studio if', (s) => s.replace("if: needs.changes.outputs.studio == 'true'", 'if: true')],
   ['checkout persist-credentials missing', (s) => s.replace(/persist-credentials: false\n/g, '')],
+  ['TiDB image digest removed', (s) => s.replace(/@sha256:[0-9a-f]{64}/, '')],
+  [
+    'TiDB cleanup missing always',
+    (s) =>
+      s.replace(
+        /# studio-gate-tidb-stop-begin\n([\s\S]*?)# studio-gate-tidb-stop-end/,
+        '# studio-gate-tidb-stop-begin\n          docker rm -f broken\n          # studio-gate-tidb-stop-end',
+      ).replace('name: Stop TiDB container\n        if: always()', 'name: Stop TiDB container'),
+  ],
+  [
+    'TiDB gate job services key',
+    (s) => s.replace(/^\s{2}gate:\n/m, '  gate:\n    services:\n      tidb:\n        image: x\n'),
+  ],
+  [
+    'TiDB publish not loopback',
+    (s) => s.replace('-p "127.0.0.1:0:4000"', '-p 0:4000'),
+  ],
+  [
+    'TiDB publish all interfaces',
+    (s) => s.replace('-p "127.0.0.1:0:4000"', '-p "0.0.0.0:0:4000"'),
+  ],
+  [
+    'TiDB previous-main reset missing',
+    (s) =>
+      s.replace(
+        /# studio-gate-migrate-previous-main-begin\n([\s\S]*?)# studio-gate-migrate-previous-main-end/,
+        '# studio-gate-migrate-previous-main-begin\n          node apps/studio/scripts/migrate-from-previous-main.mjs\n          # studio-gate-migrate-previous-main-end',
+      ),
+  ],
+  [
+    'TiDB health flag missing',
+    (s) => s.replace('if [ "${healthy}" -ne 1 ]; then', 'if false; then'),
+  ],
+  [
+    'TiDB unique name missing run id',
+    (s) =>
+      s.replace(
+        /STUDIO_TIDB_CONTAINER_NAME: cms-core-studio-gate-tidb-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/g,
+        'STUDIO_TIDB_CONTAINER_NAME: cms-core-studio-gate-tidb-fixed',
+      ),
+  ],
+  ['TiDB integration env missing', (s) => s.replace(/STUDIO_TIDB_TEST_URL:[^\n]+\n/, '')],
+  [
+    'TiDB integration step missing',
+    (s) =>
+      s.replace(
+        /\n {6}- name: Studio TiDB integration tests[\s\S]*?pnpm studio:test:integration\n/,
+        '\n',
+      ),
+  ],
+  ['TiDB docker privileged', (s) => s.replace('docker run -d', 'docker run -d --privileged')],
 ];
+
+test('migrate-from-previous-main fails closed when DIFF_BASE is missing', () => {
+  try {
+    execFileSync('node', [join(root, 'apps/studio/scripts/migrate-from-previous-main.mjs')], {
+      cwd: root,
+      stdio: 'pipe',
+      env: {
+        ...process.env,
+        DATABASE_URL: 'mysql://root@localhost:4000/studio_gate',
+        DIFF_BASE: '',
+      },
+    });
+    assert.fail('expected non-zero exit');
+  } catch (error) {
+    assert.notEqual(error.status ?? 1, 0);
+  }
+});
 
 for (const [label, mutator] of structureMutations) {
   test(`structural rule detects mutation: ${label}`, () => {

@@ -214,6 +214,11 @@ test('studio package rejects lil.p and lil-p imports and allows cms-core subpath
     1,
   );
   assert.equal(
+    scanSource("import x from '../../../lil.p/src/api';", file, studioRoot, checkStudioSpecifier)
+      .length,
+    1,
+  );
+  assert.equal(
     scanSource("import y from 'lil-p/pages';", file, studioRoot, checkStudioSpecifier).length,
     1,
   );
@@ -237,6 +242,15 @@ test('studio package rejects lil.p and lil-p imports and allows cms-core subpath
   );
   assert.deepEqual(
     scanSource("import Link from 'next/link';", file, studioRoot, checkStudioSpecifier),
+    [],
+  );
+  assert.deepEqual(
+    scanSource(
+      "import { PrismaMariaDb } from '@prisma/adapter-mariadb'; import mariadb from 'mariadb';",
+      file,
+      studioRoot,
+      checkStudioSpecifier,
+    ),
     [],
   );
 });

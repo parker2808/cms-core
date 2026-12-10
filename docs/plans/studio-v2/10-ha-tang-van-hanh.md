@@ -2,7 +2,7 @@
 
 Status: PROPOSAL, not approved. Part 10 of 10. Index: [00-tong-quan.md](00-tong-quan.md). Open questions: [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md).
 
-Revision notes. 9 Dec 2026: phased plan and round-3 follow-ups. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14).
+Revision notes. 10 Dec 2026 (S2d2 round 3): Direct dependency `mariadb@3.5.4` (LGPL-2.1-or-later) is used only by `apps/studio/scripts/tidb-admin.mjs` for CI and local gate TiDB admin SQL; owner license acceptance pending. 10 Dec 2026 (S2d2, decided via lil.cms-core): Prisma 7 `prisma-client` generator with output under `apps/studio/src/generated/prisma` (gitignored, `prisma generate` in gate scripts). TCP driver adapter `@prisma/adapter-mariadb` over `mariadb` for local and CI; TiDB CI image `pingcap/tidb` v8.5.8 pinned by tag and manifest digest; `docker run` with health wait and `if: always()` cleanup (no service containers). `@tidbcloud/serverless` adapter deferred to S2h. 9 Dec 2026: phased plan and round-3 follow-ups. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14).
 
 ## 1. Summary and scope
 

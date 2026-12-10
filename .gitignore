@@ -1,3 +1,4 @@
+apps/studio/src/generated/
 node_modules/
 dist/
 apps/api/src/generated/

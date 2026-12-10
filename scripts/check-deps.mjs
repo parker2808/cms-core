@@ -108,7 +108,8 @@ export function checkBuilderSpecifier(specifier, file, packageRoot) {
   return relativeEscape(specifier, file, packageRoot);
 }
 
-const STUDIO_BARE_IMPORTS = new Set(['next', 'react', 'react-dom']);
+const STUDIO_BARE_IMPORTS = new Set(['next', 'react', 'react-dom', 'mariadb']);
+const STUDIO_PACKAGE_IMPORT_PREFIXES = ['@prisma/'];
 
 export function checkStudioSpecifier(specifier, file, packageRoot) {
   if (specifier.startsWith('node:')) return null;
@@ -124,9 +125,19 @@ export function checkStudioSpecifier(specifier, file, packageRoot) {
   if (!specifier.startsWith('.')) {
     const bare = specifier.split('/')[0];
     if (STUDIO_BARE_IMPORTS.has(bare)) return null;
+    if (STUDIO_PACKAGE_IMPORT_PREFIXES.some((prefix) => specifier.startsWith(prefix))) {
+      return null;
+    }
     return HOST_PREFIX_FAILURE(specifier, file);
   }
   return relativeEscape(specifier, file, packageRoot);
+}
+
+function isStudioGeneratedSource(relativePath) {
+  return (
+    relativePath === join('src', 'generated') ||
+    relativePath.startsWith(join('src', 'generated') + sep)
+  );
 }
 
 export function scanSource(source, file, packageRoot, checkFn = checkCmsCoreSpecifier) {
@@ -283,8 +294,14 @@ function scanStudioTree(packageRoot, checkFn) {
     const directory = pending.pop();
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       const file = join(directory, entry.name);
-      if (entry.isDirectory()) pending.push(file);
-      else if (entry.isFile() && /\.[cm]?[jt]sx?$/.test(entry.name)) {
+      const relativePath = relative(packageRoot, file);
+      if (entry.isDirectory()) {
+        if (isStudioGeneratedSource(relativePath)) continue;
+        pending.push(file);
+        continue;
+      }
+      if (entry.isFile() && /\.[cm]?[jt]sx?$/.test(entry.name)) {
+        if (isStudioGeneratedSource(relativePath)) continue;
         failures.push(
           ...scanSource(readFileSync(file, 'utf8'), file, packageRoot, checkFn),
         );
