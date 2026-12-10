@@ -97,7 +97,7 @@ function assertStudioGateTidbStructure(source) {
   const stopMarker = source.indexOf('# studio-gate-tidb-stop-begin');
   assert.ok(startMarker > -1 && stopMarker > startMarker, 'TiDB start must precede cleanup marker');
 
-  assert.match(source, /name: Stop TiDB container\n        if: always\(\)/m);
+  assert.match(source, /name: Stop TiDB container\n {8}if: always\(\)/m);
   assert.match(source, /# studio-gate-tidb-stop-begin[\s\S]*?docker rm -f/m);
 
   const gateSection =

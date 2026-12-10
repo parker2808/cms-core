@@ -239,6 +239,15 @@ test('studio package rejects lil.p and lil-p imports and allows cms-core subpath
     scanSource("import Link from 'next/link';", file, studioRoot, checkStudioSpecifier),
     [],
   );
+  assert.deepEqual(
+    scanSource(
+      "import { PrismaMariaDb } from '@prisma/adapter-mariadb'; import mariadb from 'mariadb';",
+      file,
+      studioRoot,
+      checkStudioSpecifier,
+    ),
+    [],
+  );
 });
 
 test('studio manifest rejects host dependencies', () => {
