@@ -4,6 +4,7 @@ import { test } from 'node:test';
 
 import { maybeAppendLoginDenied } from '../src/server/audit/login-denied.ts';
 import { sessionCookieName } from '../src/server/auth/auth-env.ts';
+import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
 import {
   SESSION_REFRESH_INTERVAL_MS,
   SESSION_SLIDING_MS,
