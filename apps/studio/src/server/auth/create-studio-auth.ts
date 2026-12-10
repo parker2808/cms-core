@@ -20,15 +20,17 @@ export { buildStudioAuthConfig } from './studio-auth-config.ts';
 
 export function createStudioAuth(deps: CreateStudioAuthDeps = {}) {
   const now = deps.now ?? (() => new Date());
+  let memoizedDb: AuthDb | undefined = deps.db;
 
   return NextAuth((request: NextRequest | undefined) => {
     const env = deps.env ?? readStudioAuthEnv();
     assertAuthRuntimeEnv(env);
-    const db =
-      deps.db ??
-      createDb({
+    if (!memoizedDb) {
+      memoizedDb = createDb({
         url: env.databaseUrl,
       });
+    }
+    const db = deps.db ?? memoizedDb;
     return buildStudioAuthConfig(env, db, request, now);
   });
 }

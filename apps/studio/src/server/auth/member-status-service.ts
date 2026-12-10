@@ -3,6 +3,7 @@ import {
   type OwnerCountInput,
   wouldRemoveLastActiveOwner,
 } from './invariants.ts';
+import { lockActiveOwnerRowsForUpdate } from './owner-active-lock.ts';
 import { deleteSessionsForMember } from './session-service.ts';
 
 export type MemberStatus = 'active' | 'disabled';
@@ -15,6 +16,7 @@ export async function setMemberStatus(
   db: AuthDb,
   memberId: string,
   status: MemberStatus,
+  actorMemberId: string | null,
   now: Date = new Date(),
 ): Promise<void> {
   await db.$transaction(async (tx: AuthDb) => {
@@ -24,6 +26,7 @@ export async function setMemberStatus(
     }
 
     if (status === 'disabled') {
+      await lockActiveOwnerRowsForUpdate(tx);
       const roster = await tx.member.findMany({
         select: { id: true, role: true, status: true },
       });
@@ -48,6 +51,7 @@ export async function setMemberStatus(
 
     await tx.auditLog.create({
       data: {
+        actorId: actorMemberId,
         action: status === 'disabled' ? 'member.disabled' : 'member.reactivated',
         targetType: 'member',
         targetId: memberId,
@@ -57,10 +61,15 @@ export async function setMemberStatus(
   });
 }
 
+/**
+ * Disables a member and revokes sessions.
+ * Caller must run can() before invoking once S2f wires the admin API (not enforced here).
+ */
 export async function disableMember(
   db: AuthDb,
   memberId: string,
+  actorMemberId: string | null,
   now: Date = new Date(),
 ): Promise<void> {
-  await setMemberStatus(db, memberId, 'disabled', now);
+  await setMemberStatus(db, memberId, 'disabled', actorMemberId, now);
 }

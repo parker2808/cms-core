@@ -96,7 +96,7 @@ export function buildStudioAuthConfig(
           include: { projects: true },
         });
         if (!member || member.status !== 'active') {
-          return session;
+          return { expires: session.expires };
         }
         const projects: Record<string, 'editor' | 'viewer'> = {};
         for (const assignment of member.projects) {
@@ -104,16 +104,18 @@ export function buildStudioAuthConfig(
             projects[assignment.projectId] = assignment.role;
           }
         }
-        session.user = {
-          ...session.user,
-          id: user.id,
-          memberId: member.id,
-          role: member.role === 'owner' ? 'owner' : 'member',
-          githubId: member.githubId,
-          login: member.login,
-          projects,
+        return {
+          expires: session.expires,
+          user: {
+            name: session.user?.name ?? user.name ?? null,
+            image: session.user?.image ?? user.image ?? null,
+            memberId: member.id,
+            role: member.role === 'owner' ? 'owner' : 'member',
+            githubId: member.githubId,
+            login: member.login,
+            projects,
+          },
         };
-        return session;
       },
     },
     events: {

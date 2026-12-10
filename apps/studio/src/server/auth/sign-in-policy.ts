@@ -1,4 +1,5 @@
 import type { AuthDb } from './auth-db.ts';
+import { lockActiveOwnerRowsForUpdate } from './owner-active-lock.ts';
 
 export type AuthEnvSignIn = {
   ownerGithubId: string | null;
@@ -41,6 +42,7 @@ export async function runOwnerRecoveryAndAllowlist(
 
   if (ownerId && githubId === ownerId) {
     await db.$transaction(async (tx: AuthDb) => {
+      await lockActiveOwnerRowsForUpdate(tx);
       const existing = await tx.member.findUnique({ where: { githubId } });
 
       if (env.ownerReset) {
