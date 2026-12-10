@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { disableMember } from '../src/server/auth/member-status-service.ts';
-import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
 import { SESSION_SLIDING_MS } from '../src/server/auth/session-lifetime.ts';
+import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
 import { createAuthTestDb } from './auth-fixtures.ts';
 
 const BASE = new Date('2026-03-01T00:00:00.000Z');

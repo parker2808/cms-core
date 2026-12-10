@@ -1,7 +1,7 @@
 import type { AuthDb } from './auth-db.ts';
 import {
-  wouldRemoveLastActiveOwner,
   type OwnerCountInput,
+  wouldRemoveLastActiveOwner,
 } from './invariants.ts';
 import { deleteSessionsForMember } from './session-service.ts';
 

@@ -1,5 +1,5 @@
-import type { StudioAuthEnv } from '../src/server/auth/auth-env.ts';
 import type { AuthDb } from '../src/server/auth/auth-db.ts';
+import type { StudioAuthEnv } from '../src/server/auth/auth-env.ts';
 
 export function studioTestEnv(overrides: Partial<StudioAuthEnv> = {}): StudioAuthEnv {
   return {

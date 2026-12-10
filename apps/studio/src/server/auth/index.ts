@@ -6,9 +6,9 @@ export {
   sessionCookieName,
   sessionCookieOptions,
 } from './auth-env.ts';
+export { invokeStudioAuthHttp } from './auth-http.ts';
 export { auth, handlers, signIn, signOut } from './auth-runtime.ts';
 export { createStudioAuth } from './create-studio-auth.ts';
-export { buildStudioAuthConfig } from './studio-auth-config.ts';
 export { disableMember, setMemberStatus } from './member-status-service.ts';
 export { can } from './policy.ts';
 export { getStudioSession } from './request-session.ts';
@@ -24,5 +24,6 @@ export {
   runOwnerRecoveryAndAllowlist,
 } from './sign-in-policy.ts';
 export { createStudioAdapter } from './studio-adapter.ts';
+export { buildStudioAuthConfig } from './studio-auth-config.ts';
 export { hashSessionToken } from './token-hash.ts';
 export { coarseUaLabel } from './ua-label.ts';

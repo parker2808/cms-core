@@ -36,16 +36,21 @@ test(
     const db = createDb({ url: tidbUrl });
     try {
       const githubId = nextNumericGithubId();
-      const member = await db.member.create({
-        data: { githubId, login: 'auth-integration', role: 'member', status: 'active' },
-      });
-
       const adapter = createStudioAdapter({ db });
       const user = await adapter.createUser!({
         id: 'pending',
         name: 'Auth Test',
         email: '',
         emailVerified: null,
+      });
+      const member = await db.member.create({
+        data: {
+          githubId,
+          login: 'auth-integration',
+          role: 'member',
+          status: 'active',
+          userId: user.id,
+        },
       });
       await adapter.linkAccount!({
         userId: user.id,

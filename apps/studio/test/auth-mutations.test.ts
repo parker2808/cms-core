@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { AuthDb } from '../src/server/auth/auth-db.ts';
+import { sessionCookieName } from '../src/server/auth/auth-env.ts';
 import {
   SESSION_ABSOLUTE_MS,
   SESSION_REFRESH_INTERVAL_MS,
@@ -12,7 +13,6 @@ import {
   runOwnerRecoveryAndAllowlist,
 } from '../src/server/auth/sign-in-policy.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
-import { sessionCookieName } from '../src/server/auth/auth-env.ts';
 import { hashSessionToken } from '../src/server/auth/token-hash.ts';
 
 test('mutation: plain session token must not be stored', async () => {

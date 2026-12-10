@@ -2,16 +2,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { Auth } from '@auth/core';
-
 import { maybeAppendLoginDenied } from '../src/server/audit/login-denied.ts';
+import { sessionCookieName } from '../src/server/auth/auth-env.ts';
 import {
   SESSION_REFRESH_INTERVAL_MS,
   SESSION_SLIDING_MS,
 } from '../src/server/auth/session-lifetime.ts';
-import { sessionCookieName } from '../src/server/auth/auth-env.ts';
-import { buildStudioAuthConfig } from '../src/server/auth/studio-auth-config.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
+import { buildStudioAuthConfig } from '../src/server/auth/studio-auth-config.ts';
 import { createAuthTestDb, studioTestEnv } from './auth-fixtures.ts';
 
 const BASE = new Date('2026-06-01T12:00:00.000Z');
@@ -24,8 +22,7 @@ function authRequest(
   env = studioTestEnv(),
   db = createAuthTestDb(() => BASE),
 ) {
-  const config = buildStudioAuthConfig(env, db, undefined, () => BASE);
-  return Auth(request, config);
+  return invokeStudioAuthHttp(request, { env, db, now: () => BASE });
 }
 
 test('route exports GET and POST only from server/auth', () => {
