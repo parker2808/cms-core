@@ -19,8 +19,11 @@ export function parseOwnerGithubId(raw: string | undefined): string | null {
   return normalizeGithubId(raw);
 }
 
+/**
+ * Exact match only (no trim): Production sets STUDIO_OWNER_RESET=1 for one sign-in, then removes it.
+ */
 export function parseOwnerReset(raw: string | undefined): boolean {
-  return raw?.trim() === '1';
+  return raw === '1';
 }
 
 /**

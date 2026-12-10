@@ -15,11 +15,32 @@ export type ReadAuthEnvOptions = {
   getEnv?: (name: string) => string | undefined;
 };
 
+export type SessionCookieEnv = {
+  nodeEnv?: string;
+  studioOrigin?: string | null;
+};
+
 const SENTINEL_MARKERS = [
   'AUTH_SECRET',
   'AUTH_GITHUB_SECRET',
   'STUDIO_AUTH_SENTINEL',
 ] as const;
+
+const LOCAL_HTTP_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** Plain cookie name only for local dev over http; production and previews use __Host- (secure). */
+export function isLocalDevSessionCookie(env: SessionCookieEnv = {}): boolean {
+  const nodeEnv = env.nodeEnv ?? process.env.NODE_ENV;
+  if (nodeEnv !== 'production') return true;
+  const origin = env.studioOrigin ?? process.env.STUDIO_ORIGIN?.trim() ?? null;
+  if (!origin) return false;
+  try {
+    const url = new URL(origin);
+    return LOCAL_HTTP_HOSTS.has(url.hostname) && url.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
 
 /** Redact known secret env values from strings thrown or logged in tests (P2-R27). */
 export function redactSentinels(
@@ -62,21 +83,17 @@ export function assertAuthRuntimeEnv(env: StudioAuthEnv): void {
   if (!env.databaseUrl) throw new Error('DATABASE_URL is not configured');
 }
 
-export function sessionCookieName(): string {
-  const secure =
-    process.env.NODE_ENV === 'production' &&
-    (process.env.VERCEL_ENV === 'production' ||
-      process.env.STUDIO_ORIGIN?.startsWith('https://') === true);
-  return secure ? '__Host-studio.session' : 'studio.session';
+export function sessionCookieName(env: SessionCookieEnv = {}): string {
+  return isLocalDevSessionCookie(env) ? 'studio.session' : '__Host-studio.session';
 }
 
-export function sessionCookieOptions(): {
+export function sessionCookieOptions(env: SessionCookieEnv = {}): {
   httpOnly: true;
   sameSite: 'lax';
   path: '/';
   secure: boolean;
 } {
-  const name = sessionCookieName();
+  const name = sessionCookieName(env);
   const secure = name.startsWith('__Host-');
   return {
     httpOnly: true,

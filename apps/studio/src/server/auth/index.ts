@@ -1,7 +1,15 @@
 export type { AuthDb } from './auth-db.ts';
-export { readStudioAuthEnv, redactSentinels, sessionCookieName } from './auth-env.ts';
+export {
+  isLocalDevSessionCookie,
+  readStudioAuthEnv,
+  redactSentinels,
+  sessionCookieName,
+  sessionCookieOptions,
+} from './auth-env.ts';
 export { auth, handlers, signIn, signOut } from './auth-runtime.ts';
 export { createStudioAuth } from './create-studio-auth.ts';
+export { buildStudioAuthConfig } from './studio-auth-config.ts';
+export { disableMember, setMemberStatus } from './member-status-service.ts';
 export { can } from './policy.ts';
 export { getStudioSession } from './request-session.ts';
 export {

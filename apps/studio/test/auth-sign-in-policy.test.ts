@@ -122,9 +122,11 @@ test('owner github id parsing (P2-R8)', () => {
   assert.equal(parseOwnerGithubId('abc'), null);
 });
 
-test('owner reset flag (P2-R12)', () => {
+test('owner reset flag exact 1 only (P2-R12)', () => {
   assert.equal(parseOwnerReset('1'), true);
   assert.equal(parseOwnerReset('0'), false);
+  assert.equal(parseOwnerReset(' 1 '), false);
+  assert.equal(parseOwnerReset('true'), false);
 });
 
 test('active member allowed; unknown denied', async () => {

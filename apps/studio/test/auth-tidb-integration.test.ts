@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { disableMember } from '../src/server/auth/member-status-service.ts';
 import { cleanupExpiredSessions } from '../src/server/auth/session-service.ts';
 import { runOwnerRecoveryAndAllowlist } from '../src/server/auth/sign-in-policy.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
@@ -125,6 +126,57 @@ test(
           where: { githubId: { in: [ownerAGithubId, ownerBGithubId] } },
         })
         .catch(() => undefined);
+      await db.$disconnect();
+    }
+  },
+);
+
+test(
+  'disabling member deletes sessions atomically on TiDB (P2-R24)',
+  { timeout: INTEGRATION_TEST_TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for auth integration tests');
+      return;
+    }
+
+    const db = createDb({ url: tidbUrl });
+    const githubId = nextNumericGithubId();
+    try {
+      const user = await db.user.create({ data: { name: 'Disable Test' } });
+      const member = await db.member.create({
+        data: {
+          githubId,
+          login: 'disable-me',
+          role: 'member',
+          status: 'active',
+          userId: user.id,
+        },
+      });
+      const adapter = createStudioAdapter({ db });
+      const plain = `disable-${Date.now()}`;
+      await adapter.createSession!({
+        sessionToken: plain,
+        userId: user.id,
+        expires: new Date(Date.now() + 120_000),
+      });
+      assert.equal(
+        (await db.session.findMany({ where: { userId: user.id } })).length,
+        1,
+      );
+
+      await disableMember(db, member.id);
+      assert.equal(
+        (await db.session.findMany({ where: { userId: user.id } })).length,
+        0,
+      );
+      const refreshed = await db.member.findUnique({ where: { id: member.id } });
+      assert.equal(refreshed?.status, 'disabled');
+
+      await db.member.delete({ where: { id: member.id } }).catch(() => undefined);
+      await db.user.delete({ where: { id: user.id } }).catch(() => undefined);
+    } finally {
       await db.$disconnect();
     }
   },

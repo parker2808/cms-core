@@ -145,7 +145,14 @@ function createFakeDb(now: () => Date) {
       },
     },
     member: {
-      async findUnique() {
+      async findUnique({
+        where,
+      }: {
+        where: { userId?: string };
+      }) {
+        if (where.userId) {
+          return { id: 'm1', status: 'active' };
+        }
         return null;
       },
       async updateMany() {
@@ -272,4 +279,45 @@ test('sliding refresh at most every 12h and capped at 30 days from createdAt', a
   const after = await adapter.updateSession!({ sessionToken: plain });
   assert.ok(after);
   assert.ok(after!.expires.getTime() <= created.getTime() + SESSION_ABSOLUTE_MS);
+});
+
+test('getUserByEmail always null (P2-R10)', async () => {
+  const { db, now } = createFakeDb(() => new Date());
+  const adapter = createStudioAdapter({ db, now });
+  assert.equal(await adapter.getUserByEmail!('a@b.c'), null);
+});
+
+test('disabled member session is revoked on read', async () => {
+  const base = new Date('2026-04-01T00:00:00.000Z');
+  const { db } = createFakeDb(() => base);
+  (db.member as unknown as { findUnique: () => Promise<{ status: string } | null> }).findUnique =
+    async () => ({ id: 'm1', status: 'disabled' });
+  const adapter = createStudioAdapter({ db, now: () => base });
+  const user = await adapter.createUser!({ id: 'u1', name: 'a', email: '', emailVerified: null });
+  const plain = 'disabled';
+  await adapter.createSession!({
+    sessionToken: plain,
+    userId: user.id,
+    expires: new Date(base.getTime() + SESSION_SLIDING_MS),
+  });
+  const row = await adapter.getSessionAndUser!(plain);
+  assert.equal(row, null);
+});
+
+test('30-day cap rejects refresh even if expires recently bumped', async () => {
+  const created = new Date('2026-01-01T00:00:00.000Z');
+  let current = created;
+  const now = () => current;
+  const { db } = createFakeDb(now);
+  const adapter = createStudioAdapter({ db, now });
+  const user = await adapter.createUser!({ id: 'u1', name: 'a', email: '', emailVerified: null });
+  const plain = 'old-session';
+  await adapter.createSession!({
+    sessionToken: plain,
+    userId: user.id,
+    expires: new Date(created.getTime() + SESSION_SLIDING_MS),
+  });
+  current = new Date(created.getTime() + SESSION_ABSOLUTE_MS + 1);
+  const loaded = await adapter.getSessionAndUser!(plain);
+  assert.equal(loaded, null);
 });

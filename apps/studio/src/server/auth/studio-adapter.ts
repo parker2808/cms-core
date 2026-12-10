@@ -33,6 +33,17 @@ function toAdapterUser(row: {
   };
 }
 
+async function memberAllowsSession(
+  db: AuthDb,
+  userId: string,
+): Promise<boolean> {
+  const member = await db.member.findUnique({
+    where: { userId },
+    select: { status: true },
+  });
+  return member?.status === 'active';
+}
+
 /**
  * Custom Auth.js database adapter (P2-K2): hashed session tokens only, no OAuth token columns.
  */
@@ -63,6 +74,11 @@ export function createStudioAdapter(options: StudioAdapterOptions): Adapter {
         include: { user: true },
       });
       return account?.user ? toAdapterUser(account.user) : null;
+    },
+
+    /** Always null: P2-R10 blocks email account linking (Auth.js requires the method for database sessions). */
+    async getUserByEmail() {
+      return null;
     },
 
     async updateUser(user) {
@@ -128,6 +144,11 @@ export function createStudioAdapter(options: StudioAdapterOptions): Adapter {
         return null;
       }
 
+      if (!(await memberAllowsSession(db, row.userId))) {
+        await db.session.delete({ where: { id: row.id } });
+        return null;
+      }
+
       return {
         session: {
           sessionToken,
@@ -145,6 +166,11 @@ export function createStudioAdapter(options: StudioAdapterOptions): Adapter {
 
       const current = now();
       if (isSessionExpired(current, row)) {
+        await db.session.delete({ where: { id: row.id } });
+        return null;
+      }
+
+      if (!(await memberAllowsSession(db, row.userId))) {
         await db.session.delete({ where: { id: row.id } });
         return null;
       }
