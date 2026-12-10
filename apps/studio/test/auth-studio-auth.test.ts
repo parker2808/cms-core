@@ -314,10 +314,10 @@ test('signIn callback audit throttle and DB failure (fail closed)', async () => 
   );
   let auditCreates = 0;
   const originalCreate = db.auditLog.create.bind(db.auditLog);
-  db.auditLog.create = async (args) => {
+  db.auditLog.create = (async (args: Parameters<typeof originalCreate>[0]) => {
     auditCreates += 1;
     return originalCreate(args);
-  };
+  }) as unknown as typeof db.auditLog.create;
   await config.callbacks!.signIn!({
     profile: { id: '777' },
     account: { providerAccountId: '777' },
@@ -364,8 +364,9 @@ test('maybeAppendLoginDenied respects one row per id per hour', async () => {
   const now = new Date('2026-01-01T10:00:00.000Z');
   await maybeAppendLoginDenied(db, '42', now);
   await maybeAppendLoginDenied(db, '42', now);
-  const denied = await db.auditLog.findFirst({
+  const denied = await db.auditLog.findMany({
     where: { action: 'auth.login.denied', targetId: '42' },
+    take: 1,
   });
-  assert.ok(denied);
+  assert.equal(denied.length, 1);
 });

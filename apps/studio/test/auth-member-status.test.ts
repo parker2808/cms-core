@@ -52,7 +52,7 @@ test('disableMember refuses last active owner', async () => {
   await assert.rejects(disableMember(db, owner.id, null, BASE), /last active owner/);
 });
 
-test('disableMember writes member.disabled audit with actor, no IP fields', async () => {
+test('disableMember writes member.disable audit with actor, no IP fields', async () => {
   const db = createAuthTestDb(() => BASE);
   const ownerA = await db.member.create({
     data: { githubId: '10', login: 'oa', role: 'owner', status: 'active' },
@@ -65,11 +65,11 @@ test('disableMember writes member.disabled audit with actor, no IP fields', asyn
   });
   await disableMember(db, target.id, ownerA.id, BASE);
   const row = db.__audits.find(
-    (entry) => entry.action === 'member.disabled' && entry.targetId === target.id,
+    (entry) => entry.action === 'member.disable' && entry.targetId === target.id,
   );
   assert.ok(row);
   assert.equal(row!.actorId, ownerA.id);
-  assert.equal(row!.action, 'member.disabled');
+  assert.equal(row!.action, 'member.disable');
   assert.equal('ip' in (row as object), false);
   assert.equal('auditIp' in (row as object), false);
 });
@@ -77,17 +77,22 @@ test('disableMember writes member.disabled audit with actor, no IP fields', asyn
 test('disable path locks active owners before update', async () => {
   const db = createAuthTestDb(() => BASE);
   let lockStep = 0;
-  const originalQueryRaw = db.$queryRaw.bind(db);
-  db.$queryRaw = async (...args: unknown[]) => {
-    lockStep = 1;
-    return originalQueryRaw(...(args as never));
-  };
+  const originalTransaction = db.$transaction.bind(db);
+  db.$transaction = async (fn, options) =>
+    originalTransaction(async (tx) => {
+      const originalLock = tx.lockOwnerRows.bind(tx);
+      tx.lockOwnerRows = async (...args) => {
+        lockStep = 1;
+        return originalLock(...args);
+      };
+      return fn(tx);
+    }, options);
   let updateStep = 0;
   const originalUpdate = db.member.update.bind(db.member);
-  db.member.update = async (...args: unknown[]) => {
+  db.member.update = (async (...args: Parameters<typeof originalUpdate>) => {
     updateStep = lockStep === 1 ? 2 : -1;
-    return originalUpdate(...(args as never));
-  };
+    return originalUpdate(...args);
+  }) as unknown as typeof db.member.update;
   await db.member.create({
     data: { githubId: '20', login: 'o1', role: 'owner', status: 'active' },
   });
@@ -105,9 +110,9 @@ test('mutation: disabling owner uses locked rows not plain findMany roster', asy
   const db = createAuthTestDb(() => BASE);
   let findManyCalls = 0;
   const originalFindMany = db.member.findMany.bind(db.member);
-  db.member.findMany = async (...args: unknown[]) => {
+  db.member.findMany = async (...args: Parameters<typeof originalFindMany>) => {
     findManyCalls += 1;
-    return originalFindMany(...(args as never));
+    return originalFindMany(...args);
   };
   const owner = await db.member.create({
     data: { githubId: '30', login: 'o', role: 'owner', status: 'active' },

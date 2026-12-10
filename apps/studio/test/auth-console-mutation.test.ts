@@ -63,7 +63,7 @@ const ESLINT_MUTANTS: MutantTarget[] = [
   {
     label: 'owner reset console',
     source: 'src/server/auth/sign-in-policy.ts',
-    insertAfter: '  now: Date = new Date(),\n): Promise<SignInDecision> {',
+    insertAfter: '  testHooks: OwnerConcurrencyTestHooks = {},\n): Promise<SignInDecision> {',
     insertLine: '  console.log(githubId);',
   },
   {

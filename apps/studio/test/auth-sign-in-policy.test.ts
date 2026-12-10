@@ -5,12 +5,12 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { maybeAppendLoginDenied } from '../src/server/audit/login-denied.ts';
-import type { AuthDb } from '../src/server/auth/auth-db.ts';
 import {
   parseOwnerGithubId,
   parseOwnerReset,
   runOwnerRecoveryAndAllowlist,
 } from '../src/server/auth/sign-in-policy.ts';
+import type { StudioDb, StudioTx } from '../src/server/db/index.ts';
 import { copyAuthMutationTree, createStudioLintSandbox } from './auth-temp-sandbox.ts';
 
 type MemberRow = {
@@ -29,7 +29,36 @@ function createPolicyDb() {
   const sessions: Array<{ userId: string }> = [];
   const audits: Array<Record<string, unknown>> = [];
   let id = 0;
+  const lockOwnerRows = async () =>
+    [...members.values()]
+      .filter((row) => row.role === 'owner')
+      .map((row) => ({
+        id: row.id,
+        role: row.role,
+        status: row.status,
+        userId: row.userId,
+      }));
+
   const db = {
+    user: {
+      async create() {
+        return { id: 'u1', name: null, image: null };
+      },
+      async findUnique() {
+        return null;
+      },
+      async update() {
+        return { id: 'u1', name: null, image: null };
+      },
+    },
+    account: {
+      async create() {
+        return { id: 'a1', userId: 'u1', provider: 'github', providerAccountId: '1' };
+      },
+      async findFirst() {
+        return null;
+      },
+    },
     member: {
       async findUnique({ where }: { where: { githubId?: string; id?: string } }) {
         if (where.githubId) {
@@ -100,28 +129,62 @@ function createPolicyDb() {
         return { count: before - sessions.length };
       },
     },
+    auditIp: {
+      async create() {
+        return { auditId: 'a' };
+      },
+    },
+    rateLimitBucket: {
+      async upsert() {
+        return { key: 'k', count: 0, windowStart: new Date() };
+      },
+      async findUnique() {
+        return null;
+      },
+      async findMany() {
+        return [];
+      },
+      async deleteMany() {
+        return { count: 0 };
+      },
+    },
     auditLog: {
       async findFirst() {
         return null;
       },
-      async create({ data }: { data: Record<string, unknown> }) {
+      async findMany() {
+        return [];
+      },
+      async create({
+        data,
+        select,
+      }: {
+        data: Record<string, unknown>;
+        select?: { id: boolean };
+      }) {
         audits.push(data);
-        return { id: `a-${audits.length}` };
+        const row = { id: `a-${audits.length}` };
+        return select?.id ? row : row;
       },
     },
-    async $queryRaw() {
-      return [];
-    },
-    async $executeRaw() {
-      return 0;
-    },
-    async $transaction<T>(fn: (tx: typeof db) => Promise<T>, options?: unknown) {
+    async $disconnect() {},
+    async $transaction<T>(fn: (tx: StudioTx) => Promise<T>, options?: unknown) {
       void options;
-      return fn(db);
+      const tx = {
+        member: db.member,
+        user: db.user,
+        account: db.account,
+        session: db.session,
+        auditLog: db.auditLog,
+        auditIp: db.auditIp,
+        rateLimitBucket: db.rateLimitBucket,
+        lockOwnerRows,
+      };
+      return fn(tx as unknown as StudioTx);
     },
   };
   return {
-    db: db as unknown as AuthDb,
+    db: db as unknown as StudioDb,
     members,
     sessions,
     audits,
@@ -260,10 +323,10 @@ test('denied audit at most once per id per hour (P2-R13)', async () => {
   let auditCreates = 0;
   let recentDenied: { id: string } | null = null;
   const auditLog = db.auditLog as unknown as {
-    findFirst: () => Promise<{ id: string } | null>;
+    findMany: () => Promise<Array<{ id: string }>>;
     create: () => Promise<{ id: string }>;
   };
-  auditLog.findFirst = async () => recentDenied;
+  auditLog.findMany = async () => (recentDenied ? [recentDenied] : []);
   auditLog.create = async () => {
     auditCreates += 1;
     if (!recentDenied) recentDenied = { id: 'a' };

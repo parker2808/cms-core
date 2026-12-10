@@ -6,12 +6,457 @@ import tseslint from 'typescript-eslint';
 const AUTH_SESSION_SCOPE = [
   'app/api/auth/**/*.{ts,tsx}',
   'src/server/auth/**/*.{ts,tsx}',
-  'src/server/db/**/*.{ts,tsx}',
   'src/server/audit/**/*.{ts,tsx}',
+  'src/server/ratelimit/**/*.{ts,tsx}',
 ];
+
+const AUDIT_WIDE_SCOPE = ['app/**/*.{ts,tsx}', 'src/**/*.{ts,tsx}'];
+
+const AUDIT_WIDE_IGNORES = [
+  'src/generated/**',
+  'app/api/auth/**',
+  'src/server/auth/**',
+  'src/server/db/**',
+  'src/server/audit/**',
+  'src/server/ratelimit/**',
+];
+
+const AUDIT_APPEND_ONLY_MESSAGE =
+  'AuditLog and AuditIp are append-only in application code; use audit-repository append and retention helpers.';
+
+const RAW_SQL_MESSAGE =
+  'Raw SQL must not touch AuditLog, AuditIp, or RateLimitBucket (use approved helpers only).';
 
 const NO_STDIO_OR_CONSOLE_MESSAGE =
   'Auth and session paths must not use console or direct process stdio (use structured-log outside these paths).';
+
+const AUDIT_LOG_IP_MODEL = /^(auditLog|auditIp)$/;
+const RATE_LIMIT_MODEL = /^rateLimitBucket$/;
+const DB_HANDLE_NAMES = /^(db|tx|client)$/;
+
+const STDIO_SYNTAX_SELECTORS = [
+  {
+    selector: 'VariableDeclarator > MemberExpression[object.name="console"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector:
+      'VariableDeclarator[id.type="ObjectPattern"] > MemberExpression[object.name="console"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector:
+      'MemberExpression[object.object.name="process"][object.property.name="stdout"][property.name="write"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector:
+      'MemberExpression[object.object.name="process"][object.property.name="stderr"][property.name="write"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector: 'MemberExpression[property.name="write"][object.property.name="stdout"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector: 'MemberExpression[property.name="write"][object.property.name="stderr"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.property.name="emitWarning"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.property.name="debuglog"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector: 'MemberExpression[object.name="globalThis"][property.name="console"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector: 'MemberExpression[object.name="window"][property.name="console"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector:
+      'CallExpression[callee.property.name=/^(log|info|warn|error|debug)$/][callee.object.property.name="console"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+];
+
+const AUDIT_MUTATION_OPS = /^(update|updateMany|delete|deleteMany|upsert|create|createMany)$/;
+
+function auditCallSelectors(modelPattern, opsPattern, message = AUDIT_APPEND_ONLY_MESSAGE) {
+  return [
+    {
+      selector: `CallExpression[callee.property.name=${opsPattern}][callee.object.property.name=${modelPattern}]`,
+      message,
+    },
+    {
+      selector: `CallExpression[callee.property.name=${opsPattern}][callee.object.name=${modelPattern}]`,
+      message,
+    },
+    {
+      selector: `CallExpression[callee.property.name=${opsPattern}][callee.object.type="MemberExpression"][callee.object.property.name=${modelPattern}]`,
+      message,
+    },
+    {
+      selector: `CallExpression[callee.property.name=${opsPattern}][callee.object.computed=true][callee.object.property.type="Literal"][callee.object.property.value=${modelPattern}]`,
+      message,
+    },
+  ];
+}
+
+const AUDIT_COMPUTED_CALL_GUARDS = [
+  {
+    selector: `CallExpression[callee.property.name=${AUDIT_MUTATION_OPS}][callee.object.object.name=${DB_HANDLE_NAMES}][callee.object.computed=true]`,
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector: `CallExpression[callee.property.name=${AUDIT_MUTATION_OPS}][callee.object.computed=true][callee.object.property.type="Identifier"]`,
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector: `CallExpression[callee.computed=true][callee.object.property.name=/^(auditLog|auditIp|rateLimitBucket)$/]`,
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector: `CallExpression[callee.computed=true][callee.object.type="MemberExpression"][callee.object.property.name=/^(auditLog|auditIp|rateLimitBucket)$/]`,
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+];
+
+const AUDIT_MODEL_NAMES = /^(auditLog|auditIp|rateLimitBucket)$/;
+const RAW_PRISMA_METHOD_NAMES = /^(\$executeRaw|\$queryRaw|\$executeRawUnsafe|\$queryRawUnsafe)$/;
+
+const AUDIT_ALIAS_MEMBER_GUARDS = [
+  {
+    selector: `VariableDeclarator > MemberExpression[object.name=${DB_HANDLE_NAMES}][property.name=${AUDIT_MODEL_NAMES}]`,
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector:
+      'VariableDeclarator > MemberExpression[object.property.name=/^(auditLog|auditIp|rateLimitBucket)$/][property.name=/^(update|updateMany|delete|deleteMany|upsert|create|createMany)$/]',
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+];
+
+const AUDIT_DESTRUCTURE_GUARDS = [
+  {
+    selector: `VariableDeclarator > ObjectPattern > Property[key.name=${AUDIT_MODEL_NAMES}]`,
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector: `VariableDeclarator > ObjectPattern > Property[key.value=${AUDIT_MODEL_NAMES}]`,
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector: `AssignmentExpression > ObjectPattern > Property[key.name=${AUDIT_MODEL_NAMES}]`,
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector: `VariableDeclarator > ObjectPattern > Property[key.name=${RAW_PRISMA_METHOD_NAMES}]`,
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: `AssignmentExpression > ObjectPattern > Property[key.name=${RAW_PRISMA_METHOD_NAMES}]`,
+    message: RAW_SQL_MESSAGE,
+  },
+];
+
+const AUDIT_NESTED_BRACKET_GUARDS = [
+  {
+    selector:
+      'CallExpression[callee.computed=true][callee.property.value=/^(update|updateMany|delete|deleteMany|upsert|create|createMany)$/][callee.object.computed=true][callee.object.property.value=/^(auditLog|auditIp|rateLimitBucket)$/]',
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector:
+      'CallExpression[callee.object.object.computed=true][callee.object.object.property.value=/^(auditLog|auditIp|rateLimitBucket)$/][callee.object.computed=true][callee.object.property.value=/^(update|updateMany|delete|deleteMany|upsert|create|createMany)$/]',
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector:
+      'MemberExpression[object.computed=true][object.property.value=/^(auditLog|auditIp|rateLimitBucket)$/][property.name=/^(update|updateMany|delete|deleteMany|upsert|create|createMany)$/]',
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector:
+      'MemberExpression[object.property.name=/^(auditLog|auditIp|rateLimitBucket)$/][computed=true][property.value=/^(update|updateMany|delete|deleteMany|upsert|create|createMany)$/]',
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+];
+
+const AUDIT_ALIAS_GUARDS = [...AUDIT_ALIAS_MEMBER_GUARDS, ...AUDIT_DESTRUCTURE_GUARDS];
+
+const AUDIT_PRISMA_EXTENDS = [
+  {
+    selector: 'MemberExpression[property.name="$extends"]',
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+];
+
+const RAW_SQL_ALL = [
+  {
+    selector: 'TaggedTemplateExpression[tag.property.name="$executeRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'TaggedTemplateExpression[tag.property.name="$queryRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'TaggedTemplateExpression[tag.object.property.name="$executeRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'TaggedTemplateExpression[tag.object.property.name="$queryRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'TaggedTemplateExpression[tag.name="$executeRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'TaggedTemplateExpression[tag.name="$queryRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.computed=true][tag.property.value="$executeRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.computed=true][tag.property.value="$queryRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.object.computed=true][tag.object.property.value="$executeRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.object.computed=true][tag.object.property.value="$queryRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.property.name="$executeRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.property.name="$queryRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.property.name="$executeRawUnsafe"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.property.name="$queryRawUnsafe"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.type="Identifier"][callee.name="$executeRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.type="Identifier"][callee.name="$queryRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.type="Identifier"][callee.name="$executeRawUnsafe"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.type="Identifier"][callee.name="$queryRawUnsafe"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: `VariableDeclarator > MemberExpression[object.name=${DB_HANDLE_NAMES}][property.name=${RAW_PRISMA_METHOD_NAMES}]`,
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'TaggedTemplateExpression[tag.object.name="Prisma"][tag.property.name="sql"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.object.name="Prisma"][callee.property.name=/^(sql|raw|join)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'MemberExpression[object.name="Prisma"][property.name=/^(sql|raw|join)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'CallExpression[callee.computed=true][callee.property.type="Literal"][callee.property.value=/^(\\$executeRaw|\\$queryRaw|\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'CallExpression[callee.computed=true][callee.property.type="TemplateLiteral"][callee.property.quasis.0.value.raw=/^(\\$executeRaw|\\$queryRaw|\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'CallExpression[callee.object.name=/^(db|tx|client)$/][callee.computed=true][callee.property.type="Literal"][callee.property.value=/^(\\$executeRaw|\\$queryRaw|\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'CallExpression[callee.object.name=/^(db|tx|client)$/][callee.computed=true][callee.property.type="TemplateLiteral"][callee.property.quasis.0.value.raw=/^(\\$executeRaw|\\$queryRaw|\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.computed=true][tag.property.type="Literal"][tag.property.value=/^(\\$executeRaw|\\$queryRaw)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.computed=true][tag.property.type="TemplateLiteral"][tag.property.quasis.0.value.raw=/^(\\$executeRaw|\\$queryRaw)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.computed=true][tag.property.value=/^(\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.object.name=/^(db|tx|client)$/][tag.computed=true][tag.property.type="Literal"][tag.property.value=/^(\\$executeRaw|\\$queryRaw|\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.object.name=/^(db|tx|client)$/][tag.computed=true][tag.property.type="TemplateLiteral"][tag.property.quasis.0.value.raw=/^(\\$executeRaw|\\$queryRaw|\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+];
+
+const AUDIT_MODEL_AND_ALIAS_GUARDS = [
+  ...auditCallSelectors(AUDIT_LOG_IP_MODEL, AUDIT_MUTATION_OPS),
+  ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
+  ...AUDIT_COMPUTED_CALL_GUARDS,
+  ...AUDIT_NESTED_BRACKET_GUARDS,
+  ...AUDIT_ALIAS_GUARDS,
+  ...AUDIT_PRISMA_EXTENDS,
+];
+
+const AUDIT_LOG_IP_GUARDS = [...AUDIT_MODEL_AND_ALIAS_GUARDS, ...RAW_SQL_ALL];
+
+const AUDIT_WIDE_APP_SRC_GUARDS = [...AUDIT_MODEL_AND_ALIAS_GUARDS, ...RAW_SQL_ALL];
+
+const AUDIT_LOG_IP_NO_CREATE = [
+  ...auditCallSelectors(AUDIT_LOG_IP_MODEL, /^(update|updateMany|delete|deleteMany|upsert|createMany)$/),
+  ...auditCallSelectors(
+    'auditIp',
+    /^(update|updateMany|delete|deleteMany|upsert|createMany)$/,
+  ),
+  ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
+  ...AUDIT_COMPUTED_CALL_GUARDS,
+  ...AUDIT_NESTED_BRACKET_GUARDS,
+  ...AUDIT_ALIAS_GUARDS,
+  ...AUDIT_PRISMA_EXTENDS,
+];
+
+const AUDIT_RETENTION_GUARDS = [
+  ...auditCallSelectors('auditLog', AUDIT_MUTATION_OPS),
+  ...auditCallSelectors('auditIp', /^(update|updateMany|delete|upsert|create|createMany)$/),
+  ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
+  ...AUDIT_COMPUTED_CALL_GUARDS,
+  ...AUDIT_NESTED_BRACKET_GUARDS,
+  ...AUDIT_ALIAS_GUARDS,
+  ...AUDIT_PRISMA_EXTENDS,
+  ...RAW_SQL_ALL,
+];
+
+const SCOPED_NO_RESTRICTED_SYNTAX = [...STDIO_SYNTAX_SELECTORS, ...AUDIT_LOG_IP_GUARDS];
+
+const OWNER_LOCK_FILE = 'src/server/db/owner-lock.ts';
+
+const STUDIO_DB_MUTATION_GUARDS = [
+  ...auditCallSelectors(AUDIT_LOG_IP_MODEL, AUDIT_MUTATION_OPS),
+  ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
+  ...AUDIT_COMPUTED_CALL_GUARDS,
+  ...AUDIT_NESTED_BRACKET_GUARDS,
+  ...AUDIT_ALIAS_GUARDS,
+  ...AUDIT_PRISMA_EXTENDS,
+];
+
+const SCOPED_LINTER_OPTS = {
+  noInlineConfig: true,
+  reportUnusedDisableDirectives: 'error',
+};
+
+const SCOPED_STDIO_RULES = {
+  'no-console': 'error',
+  'no-restricted-globals': [
+    'error',
+    { name: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+  ],
+  'no-restricted-properties': [
+    'error',
+    { object: 'globalThis', property: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+    { object: 'window', property: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+    { object: 'process', property: 'stdout', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+    { object: 'process', property: 'stderr', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+    {
+      object: 'process.stdout',
+      property: 'write',
+      message: NO_STDIO_OR_CONSOLE_MESSAGE,
+    },
+    {
+      object: 'process.stderr',
+      property: 'write',
+      message: NO_STDIO_OR_CONSOLE_MESSAGE,
+    },
+  ],
+  'no-restricted-imports': [
+    'error',
+    {
+      paths: [
+        { name: 'node:console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+        { name: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+        { name: 'node:process', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+        { name: 'node:fs', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+        { name: 'fs', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+        { name: 'node:util', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+        { name: 'util', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+      ],
+    },
+  ],
+};
+
+/** Rate limit service may upsert/deleteMany RateLimitBucket only. */
+const RATE_LIMIT_SERVICE_GUARDS = [
+  ...auditCallSelectors(AUDIT_LOG_IP_MODEL, AUDIT_MUTATION_OPS),
+  ...auditCallSelectors(RATE_LIMIT_MODEL, /^(update|updateMany|delete|create|createMany)$/),
+  ...AUDIT_COMPUTED_CALL_GUARDS,
+  ...AUDIT_NESTED_BRACKET_GUARDS,
+  ...AUDIT_ALIAS_GUARDS,
+  ...AUDIT_PRISMA_EXTENDS,
+  ...RAW_SQL_ALL,
+  ...STDIO_SYNTAX_SELECTORS,
+];
+
+const PRISMA_GENERATED_IMPORT_RULE = {
+  'no-restricted-imports': [
+    'error',
+    {
+      patterns: [
+        {
+          group: ['**/generated/prisma/**', '**/generated/prisma/*'],
+          message:
+            'Import the narrowed StudioDb from src/server/db only; PrismaClient stays inside server/db factories.',
+        },
+      ],
+    },
+  ],
+};
 
 export default tseslint.config(
   {
@@ -37,106 +482,95 @@ export default tseslint.config(
   },
   {
     files: AUTH_SESSION_SCOPE,
-    linterOptions: {
-      noInlineConfig: true,
-      reportUnusedDisableDirectives: 'error',
-    },
+    ignores: [
+      'src/server/audit/audit-repository.ts',
+      'src/server/audit/audit-ip-retention.ts',
+      'src/server/ratelimit/rate-limit-bucket.ts',
+    ],
+    linterOptions: SCOPED_LINTER_OPTS,
     rules: {
-      'no-console': 'error',
-      'no-restricted-globals': [
-        'error',
-        { name: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-      ],
-      'no-restricted-properties': [
-        'error',
-        { object: 'globalThis', property: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-        { object: 'window', property: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-        { object: 'process', property: 'stdout', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-        { object: 'process', property: 'stderr', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-        {
-          object: 'process.stdout',
-          property: 'write',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          object: 'process.stderr',
-          property: 'write',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-      ],
-      'no-restricted-imports': [
-        'error',
-        {
-          paths: [
-            { name: 'node:console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-            { name: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-            { name: 'node:process', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-            { name: 'node:fs', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-            { name: 'fs', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-            { name: 'node:util', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-            { name: 'util', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-          ],
-        },
-      ],
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX],
+    },
+  },
+  {
+    files: AUDIT_WIDE_SCOPE,
+    ignores: AUDIT_WIDE_IGNORES,
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      'no-restricted-syntax': ['error', ...AUDIT_WIDE_APP_SRC_GUARDS],
+    },
+  },
+  {
+    files: ['src/server/db/**/*.{ts,tsx}'],
+    ignores: [OWNER_LOCK_FILE],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX],
+    },
+  },
+  {
+    files: [OWNER_LOCK_FILE],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...STDIO_SYNTAX_SELECTORS, ...STUDIO_DB_MUTATION_GUARDS],
+    },
+  },
+  {
+    files: ['src/server/audit/audit-repository.ts'],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
       'no-restricted-syntax': [
         'error',
-        {
-          selector:
-            'VariableDeclarator > MemberExpression[object.name="console"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector:
-            'VariableDeclarator[id.type="ObjectPattern"] > MemberExpression[object.name="console"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector:
-            'MemberExpression[object.object.name="process"][object.property.name="stdout"][property.name="write"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector:
-            'MemberExpression[object.object.name="process"][object.property.name="stderr"][property.name="write"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector:
-            'MemberExpression[property.name="write"][object.property.name="stdout"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector:
-            'MemberExpression[property.name="write"][object.property.name="stderr"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector: 'CallExpression[callee.property.name="emitWarning"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector: 'CallExpression[callee.property.name="debuglog"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector: 'MemberExpression[object.name="globalThis"][property.name="console"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector: 'MemberExpression[object.name="window"][property.name="console"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector:
-            'CallExpression[callee.property.name=/^(log|info|warn|error|debug)$/][callee.object.property.name="console"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
+        ...STDIO_SYNTAX_SELECTORS,
+        ...AUDIT_LOG_IP_NO_CREATE,
+        ...RAW_SQL_ALL,
       ],
     },
   },
   {
+    files: ['src/server/audit/audit-ip-retention.ts'],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': [
+        'error',
+        ...STDIO_SYNTAX_SELECTORS,
+        ...AUDIT_RETENTION_GUARDS,
+      ],
+    },
+  },
+  {
+    files: ['src/server/ratelimit/rate-limit-bucket.ts'],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...RATE_LIMIT_SERVICE_GUARDS],
+    },
+  },
+  {
+    files: ['app/**/*.{ts,tsx}', 'src/**/*.{ts,tsx}', 'test/**/*.{ts,tsx}'],
+    ignores: [
+      'src/server/db/**',
+      'src/generated/**',
+      'src/server/auth/**',
+      'app/api/auth/**',
+      'src/server/audit/**',
+      'src/server/ratelimit/**',
+    ],
+    rules: PRISMA_GENERATED_IMPORT_RULE,
+  },
+  {
     files: ['app/**/*.{ts,tsx}', 'src/**/*.{ts,tsx}'],
-    ignores: ['src/server/auth/**', 'app/api/auth/**'],
+    ignores: [
+      'src/server/auth/**',
+      'app/api/auth/**',
+      ...AUTH_SESSION_SCOPE,
+      'src/server/db/**',
+    ],
     rules: {
       'no-restricted-imports': [
         'error',
@@ -149,6 +583,23 @@ export default tseslint.config(
             {
               group: ['next-auth/*', '@auth/*'],
               message: 'Import Auth.js only via src/server/auth (ADR-13).',
+            },
+            {
+              group: [
+                '**/server/db/capability-handles',
+                '**/server/db/capability-handles.ts',
+                '**/server/db/wrap-studio-db',
+                '**/server/db/wrap-studio-db.ts',
+                '**/server/db/studio-db-internal',
+                '**/server/db/studio-db-internal.ts',
+                '**/server/db/testing/**',
+              ],
+              message:
+                'Import Studio db capability and internal modules only from src/server/db/index.ts.',
+            },
+            {
+              group: ['**/test/**', '../test/**', '../../test/**'],
+              message: 'Production source must not import from test.',
             },
           ],
         },

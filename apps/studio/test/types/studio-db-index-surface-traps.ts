@@ -1,0 +1,42 @@
+/**
+ * Type traps: every db/index.ts export path must not expose audit/rate destructive ops
+ * except retention/maintenance handles from getAuditIpRetentionDb and getRateLimitMaintenanceDb.
+ */
+import type { StudioDb, StudioTx } from '../../src/server/db/index.ts';
+import {
+  getAuditIpRetentionDb,
+  getRateLimitMaintenanceDb,
+  getRateLimitServiceDb,
+} from '../../src/server/db/index.ts';
+
+declare const db: StudioDb;
+
+async function studioDbAuditSurfaceTraps() {
+  // @ts-expect-error auditLog.deleteMany is not on StudioDb
+  await db.auditLog.deleteMany({ where: { id: 'x' } });
+  // @ts-expect-error auditIp.deleteMany is not on StudioDb
+  await db.auditIp.deleteMany({ where: { auditId: 'a' } });
+  // @ts-expect-error rateLimitBucket.deleteMany is not on StudioDb
+  await db.rateLimitBucket.deleteMany({ where: { key: 'k' } });
+  // @ts-expect-error member.delete is not on StudioDb
+  await db.member.delete({ where: { id: 'm' } });
+  // @ts-expect-error member.count is not on StudioDb
+  await db.member.count();
+  // @ts-expect-error member.findMany is not on StudioDb
+  await db.member.findMany();
+  // @ts-expect-error auditIp.findMany is not on StudioDb (retention handle only)
+  await db.auditIp.findMany();
+
+  await db.$transaction(async (tx: StudioTx) => {
+    // @ts-expect-error auditIp.findMany is not on StudioTx
+    await tx.auditIp.findMany();
+    void tx.lockOwnerRows;
+  });
+
+  const retention = getAuditIpRetentionDb(db);
+  await retention.auditIp.deleteMany({ where: { auditId: 'a' } });
+  void getRateLimitMaintenanceDb(db).rateLimitBucket.deleteMany;
+  void getRateLimitServiceDb(db).rateLimitBucket.upsert;
+}
+
+void studioDbAuditSurfaceTraps;

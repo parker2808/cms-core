@@ -25,12 +25,13 @@ const SENTINEL_ID = 'r4-sentinel-id-token-not-real';
 const SENTINEL_AUTH_SECRET = 'SENTINEL_AUTH_SECRET_r4_minimum_32_chars!!';
 const SENTINEL_CLIENT_SECRET = 'SENTINEL_GITHUB_CLIENT_SECRET_r4_value!!';
 
-function leakTestEnv() {
+function leakTestEnv(overrides: Parameters<typeof studioTestEnv>[0] = {}) {
   return studioTestEnv({
     authSecret: SENTINEL_AUTH_SECRET,
     githubClientSecret: SENTINEL_CLIENT_SECRET,
     ownerGithubId: '100',
     ownerReset: false,
+    ...overrides,
   });
 }
 

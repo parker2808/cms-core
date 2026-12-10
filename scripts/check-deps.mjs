@@ -124,7 +124,73 @@ function isStudioAuthAllowedFile(relativePath) {
   return relativePath === authDir || relativePath.startsWith(authDir + sep);
 }
 
+const STUDIO_DB_DIR = join('src', 'server', 'db');
+
+function isStudioDbFactoryFile(relativePath) {
+  return relativePath === STUDIO_DB_DIR || relativePath.startsWith(`${STUDIO_DB_DIR}${sep}`);
+}
+
+const STUDIO_DB_PRIVILEGED_BASENAMES = new Set([
+  'capability-handles.ts',
+  'wrap-studio-db.ts',
+  'studio-db-internal.ts',
+]);
+
+function resolveStudioRelativeImport(specifier, file, packageRoot) {
+  const withoutExt = specifier.replace(/\.(ts|tsx|js|mjs)$/, '');
+  const resolved = resolve(dirname(file), withoutExt);
+  let relativePath = relative(packageRoot, resolved);
+  if (!relativePath.endsWith('.ts') && !relativePath.endsWith('.tsx')) {
+    relativePath = `${relativePath}.ts`;
+  }
+  return relativePath.split(sep).join('/');
+}
+
+function isStudioPrivilegedDbRelativePath(relativePath) {
+  const normalized = relativePath.split(sep).join('/');
+  if (!normalized.startsWith('src/server/db/')) return false;
+  const tail = normalized.slice('src/server/db/'.length);
+  if (STUDIO_DB_PRIVILEGED_BASENAMES.has(tail)) return true;
+  if (tail.startsWith('testing/')) return true;
+  return false;
+}
+
+export function checkStudioPrivilegedDbImport(specifier, file, packageRoot) {
+  if (!specifier.startsWith('.')) return null;
+  const fileRelative = relative(packageRoot, file).split(sep).join('/');
+  const allowedImporter =
+    fileRelative.startsWith('src/server/db/') || fileRelative.startsWith('test/');
+  if (allowedImporter) return null;
+  const dest = resolveStudioRelativeImport(specifier, file, packageRoot);
+  if (isStudioPrivilegedDbRelativePath(dest)) {
+    return `${file}: privileged Studio db modules may only be imported from src/server/db and test`;
+  }
+  const destPosix = dest.split(sep).join('/');
+  if (destPosix === 'test' || destPosix.startsWith('test/') || destPosix.startsWith('src/test/')) {
+    return `${file}: production source must not import from test`;
+  }
+  return null;
+}
+
+export function checkStudioPrismaGeneratedImport(specifier, file, packageRoot) {
+  if (specifier.startsWith('node:')) return null;
+  const relativePath = relative(packageRoot, file);
+  if (isStudioDbFactoryFile(relativePath)) return null;
+  if (
+    specifier.includes('generated/prisma') ||
+    specifier === '@prisma/client' ||
+    specifier.startsWith('@prisma/client/')
+  ) {
+    return `${file}: Prisma generated client imports are only allowed under apps/studio/src/server/db`;
+  }
+  return null;
+}
+
 export function checkStudioSpecifier(specifier, file, packageRoot) {
+  const privilegedFailure = checkStudioPrivilegedDbImport(specifier, file, packageRoot);
+  if (privilegedFailure) return privilegedFailure;
+  const prismaFailure = checkStudioPrismaGeneratedImport(specifier, file, packageRoot);
+  if (prismaFailure) return prismaFailure;
   if (specifier.startsWith('node:')) return null;
   const relativePath = relative(packageRoot, file);
   if (isStudioAuthLibraryImport(specifier)) {

@@ -3,6 +3,7 @@ import type { NextRequest } from 'next/server';
 import type { NextAuthConfig } from 'next-auth';
 import GitHub from 'next-auth/providers/github';
 
+import { appendAuditLog } from '../audit/audit-repository.ts';
 import { maybeAppendLoginDenied } from '../audit/login-denied.ts';
 import type { AuthDb } from './auth-db.ts';
 import {
@@ -33,6 +34,7 @@ export function buildStudioAuthConfig(
   options: BuildStudioAuthConfigOptions = {},
 ): NextAuthConfig {
   const ua = coarseUaLabel(request?.headers.get('user-agent'));
+  const auditFailureLogger = options.logger ?? createStudioAuthLogger();
 
   return {
     secret: env.authSecret,
@@ -133,15 +135,19 @@ export function buildStudioAuthConfig(
         if (githubId && user.id) {
           await linkMemberToUser(db, githubId, user.id);
         }
-        await db.auditLog.create({
-          data: {
+        try {
+          await appendAuditLog(db, {
             actorId: null,
             action: 'auth.login.ok',
             targetType: 'user',
             targetId: user.id,
             outcome: 'ok',
-          },
-        });
+          });
+        } catch {
+          auditFailureLogger.warn(
+            'audit-append-failed' as Parameters<NonNullable<typeof options.logger>['warn']>[0],
+          );
+        }
         await cleanupExpiredSessions(db, now(), 100);
       },
       async signOut(message) {
@@ -156,14 +162,18 @@ export function buildStudioAuthConfig(
             ? message.session.userId
             : null;
         if (!userId) return;
-        await db.auditLog.create({
-          data: {
+        try {
+          await appendAuditLog(db, {
             action: 'auth.logout',
             targetType: 'user',
             targetId: userId,
             outcome: 'ok',
-          },
-        });
+          });
+        } catch {
+          auditFailureLogger.warn(
+            'audit-append-failed' as Parameters<NonNullable<typeof options.logger>['warn']>[0],
+          );
+        }
       },
     },
     pages: {

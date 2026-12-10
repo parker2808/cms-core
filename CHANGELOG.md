@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (S2f1 r7 option A): Full `PrismaClient` only in a module-private `WeakMap` inside
+  `wrap-studio-db.ts`; no exported internal client reader; integration cleanup handles live under
+  `server/db/testing/` (not `db/index.ts`); eslint and `check:deps` block privileged db imports
+  outside `server/db` and `test/`; `pnpm studio:typecheck` includes `test/**/*.ts`; trimmed unused
+  `StudioDb` member ops and `auditIp.findMany` on the main surface.
+- 10 Dec 2026 (S2f1 r6): Narrow `StudioDb`/`StudioTx` via mapped Prisma delegates, capability
+  handles for retention and rate-limit maintenance, `tx.lockOwnerRows()` only in
+  `server/db/owner-lock.ts`, compile-only type traps (`pnpm studio:typecheck:traps`), and
+  eslint/check-deps as second layers (no auth-path raw SQL exemptions).
+- 10 Dec 2026 (S2f1 r3): Owner reset locks all `role=owner` rows (TiDB interleave + lock-only mutant),
+  hardened audit eslint guards and sandbox traps (raw SQL, computed keys, createMany), honest fake-
+  transaction and TiDB audit mutation proofs, IP/meta/client-IP polish, rate-limit per-instance note.
+- 10 Dec 2026 (S2f1 r2): Review fixes: merged eslint stdio and audit guards (no auth ignore), discriminating P1-b env-owner race, audit-after-failure rollback proofs, strict `validateAuditMeta`, hex pepper env, IP normalization and Vercel client IP rules, rate-limit window and key hardening, `member.disable`/`member.enable` audit names.
+- 10 Dec 2026 (S2f1): Audit repository (`append`/`list`), `AuditIp` HMAC and pepper loading,
+  `RateLimitBucket` service, owner-reset transaction and lock proofs (P1-a/P1-b), eslint
+  append-only guard for `AuditLog`/`AuditIp`, sandbox mutation traps, TiDB integration for audit
+  and rate limit (unit via `studio:test`; integration via `studio:test:integration`).
 - 10 Dec 2026 (S2e fix r6): Auth logger warn allowlist, P2 logger and mutation tests, temp-dir
   eslint and spy sandboxes, expanded eslint sinks and leak coverage (179 `studio:test` cases).
 - 10 Dec 2026 (S2e fix r5): Extend leak harness to stdio and logger sinks, harden auth-scope

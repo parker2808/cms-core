@@ -236,7 +236,7 @@ Hashed IP design (P2.7):
 | P2-R52 | Hashing | `HMAC-SHA256(pepper, normalizedIp)`, hex. **Not a plain hash:** the IPv4 space is about 4.3 billion values, trivially reversible; an HMAC with a secret pepper is not, while the pepper stays secret |
 | P2-R53 | Normalization | IPv4 as is. IPv6 truncated to the /64 prefix so temporary addresses of one device give one value |
 | P2-R54 | Source of IP | Only headers set by Vercel, only when running on Vercel (which header Vercel guarantees to overwrite is verified in S2). Empty locally and in tests; never trust client-sent headers |
-| P2-R55 | Pepper | Env vars `AUDIT_IP_PEPPER_1`, `AUDIT_IP_PEPPER_2`, ... and `AUDIT_IP_PEPPER_CURRENT`; secret, at least 32 random bytes, Production only, **never** in DB, repo, logs or previews. Each row records the `keyVer` used |
+| P2-R55 | Pepper | Env vars `AUDIT_IP_PEPPER_1`, `AUDIT_IP_PEPPER_2`, ... and `AUDIT_IP_PEPPER_CURRENT`; values are **trimmed lowercase hex** decoding to at least 32 random bytes; Production only, **never** in DB, repo, logs or previews. Each row records the `keyVer` used |
 | P2-R56 | Rotation | Add a new version and set `CURRENT`; old rows keep their old `keyVer`. When comparison is no longer needed **delete the old pepper**: old HMACs become unlinkable (privacy benefit, but cross-version comparison is lost). On suspected leak: rotate now and delete old `AuditIp`. Proposed schedule every 12 months (P2.9) |
 | P2-R57 | Retention | Proposed **90 days** for `AuditIp` (P2.9). Opportunistic cleanup on sign-in (max 500 rows each time) and the same delete from the daily Hobby cron. The design stays correct if the cron never runs. `AuditLog` is untouched |
 | P2-R58 | Use | Recognize sign-in from an unusual place (compare HMAC), incident investigation, and rate-limit key (`RateLimitBucket` uses the HMAC itself so **no raw IP is needed anywhere**) |
@@ -503,6 +503,14 @@ Numbering continues after ADR-09 of Part 1.
   Volume is bounded by real GitHub numeric ids attempting sign-in; shared `RateLimitBucket` comes in S2f.
 - **S2e fix r2 / STUDIO_OWNER_RESET:** `parseOwnerReset` accepts only the exact string `1` (no trim).
   Remove the env var after the one recovery sign-in.
+- **S2f1 / P1-a and P1-b:** Owner reset demotions use the same pessimistic owner roster lock as
+  `disableMember`, with TiDB integration proofs for post-mutation rollback and owner-reset versus
+  disable races.
+- **S2f1 / AuditIp header (P2-R54):** `getClientIp` uses injectable `VERCEL_TRUSTED_CLIENT_IP_HEADER`
+  (`x-vercel-forwarded-for` placeholder); verify the Vercel-overwritten header name in spike S2h.
+  Never use `x-forwarded-for` as trusted input.
+- **S2f1 / proposed ops defaults (P2.9 pending):** `RateLimitBucket` threshold 5 failures per 15
+  minutes (in-memory below threshold); `AuditIp` retention 90 days with batches of 500. Measure in ops.
 
 ## 16. Open questions
 

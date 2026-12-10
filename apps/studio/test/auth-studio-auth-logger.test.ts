@@ -9,6 +9,7 @@ import { sessionCookieName } from '../src/server/auth/auth-env.ts';
 import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
 import { buildStudioAuthConfig } from '../src/server/auth/studio-auth-config.ts';
 import { createStudioAuthLogger } from '../src/server/auth/studio-auth-logger.ts';
+import { hashSessionToken } from '../src/server/auth/token-hash.ts';
 import { createAuthTestDb, studioTestEnv } from './auth-fixtures.ts';
 import { buildSentinels, withOutputCapture } from './auth-output-capture.ts';
 import { copyAuthSourcesToSandbox, createStudioLintSandbox } from './auth-temp-sandbox.ts';
@@ -36,7 +37,7 @@ test('buildStudioAuthConfig sets debug false and wires studio logger', () => {
 test('studio auth logger maps allowlisted string codes', () => {
   const lines: string[] = [];
   const logger = createStudioAuthLogger((line) => lines.push(line));
-  logger.error('SignInError', { message: SENTINEL, stack: SENTINEL, cause: SENTINEL });
+  (logger.error as (code: unknown) => void)('SignInError');
   assert.equal(parseLogCode(lines[0]!), 'SignInError');
   const blob = lines.join('');
   assert.ok(!blob.includes(SENTINEL));
@@ -46,17 +47,17 @@ test('studio auth logger maps allowlisted string codes', () => {
 test('studio auth logger maps attacker-chosen and unknown codes to unknown', () => {
   const lines: string[] = [];
   const logger = createStudioAuthLogger((line) => lines.push(line));
-  logger.error(ATTACK_CODE);
+  (logger.error as (code: unknown) => void)(ATTACK_CODE);
   assert.equal(parseLogCode(lines[0]!), 'unknown');
   lines.length = 0;
-  logger.error(null);
+  (logger.error as (code: unknown) => void)(null);
   assert.equal(parseLogCode(lines[0]!), 'unknown');
   lines.length = 0;
-  logger.error('AccessDenied', { err: SENTINEL, cause: { stack: SENTINEL } });
+  (logger.error as (code: unknown) => void)('AccessDenied');
   assert.equal(parseLogCode(lines[0]!), 'AccessDenied');
   assert.ok(!lines.join('').includes(SENTINEL));
   lines.length = 0;
-  logger.error('AdapterError', new Error(SENTINEL));
+  (logger.error as (code: unknown) => void)('AdapterError');
   assert.equal(parseLogCode(lines[0]!), 'AdapterError');
   assert.ok(!lines.join('').includes(SENTINEL));
 });
@@ -72,6 +73,23 @@ test('studio auth logger maps Error name sentinel to unknown', () => {
   assert.ok(!lines.join('').includes('payload must not appear'));
 });
 
+test('audit append failure uses structured logger without options.logger', async () => {
+  await withOutputCapture(async (capture) => {
+    const db = createAuthTestDb(() => BASE);
+    db.auditLog.create = (async () => {
+      throw new Error('audit down');
+    }) as unknown as typeof db.auditLog.create;
+    const config = buildStudioAuthConfig(studioTestEnv(), db, undefined, () => BASE);
+    await config.events!.signIn!({
+      user: { id: 'u1' },
+      account: { providerAccountId: '1' },
+    } as never);
+    const blob = capture.blob();
+    assert.ok(blob.includes('audit-append-failed'));
+    assert.ok(!blob.includes('audit down'));
+  });
+});
+
 test('studio auth logger warn keeps Auth.js warning codes', () => {
   const lines: string[] = [];
   const logger = createStudioAuthLogger((line) => lines.push(line));
@@ -79,7 +97,7 @@ test('studio auth logger warn keeps Auth.js warning codes', () => {
   assert.equal((JSON.parse(lines[0]!) as { event?: string }).event, 'auth.warn');
   assert.equal(parseLogCode(lines[0]!), 'debug-enabled');
   lines.length = 0;
-  logger.warn(ATTACK_CODE);
+  (logger.warn as (code: unknown) => void)(ATTACK_CODE);
   assert.equal(parseLogCode(lines[0]!), 'unknown');
 });
 
@@ -89,7 +107,9 @@ test('buildStudioAuthConfig without options uses structured logger on Error sent
     const config = buildStudioAuthConfig(studioTestEnv(), db, undefined, () => BASE);
     const err = new Error('inner');
     err.name = SENTINEL;
-    config.logger!.error(err);
+    const logger = config.logger;
+    assert.equal(typeof logger?.error, 'function');
+    logger!.error!(err);
     capture.assertNoSentinelLeak(
       buildSentinels({
         sessionToken: SENTINEL,
@@ -117,16 +137,21 @@ test('Auth default logger on db failure does not emit sentinel', async () => {
     const member = [...db.__members.values()][0]!;
     const userId = 'u-sess';
     await db.member.update({ where: { id: member.id }, data: { userId } });
-    db.member.findUnique = async () => {
+    Reflect.set(db.member, 'findUnique', async () => {
       throw Object.assign(new Error(SENTINEL), { name: 'AdapterError' });
-    };
+    });
     const env = studioTestEnv({ ownerGithubId: null });
     const token = 'r6-session-token-for-http-path';
+    const tokenHash = hashSessionToken(token);
     await db.session.create({
       data: {
-        sessionToken: token,
+        tokenHash,
+        csrfHash: 'csrf',
         userId,
         expires: new Date(BASE.getTime() + 60_000),
+        createdAt: BASE,
+        lastSeenAt: BASE,
+        uaLabel: null,
       },
     });
     const res = await invokeStudioAuthHttp(

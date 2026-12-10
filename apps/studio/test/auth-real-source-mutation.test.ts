@@ -177,7 +177,7 @@ const SPY_MUTANTS: Array<{
   {
     name: 'owner reset console.log',
     relPath: 'src/server/auth/sign-in-policy.ts',
-    insertAfter: '  now: Date = new Date(),\n): Promise<SignInDecision> {',
+    insertAfter: '  testHooks: OwnerConcurrencyTestHooks = {},\n): Promise<SignInDecision> {',
     insertLine: '  console.log(githubId);',
     run: async (sandbox) => {
       await withOutputCapture(async (capture) => {

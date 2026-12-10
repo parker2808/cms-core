@@ -2,6 +2,8 @@ import { PrismaMariaDb } from '@prisma/adapter-mariadb';
 
 import { PrismaClient } from '../../generated/prisma/client.ts';
 import { assertDatabaseUrl } from './assert-database-url.ts';
+import type { StudioDb } from './studio-db-types.ts';
+import { wrapPrismaClientAsStudioDb } from './wrap-studio-db.ts';
 
 export type StudioDbConfig = {
   url: string;
@@ -14,12 +16,13 @@ export type CreateDbDeps = {
 };
 
 /**
- * Builds a Prisma client for Studio. Does not connect until the first query.
- * The MariaDB driver adapter is constructed here so production can swap adapters in S2h.
+ * Builds a narrowed Studio DB handle. Does not connect until the first query.
+ * Only this module and wrap helpers construct the full Prisma client.
  */
-export function createDb(config: StudioDbConfig, deps: CreateDbDeps = {}): PrismaClient {
+export function createDb(config: StudioDbConfig, deps: CreateDbDeps = {}): StudioDb {
   const url = assertDatabaseUrl(config.url);
   const createAdapter =
     deps.createAdapter ?? ((connectionUrl: string) => new PrismaMariaDb(connectionUrl));
-  return new PrismaClient({ adapter: createAdapter(url) });
+  const client = new PrismaClient({ adapter: createAdapter(url) });
+  return wrapPrismaClientAsStudioDb(client);
 }
