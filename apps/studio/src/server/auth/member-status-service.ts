@@ -4,7 +4,7 @@ import {
   type OwnerCountInput,
   wouldRemoveLastActiveOwner,
 } from './invariants.ts';
-import { readLockedActiveOwnersForUpdate } from './owner-active-lock.ts';
+import { readLockedOwnerRoleRowsForUpdate } from './owner-active-lock.ts';
 import type { OwnerConcurrencyTestHooks } from './owner-concurrency.ts';
 import { deleteSessionsForMember } from './session-service.ts';
 
@@ -31,7 +31,7 @@ export async function setMemberStatus(
     if (status === 'disabled' || status === 'active') {
       await testHooks.awaitRaceBarrier?.();
       await testHooks.memberStatusBeforeOwnerLock?.();
-      const lockedOwners = await readLockedActiveOwnersForUpdate(tx, {
+      const lockedOwners = await readLockedOwnerRoleRowsForUpdate(tx, {
         usePlainRosterForTests: testHooks.usePlainRosterForTests,
       });
       const fresh = await tx.member.findUnique({ where: { id: memberId } });

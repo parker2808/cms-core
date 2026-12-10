@@ -94,8 +94,10 @@ test('IPv4-mapped IPv6 hashes embedded IPv4', () => {
 });
 
 test('pepper hex decode and validation (P2-R55)', () => {
+  const envBase = { ...process.env, NODE_ENV: 'test' } as NodeJS.ProcessEnv;
   assert.throws(() =>
     loadAuditIpPepperConfig({
+      ...envBase,
       AUDIT_IP_PEPPER_CURRENT: '1',
       AUDIT_IP_PEPPER_1: 'short',
     }),
@@ -103,17 +105,20 @@ test('pepper hex decode and validation (P2-R55)', () => {
   const thirtyOneBytes = 'aa'.repeat(31);
   assert.throws(() =>
     loadAuditIpPepperConfig({
+      ...envBase,
       AUDIT_IP_PEPPER_CURRENT: '1',
       AUDIT_IP_PEPPER_1: thirtyOneBytes,
     }),
   );
   const cfg = loadAuditIpPepperConfig({
+    ...envBase,
     AUDIT_IP_PEPPER_CURRENT: '1',
     AUDIT_IP_PEPPER_1: `  ${VALID_PEPPER_HEX}  `,
   });
   assert.equal(cfg.currentKeyVer, 1);
   assert.throws(() =>
     loadAuditIpPepperConfig({
+      ...envBase,
       AUDIT_IP_PEPPER_CURRENT: '2',
       AUDIT_IP_PEPPER_1: VALID_PEPPER_HEX,
     }),
@@ -134,7 +139,7 @@ test('append stores HMAC not raw IP (P2-R51)', async () => {
   });
   const serialized = JSON.stringify(db.__audits);
   assert.ok(!serialized.includes(raw));
-  assert.equal((await db.auditIp.findMany())[0]!.ipHmac, ipHmac);
+  assert.equal(db.__auditIpRows[0]!.ipHmac, ipHmac);
 });
 
 test('wrong keyVer in config fails append path unit check', () => {

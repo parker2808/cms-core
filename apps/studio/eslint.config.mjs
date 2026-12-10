@@ -584,6 +584,23 @@ export default tseslint.config(
               group: ['next-auth/*', '@auth/*'],
               message: 'Import Auth.js only via src/server/auth (ADR-13).',
             },
+            {
+              group: [
+                '**/server/db/capability-handles',
+                '**/server/db/capability-handles.ts',
+                '**/server/db/wrap-studio-db',
+                '**/server/db/wrap-studio-db.ts',
+                '**/server/db/studio-db-internal',
+                '**/server/db/studio-db-internal.ts',
+                '**/server/db/testing/**',
+              ],
+              message:
+                'Import Studio db capability and internal modules only from src/server/db/index.ts.',
+            },
+            {
+              group: ['**/test/**', '../test/**', '../../test/**'],
+              message: 'Production source must not import from test.',
+            },
           ],
         },
       ],

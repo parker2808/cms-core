@@ -56,8 +56,17 @@ async function forbiddenOnStudioDb() {
 
   // @ts-expect-error auditIp.update is not on StudioDb
   await db.auditIp.update({ where: { auditId: 'a' }, data: { ipHmac: 'h' } });
+  // @ts-expect-error auditIp.findMany is not on StudioDb (retention handle only)
+  await db.auditIp.findMany();
   // @ts-expect-error auditIp.deleteMany is not on StudioDb (use retention handle)
   await db.auditIp.deleteMany({ where: { auditId: 'a' } });
+
+  // @ts-expect-error member.delete is not on StudioDb
+  await db.member.delete({ where: { id: 'm' } });
+  // @ts-expect-error member.count is not on StudioDb
+  await db.member.count();
+  // @ts-expect-error member.findMany is not on StudioDb (tx-only via lockOwnerRows path)
+  await db.member.findMany();
 
   // @ts-expect-error rateLimitBucket.deleteMany is not on StudioDb (use maintenance handle)
   await db.rateLimitBucket.deleteMany({ where: { key: 'k' } });
@@ -67,6 +76,10 @@ async function forbiddenOnStudioDb() {
     await tx.$queryRaw``;
     // @ts-expect-error auditLog.update is not on StudioTx
     await tx.auditLog.update(auditUpdateArgs);
+    // @ts-expect-error auditIp.update is not on StudioTx
+    await tx.auditIp.update({ where: { auditId: 'a' }, data: { ipHmac: 'h' } });
+    // @ts-expect-error auditIp.findMany is not on StudioTx
+    await tx.auditIp.findMany();
     // @ts-expect-error auditIp.deleteMany is not on StudioTx
     await tx.auditIp.deleteMany({ where: { auditId: 'a' } });
     // @ts-expect-error rateLimitBucket.deleteMany is not on StudioTx

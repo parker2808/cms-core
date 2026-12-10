@@ -1,4 +1,9 @@
 {
   "extends": "../../tsconfig.json",
-  "include": ["./studio-db-traps.ts", "./studio-db-traps-positive.ts"]
+  "include": [
+    "./studio-db-traps.ts",
+    "./studio-db-traps-positive.ts",
+    "./studio-db-index-surface-traps.ts",
+    "./studio-db-import-traps.ts"
+  ]
 }

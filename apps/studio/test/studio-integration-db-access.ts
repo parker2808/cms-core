@@ -1,7 +1,8 @@
-import { readStudioDbInternal } from '../src/server/db/studio-db-internal.ts';
-import type { StudioDb } from '../src/server/db/studio-db-types.ts';
+import type { StudioDb } from '../src/server/db/index.ts';
+import { readPrismaClientInStudioDbModule } from '../src/server/db/wrap-studio-db.ts';
 
-/** Test-only: TiDB integration probes need the wrapped full Prisma client. */
-export function readFullPrismaClientForIntegrationTests(studio: StudioDb) {
-  return readStudioDbInternal(studio).client;
+export type IntegrationPrismaClient = ReturnType<typeof readPrismaClientInStudioDbModule>;
+
+export function readFullPrismaClientForIntegrationTests(studio: StudioDb): IntegrationPrismaClient {
+  return readPrismaClientInStudioDbModule(studio);
 }

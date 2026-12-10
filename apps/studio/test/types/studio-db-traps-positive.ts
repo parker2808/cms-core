@@ -15,7 +15,6 @@ async function allowedOnStudioDb() {
   });
   await db.auditLog.findMany({ where: { action: 'auth.login' }, take: 1 });
   await db.auditIp.create({ data: { auditId: 'a', ipHmac: 'h', keyVer: 1 } });
-  await db.auditIp.findMany({ select: { auditId: true } });
   await db.member.findUnique({ where: { id: 'm1' } });
   await db.rateLimitBucket.upsert({
     where: { key: 'k' },

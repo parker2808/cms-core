@@ -55,11 +55,19 @@ type ProjectMemberRow = {
   role: string;
 };
 
-export type AuthTestDb = StudioDb & {
+export type AuthTestDb = Omit<StudioDb, 'member' | 'auditIp'> & {
+  member: StudioDb['member'] & {
+    findMany: (args?: unknown) => Promise<unknown[]>;
+  };
+  auditIp: StudioDb['auditIp'] & {
+    findMany: () => Promise<Array<{ auditId: string; ipHmac: string; keyVer: number; at: Date }>>;
+    deleteMany: () => Promise<{ count: number }>;
+  };
   __users: Map<string, UserRow>;
   __sessions: Map<string, SessionRow>;
   __members: Map<string, MemberRow>;
   __audits: Record<string, unknown>[];
+  __auditIpRows: Array<{ auditId: string; ipHmac: string; keyVer: number; at: Date }>;
 };
 
 export function createAuthTestDb(now: () => Date): AuthTestDb {
@@ -79,6 +87,7 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
     __sessions: sessions,
     __members: members,
     __audits: audits,
+    __auditIpRows: auditIpRows,
     user: {
       async create({ data }: { data: { name: string | null; image: string | null } }) {
         const row: UserRow = { id: nextId('u'), name: data.name, image: data.image };
@@ -183,7 +192,12 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
               count += 1;
             }
           }
-        } else if (where?.userId && 'in' in where.userId) {
+        } else if (
+          where?.userId &&
+          typeof where.userId === 'object' &&
+          where.userId !== null &&
+          'in' in where.userId
+        ) {
           for (const [key, row] of sessions) {
             if (where.userId.in.includes(row.userId)) {
               sessions.delete(key);

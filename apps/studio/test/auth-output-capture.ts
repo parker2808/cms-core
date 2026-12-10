@@ -43,7 +43,11 @@ function recordStreamChunk(chunks: string[], chunk: unknown, encoding?: unknown)
     return;
   }
   if (chunk instanceof Uint8Array) {
-    chunks.push(Buffer.from(chunk).toString(typeof encoding === 'string' ? encoding : 'utf8'));
+    const enc =
+      typeof encoding === 'string' && encoding.length > 0
+        ? (encoding as BufferEncoding)
+        : 'utf8';
+    chunks.push(Buffer.from(chunk).toString(enc));
     return;
   }
   if (chunk !== undefined && chunk !== null) {

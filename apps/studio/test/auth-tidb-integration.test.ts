@@ -6,7 +6,9 @@ import { cleanupExpiredSessions } from '../src/server/auth/session-service.ts';
 import { runOwnerRecoveryAndAllowlist } from '../src/server/auth/sign-in-policy.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
 import { hashSessionToken } from '../src/server/auth/token-hash.ts';
-import { createDb, getAuditIntegrationCleanupDb } from '../src/server/db/index.ts';
+import { createDb } from '../src/server/db/index.ts';
+import { getAuditIntegrationCleanupDb } from './studio-db-test-handles.ts';
+import { integrationPrisma } from './studio-integration-prisma.ts';
 import { probeTiDbTransactionDiagnostics } from './tidb-integration-probes.ts';
 
 const tidbUrl = process.env.STUDIO_TIDB_TEST_URL?.trim();
@@ -120,7 +122,7 @@ test(
       const cleaned = await cleanupExpiredSessions(db, new Date(), 100);
       assert.ok(cleaned >= 1);
 
-      await db.member.delete({ where: { id: member.id } }).catch(() => undefined);
+      await integrationPrisma(db).member.delete({ where: { id: member.id } }).catch(() => undefined);
     } finally {
       await db.$disconnect();
     }
@@ -160,8 +162,7 @@ test(
       const refreshed = await db.member.findUnique({ where: { id: ownerA.id } });
       assert.equal(refreshed?.status, 'disabled');
     } finally {
-      await db.member
-        .deleteMany({
+      await integrationPrisma(db).member.deleteMany({
           where: { githubId: { in: [ownerAGithubId, ownerBGithubId] } },
         })
         .catch(() => undefined);
@@ -213,8 +214,8 @@ test(
       const refreshed = await db.member.findUnique({ where: { id: member.id } });
       assert.equal(refreshed?.status, 'disabled');
 
-      await db.member.delete({ where: { id: member.id } }).catch(() => undefined);
-      await db.user.delete({ where: { id: user.id } }).catch(() => undefined);
+      await integrationPrisma(db).member.delete({ where: { id: member.id } }).catch(() => undefined);
+      await integrationPrisma(db).user.delete({ where: { id: user.id } }).catch(() => undefined);
     } finally {
       await db.$disconnect();
     }
@@ -235,6 +236,11 @@ test(
     const txnModes = await probeTiDbTransactionDiagnostics(probeDb);
     await probeDb.$disconnect();
     assert.ok(txnModes.tidb_txn_mode, 'tidb txn mode probe');
+    assert.equal(
+      txnModes.tidb_txn_mode.toLowerCase(),
+      'pessimistic',
+      'TiDB container must run with @@tidb_txn_mode=pessimistic for FOR UPDATE proofs',
+    );
     t.diagnostic(
       `tidb_txn_mode=${txnModes.tidb_txn_mode} transaction_isolation=${txnModes.transaction_isolation}`,
     );
@@ -280,7 +286,7 @@ test(
             () => clientB.$disconnect(),
           ),
         ]);
-        const activeOwners = await db.member.count({
+        const activeOwners = await integrationPrisma(db).member.count({
           where: { role: 'owner', status: 'active' },
         });
         const fulfilled = results.filter((result) => result.status === 'fulfilled');
@@ -307,18 +313,17 @@ test(
           `iteration ${iteration}: unexpected reject reason ${String(rejectReason)}`,
         );
 
-        await db.member.deleteMany({
+        await integrationPrisma(db).member.deleteMany({
           where: { githubId: { in: [ownerAGithubId, ownerBGithubId] } },
         });
-        await db.user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
+        await integrationPrisma(db).user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
         await db.$disconnect();
       }
     } finally {
       const cleanupDb = createDb({ url: tidbUrl });
-      await cleanupDb.member
-        .deleteMany({ where: { githubId: { in: ownerIds } } })
+      await integrationPrisma(cleanupDb).member.deleteMany({ where: { githubId: { in: ownerIds } } })
         .catch(() => undefined);
-      await cleanupDb.user.deleteMany({ where: { id: { in: userIds } } }).catch(() => undefined);
+      await integrationPrisma(cleanupDb).user.deleteMany({ where: { id: { in: userIds } } }).catch(() => undefined);
       await cleanupDb.$disconnect();
     }
   },
@@ -378,7 +383,7 @@ test(
             usePlainRosterForTests: true,
           }).finally(() => clientB.$disconnect()),
         ]);
-        const activeOwners = await db.member.count({
+        const activeOwners = await integrationPrisma(db).member.count({
           where: { role: 'owner', status: 'active' },
         });
         const fulfilled = results.filter((result) => result.status === 'fulfilled');
@@ -394,10 +399,10 @@ test(
           badIterations += 1;
         }
 
-        await db.member.deleteMany({
+        await integrationPrisma(db).member.deleteMany({
           where: { githubId: { in: [ownerAGithubId, ownerBGithubId] } },
         });
-        await db.user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
+        await integrationPrisma(db).user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
         await db.$disconnect();
       }
       assert.ok(
@@ -406,10 +411,9 @@ test(
       );
     } finally {
       const cleanupDb = createDb({ url: tidbUrl });
-      await cleanupDb.member
-        .deleteMany({ where: { githubId: { in: ownerIds } } })
+      await integrationPrisma(cleanupDb).member.deleteMany({ where: { githubId: { in: ownerIds } } })
         .catch(() => undefined);
-      await cleanupDb.user.deleteMany({ where: { id: { in: userIds } } }).catch(() => undefined);
+      await integrationPrisma(cleanupDb).user.deleteMany({ where: { id: { in: userIds } } }).catch(() => undefined);
       await cleanupDb.$disconnect();
     }
   },
@@ -470,16 +474,15 @@ test(
         1,
       );
       assert.equal(
-        await db.auditLog.count({
+        await integrationPrisma(db).auditLog.count({
           where: { action: 'member.owner.reset', targetId: ownerBGithubId },
         }),
         0,
       );
     } finally {
-      await db.member
-        .deleteMany({ where: { githubId: { in: [ownerAGithubId, ownerBGithubId] } } })
+      await integrationPrisma(db).member.deleteMany({ where: { githubId: { in: [ownerAGithubId, ownerBGithubId] } } })
         .catch(() => undefined);
-      await db.user.deleteMany({ where: { id: userA.id } }).catch(() => undefined);
+      await integrationPrisma(db).user.deleteMany({ where: { id: userA.id } }).catch(() => undefined);
       await db.$disconnect();
     }
   },
@@ -555,7 +558,7 @@ test(
         },
       );
 
-      const activeOwners = await db.member.count({
+      const activeOwners = await integrationPrisma(db).member.count({
         where: { role: 'owner', status: 'active' },
       });
       assert.equal(activeOwners, 1);
@@ -580,11 +583,9 @@ test(
       await auditCleanup.auditLog
         .deleteMany({ where: { action: 'member.owner.reset' } })
         .catch(() => undefined);
-      await db.member
-        .deleteMany({ where: { githubId: { in: [envGithubId, ownerAGithubId, ownerYGithubId] } } })
+      await integrationPrisma(db).member.deleteMany({ where: { githubId: { in: [envGithubId, ownerAGithubId, ownerYGithubId] } } })
         .catch(() => undefined);
-      await db.user
-        .deleteMany({ where: { id: { in: [userEnv.id, userA.id, userY.id] } } })
+      await integrationPrisma(db).user.deleteMany({ where: { id: { in: [userEnv.id, userA.id, userY.id] } } })
         .catch(() => undefined);
       await db.$disconnect();
     }
@@ -669,7 +670,7 @@ test(
         'enable after demotion must not restore owner role',
       );
       assert.equal(
-        await db.member.count({ where: { role: 'owner', status: 'active' } }),
+        await integrationPrisma(db).member.count({ where: { role: 'owner', status: 'active' } }),
         1,
       );
     } finally {
@@ -677,10 +678,9 @@ test(
       await auditCleanup.auditLog
         .deleteMany({ where: { action: 'member.owner.reset' } })
         .catch(() => undefined);
-      await db.member
-        .deleteMany({ where: { githubId: { in: [envGithubId, ownerYGithubId] } } })
+      await integrationPrisma(db).member.deleteMany({ where: { githubId: { in: [envGithubId, ownerYGithubId] } } })
         .catch(() => undefined);
-      await db.user.deleteMany({ where: { id: { in: [userEnv.id, userY.id] } } }).catch(() => undefined);
+      await integrationPrisma(db).user.deleteMany({ where: { id: { in: [userEnv.id, userY.id] } } }).catch(() => undefined);
       await db.$disconnect();
     }
   },
@@ -744,7 +744,7 @@ test(
         swapOrder ? [resetCall(), disableCall()] : [disableCall(), resetCall()],
       );
 
-      const activeOwners = await db.member.count({
+      const activeOwners = await integrationPrisma(db).member.count({
         where: { role: 'owner', status: 'active' },
       });
       const envMember = await db.member.findUnique({ where: { githubId: envOwnerGithubId } });
@@ -796,10 +796,10 @@ test(
       }
 
       void ownerA;
-      await db.member.deleteMany({
+      await integrationPrisma(db).member.deleteMany({
         where: { githubId: { in: [ownerAGithubId, envOwnerGithubId] } },
       });
-      await db.user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
+      await integrationPrisma(db).user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
       await db.$disconnect();
     }
   },
@@ -852,16 +852,15 @@ test(
         1,
       );
       assert.equal(
-        await db.auditLog.count({
+        await integrationPrisma(db).auditLog.count({
           where: { action: 'member.disable', targetId: target.id },
         }),
         0,
       );
     } finally {
-      await db.member
-        .deleteMany({ where: { githubId: { in: [ownerAGithubId, targetGithubId] } } })
+      await integrationPrisma(db).member.deleteMany({ where: { githubId: { in: [ownerAGithubId, targetGithubId] } } })
         .catch(() => undefined);
-      await db.user.delete({ where: { id: user.id } }).catch(() => undefined);
+      await integrationPrisma(db).user.delete({ where: { id: user.id } }).catch(() => undefined);
       await db.$disconnect();
     }
   },

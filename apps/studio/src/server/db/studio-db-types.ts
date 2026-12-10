@@ -7,10 +7,9 @@ type PickOps<
   Ops extends keyof ModelDelegate<K> & string,
 > = Pick<ModelDelegate<K>, Ops>;
 
-export type StudioMember = PickOps<
-  'member',
-  'findUnique' | 'findMany' | 'create' | 'update' | 'updateMany' | 'delete' | 'count'
->;
+export type StudioMember = PickOps<'member', 'findUnique' | 'create' | 'update' | 'updateMany'>;
+
+export type StudioTxMember = PickOps<'member', 'findUnique' | 'findMany' | 'create' | 'update' | 'updateMany'>;
 
 export type StudioUser = PickOps<'user', 'create' | 'findUnique' | 'update'>;
 
@@ -23,7 +22,7 @@ export type StudioSession = PickOps<
 
 export type StudioAuditLog = PickOps<'auditLog', 'create' | 'findMany'>;
 
-export type StudioAuditIp = PickOps<'auditIp', 'create' | 'findMany'>;
+export type StudioAuditIp = PickOps<'auditIp', 'create'>;
 
 export type StudioRateLimitBucket = PickOps<'rateLimitBucket', 'findUnique' | 'upsert'>;
 
@@ -40,7 +39,7 @@ export type OwnerLockReadOptions = {
 };
 
 export type StudioTx = {
-  member: StudioMember;
+  member: StudioTxMember;
   user: StudioUser;
   account: StudioAccount;
   session: StudioSession;

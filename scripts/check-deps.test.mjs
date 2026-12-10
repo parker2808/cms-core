@@ -10,6 +10,7 @@ import {
   checkBuilderSpecifier,
   checkDependencies,
   checkStudioPrismaGeneratedImport,
+  checkStudioPrivilegedDbImport,
   checkStudioSpecifier,
   scanSource,
 } from './check-deps.mjs';
@@ -315,6 +316,44 @@ test('studio manifest rejects host dependencies', () => {
     "import { validateTreeForPublish } from '@parker2808/cms-core/tree';\nexport { validateTreeForPublish };",
   );
   assert.deepEqual(checkDependencies(studioRoot, 'studio'), []);
+});
+
+test('studio policy blocks privileged db module imports outside db and test', () => {
+  const studioRoot = mkdtempSync(join(tmpdir(), 'cms-studio-privileged-'));
+  mkdirSync(join(studioRoot, 'src', 'server', 'auth'), { recursive: true });
+  mkdirSync(join(studioRoot, 'src', 'server', 'db'), { recursive: true });
+  mkdirSync(join(studioRoot, 'test'), { recursive: true });
+  const authFile = join(studioRoot, 'src', 'server', 'auth', 'leak.ts');
+  const dbFile = join(studioRoot, 'src', 'server', 'db', 'ok.ts');
+  const testFile = join(studioRoot, 'test', 'ok.ts');
+  writeFileSync(
+    authFile,
+    "import { getAuditIpRetentionDb } from '../db/capability-handles.ts';\nexport { getAuditIpRetentionDb };",
+  );
+  writeFileSync(
+    dbFile,
+    "import { readPrismaClientInStudioDbModule } from './wrap-studio-db.ts';\nexport { readPrismaClientInStudioDbModule };",
+  );
+  writeFileSync(
+    testFile,
+    "import { getAuditIntegrationCleanupDb } from '../src/server/db/testing/integration-handles.ts';\nexport { getAuditIntegrationCleanupDb };",
+  );
+  assert.ok(checkStudioPrivilegedDbImport('../db/capability-handles.ts', authFile, studioRoot));
+  assert.equal(
+    checkStudioPrivilegedDbImport('./wrap-studio-db.ts', dbFile, studioRoot),
+    null,
+  );
+  assert.equal(
+    checkStudioPrivilegedDbImport('../src/server/db/testing/integration-handles.ts', testFile, studioRoot),
+    null,
+  );
+  writeFileSync(
+    authFile,
+    "import { x } from '../../../test/studio-db-test-handles.ts';\nexport { x };",
+  );
+  assert.ok(
+    checkStudioPrivilegedDbImport('../../../test/studio-db-test-handles.ts', authFile, studioRoot),
+  );
 });
 
 test('studio policy blocks Prisma generated client outside server/db', () => {

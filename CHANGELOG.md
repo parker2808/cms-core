@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (S2f1 r7 option A): Full `PrismaClient` only in a module-private `WeakMap` inside
+  `wrap-studio-db.ts`; no exported internal client reader; integration cleanup handles live under
+  `server/db/testing/` (not `db/index.ts`); eslint and `check:deps` block privileged db imports
+  outside `server/db` and `test/`; `pnpm studio:typecheck` includes `test/**/*.ts`; trimmed unused
+  `StudioDb` member ops and `auditIp.findMany` on the main surface.
 - 10 Dec 2026 (S2f1 r6): Narrow `StudioDb`/`StudioTx` via mapped Prisma delegates, capability
   handles for retention and rate-limit maintenance, `tx.lockOwnerRows()` only in
   `server/db/owner-lock.ts`, compile-only type traps (`pnpm studio:typecheck:traps`), and

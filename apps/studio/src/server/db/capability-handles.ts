@@ -1,14 +1,13 @@
-import { readStudioDbInternal } from './studio-db-internal.ts';
 import type {
-  AuditIntegrationCleanupDb,
   AuditIpRetentionDb,
   RateLimitMaintenanceDb,
   RateLimitServiceDb,
   StudioDb,
 } from './studio-db-types.ts';
+import { readPrismaClientInStudioDbModule } from './wrap-studio-db.ts';
 
 export function getAuditIpRetentionDb(studio: StudioDb): AuditIpRetentionDb {
-  const { client } = readStudioDbInternal(studio);
+  const client = readPrismaClientInStudioDbModule(studio);
   return {
     auditIp: {
       findMany: client.auditIp.findMany.bind(client.auditIp),
@@ -18,23 +17,11 @@ export function getAuditIpRetentionDb(studio: StudioDb): AuditIpRetentionDb {
 }
 
 export function getRateLimitMaintenanceDb(studio: StudioDb): RateLimitMaintenanceDb {
-  const { client } = readStudioDbInternal(studio);
+  const client = readPrismaClientInStudioDbModule(studio);
   return {
     rateLimitBucket: {
       findMany: client.rateLimitBucket.findMany.bind(client.rateLimitBucket),
       deleteMany: client.rateLimitBucket.deleteMany.bind(client.rateLimitBucket),
-    },
-  };
-}
-
-export function getAuditIntegrationCleanupDb(studio: StudioDb): AuditIntegrationCleanupDb {
-  const { client } = readStudioDbInternal(studio);
-  return {
-    auditLog: {
-      deleteMany: client.auditLog.deleteMany.bind(client.auditLog),
-    },
-    auditIp: {
-      deleteMany: client.auditIp.deleteMany.bind(client.auditIp),
     },
   };
 }

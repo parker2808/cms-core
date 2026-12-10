@@ -5,12 +5,14 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
-import { createDb, getAuditIntegrationCleanupDb } from '../src/server/db/index.ts';
+import { createDb } from '../src/server/db/index.ts';
 import {
   copyAuthMutationTree,
   createStudioLintSandbox,
   type StudioSandbox,
 } from './auth-temp-sandbox.ts';
+import { getAuditIntegrationCleanupDb } from './studio-db-test-handles.ts';
+import { integrationPrisma } from './studio-integration-prisma.ts';
 
 const tidbUrl = process.env.STUDIO_TIDB_TEST_URL?.trim();
 const ciEnabled = process.env.CI === 'true' || process.env.CI === '1';
@@ -73,11 +75,11 @@ function mutateSignInPolicyNoResetLock(sandbox: StudioSandbox) {
   const rel = 'src/server/auth/sign-in-policy.ts';
   const abs = join(sandbox.studioDir, rel);
   const source = readFileSync(abs, 'utf8');
-  const anchor = `        const lockedOwners = await lockActiveOwnerRowsForUpdate(tx, {
+  const anchor = `        const lockedOwners = await readLockedOwnerRoleRowsForUpdate(tx, {
           usePlainRosterForTests: testHooks.usePlainRosterForTests,
         });`;
   if (!source.includes(anchor)) throw new Error('reset lock anchor missing');
-  const replacement = `        const lockedOwners = await lockActiveOwnerRowsForUpdate(tx, {
+  const replacement = `        const lockedOwners = await readLockedOwnerRoleRowsForUpdate(tx, {
           usePlainRosterForTests: true,
         }); /* mutant: reset path plain roster */`;
   writeFileSync(abs, source.replace(anchor, replacement));
@@ -180,14 +182,13 @@ test(
         /injected/,
       );
       assert.equal(
-        await db.auditLog.count({ where: { action: 'member.disable', targetId: target!.id } }),
+        await integrationPrisma(db).auditLog.count({ where: { action: 'member.disable', targetId: target!.id } }),
         1,
         'mutant must persist member.disable audit outside rolled-back tx',
       );
     } finally {
       sandbox.cleanup();
-      await db.member
-        .deleteMany({ where: { githubId: { in: [ownerAGithubId, targetGithubId] } } })
+      await integrationPrisma(db).member.deleteMany({ where: { githubId: { in: [ownerAGithubId, targetGithubId] } } })
         .catch(() => undefined);
       await db.$disconnect();
     }
@@ -248,7 +249,7 @@ test(
           ),
         /injected/,
       );
-      const auditRows = await db.auditLog.count({
+      const auditRows = await integrationPrisma(db).auditLog.count({
         where: { action: 'member.owner.reset', targetId: ownerBId },
       });
       assert.equal(
@@ -260,10 +261,10 @@ test(
       void refreshed;
     } finally {
       sandbox.cleanup();
-      await db.member.deleteMany({ where: { githubId: { in: [ownerAId, ownerBId] } } }).catch(
+      await integrationPrisma(db).member.deleteMany({ where: { githubId: { in: [ownerAId, ownerBId] } } }).catch(
         () => undefined,
       );
-      await db.user.delete({ where: { id: userA.id } }).catch(() => undefined);
+      await integrationPrisma(db).user.delete({ where: { id: userA.id } }).catch(() => undefined);
       await db.$disconnect();
     }
   },
@@ -331,10 +332,10 @@ test(
       );
     } finally {
       sandbox.cleanup();
-      await db.member.deleteMany({ where: { githubId: { in: [ownerAId, ownerBId] } } }).catch(
+      await integrationPrisma(db).member.deleteMany({ where: { githubId: { in: [ownerAId, ownerBId] } } }).catch(
         () => undefined,
       );
-      await db.user.delete({ where: { id: userA.id } }).catch(() => undefined);
+      await integrationPrisma(db).user.delete({ where: { id: userA.id } }).catch(() => undefined);
       await db.$disconnect();
     }
   },
@@ -411,7 +412,7 @@ test(
           },
         },
       );
-      const activeOwners = await db.member.count({
+      const activeOwners = await integrationPrisma(db).member.count({
         where: { role: 'owner', status: 'active' },
       });
       const refreshedY = await db.member.findUnique({ where: { id: ownerY.id } });
@@ -428,11 +429,9 @@ test(
       await auditCleanup.auditLog
         .deleteMany({ where: { action: 'member.owner.reset' } })
         .catch(() => undefined);
-      await db.member
-        .deleteMany({ where: { githubId: { in: [envGithubId, ownerAGithubId, ownerYGithubId] } } })
+      await integrationPrisma(db).member.deleteMany({ where: { githubId: { in: [envGithubId, ownerAGithubId, ownerYGithubId] } } })
         .catch(() => undefined);
-      await db.user
-        .deleteMany({ where: { id: { in: [userEnv.id, userA.id, userY.id] } } })
+      await integrationPrisma(db).user.deleteMany({ where: { id: { in: [userEnv.id, userA.id, userY.id] } } })
         .catch(() => undefined);
       await db.$disconnect();
     }
@@ -505,8 +504,8 @@ test(
       void ownerA;
     } finally {
       sandbox.cleanup();
-      await db.member.deleteMany({ where: { githubId: { in: [ownerAId, envOwnerId] } } });
-      await db.user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
+      await integrationPrisma(db).member.deleteMany({ where: { githubId: { in: [ownerAId, envOwnerId] } } });
+      await integrationPrisma(db).user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
       await db.$disconnect();
     }
   },
@@ -567,7 +566,7 @@ test(
         ),
       ]);
 
-      const activeOwners = await db.member.count({
+      const activeOwners = await integrationPrisma(db).member.count({
         where: { role: 'owner', status: 'active' },
       });
       const fulfilled = results.filter((result) => result.status === 'fulfilled');
@@ -583,8 +582,8 @@ test(
         badIterations += 1;
       }
 
-      await db.member.deleteMany({ where: { githubId: { in: [ownerAId, ownerBId] } } });
-      await db.user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
+      await integrationPrisma(db).member.deleteMany({ where: { githubId: { in: [ownerAId, ownerBId] } } });
+      await integrationPrisma(db).user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
       await db.$disconnect();
     }
 

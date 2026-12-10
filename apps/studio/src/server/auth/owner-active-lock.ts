@@ -12,18 +12,3 @@ export async function readLockedOwnerRoleRowsForUpdate(
 ): Promise<LockedOwnerRow[]> {
   return tx.lockOwnerRows(options);
 }
-
-/** @deprecated alias for readLockedOwnerRoleRowsForUpdate */
-export async function readLockedActiveOwnersForUpdate(
-  tx: StudioTx,
-  options: OwnerLockReadOptions = {},
-): Promise<LockedOwnerRow[]> {
-  return readLockedOwnerRoleRowsForUpdate(tx, options);
-}
-
-export async function lockActiveOwnerRowsForUpdate(
-  tx: StudioTx,
-  options?: OwnerLockReadOptions,
-): Promise<LockedOwnerRow[]> {
-  return readLockedOwnerRoleRowsForUpdate(tx, options);
-}

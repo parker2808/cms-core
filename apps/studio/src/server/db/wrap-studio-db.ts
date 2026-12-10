@@ -1,10 +1,23 @@
 import type { PrismaClient } from '../../generated/prisma/client.ts';
 import type { Prisma } from '../../generated/prisma/client.ts';
 import { lockOwnerRowsOnTransaction } from './owner-lock.ts';
-import { attachStudioDbInternal } from './studio-db-internal.ts';
 import type { StudioDb, StudioTx } from './studio-db-types.ts';
 
 type PrismaTx = Prisma.TransactionClient;
+
+const studioPrismaClients = new WeakMap<StudioDb, PrismaClient>();
+
+/**
+ * Db-module private accessor. Must not be re-exported from db/index.ts.
+ * Only src/server/db/** and apps/studio/test/** may import this module.
+ */
+export function readPrismaClientInStudioDbModule(studio: StudioDb): PrismaClient {
+  const client = studioPrismaClients.get(studio);
+  if (!client) {
+    throw new Error('StudioDb internal client missing');
+  }
+  return client;
+}
 
 function asStudioTx(tx: PrismaTx): StudioTx {
   return {
@@ -33,6 +46,6 @@ export function wrapPrismaClientAsStudioDb(client: PrismaClient): StudioDb {
       return client.$transaction(async (tx) => fn(asStudioTx(tx)), options);
     },
   };
-  attachStudioDbInternal(studio, { client });
+  studioPrismaClients.set(studio, client);
   return studio;
 }

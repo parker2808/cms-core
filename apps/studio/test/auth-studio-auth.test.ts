@@ -314,10 +314,10 @@ test('signIn callback audit throttle and DB failure (fail closed)', async () => 
   );
   let auditCreates = 0;
   const originalCreate = db.auditLog.create.bind(db.auditLog);
-  db.auditLog.create = async (args) => {
+  db.auditLog.create = (async (args: Parameters<typeof originalCreate>[0]) => {
     auditCreates += 1;
     return originalCreate(args);
-  };
+  }) as unknown as typeof db.auditLog.create;
   await config.callbacks!.signIn!({
     profile: { id: '777' },
     account: { providerAccountId: '777' },

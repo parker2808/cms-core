@@ -18,7 +18,6 @@ import {
 import { normalizeIpForAudit } from '../src/server/audit/ip-normalize.ts';
 import {
   createDb,
-  getAuditIntegrationCleanupDb,
   getAuditIpRetentionDb,
   getRateLimitMaintenanceDb,
   getRateLimitServiceDb,
@@ -30,6 +29,8 @@ import {
   recordRateLimitFailure,
 } from '../src/server/ratelimit/rate-limit-bucket.ts';
 import { copyAuthMutationTree, createStudioLintSandbox } from './auth-temp-sandbox.ts';
+import { getAuditIntegrationCleanupDb } from './studio-db-test-handles.ts';
+import { integrationPrisma } from './studio-integration-prisma.ts';
 
 const tidbUrl = process.env.STUDIO_TIDB_TEST_URL?.trim();
 const ciEnabled = process.env.CI === 'true' || process.env.CI === '1';
@@ -92,11 +93,11 @@ test(
       const refreshed = await db.member.findUnique({ where: { id: member.id } });
       assert.equal(refreshed?.login, 'audit-tx');
       assert.equal(
-        await db.auditLog.count({ where: { targetId: githubId } }),
+        await integrationPrisma(db).auditLog.count({ where: { targetId: githubId } }),
         0,
       );
     } finally {
-      await db.member.deleteMany({ where: { githubId } }).catch(() => undefined);
+      await integrationPrisma(db).member.deleteMany({ where: { githubId } }).catch(() => undefined);
       await db.$disconnect();
     }
   },
@@ -123,15 +124,15 @@ test(
         clientIp: SENTINEL_V4,
         pepperConfig: config,
       });
-      const row = await db.auditIp.findUnique({ where: { auditId: id } });
+      const row = await integrationPrisma(db).auditIp.findUnique({ where: { auditId: id } });
       assert.ok(row);
       assert.equal(row.keyVer, 2);
       assert.equal(row.ipHmac, expectedHmac);
-      const blob = JSON.stringify(await db.auditLog.findUnique({ where: { id } }));
+      const blob = JSON.stringify(await integrationPrisma(db).auditLog.findUnique({ where: { id } }));
       assert.ok(!blob.includes(SENTINEL_V4));
       assert.ok(!blob.includes(SENTINEL_V6));
     } finally {
-      await db.auditIp.deleteMany().catch(() => undefined);
+      await integrationPrisma(db).auditIp.deleteMany().catch(() => undefined);
       const cleanupAll = getAuditIntegrationCleanupDb(db);
       await cleanupAll.auditLog.deleteMany().catch(() => undefined);
       await db.$disconnect();
@@ -313,13 +314,13 @@ test(
       const refreshedMember = await db.member.findUnique({ where: { id: member.id } });
       assert.equal(refreshedMember?.login, 'mut-audit');
       assert.equal(
-        await db.auditLog.count({ where: { targetId: githubId } }),
+        await integrationPrisma(db).auditLog.count({ where: { targetId: githubId } }),
         1,
         'mutant must leave audit row after transaction rollback',
       );
     } finally {
       sandbox.cleanup();
-      await db.member.deleteMany({ where: { githubId } }).catch(() => undefined);
+      await integrationPrisma(db).member.deleteMany({ where: { githubId } }).catch(() => undefined);
       const cleanupGithub = getAuditIntegrationCleanupDb(db);
       await cleanupGithub.auditLog.deleteMany({ where: { targetId: githubId } }).catch(() => undefined);
       await db.$disconnect();

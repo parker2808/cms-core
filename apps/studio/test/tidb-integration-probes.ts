@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import type { StudioDb } from '../src/server/db/studio-db-types.ts';
 import { readFullPrismaClientForIntegrationTests } from './studio-integration-db-access.ts';
+import { integrationPrisma } from './studio-integration-prisma.ts';
 
 const repoRoot = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -104,7 +105,7 @@ export async function assertTiDbSchemaAndMemberRoundTrip(
   });
   const loaded = await studio.member.findUnique({ where: { id: created.id } });
   assert.equal(loaded?.githubId, githubId);
-  await studio.member.delete({ where: { id: created.id } });
+  await integrationPrisma(studio).member.delete({ where: { id: created.id } });
 }
 
 export async function assertPrismaMigrateDeployIsIdempotent(

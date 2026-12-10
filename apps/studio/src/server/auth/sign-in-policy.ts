@@ -1,6 +1,6 @@
 import { appendAuditLog } from '../audit/audit-repository.ts';
 import type { StudioDb, StudioTx } from '../db/index.ts';
-import { lockActiveOwnerRowsForUpdate } from './owner-active-lock.ts';
+import { readLockedOwnerRoleRowsForUpdate } from './owner-active-lock.ts';
 import type { OwnerConcurrencyTestHooks } from './owner-concurrency.ts';
 
 export type AuthEnvSignIn = {
@@ -50,7 +50,7 @@ export async function runOwnerRecoveryAndAllowlist(
       if (env.ownerReset) {
         await testHooks.awaitRaceBarrier?.();
         await testHooks.ownerResetBarrierSideEffect?.();
-        const lockedOwners = await lockActiveOwnerRowsForUpdate(tx, {
+        const lockedOwners = await readLockedOwnerRoleRowsForUpdate(tx, {
           usePlainRosterForTests: testHooks.usePlainRosterForTests,
         });
         await testHooks.ownerResetAfterOwnerLock?.();
