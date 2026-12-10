@@ -28,7 +28,7 @@ function ownerRoute(db: ReturnType<typeof createAuthTestDb>, logLines: string[] 
       action: 'settings.manage',
       methods: ['POST'],
       input: postInput,
-      resolveResource: () => ({ scope: 'shared' }),
+      resolveResource: () => ({}),
       handler: async ({ requestId }) => ({ requestId }),
     },
     {

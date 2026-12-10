@@ -5,34 +5,20 @@ function hasProjectAssignment(actor: AuthenticatedActor, projectId: string): boo
   return Object.hasOwn(actor.projects, projectId);
 }
 
-/** Whether the actor may know the targeted project exists (P2-R32, P2-R63). */
-export function isProjectVisibleToActor(actor: AuthenticatedActor, resource: Resource): boolean {
-  if (actor.role === 'owner') {
-    return true;
-  }
-  if (resource.projectId) {
-    return hasProjectAssignment(actor, resource.projectId);
-  }
-  if (resource.scope === 'shared') {
-    if (resource.projectId) {
-      return hasProjectAssignment(actor, resource.projectId);
-    }
-    return Object.keys(actor.projects).length > 0;
-  }
-  return true;
+function hasAnyProjectAssignment(actor: AuthenticatedActor): boolean {
+  return Object.keys(actor.projects).length > 0;
 }
 
-/** Maps can() denial to 403 or 404 (P2-R32). */
+/** Maps can() denial to 403 or 404 (P2-R32, P2-R63). */
 export function httpStatusForPermissionDeny(
   actor: AuthenticatedActor,
   action: Action,
   resource: Resource,
 ): number {
-  void action;
-  if (resource.projectId && !isProjectVisibleToActor(actor, resource)) {
+  if (resource.projectId && !hasProjectAssignment(actor, resource.projectId)) {
     return 404;
   }
-  if (resource.scope === 'shared' && !isProjectVisibleToActor(actor, resource)) {
+  if (action === 'project.read' && resource.scope === 'shared' && !hasAnyProjectAssignment(actor)) {
     return 404;
   }
   return 403;
