@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import type { AuthDb } from '../src/server/auth/auth-db.ts';
 import { sessionCookieName } from '../src/server/auth/auth-env.ts';
+import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
 import {
   SESSION_ABSOLUTE_MS,
   SESSION_REFRESH_INTERVAL_MS,
@@ -12,7 +13,6 @@ import {
   parseOwnerReset,
   runOwnerRecoveryAndAllowlist,
 } from '../src/server/auth/sign-in-policy.ts';
-import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
 import { hashSessionToken } from '../src/server/auth/token-hash.ts';
 import { createAuthTestDb, studioTestEnv } from './auth-fixtures.ts';

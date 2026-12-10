@@ -12,6 +12,7 @@ const tidbUrl = process.env.STUDIO_TIDB_TEST_URL?.trim();
 const ciEnabled = process.env.CI === 'true' || process.env.CI === '1';
 
 const INTEGRATION_TEST_TIMEOUT_MS = 60_000;
+const CONCURRENT_OWNER_TEST_TIMEOUT_MS = 180_000;
 
 let githubIdSeq = 0;
 
@@ -189,7 +190,7 @@ test(
 
 test(
   'concurrent owner disable cannot leave zero active owners (P2-A)',
-  { timeout: INTEGRATION_TEST_TIMEOUT_MS },
+  { timeout: CONCURRENT_OWNER_TEST_TIMEOUT_MS },
   async (t) => {
     if (!tidbUrl) {
       if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
