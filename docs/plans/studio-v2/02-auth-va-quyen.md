@@ -503,6 +503,14 @@ Numbering continues after ADR-09 of Part 1.
   Volume is bounded by real GitHub numeric ids attempting sign-in; shared `RateLimitBucket` comes in S2f.
 - **S2e fix r2 / STUDIO_OWNER_RESET:** `parseOwnerReset` accepts only the exact string `1` (no trim).
   Remove the env var after the one recovery sign-in.
+- **S2f1 / P1-a and P1-b:** Owner reset demotions use the same pessimistic owner roster lock as
+  `disableMember`, with TiDB integration proofs for post-mutation rollback and owner-reset versus
+  disable races.
+- **S2f1 / AuditIp header (P2-R54):** `getClientIp` uses injectable `VERCEL_TRUSTED_CLIENT_IP_HEADER`
+  (`x-vercel-forwarded-for` placeholder); verify the Vercel-overwritten header name in spike S2h.
+  Never use `x-forwarded-for` as trusted input.
+- **S2f1 / proposed ops defaults (P2.9 pending):** `RateLimitBucket` threshold 5 failures per 15
+  minutes (in-memory below threshold); `AuditIp` retention 90 days with batches of 500. Measure in ops.
 
 ## 16. Open questions
 

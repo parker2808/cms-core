@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict';
+import { createHmac, randomBytes } from 'node:crypto';
+import { test } from 'node:test';
+
+import {
+  AUDIT_IP_DELETE_BATCH_MAX,
+  deleteExpiredAuditIpRows,
+} from '../src/server/audit/audit-ip-retention.ts';
+import type { AuditIpPepperConfig } from '../src/server/audit/audit-pepper.ts';
+import {
+  appendAuditLog,
+  AUDIT_LIST_PAGE_SIZE,
+  listAuditLogs,
+} from '../src/server/audit/audit-repository.ts';
+import { normalizeIpForAudit } from '../src/server/audit/ip-normalize.ts';
+import { createDb } from '../src/server/db/index.ts';
+import {
+  deleteStaleRateLimitBuckets,
+  RATE_LIMIT_FAILURE_THRESHOLD,
+  RATE_LIMIT_WINDOW_MS,
+  recordRateLimitFailure,
+} from '../src/server/ratelimit/rate-limit-bucket.ts';
+
+const tidbUrl = process.env.STUDIO_TIDB_TEST_URL?.trim();
+const ciEnabled = process.env.CI === 'true' || process.env.CI === '1';
+const TIMEOUT_MS = 120_000;
+
+const SENTINEL_V4 = '203.0.113.44';
+const SENTINEL_V6 = '2001:db8:dead:beef::cafe';
+
+function testPepper(): AuditIpPepperConfig {
+  const pepper = randomBytes(32);
+  return { currentKeyVer: 2, peppers: new Map([[2, pepper]]) };
+}
+
+function hmacKey(normalized: string, config: AuditIpPepperConfig): string {
+  const pepper = config.peppers.get(config.currentKeyVer)!;
+  return createHmac('sha256', pepper).update(normalized, 'utf8').digest('hex');
+}
+
+test(
+  'append in the same transaction rolls back with the change (P2-R48)',
+  { timeout: TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for audit TiDB tests');
+      return;
+    }
+
+    const db = createDb({ url: tidbUrl });
+  const githubId = `${Date.now()}`.slice(0, 20);
+    try {
+      const member = await db.member.create({
+        data: {
+          githubId,
+          login: 'audit-tx',
+          role: 'member',
+          status: 'active',
+        },
+      });
+      await assert.rejects(
+        () =>
+          db.$transaction(async (tx) => {
+            await tx.member.update({
+              where: { id: member.id },
+              data: { login: 'mutated' },
+            });
+            await appendAuditLog(
+              db,
+              {
+                action: 'auth.login.denied',
+                outcome: 'denied',
+                targetId: githubId,
+                meta: { reason: 'ok', forbiddenField: true },
+              },
+              tx,
+            );
+          }),
+        /unknown field|audit meta/,
+      );
+      const refreshed = await db.member.findUnique({ where: { id: member.id } });
+      assert.equal(refreshed?.login, 'audit-tx');
+      assert.equal(
+        await db.auditLog.count({ where: { targetId: githubId } }),
+        0,
+      );
+    } finally {
+      await db.member.deleteMany({ where: { githubId } }).catch(() => undefined);
+      await db.$disconnect();
+    }
+  },
+);
+
+test(
+  'AuditIp row stores HMAC keyVer without raw IP (P2-R51 P2-R52 P2-R55)',
+  { timeout: TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for audit TiDB tests');
+      return;
+    }
+
+    const db = createDb({ url: tidbUrl });
+    const config = testPepper();
+    const normalized = normalizeIpForAudit(SENTINEL_V4)!;
+    const expectedHmac = hmacKey(normalized, config);
+    try {
+      const { id } = await appendAuditLog(db, {
+        action: 'auth.logout',
+        outcome: 'ok',
+        clientIp: SENTINEL_V4,
+        pepperConfig: config,
+      });
+      const row = await db.auditIp.findUnique({ where: { auditId: id } });
+      assert.ok(row);
+      assert.equal(row.keyVer, 2);
+      assert.equal(row.ipHmac, expectedHmac);
+      const blob = JSON.stringify(await db.auditLog.findUnique({ where: { id } }));
+      assert.ok(!blob.includes(SENTINEL_V4));
+      assert.ok(!blob.includes(SENTINEL_V6));
+    } finally {
+      await db.auditIp.deleteMany().catch(() => undefined);
+      await db.auditLog.deleteMany().catch(() => undefined);
+      await db.$disconnect();
+    }
+  },
+);
+
+test(
+  'listAuditLogs cursor pagination on TiDB (P2-R49)',
+  { timeout: TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for audit TiDB tests');
+      return;
+    }
+
+    const db = createDb({ url: tidbUrl });
+    const base = new Date('2026-06-01T12:00:00.000Z');
+    const ids: string[] = [];
+    try {
+      for (let i = 0; i < AUDIT_LIST_PAGE_SIZE + 3; i += 1) {
+        const { id } = await appendAuditLog(db, {
+          action: 'auth.logout',
+          outcome: 'ok',
+          targetId: `p-${i}`,
+          at: new Date(base.getTime() - i * 1000),
+        });
+        ids.push(id);
+      }
+      const page1 = await listAuditLogs(db, { action: 'auth.logout' });
+      assert.equal(page1.rows.length, AUDIT_LIST_PAGE_SIZE);
+      assert.ok(page1.nextCursor);
+      const page2 = await listAuditLogs(db, { action: 'auth.logout' }, page1.nextCursor);
+      assert.equal(page2.rows.length, 3);
+    } finally {
+      await db.auditLog.deleteMany({ where: { id: { in: ids } } }).catch(() => undefined);
+      await db.$disconnect();
+    }
+  },
+);
+
+test(
+  'RateLimitBucket upsert and window on TiDB (P2-T15)',
+  { timeout: TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for audit TiDB tests');
+      return;
+    }
+
+    const db = createDb({ url: tidbUrl });
+    const key = randomBytes(32).toString('hex');
+    const now = new Date('2026-06-01T12:00:00.000Z');
+    try {
+      for (let i = 0; i < RATE_LIMIT_FAILURE_THRESHOLD; i += 1) {
+        await recordRateLimitFailure(db, key, now);
+      }
+      const row = await db.rateLimitBucket.findUnique({ where: { key } });
+      assert.ok(row);
+      assert.ok(row.count >= RATE_LIMIT_FAILURE_THRESHOLD);
+      const expired = new Date(now.getTime() + RATE_LIMIT_WINDOW_MS + 1);
+      await recordRateLimitFailure(db, key, expired);
+      const rowAfter = await db.rateLimitBucket.findUnique({ where: { key } });
+      assert.ok(rowAfter);
+    } finally {
+      await db.rateLimitBucket.deleteMany({ where: { key } }).catch(() => undefined);
+      await db.$disconnect();
+    }
+  },
+);
+
+test(
+  'AuditIp retention helper bounded delete (P2-R57)',
+  { timeout: TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for audit TiDB tests');
+      return;
+    }
+
+    const db = createDb({ url: tidbUrl });
+    const old = new Date('2020-01-01T00:00:00.000Z');
+    const auditIds: string[] = [];
+    try {
+      for (let i = 0; i < AUDIT_IP_DELETE_BATCH_MAX + 5; i += 1) {
+        const log = await db.auditLog.create({
+          data: { action: 'auth.logout', outcome: 'ok' },
+        });
+        auditIds.push(log.id);
+        await db.auditIp.create({
+          data: {
+            auditId: log.id,
+            ipHmac: randomBytes(32).toString('hex'),
+            keyVer: 1,
+            at: old,
+          },
+        });
+      }
+      const deleted = await deleteExpiredAuditIpRows(db, new Date('2026-06-01T00:00:00.000Z'));
+      assert.equal(deleted, AUDIT_IP_DELETE_BATCH_MAX);
+      const remaining = await db.auditIp.count();
+      assert.equal(remaining, 5);
+      const staleDeleted = await deleteStaleRateLimitBuckets(
+        db,
+        new Date('2099-01-01T00:00:00.000Z'),
+        10,
+      );
+      assert.equal(staleDeleted, 0);
+    } finally {
+      await db.auditIp.deleteMany().catch(() => undefined);
+      await db.auditLog.deleteMany({ where: { id: { in: auditIds } } }).catch(() => undefined);
+      await db.$disconnect();
+    }
+  },
+);

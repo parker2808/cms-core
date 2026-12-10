@@ -69,6 +69,8 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
   const accounts: AccountRow[] = [];
   const projectMembers: ProjectMemberRow[] = [];
   const audits: Array<Record<string, unknown>> = [];
+  const auditIpRows: Array<{ auditId: string; ipHmac: string; keyVer: number; at: Date }> = [];
+  const rateLimitRows = new Map<string, { key: string; windowStart: Date; count: number }>();
   let idSeq = 0;
   const nextId = (prefix: string) => `${prefix}-${++idSeq}`;
 
@@ -287,7 +289,101 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
         return { count };
       },
     },
+    auditIp: {
+      async create({
+        data,
+      }: {
+        data: { auditId: string; ipHmac: string; keyVer: number; at: Date };
+      }) {
+        auditIpRows.push(data);
+        return data;
+      },
+      async findMany() {
+        return auditIpRows;
+      },
+      async deleteMany() {
+        const count = auditIpRows.length;
+        auditIpRows.length = 0;
+        return { count };
+      },
+    },
+    rateLimitBucket: {
+      async upsert({
+        where,
+        create,
+        update,
+      }: {
+        where: { key: string };
+        create: { key: string; windowStart: Date; count: number };
+        update: { count: { increment: number }; windowStart: Date };
+      }) {
+        const existing = rateLimitRows.get(where.key);
+        if (!existing) {
+          rateLimitRows.set(where.key, { ...create });
+          return create;
+        }
+        existing.count = Math.max(0, existing.count + update.count.increment);
+        existing.windowStart = update.windowStart;
+        return existing;
+      },
+      async findUnique({ where }: { where: { key: string } }) {
+        return rateLimitRows.get(where.key) ?? null;
+      },
+      async findMany() {
+        return [...rateLimitRows.values()];
+      },
+      async deleteMany() {
+        const count = rateLimitRows.size;
+        rateLimitRows.clear();
+        return { count };
+      },
+    },
     auditLog: {
+      async findMany({
+        where,
+        take,
+        cursor,
+        skip,
+        select,
+      }: {
+        where?: Record<string, unknown>;
+        orderBy?: Array<Record<string, 'asc' | 'desc'>>;
+        take?: number;
+        cursor?: { id: string };
+        skip?: number;
+        select?: Record<string, boolean>;
+      } = {}) {
+        let rows = audits.map((row, index) => ({
+          id: (row.id as string) ?? `audit-${index + 1}`,
+          at: (row.at as Date) ?? now(),
+          actorId: (row.actorId as string | null) ?? null,
+          actorLogin: null,
+          action: row.action as string,
+          targetType: (row.targetType as string | null) ?? null,
+          targetId: (row.targetId as string | null) ?? null,
+          projectId: null,
+          outcome: row.outcome as string,
+          requestId: null,
+          meta: row.meta ?? null,
+        }));
+        if (where?.action) rows = rows.filter((r) => r.action === where.action);
+        rows.sort((a, b) => b.at.getTime() - a.at.getTime() || b.id.localeCompare(a.id));
+        if (cursor) {
+          const idx = rows.findIndex((r) => r.id === cursor.id);
+          rows = rows.slice(idx + 1 + (skip ?? 0));
+        }
+        if (take !== undefined) rows = rows.slice(0, take);
+        if (select) {
+          return rows.map((r) => {
+            const out: Record<string, unknown> = {};
+            for (const key of Object.keys(select)) {
+              if (select[key]) out[key] = r[key as keyof typeof r];
+            }
+            return out;
+          });
+        }
+        return rows;
+      },
       async findFirst({
         where,
       }: {
@@ -305,9 +401,17 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
         });
         return match ? { id: 'audit-existing' } : null;
       },
-      async create({ data }: { data: Record<string, unknown> }) {
-        audits.push({ ...data, at: now() });
-        return { id: nextId('audit') };
+      async create({
+        data,
+        select,
+      }: {
+        data: Record<string, unknown>;
+        select?: { id: boolean };
+      }) {
+        const id = nextId('audit');
+        audits.push({ ...data, id, at: data.at ?? now() });
+        if (select?.id) return { id };
+        return { id };
       },
     },
     async $queryRaw(strings: TemplateStringsArray) {
@@ -315,7 +419,12 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
       if (sql.includes('FOR UPDATE') && sql.includes('Member')) {
         return [...members.values()]
           .filter((row) => row.role === 'owner' && row.status === 'active')
-          .map((row) => ({ id: row.id, role: row.role, status: row.status }));
+          .map((row) => ({
+            id: row.id,
+            role: row.role,
+            status: row.status,
+            userId: row.userId,
+          }));
       }
       return [];
     },

@@ -100,17 +100,53 @@ function createPolicyDb() {
         return { count: before - sessions.length };
       },
     },
+    auditIp: {
+      async create() {
+        return { auditId: 'a' };
+      },
+    },
+    rateLimitBucket: {
+      async upsert() {
+        return { key: 'k', count: 0, windowStart: new Date() };
+      },
+      async findUnique() {
+        return null;
+      },
+      async findMany() {
+        return [];
+      },
+      async deleteMany() {
+        return { count: 0 };
+      },
+    },
     auditLog: {
       async findFirst() {
         return null;
       },
-      async create({ data }: { data: Record<string, unknown> }) {
+      async findMany() {
+        return [];
+      },
+      async create({
+        data,
+        select,
+      }: {
+        data: Record<string, unknown>;
+        select?: { id: boolean };
+      }) {
         audits.push(data);
-        return { id: `a-${audits.length}` };
+        const row = { id: `a-${audits.length}` };
+        return select?.id ? row : row;
       },
     },
     async $queryRaw() {
-      return [];
+      return [...members.values()]
+        .filter((row) => row.role === 'owner' && row.status === 'active')
+        .map((row) => ({
+          id: row.id,
+          role: row.role,
+          status: row.status,
+          userId: row.userId,
+        }));
     },
     async $executeRaw() {
       return 0;

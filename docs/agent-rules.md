@@ -48,12 +48,15 @@ Studio-related paths change. `apps/studio` is a private Next.js workspace app (n
 tarball). Auth.js (`next-auth` v5) imports are allowed only under `apps/studio/src/server/auth`
 (enforced by `check:deps` and ESLint `no-restricted-imports`). Run `pnpm studio:prisma:generate` after a clean checkout (output under
 `apps/studio/src/generated/`, gitignored). Then `pnpm studio:lint`, `pnpm studio:typecheck`,
-`pnpm studio:test`, `pnpm studio:build`, `pnpm studio:vercel-build`, and `pnpm studio:prisma:validate` (`studio:*` scripts
+`pnpm studio:test` (196 unit cases in S2f1), `pnpm studio:test:integration` (TiDB container,
+serial), `pnpm studio:build`, `pnpm studio:vercel-build`, and `pnpm studio:prisma:validate` (`studio:*` scripts
 invoke generate and `pnpm build` first where applicable). `apps/studio` `vercel-build` runs
 `prisma generate` and `next build`; only when `VERCEL_ENV=production` and `VERCEL_GIT_COMMIT_REF=main`
 it runs `scripts/check-migrations.mjs` then `prisma migrate deploy` (requires Production
 `DATABASE_URL`). Preview builds omit migrate and need no `DATABASE_URL`. TiDB integration tests use
-`STUDIO_TIDB_TEST_URL` on a throwaway container only.
+`STUDIO_TIDB_TEST_URL` on a throwaway container only. S2f1 adds `apps/studio/src/server/audit/`
+(append-only repository, `AuditIp` HMAC) and `apps/studio/src/server/ratelimit/` (`RateLimitBucket`;
+no auth callback wiring until S2f2 defines IP on guarded routes).
 
 `@parker2808/cms-core` exports independently built ESM/CJS subpaths:
 `./contracts`, `./engine`, `./tree`, `./react`, `./react/server`, `./release`,

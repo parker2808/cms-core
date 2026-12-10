@@ -8,6 +8,8 @@ export type AuthDb = Pick<
   | 'session'
   | 'member'
   | 'auditLog'
+  | 'auditIp'
+  | 'rateLimitBucket'
   | '$transaction'
   | '$queryRaw'
   | '$executeRaw'

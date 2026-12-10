@@ -1,5 +1,7 @@
+import { appendAuditLog, type AuditDb } from '../audit/audit-repository.ts';
 import type { AuthDb } from './auth-db.ts';
 import { lockActiveOwnerRowsForUpdate } from './owner-active-lock.ts';
+import type { OwnerConcurrencyTestHooks } from './owner-concurrency.ts';
 
 export type AuthEnvSignIn = {
   ownerGithubId: string | null;
@@ -27,54 +29,60 @@ export function parseOwnerReset(raw: string | undefined): boolean {
   return raw === '1';
 }
 
+type SignInDb = AuthDb & AuditDb;
+
 /**
  * Owner recovery and allowlist gate for the Auth.js signIn callback (P2-R8, P2-R9, P2-R12).
  * Mutations run before returning allowed; on DB error callers must deny (fail closed).
  */
 export async function runOwnerRecoveryAndAllowlist(
-  db: AuthDb,
+  db: SignInDb,
   env: AuthEnvSignIn,
   githubId: string,
   login: string,
   now: Date = new Date(),
+  testHooks: OwnerConcurrencyTestHooks = {},
 ): Promise<SignInDecision> {
   const ownerId = env.ownerGithubId;
 
   if (ownerId && githubId === ownerId) {
-    await db.$transaction(async (tx: AuthDb) => {
-      await lockActiveOwnerRowsForUpdate(tx);
+    await db.$transaction(async (tx: SignInDb) => {
       const existing = await tx.member.findUnique({ where: { githubId } });
+      const lockedOwners = await lockActiveOwnerRowsForUpdate(tx, {
+        usePlainRosterForTests: testHooks.usePlainRosterForTests,
+      });
 
       if (env.ownerReset) {
-        const otherOwners = await tx.member.findMany({
-          where: {
-            role: 'owner',
-            id: existing ? { not: existing.id } : undefined,
-          },
-          select: { id: true, userId: true },
-        });
+        await testHooks.awaitRaceBarrier?.();
+        const otherOwners = lockedOwners.filter((row) => row.id !== existing?.id);
         const ownerUserIds = otherOwners
-          .map((row: { userId: string | null }) => row.userId)
-          .filter((id: string | null): id is string => id != null);
+          .map((row) => row.userId)
+          .filter((id): id is string => id != null);
 
         if (ownerUserIds.length > 0) {
           await tx.session.deleteMany({ where: { userId: { in: ownerUserIds } } });
         }
         if (otherOwners.length > 0) {
           await tx.member.updateMany({
-            where: { id: { in: otherOwners.map((row: { id: string }) => row.id) } },
+            where: { id: { in: otherOwners.map((row) => row.id) } },
             data: { role: 'member', status: 'disabled', disabledAt: now },
           });
         }
-        await tx.auditLog.create({
-          data: {
+
+        await testHooks.ownerResetFailAfterMutations?.();
+
+        await appendAuditLog(
+          db,
+          {
             action: 'member.owner.reset',
             targetType: 'githubId',
             targetId: githubId,
             outcome: 'ok',
             meta: { disabledOwners: otherOwners.length },
+            at: now,
           },
-        });
+          tx,
+        );
       }
 
       if (existing) {

@@ -34,6 +34,7 @@ const ALLOWED_AUTH_WARN_CODES = new Set([
   'env-url-basepath-mismatch',
   'env-url-basepath-redundant',
   'experimental-webauthn',
+  'audit-append-failed',
 ]);
 
 function authCodeFromRaw(raw: unknown): string {

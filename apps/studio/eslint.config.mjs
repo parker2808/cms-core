@@ -8,7 +8,11 @@ const AUTH_SESSION_SCOPE = [
   'src/server/auth/**/*.{ts,tsx}',
   'src/server/db/**/*.{ts,tsx}',
   'src/server/audit/**/*.{ts,tsx}',
+  'src/server/ratelimit/**/*.{ts,tsx}',
 ];
+
+const AUDIT_APPEND_ONLY_MESSAGE =
+  'AuditLog and AuditIp are append-only in application code; use audit-repository append and retention helpers.';
 
 const NO_STDIO_OR_CONSOLE_MESSAGE =
   'Auth and session paths must not use console or direct process stdio (use structured-log outside these paths).';
@@ -130,6 +134,29 @@ export default tseslint.config(
           selector:
             'CallExpression[callee.property.name=/^(log|info|warn|error|debug)$/][callee.object.property.name="console"]',
           message: NO_STDIO_OR_CONSOLE_MESSAGE,
+        },
+      ],
+    },
+  },
+  {
+    files: ['app/**/*.{ts,tsx}', 'src/**/*.{ts,tsx}'],
+    ignores: [
+      'src/server/auth/**',
+      'app/api/auth/**',
+      'src/server/audit/audit-ip-retention.ts',
+      'src/server/ratelimit/rate-limit-bucket.ts',
+    ],
+    linterOptions: {
+      noInlineConfig: true,
+      reportUnusedDisableDirectives: 'error',
+    },
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            'CallExpression[callee.property.name=/^(update|updateMany|delete|deleteMany)$/][callee.object.property.name=/^(auditLog|auditIp)$/]',
+          message: AUDIT_APPEND_ONLY_MESSAGE,
         },
       ],
     },

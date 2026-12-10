@@ -71,7 +71,7 @@ export function writeSandboxAuthProbe(sandbox: StudioSandbox, name: string, body
 }
 
 export function copyAuthMutationTree(sandbox: StudioSandbox) {
-  const relDirs = ['src/server/auth', 'src/server/audit'];
+  const relDirs = ['src/server/auth', 'src/server/audit', 'src/server/ratelimit'];
   for (const rel of relDirs) {
     const src = join(studioRoot, rel);
     const dest = join(sandbox.studioDir, rel);
@@ -126,6 +126,14 @@ export function eslintSandboxProbe(
   body: string,
 ): { status: number; output: string } {
   return runSandboxEslintStdin(sandbox, `src/server/auth/${probeName}`, body);
+}
+
+export function eslintSandboxProbeAt(
+  sandbox: StudioSandbox,
+  relPath: string,
+  body: string,
+): { status: number; output: string } {
+  return runSandboxEslintStdin(sandbox, relPath, body);
 }
 
 export function eslintSandboxMutant(

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (S2f1): Audit repository (`append`/`list`), `AuditIp` HMAC and pepper loading,
+  `RateLimitBucket` service, owner-reset transaction and lock proofs (P1-a/P1-b), eslint
+  append-only guard for `AuditLog`/`AuditIp`, sandbox mutation traps, TiDB integration for audit
+  and rate limit (`studio:test` 196 cases; integration via `studio:test:integration`).
 - 10 Dec 2026 (S2e fix r6): Auth logger warn allowlist, P2 logger and mutation tests, temp-dir
   eslint and spy sandboxes, expanded eslint sinks and leak coverage (179 `studio:test` cases).
 - 10 Dec 2026 (S2e fix r5): Extend leak harness to stdio and logger sinks, harden auth-scope

@@ -28,10 +28,11 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   (`studio-gate.yml`, `studio-gate-result`) merged as `#43`. S2d (`can()` and auth/ops Prisma
   schema) merged as `#44` on `main` (`3ac8a91`). S2d2 (Prisma client factory, TiDB container CI jobs, integration tests)
   merged on `main` (`27edf48`). S2d3 (Vercel `vercel-build` script with classifier gate and
-  production-only migrate) merged on `main` (`f46690a`, `#46`). S2e (Auth.js behind
-  `apps/studio/src/server/auth`, custom adapter, route wiring) is in this PR on branch
-  `feat/studio-s2e-auth-js-server-auth` (S2e fix r6: auth logger warn codes, temp-dir mutation
-  tests, eslint and leak coverage; `studio:test` 179 cases).
+  production-only migrate) merged on `main` (`f46690a`, `#46`).   S2e (Auth.js behind `apps/studio/src/server/auth`, custom adapter, route wiring) merged on
+  `main` (`#47`, `c38d009`). S2f1 (audit repository, `AuditIp` HMAC, `RateLimitBucket`, owner-reset
+  lock and transaction proofs) is in progress on branch
+  `feat/studio-s2f1-audit-ratelimit-owner-reset`. S2f2 (`defineRoute`, CSRF, contract tests) and
+  S2f3 (cron, `/api/health`, housekeeping) follow.
   S2h
   (Auth.js adapter spike and serverless TiDB adapter) follow. S3 through
   S11 are not dispatched. First auth migration uses `relationMode = "prisma"` until the S2 TiDB
