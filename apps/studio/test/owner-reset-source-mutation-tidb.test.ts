@@ -57,11 +57,30 @@ function mutateSignInPolicyNoResetLock(sandbox: StudioSandbox) {
           usePlainRosterForTests: testHooks.usePlainRosterForTests,
         });`;
   if (!source.includes(anchor)) throw new Error('reset lock anchor missing');
-  const replacement = `        const lockedOwners = await tx.member.findMany({
-          where: { role: 'owner', status: 'active' },
-          select: { id: true, role: true, status: true, userId: true },
-        });`;
+  const replacement = `        const lockedOwners = await lockActiveOwnerRowsForUpdate(tx, {
+          usePlainRosterForTests: true,
+        }); /* mutant: reset path plain roster */`;
   writeFileSync(abs, source.replace(anchor, replacement));
+}
+
+function mutateSignInPolicySkipResetDemotion(sandbox: StudioSandbox) {
+  const rel = 'src/server/auth/sign-in-policy.ts';
+  const abs = join(sandbox.studioDir, rel);
+  const source = readFileSync(abs, 'utf8');
+  const anchor = `        if (otherOwners.length > 0) {
+          await tx.member.updateMany({
+            where: { id: { in: otherOwners.map((row) => row.id) } },
+            data: { role: 'member', status: 'disabled', disabledAt: now },
+          });
+        }`;
+  if (!source.includes(anchor)) throw new Error('reset demotion anchor missing');
+  writeFileSync(
+    abs,
+    source.replace(
+      anchor,
+      `        if (false && otherOwners.length > 0) {\n          await tx.member.updateMany({\n            where: { id: { in: otherOwners.map((row) => row.id) } },\n            data: { role: 'member', status: 'disabled', disabledAt: now },\n          });\n        } /* mutant: skip demotion */`,
+    ),
+  );
 }
 
 function mutateOwnerLockPlainRead(sandbox: StudioSandbox) {
@@ -254,7 +273,7 @@ test(
 );
 
 test(
-  'mutation: owner reset without FOR UPDATE lock breaks env-owner P1-b race on TiDB',
+  'mutation: owner reset without lock or demotion breaks env-owner P1-b race on TiDB',
   { timeout: TIMEOUT_MS },
   async (t) => {
     if (!tidbUrl) {
@@ -266,6 +285,7 @@ test(
     const sandbox = createStudioLintSandbox();
     copyAuthMutationTree(sandbox);
     mutateSignInPolicyNoResetLock(sandbox);
+    mutateSignInPolicySkipResetDemotion(sandbox);
     const { runOwnerRecoveryAndAllowlist } = await importSandboxModule<
       typeof import('../src/server/auth/sign-in-policy.ts')
     >(sandbox, 'src/server/auth/sign-in-policy.ts');
@@ -274,7 +294,7 @@ test(
     >(sandbox, 'src/server/auth/member-status-service.ts');
 
     let badIterations = 0;
-    for (let iteration = 0; iteration < 40; iteration += 1) {
+    for (let iteration = 0; iteration < 120; iteration += 1) {
       const raceBarrier = createIterationBarrier(2);
       const db = createDb({ url: tidbUrl });
       const ownerAId = `${Date.now()}${iteration}01`.slice(0, 20);
@@ -302,10 +322,12 @@ test(
 
       const clientDisable = createDb({ url: tidbUrl });
       const clientReset = createDb({ url: tidbUrl });
-      const results = await Promise.allSettled([
+      const swapOrder = iteration % 2 === 1;
+      const disableCall = () =>
         disableMember(clientDisable, envOwner.id, ownerA.id, new Date(), {
           awaitRaceBarrier: raceBarrier,
-        }).finally(() => clientDisable.$disconnect()),
+        }).finally(() => clientDisable.$disconnect());
+      const resetCall = () =>
         runOwnerRecoveryAndAllowlist(
           clientReset,
           { ownerGithubId: envOwnerId, ownerReset: true },
@@ -313,19 +335,23 @@ test(
           `e-${iteration}`,
           new Date(),
           { awaitRaceBarrier: raceBarrier },
-        ).finally(() => clientReset.$disconnect()),
-      ]);
+        ).finally(() => clientReset.$disconnect());
+      const results = await Promise.allSettled(
+        swapOrder ? [resetCall(), disableCall()] : [disableCall(), resetCall()],
+      );
 
       const activeOwners = await db.member.count({
         where: { role: 'owner', status: 'active' },
       });
       const envMember = await db.member.findUnique({ where: { githubId: envOwnerId } });
       const peerA = await db.member.findUnique({ where: { githubId: ownerAId } });
-      const resetResult = results[1]!;
+      const resetIndex = swapOrder ? 0 : 1;
+      const resetResult = results[resetIndex]!;
       const strictPass =
         activeOwners >= 1 &&
         (resetResult.status !== 'fulfilled' ||
-          (envMember?.role === 'owner' &&
+          (activeOwners === 1 &&
+            envMember?.role === 'owner' &&
             envMember.status === 'active' &&
             peerA?.status === 'disabled'));
       if (!strictPass) {
@@ -341,7 +367,7 @@ test(
     sandbox.cleanup();
     assert.ok(
       badIterations >= 1,
-      `mutant reset lock removal must break P1-b (bad iterations ${badIterations}/40)`,
+      `mutant reset lock removal must break P1-b (bad iterations ${badIterations}/120)`,
     );
   },
 );

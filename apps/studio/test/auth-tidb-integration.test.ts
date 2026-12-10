@@ -556,6 +556,7 @@ test(
         `iteration ${iteration}: reset result must be settled`,
       );
       if (resetResult.status === 'fulfilled') {
+        assert.equal(activeOwners, 1, `iteration ${iteration}: reset leaves one active owner`);
         assert.equal(envMember?.role, 'owner', `iteration ${iteration}: env owner role`);
         assert.equal(envMember?.status, 'active', `iteration ${iteration}: env owner status`);
         const peerA = await db.member.findUnique({ where: { githubId: ownerAGithubId } });
