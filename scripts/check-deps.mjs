@@ -108,7 +108,7 @@ export function checkBuilderSpecifier(specifier, file, packageRoot) {
   return relativeEscape(specifier, file, packageRoot);
 }
 
-const STUDIO_BARE_IMPORTS = new Set(['next', 'react', 'react-dom', 'mariadb']);
+const STUDIO_BARE_IMPORTS = new Set(['next', 'react', 'react-dom', 'mariadb', 'zod']);
 const STUDIO_PACKAGE_IMPORT_PREFIXES = ['@prisma/'];
 
 function isStudioAuthLibraryImport(specifier) {
