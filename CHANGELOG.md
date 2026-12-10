@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (S2d3 round 2): Harden Vercel build plan tests (step arg scan, sentinel leak,
+  cwd-independent classifier path, spawn runner module) and remove `STUDIO_VERCEL_BUILD_REPO_ROOT`.
 - 10 Dec 2026 (S2d3): Add `apps/studio` `vercel-build` script with a unit-tested plan for
   Production `main` classifier and `prisma migrate deploy`, Preview-safe generate and `next build`
   without `DATABASE_URL`; `studio-gate` Studio production build step runs it in Preview mode.
