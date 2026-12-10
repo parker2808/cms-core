@@ -95,8 +95,26 @@ test('disable path locks active owners before update', async () => {
     data: { githubId: '21', login: 'o2', role: 'owner', status: 'active' },
   });
   const victim = await db.member.create({
-    data: { githubId: '22', login: 'v', role: 'member', status: 'active' },
+    data: { githubId: '22', login: 'o-victim', role: 'owner', status: 'active' },
   });
   await disableMember(db, victim.id, null, BASE);
   assert.equal(updateStep, 2);
+});
+
+test('mutation: disabling owner uses locked rows not plain findMany roster', async () => {
+  const db = createAuthTestDb(() => BASE);
+  let findManyCalls = 0;
+  const originalFindMany = db.member.findMany.bind(db.member);
+  db.member.findMany = async (...args: unknown[]) => {
+    findManyCalls += 1;
+    return originalFindMany(...(args as never));
+  };
+  const owner = await db.member.create({
+    data: { githubId: '30', login: 'o', role: 'owner', status: 'active' },
+  });
+  await db.member.create({
+    data: { githubId: '31', login: 'o2', role: 'owner', status: 'active' },
+  });
+  await disableMember(db, owner.id, null, BASE);
+  assert.equal(findManyCalls, 0);
 });

@@ -3,7 +3,10 @@ import {
   type OwnerCountInput,
   wouldRemoveLastActiveOwner,
 } from './invariants.ts';
-import { lockActiveOwnerRowsForUpdate } from './owner-active-lock.ts';
+import {
+  awaitOwnerDisableRaceBarrierForTests,
+  readLockedActiveOwnersForUpdate,
+} from './owner-active-lock.ts';
 import { deleteSessionsForMember } from './session-service.ts';
 
 export type MemberStatus = 'active' | 'disabled';
@@ -25,12 +28,10 @@ export async function setMemberStatus(
       throw new Error('member not found');
     }
 
-    if (status === 'disabled') {
-      await lockActiveOwnerRowsForUpdate(tx);
-      const roster = await tx.member.findMany({
-        select: { id: true, role: true, status: true },
-      });
-      const inputs: OwnerCountInput[] = roster.map((row) => ({
+    if (status === 'disabled' && member.role === 'owner') {
+      await awaitOwnerDisableRaceBarrierForTests();
+      const lockedOwners = await readLockedActiveOwnersForUpdate(tx);
+      const inputs: OwnerCountInput[] = lockedOwners.map((row) => ({
         memberId: row.id,
         role: row.role === 'owner' ? 'owner' : 'member',
         status: row.status === 'active' ? 'active' : 'disabled',

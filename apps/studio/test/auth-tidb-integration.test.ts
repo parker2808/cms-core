@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { disableMember } from '../src/server/auth/member-status-service.ts';
+import {
+  setOwnerDisableRaceBarrierForTests,
+  setOwnerDisableUsePlainRosterForTests,
+} from '../src/server/auth/owner-active-lock.ts';
 import { cleanupExpiredSessions } from '../src/server/auth/session-service.ts';
 import { runOwnerRecoveryAndAllowlist } from '../src/server/auth/sign-in-policy.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
@@ -13,6 +17,30 @@ const ciEnabled = process.env.CI === 'true' || process.env.CI === '1';
 
 const INTEGRATION_TEST_TIMEOUT_MS = 60_000;
 const CONCURRENT_OWNER_TEST_TIMEOUT_MS = 180_000;
+
+function createIterationBarrier(parties: number) {
+  let arrived = 0;
+  let release: (() => void) | undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return async () => {
+    arrived += 1;
+    if (arrived >= parties && release) {
+      release();
+    }
+    await gate;
+  };
+}
+
+function isAcceptableOwnerDisableReject(reason: unknown): boolean {
+  if (!(reason instanceof Error)) return false;
+  if (/last active owner/.test(reason.message)) return true;
+  if (/deadlock|write conflict|write-conflict|9007|8028|1213/i.test(reason.message)) {
+    return true;
+  }
+  return false;
+}
 
 let githubIdSeq = 0;
 
@@ -198,10 +226,19 @@ test(
       return;
     }
 
+    const probeDb = createDb({ url: tidbUrl });
+    const txnModes = await probeDb.$queryRaw<
+      Array<{ tidb_txn_mode: string; transaction_isolation: string }>
+    >`SELECT @@tidb_txn_mode AS tidb_txn_mode, @@transaction_isolation AS transaction_isolation`;
+    await probeDb.$disconnect();
+    assert.ok(txnModes[0], 'tidb txn mode probe');
+    t.diagnostic(`tidb_txn_mode=${txnModes[0]!.tidb_txn_mode} transaction_isolation=${txnModes[0]!.transaction_isolation}`);
+
     const ownerIds: string[] = [];
     const userIds: string[] = [];
     try {
       for (let iteration = 0; iteration < 20; iteration += 1) {
+        setOwnerDisableRaceBarrierForTests(createIterationBarrier(2));
         const db = createDb({ url: tidbUrl });
         const ownerAGithubId = nextNumericGithubId();
         const ownerBGithubId = nextNumericGithubId();
@@ -228,25 +265,39 @@ test(
           },
         });
 
-        const disableOnDedicatedClient = (memberId: string, actorId: string) => {
-          const client = createDb({ url: tidbUrl });
-          return disableMember(client, memberId, actorId).finally(() => client.$disconnect());
-        };
+        const clientA = createDb({ url: tidbUrl });
+        const clientB = createDb({ url: tidbUrl });
         const results = await Promise.allSettled([
-          disableOnDedicatedClient(ownerB.id, ownerA.id),
-          disableOnDedicatedClient(ownerA.id, ownerB.id),
+          disableMember(clientA, ownerB.id, ownerA.id).finally(() => clientA.$disconnect()),
+          disableMember(clientB, ownerA.id, ownerB.id).finally(() => clientB.$disconnect()),
         ]);
+        setOwnerDisableRaceBarrierForTests(null);
+
         const activeOwners = await db.member.count({
           where: { role: 'owner', status: 'active' },
         });
+        const fulfilled = results.filter((result) => result.status === 'fulfilled');
         const rejected = results.filter((result) => result.status === 'rejected');
-        assert.ok(
-          activeOwners >= 1,
-          `iteration ${iteration}: active owners ${activeOwners} (${rejected.length} rejected)`,
+        assert.equal(
+          activeOwners,
+          1,
+          `iteration ${iteration}: expected exactly one active owner, got ${activeOwners}`,
         );
+        assert.equal(
+          fulfilled.length,
+          1,
+          `iteration ${iteration}: expected exactly one successful disable`,
+        );
+        assert.equal(
+          rejected.length,
+          1,
+          `iteration ${iteration}: expected exactly one rejected disable`,
+        );
+        const rejectReason =
+          rejected[0]!.status === 'rejected' ? rejected[0]!.reason : undefined;
         assert.ok(
-          rejected.length >= 1,
-          `iteration ${iteration}: expected at least one rejected concurrent disable`,
+          isAcceptableOwnerDisableReject(rejectReason),
+          `iteration ${iteration}: unexpected reject reason ${String(rejectReason)}`,
         );
 
         await db.member.deleteMany({
@@ -256,6 +307,97 @@ test(
         await db.$disconnect();
       }
     } finally {
+      setOwnerDisableRaceBarrierForTests(null);
+      const cleanupDb = createDb({ url: tidbUrl });
+      await cleanupDb.member
+        .deleteMany({ where: { githubId: { in: ownerIds } } })
+        .catch(() => undefined);
+      await cleanupDb.user.deleteMany({ where: { id: { in: userIds } } }).catch(() => undefined);
+      await cleanupDb.$disconnect();
+    }
+  },
+);
+
+test(
+  'mutation: plain roster read fails concurrent owner disable race on TiDB (P2-A)',
+  { timeout: CONCURRENT_OWNER_TEST_TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for auth integration tests');
+      return;
+    }
+
+    const ownerIds: string[] = [];
+    const userIds: string[] = [];
+    setOwnerDisableUsePlainRosterForTests(true);
+    try {
+      let badIterations = 0;
+      for (let iteration = 0; iteration < 20; iteration += 1) {
+        setOwnerDisableRaceBarrierForTests(createIterationBarrier(2));
+        const db = createDb({ url: tidbUrl });
+        const ownerAGithubId = nextNumericGithubId();
+        const ownerBGithubId = nextNumericGithubId();
+        ownerIds.push(ownerAGithubId, ownerBGithubId);
+        const userA = await db.user.create({ data: { name: 'Owner A' } });
+        const userB = await db.user.create({ data: { name: 'Owner B' } });
+        userIds.push(userA.id, userB.id);
+        const ownerA = await db.member.create({
+          data: {
+            githubId: ownerAGithubId,
+            login: `moa-${iteration}`,
+            role: 'owner',
+            status: 'active',
+            userId: userA.id,
+          },
+        });
+        const ownerB = await db.member.create({
+          data: {
+            githubId: ownerBGithubId,
+            login: `mob-${iteration}`,
+            role: 'owner',
+            status: 'active',
+            userId: userB.id,
+          },
+        });
+
+        const clientA = createDb({ url: tidbUrl });
+        const clientB = createDb({ url: tidbUrl });
+        const results = await Promise.allSettled([
+          disableMember(clientA, ownerB.id, ownerA.id).finally(() => clientA.$disconnect()),
+          disableMember(clientB, ownerA.id, ownerB.id).finally(() => clientB.$disconnect()),
+        ]);
+        setOwnerDisableRaceBarrierForTests(null);
+
+        const activeOwners = await db.member.count({
+          where: { role: 'owner', status: 'active' },
+        });
+        const fulfilled = results.filter((result) => result.status === 'fulfilled');
+        const rejected = results.filter((result) => result.status === 'rejected');
+        const strictPass =
+          activeOwners === 1 &&
+          fulfilled.length === 1 &&
+          rejected.length === 1 &&
+          isAcceptableOwnerDisableReject(
+            rejected[0]!.status === 'rejected' ? rejected[0]!.reason : undefined,
+          );
+        if (!strictPass) {
+          badIterations += 1;
+        }
+
+        await db.member.deleteMany({
+          where: { githubId: { in: [ownerAGithubId, ownerBGithubId] } },
+        });
+        await db.user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
+        await db.$disconnect();
+      }
+      assert.ok(
+        badIterations >= 1,
+        `expected at least one failed iteration with plain roster, got ${badIterations}/20 strict passes`,
+      );
+    } finally {
+      setOwnerDisableUsePlainRosterForTests(false);
+      setOwnerDisableRaceBarrierForTests(null);
       const cleanupDb = createDb({ url: tidbUrl });
       await cleanupDb.member
         .deleteMany({ where: { githubId: { in: ownerIds } } })

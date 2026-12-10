@@ -310,7 +310,13 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
         return { id: nextId('audit') };
       },
     },
-    async $queryRaw() {
+    async $queryRaw(strings: TemplateStringsArray) {
+      const sql = String.raw(strings);
+      if (sql.includes('FOR UPDATE') && sql.includes('Member')) {
+        return [...members.values()]
+          .filter((row) => row.role === 'owner' && row.status === 'active')
+          .map((row) => ({ id: row.id, role: row.role, status: row.status }));
+      }
       return [];
     },
     async $executeRaw() {
