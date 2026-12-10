@@ -47,9 +47,9 @@ test('validateAuditMeta rejects non-plain meta values', () => {
 
 test('IPv4 canonicalization and rejection (P2-R53)', () => {
   assert.equal(normalizeIpForAudit('203.0.113.5'), '203.0.113.5');
-  assert.equal(normalizeIpForAudit('999.1.1.1'), null);
+  assert.equal(normalizeIpForAudit('300.0.0.0'), null);
   assert.equal(normalizeIpForAudit('1.2.3.'), null);
-  assert.equal(normalizeIpForAudit('01.02.03.04'), null);
+  assert.equal(normalizeIpForAudit('1.02.3.4'), null);
   assert.equal(normalizeIpForAudit('203.0.113.5:443'), null);
 });
 
@@ -124,13 +124,13 @@ test('getClientIp on Vercel uses trusted header only (P2-R54)', () => {
   assert.equal(isVercelRuntime({ vercel: 'false' }), false);
   assert.equal(isVercelRuntime({ vercel: '1' }), true);
   const headerMap = new Map<string, string>([
-    [VERCEL_TRUSTED_CLIENT_IP_HEADER, '203.0.113.50'],
+    [VERCEL_TRUSTED_CLIENT_IP_HEADER, '203.0.113.5'],
     ['x-forwarded-for', '198.51.100.99'],
   ]);
   const req = {
     headers: { get: (name: string) => headerMap.get(name) ?? null },
   } as Parameters<typeof getClientIp>[0];
-  assert.equal(getClientIp(req, { vercel: '1' }), '203.0.113.50');
+  assert.equal(getClientIp(req, { vercel: '1' }), '203.0.113.5');
   assert.equal(getClientIp(req, {}), null);
   assert.equal(getClientIp(undefined, { vercel: '1' }), null);
 });

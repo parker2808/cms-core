@@ -274,7 +274,7 @@ test(
     >(sandbox, 'src/server/auth/member-status-service.ts');
 
     let badIterations = 0;
-    for (let iteration = 0; iteration < 20; iteration += 1) {
+    for (let iteration = 0; iteration < 40; iteration += 1) {
       const raceBarrier = createIterationBarrier(2);
       const db = createDb({ url: tidbUrl });
       const ownerAId = `${Date.now()}${iteration}01`.slice(0, 20);
@@ -320,11 +320,14 @@ test(
         where: { role: 'owner', status: 'active' },
       });
       const envMember = await db.member.findUnique({ where: { githubId: envOwnerId } });
+      const peerA = await db.member.findUnique({ where: { githubId: ownerAId } });
       const resetResult = results[1]!;
       const strictPass =
         activeOwners >= 1 &&
         (resetResult.status !== 'fulfilled' ||
-          (envMember?.role === 'owner' && envMember.status === 'active'));
+          (envMember?.role === 'owner' &&
+            envMember.status === 'active' &&
+            peerA?.status === 'disabled'));
       if (!strictPass) {
         badIterations += 1;
       }
@@ -338,7 +341,7 @@ test(
     sandbox.cleanup();
     assert.ok(
       badIterations >= 1,
-      `mutant reset lock removal must break P1-b (bad iterations ${badIterations}/20)`,
+      `mutant reset lock removal must break P1-b (bad iterations ${badIterations}/40)`,
     );
   },
 );

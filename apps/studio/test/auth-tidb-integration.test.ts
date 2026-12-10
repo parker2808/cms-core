@@ -558,6 +558,8 @@ test(
       if (resetResult.status === 'fulfilled') {
         assert.equal(envMember?.role, 'owner', `iteration ${iteration}: env owner role`);
         assert.equal(envMember?.status, 'active', `iteration ${iteration}: env owner status`);
+        const peerA = await db.member.findUnique({ where: { githubId: ownerAGithubId } });
+        assert.equal(peerA?.status, 'disabled', `iteration ${iteration}: peer owner demoted`);
       }
       if (disableResult.status === 'fulfilled') {
         assert.ok(
