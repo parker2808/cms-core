@@ -3,6 +3,16 @@ import eslintConfigPrettier from 'eslint-config-prettier';
 import simpleImportSort from 'eslint-plugin-simple-import-sort';
 import tseslint from 'typescript-eslint';
 
+const AUTH_SESSION_SCOPE = [
+  'app/api/auth/**/*.{ts,tsx}',
+  'src/server/auth/**/*.{ts,tsx}',
+  'src/server/db/**/*.{ts,tsx}',
+  'src/server/audit/**/*.{ts,tsx}',
+];
+
+const NO_STDIO_OR_CONSOLE_MESSAGE =
+  'Auth and session paths must not use console or direct process stdio (use structured-log outside these paths).';
+
 export default tseslint.config(
   {
     ignores: ['.next/**', 'node_modules/**', 'next-env.d.ts', 'src/generated/**'],
@@ -26,18 +36,62 @@ export default tseslint.config(
     languageOptions: { globals: { console: 'readonly', process: 'readonly' } },
   },
   {
-    files: [
-      'src/server/auth/**/*.{ts,tsx}',
-      'src/server/db/**/*.{ts,tsx}',
-      'src/server/audit/**/*.{ts,tsx}',
-    ],
+    files: AUTH_SESSION_SCOPE,
+    linterOptions: {
+      noInlineConfig: true,
+      reportUnusedDisableDirectives: 'error',
+    },
     rules: {
       'no-console': 'error',
+      'no-restricted-globals': [
+        'error',
+        { name: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+      ],
+      'no-restricted-properties': [
+        'error',
+        { object: 'globalThis', property: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+        { object: 'window', property: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+        { object: 'process', property: 'stdout', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+        { object: 'process', property: 'stderr', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+        {
+          object: 'process.stdout',
+          property: 'write',
+          message: NO_STDIO_OR_CONSOLE_MESSAGE,
+        },
+        {
+          object: 'process.stderr',
+          property: 'write',
+          message: NO_STDIO_OR_CONSOLE_MESSAGE,
+        },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            'VariableDeclarator > MemberExpression[object.name="console"]',
+          message: NO_STDIO_OR_CONSOLE_MESSAGE,
+        },
+        {
+          selector:
+            'VariableDeclarator[id.type="ObjectPattern"] > MemberExpression[object.name="console"]',
+          message: NO_STDIO_OR_CONSOLE_MESSAGE,
+        },
+        {
+          selector:
+            'MemberExpression[object.object.name="process"][object.property.name="stdout"][property.name="write"]',
+          message: NO_STDIO_OR_CONSOLE_MESSAGE,
+        },
+        {
+          selector:
+            'MemberExpression[object.object.name="process"][object.property.name="stderr"][property.name="write"]',
+          message: NO_STDIO_OR_CONSOLE_MESSAGE,
+        },
+      ],
     },
   },
   {
     files: ['app/**/*.{ts,tsx}', 'src/**/*.{ts,tsx}'],
-    ignores: ['src/server/auth/**'],
+    ignores: ['src/server/auth/**', 'app/api/auth/**'],
     rules: {
       'no-restricted-imports': [
         'error',

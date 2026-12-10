@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (S2e fix r5): Extend leak harness to stdio and logger sinks, harden auth-scope
+  eslint (noInlineConfig, console or stdio aliasing bans), structured auth.error logging
+  with allowlisted codes only, and real-source mutation proofs.
 - 10 Dec 2026 (S2e fix r4): Credential-leak spy tests (console and Auth.js logger) on auth
   paths, `no-console` eslint gate on `src/server/auth`, `db`, and `audit`, silent default
   Auth.js logger, and console-mutation proofs via eslint plus harness.

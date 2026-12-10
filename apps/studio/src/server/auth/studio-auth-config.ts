@@ -17,6 +17,7 @@ import {
   runOwnerRecoveryAndAllowlist,
 } from './sign-in-policy.ts';
 import { createStudioAdapter } from './studio-adapter.ts';
+import { createStudioAuthLogger } from './studio-auth-logger.ts';
 import { coarseUaLabel } from './ua-label.ts';
 
 export type BuildStudioAuthConfigOptions = {
@@ -35,13 +36,8 @@ export function buildStudioAuthConfig(
 
   return {
     secret: env.authSecret,
-    logger:
-      options.logger ??
-      ({
-        error() {},
-        warn() {},
-        debug() {},
-      } satisfies LoggerInstance),
+    debug: false,
+    logger: options.logger ?? createStudioAuthLogger(),
     basePath: '/api/auth',
     trustHost: true,
     session: {
