@@ -13,10 +13,14 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --experimental-strip-types --test test/*.test.ts",
+    "test:integration": "node --experimental-strip-types --test test/tidb-integration.test.ts",
     "start": "next start"
   },
   "dependencies": {
     "@parker2808/cms-core": "workspace:*",
+    "@prisma/adapter-mariadb": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "mariadb": "3.5.4",
     "next": "16.5.1",
     "react": "19.1.7",
     "react-dom": "19.1.7"

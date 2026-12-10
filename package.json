@@ -93,6 +93,7 @@
     "check:deps": "node scripts/check-deps.mjs && node --test scripts/check-deps.test.mjs",
     "check:migrations": "node scripts/check-migrations.mjs",
     "studio:prisma:validate": "prisma validate",
+    "studio:prisma:generate": "prisma generate",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "pnpm build && node --test test/*.test.mjs scripts/*.test.mjs",
     "builder:lint": "pnpm --filter ./packages/builder lint",
@@ -101,9 +102,10 @@
     "builder:build": "pnpm build && pnpm --filter ./packages/builder build",
     "builder:measure": "pnpm build && pnpm --filter ./packages/builder build",
     "studio:lint": "pnpm --filter @parker2808/cms-studio lint",
-    "studio:typecheck": "pnpm --filter @parker2808/cms-studio typecheck",
-    "studio:test": "pnpm build && pnpm --filter @parker2808/cms-studio test",
-    "studio:build": "pnpm build && pnpm --filter @parker2808/cms-studio build"
+    "studio:typecheck": "pnpm studio:prisma:generate && pnpm --filter @parker2808/cms-studio typecheck",
+    "studio:test": "pnpm studio:prisma:generate && pnpm build && pnpm --filter @parker2808/cms-studio test",
+    "studio:test:integration": "pnpm studio:prisma:generate && pnpm --filter @parker2808/cms-studio test:integration",
+    "studio:build": "pnpm studio:prisma:generate && pnpm build && pnpm --filter @parker2808/cms-studio build"
   },
   "peerDependencies": {
     "react": "^19.0.0",

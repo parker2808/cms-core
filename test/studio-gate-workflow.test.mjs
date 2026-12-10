@@ -88,7 +88,44 @@ function runResultDecision(env) {
   }
 }
 
+function assertStudioGateTidbStructure(source) {
+  assert.match(source, /pingcap\/tidb:v8\.5\.[0-9]+@sha256:[0-9a-f]{64}/);
+  assert.match(source, /docker run/);
+  assert.doesNotMatch(source, /^\s*services:\s*$/m);
+
+  const startMarker = source.indexOf('# studio-gate-tidb-start-begin');
+  const stopMarker = source.indexOf('# studio-gate-tidb-stop-begin');
+  assert.ok(startMarker > -1 && stopMarker > startMarker, 'TiDB start must precede cleanup marker');
+
+  assert.match(source, /name: Stop TiDB container\n        if: always\(\)/m);
+  assert.match(source, /# studio-gate-tidb-stop-begin[\s\S]*?docker rm -f/m);
+
+  const gateSection =
+    source.match(/^\s{2}gate:\n([\s\S]*?)^\s{2}studio-gate-result:/m)?.[1] ?? '';
+  assert.match(gateSection, /name: Studio lint/);
+  assert.match(gateSection, /name: Prisma validate/);
+  assert.match(gateSection, /name: Prisma generate/);
+  assert.match(gateSection, /name: Start TiDB container/);
+  assert.match(gateSection, /name: Studio production build/);
+  assert.doesNotMatch(gateSection, /\$\{\{\s*secrets\./);
+
+  const positions = [
+    'name: Studio lint',
+    'name: Studio typecheck',
+    'name: Studio unit tests',
+    'name: Prisma validate',
+    'name: Prisma generate',
+    'name: Start TiDB container',
+    'name: Stop TiDB container',
+    'name: Studio production build',
+  ].map((label) => gateSection.indexOf(label));
+  for (let i = 1; i < positions.length; i += 1) {
+    assert.ok(positions[i] > positions[i - 1], `step order at index ${i}`);
+  }
+}
+
 function assertStudioGateWorkflowStructure(source) {
+  assertStudioGateTidbStructure(source);
   assert.match(source, /^permissions:\s*\n\s*contents:\s*read/m);
   const jobsSection = source.slice(source.indexOf('jobs:'));
   assert.doesNotMatch(jobsSection, /\n {4}permissions:/);
@@ -342,11 +379,41 @@ const structureMutations = [
   ['changes timeout wrong', (s) => s.replace(/^\s{2}changes:\n([\s\S]*?)timeout-minutes: 10/m, (m) => m.replace('timeout-minutes: 10', 'timeout-minutes: 99'))],
   ['gate timeout wrong', (s) => s.replace(/^\s{2}gate:\n([\s\S]*?)timeout-minutes: 30/m, (m) => m.replace('timeout-minutes: 30', 'timeout-minutes: 99'))],
   ['result timeout wrong', (s) => s.replace(/^\s{2}studio-gate-result:\n([\s\S]*?)timeout-minutes: 10/m, (m) => m.replace('timeout-minutes: 10', 'timeout-minutes: 99'))],
-  ['studio-gate-result missing always()', (s) => s.replace('if: always()', 'if: success()')],
+  [
+    'studio-gate-result missing always()',
+    (s) => s.replace(/(^\s{2}studio-gate-result:\n[\s\S]*?)if: always\(\)/m, '$1if: success()'),
+  ],
   ['studio-gate-result needs wrong', (s) => s.replace('needs: [changes, gate]', 'needs: [changes]')],
   ['gate missing studio if', (s) => s.replace("if: needs.changes.outputs.studio == 'true'", 'if: true')],
   ['checkout persist-credentials missing', (s) => s.replace(/persist-credentials: false\n/g, '')],
+  ['TiDB image digest removed', (s) => s.replace(/@sha256:[0-9a-f]{64}/, '')],
+  [
+    'TiDB cleanup missing always',
+    (s) =>
+      s.replace(
+        /# studio-gate-tidb-stop-begin\n([\s\S]*?)# studio-gate-tidb-stop-end/,
+        '# studio-gate-tidb-stop-begin\n          docker rm -f broken\n          # studio-gate-tidb-stop-end',
+      ).replace('name: Stop TiDB container\n        if: always()', 'name: Stop TiDB container'),
+  ],
+  ['TiDB service container used', (s) => s.replace('docker run -d', 'services: tidb')],
 ];
+
+test('migrate-from-previous-main fails closed when DIFF_BASE is missing', () => {
+  try {
+    execFileSync('node', [join(root, 'apps/studio/scripts/migrate-from-previous-main.mjs')], {
+      cwd: root,
+      stdio: 'pipe',
+      env: {
+        ...process.env,
+        DATABASE_URL: 'mysql://root@127.0.0.1:4000/studio_gate',
+        DIFF_BASE: '',
+      },
+    });
+    assert.fail('expected non-zero exit');
+  } catch (error) {
+    assert.notEqual(error.status ?? 1, 0);
+  }
+});
 
 for (const [label, mutator] of structureMutations) {
   test(`structural rule detects mutation: ${label}`, () => {

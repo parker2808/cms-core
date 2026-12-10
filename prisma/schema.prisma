@@ -2,7 +2,8 @@
 // String columns hold role/status values validated with zod (P2-R17). No DB enums.
 
 generator client {
-  provider = "prisma-client-js"
+  provider = "prisma-client"
+  output   = "../apps/studio/src/generated/prisma"
 }
 
 datasource db {

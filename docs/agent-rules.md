@@ -45,9 +45,11 @@ gzip sizes (P1-N4 caps on core, react ESM/CJS, and CSS); root
 `measure-cms-core.mjs` caps stay root-only. `pnpm builder:measure` matches `pnpm builder:build` and runs the builder measure after tsup. CI
 `standalone` does not run builder steps; `studio-gate` `gate` runs `pnpm builder:*` when
 Studio-related paths change. `apps/studio` is a private Next.js workspace app (not in the root
-tarball). Run `pnpm studio:lint`, `pnpm studio:typecheck`, `pnpm studio:test`,
-`pnpm studio:build`, and `pnpm studio:prisma:validate` after the root package builds
-(`studio:*` scripts invoke `pnpm build` first where applicable).
+tarball). Run `pnpm studio:prisma:generate` after a clean checkout (output under
+`apps/studio/src/generated/`, gitignored). Then `pnpm studio:lint`, `pnpm studio:typecheck`,
+`pnpm studio:test`, `pnpm studio:build`, and `pnpm studio:prisma:validate` (`studio:*` scripts
+invoke generate and `pnpm build` first where applicable). TiDB integration tests use
+`STUDIO_TIDB_TEST_URL` on a throwaway container only.
 
 `@parker2808/cms-core` exports independently built ESM/CJS subpaths:
 `./contracts`, `./engine`, `./tree`, `./react`, `./react/server`, `./release`,

@@ -111,6 +111,82 @@ jobs:
         run: pnpm check:migrations
       - name: Migration classifier tests
         run: node --test scripts/check-migrations.test.mjs
+      - name: Studio lint
+        run: pnpm studio:lint
+      - name: Studio typecheck
+        run: pnpm studio:typecheck
+      - name: Studio unit tests
+        run: pnpm studio:test
+      - name: Prisma validate
+        run: pnpm studio:prisma:validate
+      - name: Prisma generate
+        run: pnpm studio:prisma:generate
+      - name: Start TiDB container
+        id: tidb
+        env:
+          STUDIO_TIDB_IMAGE: pingcap/tidb:v8.5.8@sha256:df168c764bf2dfdb166dc37a5c3b0e210d29d5f3ab2d33317fd0fdf7b32037f5
+          STUDIO_TIDB_CONTAINER_NAME: cms-core-studio-gate-tidb
+        run: |
+          set -euo pipefail
+          # studio-gate-tidb-start-begin
+          if docker ps -a --format '{{.Names}}' | grep -Fxq "${STUDIO_TIDB_CONTAINER_NAME}"; then
+            docker rm -f "${STUDIO_TIDB_CONTAINER_NAME}"
+          fi
+          docker run -d --name "${STUDIO_TIDB_CONTAINER_NAME}" -p 0:4000 "${STUDIO_TIDB_IMAGE}" >/dev/null
+          mapped_port=""
+          deadline=$((SECONDS + 120))
+          while [ "${SECONDS}" -lt "${deadline}" ]; do
+            mapped_port="$(docker port "${STUDIO_TIDB_CONTAINER_NAME}" 4000/tcp 2>/dev/null | head -n1 | awk -F: '{print $NF}' || true)"
+            if [ -n "${mapped_port}" ]; then
+              if DATABASE_URL="mysql://root@127.0.0.1:${mapped_port}/mysql" node apps/studio/scripts/tidb-admin.mjs wait; then
+                break
+              fi
+            fi
+            sleep 2
+          done
+          if [ -z "${mapped_port}" ]; then
+            echo "TiDB container did not become healthy in time"
+            exit 1
+          fi
+          echo "database_port=${mapped_port}" >> "$GITHUB_OUTPUT"
+          # studio-gate-tidb-start-end
+      - name: Apply migrations from empty database
+        env:
+          STUDIO_TIDB_CONTAINER_NAME: cms-core-studio-gate-tidb
+          STUDIO_TIDB_DATABASE: studio_gate_empty
+          DATABASE_URL: mysql://root@127.0.0.1:${{ steps.tidb.outputs.database_port }}/studio_gate_empty
+        run: |
+          set -euo pipefail
+          admin_url="mysql://root@127.0.0.1:${{ steps.tidb.outputs.database_port }}/mysql"
+          TIDB_ADMIN_SQL="CREATE DATABASE IF NOT EXISTS ${STUDIO_TIDB_DATABASE};" DATABASE_URL="${admin_url}" node apps/studio/scripts/tidb-admin.mjs exec
+          pnpm exec prisma migrate deploy
+      - name: Apply migrations from previous main schema
+        env:
+          STUDIO_TIDB_CONTAINER_NAME: cms-core-studio-gate-tidb
+          STUDIO_TIDB_DATABASE: studio_gate_chain
+          DATABASE_URL: mysql://root@127.0.0.1:${{ steps.tidb.outputs.database_port }}/studio_gate_chain
+          DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          # studio-gate-migrate-previous-main-begin
+          STUDIO_TIDB_DATABASE="${STUDIO_TIDB_DATABASE}" node apps/studio/scripts/reset-tidb-database.mjs
+          node apps/studio/scripts/migrate-from-previous-main.mjs
+          # studio-gate-migrate-previous-main-end
+      - name: Studio TiDB integration tests
+        env:
+          STUDIO_TIDB_TEST_URL: mysql://root@127.0.0.1:${{ steps.tidb.outputs.database_port }}/studio_gate_chain
+        run: pnpm studio:test:integration
+      - name: Stop TiDB container
+        if: always()
+        env:
+          STUDIO_TIDB_CONTAINER_NAME: cms-core-studio-gate-tidb
+        run: |
+          set -euo pipefail
+          # studio-gate-tidb-stop-begin
+          docker rm -f "${STUDIO_TIDB_CONTAINER_NAME}" >/dev/null 2>&1 || true
+          # studio-gate-tidb-stop-end
+      - name: Studio production build
+        run: pnpm studio:build
       - name: Whitespace and conflict markers
         env:
           DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}

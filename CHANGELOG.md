@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (S2d2): Prisma 7 `prisma-client` generator with MariaDB driver adapter factory in
+  `apps/studio/src/server/db`, generated client under `apps/studio/src/generated/` (gitignored),
+  `studio:prisma:generate`, Studio TiDB integration tests behind `STUDIO_TIDB_TEST_URL`, and
+  `studio-gate.yml` TiDB container migrate and integration steps (digest-pinned `pingcap/tidb`
+  v8.5.8).
 - 10 Dec 2026 (S2d, fix r2): Harden `can()` with `Object.hasOwn` on project assignments, full P2-R15
   matrix and cross-project tests, auth migration dir `20261210`/`000000_s2d_auth_ops_initial`, schema
   shape assertions, and a documented `project.read` shared-scope decision in Part 2 plan.
