@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (S2d3 round 3): Remove symlink-skippable `vercel-build.mjs` entry guard; entry child-process
+  and source scans for env override, console leak, and missing-command fail-open; runner uses caller env only.
 - 10 Dec 2026 (S2d3 round 2): Harden Vercel build plan tests (step arg scan, sentinel leak,
   cwd-independent classifier path, spawn runner module) and remove `STUDIO_VERCEL_BUILD_REPO_ROOT`.
 - 10 Dec 2026 (S2d3): Add `apps/studio` `vercel-build` script with a unit-tested plan for
