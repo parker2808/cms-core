@@ -49,7 +49,7 @@ export function formatMigrateDecisionLine(env) {
  *   error?: string;
  * }}
  */
-export function planVercelBuildSteps({ env = process.env, repoRoot, studioDir }) {
+export function planVercelBuildSteps({ env, repoRoot, studioDir }) {
   const migrateLine = formatMigrateDecisionLine(env);
   const runMigrate = shouldRunProductionMigrate(env);
 
@@ -111,7 +111,7 @@ export function planVercelBuildSteps({ env = process.env, repoRoot, studioDir })
  */
 export async function executeVercelBuildPlan(
   plan,
-  { runStep, env = process.env, log = console.log, errorLog = console.error },
+  { runStep, env, log = console.log, errorLog = console.error },
 ) {
   log(plan.migrateLine);
   if (!plan.ok) {

@@ -8,7 +8,7 @@ import { executeVercelBuildPlan, planVercelBuildSteps } from './vercel-build-pla
  * @returns {number}
  */
 export function runVercelBuildStep(step, env) {
-  const childEnv = { ...process.env, ...env };
+  const childEnv = { ...env };
   const result = spawnSync(step.command, step.args, {
     cwd: step.cwd,
     env: childEnv,
