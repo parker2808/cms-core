@@ -56,9 +56,7 @@ export async function runOwnerRecoveryAndAllowlist(
           usePlainRosterForTests: testHooks.usePlainRosterForTests,
         });
         await testHooks.ownerResetAfterOwnerLock?.();
-        const otherOwners = lockedOwners.filter(
-          (row) => row.id !== existing?.id && row.status === 'active',
-        );
+        const otherOwners = lockedOwners.filter((row) => row.id !== existing?.id);
         const ownerUserIds = otherOwners
           .map((row) => row.userId)
           .filter((id): id is string => id != null);

@@ -32,6 +32,7 @@ export async function setMemberStatus(
 
     if (status === 'disabled' || status === 'active') {
       await testHooks.awaitRaceBarrier?.();
+      await testHooks.memberStatusBeforeOwnerLock?.();
       const lockedOwners = await readLockedActiveOwnersForUpdate(tx, {
         usePlainRosterForTests: testHooks.usePlainRosterForTests,
       });

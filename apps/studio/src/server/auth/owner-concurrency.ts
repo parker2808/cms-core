@@ -8,5 +8,7 @@ export type OwnerConcurrencyTestHooks = {
   ownerResetFailAfterAuditAppend?: () => void | Promise<void>;
   /** Throws after member-status audit append; atomicity integration tests only. */
   memberStatusFailAfterAuditAppend?: () => void | Promise<void>;
+  /** Runs before owner-role FOR UPDATE in setMemberStatus (TiDB interleave proofs). */
+  memberStatusBeforeOwnerLock?: () => void | Promise<void>;
   usePlainRosterForTests?: boolean;
 };

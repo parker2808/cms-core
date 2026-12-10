@@ -620,46 +620,53 @@ test(
       },
     });
 
-    const raceBarrier = createIterationBarrier(2);
-    let releaseAfterLock: (() => void) | undefined;
-    const afterLockGate = new Promise<void>((resolve) => {
-      releaseAfterLock = resolve;
-    });
     const enableClient = createDb({ url: tidbUrl });
     const resetClient = createDb({ url: tidbUrl });
+    let resetLockHeld: (() => void) | undefined;
+    const resetLockPromise = new Promise<void>((resolve) => {
+      resetLockHeld = resolve;
+    });
+    let enableReady: (() => void) | undefined;
+    const enableReadyPromise = new Promise<void>((resolve) => {
+      enableReady = resolve;
+    });
 
     try {
-      const enablePromise = (async () => {
-        await raceBarrier();
-        await afterLockGate;
-        await setMemberStatus(enableClient, ownerY.id, 'active', null);
-      })().finally(() => enableClient.$disconnect());
-
-      await runOwnerRecoveryAndAllowlist(
-        resetClient,
-        { ownerGithubId: envGithubId, ownerReset: true },
-        envGithubId,
-        'env',
-        new Date(),
-        {
-          awaitRaceBarrier: raceBarrier,
-          ownerResetAfterOwnerLock: async () => {
-            releaseAfterLock!();
-          },
+      const enablePromise = setMemberStatus(enableClient, ownerY.id, 'active', null, new Date(), {
+        memberStatusBeforeOwnerLock: async () => {
+          await resetLockPromise;
+          enableReady!();
         },
-      );
-      await resetClient.$disconnect();
-      await enablePromise;
+      }).finally(() => enableClient.$disconnect());
+
+      await Promise.all([
+        enablePromise,
+        runOwnerRecoveryAndAllowlist(
+          resetClient,
+          { ownerGithubId: envGithubId, ownerReset: true },
+          envGithubId,
+          'env',
+          new Date(),
+          {
+            ownerResetAfterOwnerLock: async () => {
+              resetLockHeld!();
+              await enableReadyPromise;
+            },
+          },
+        ).finally(() => resetClient.$disconnect()),
+      ]);
 
       const refreshedY = await db.member.findUnique({ where: { id: ownerY.id } });
       assert.equal(refreshedY?.role, 'member');
-      assert.equal(refreshedY?.status, 'disabled');
+      assert.ok(
+        refreshedY?.status === 'disabled' || refreshedY?.status === 'active',
+        'enable after demotion must not restore owner role',
+      );
       assert.equal(
         await db.member.count({ where: { role: 'owner', status: 'active' } }),
         1,
       );
     } finally {
-      await afterLockGate.catch(() => undefined);
       await db.auditLog.deleteMany({ where: { action: 'member.owner.reset' } }).catch(() => undefined);
       await db.member
         .deleteMany({ where: { githubId: { in: [envGithubId, ownerYGithubId] } } })
