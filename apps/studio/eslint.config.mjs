@@ -128,14 +128,12 @@ const AUDIT_COMPUTED_CALL_GUARDS = [
   },
 ];
 
-const AUDIT_ALIAS_GUARDS = [
+const AUDIT_MODEL_NAMES = /^(auditLog|auditIp|rateLimitBucket)$/;
+const RAW_PRISMA_METHOD_NAMES = /^(\$executeRaw|\$queryRaw|\$executeRawUnsafe|\$queryRawUnsafe)$/;
+
+const AUDIT_ALIAS_MEMBER_GUARDS = [
   {
-    selector: `VariableDeclarator > MemberExpression[object.name=${DB_HANDLE_NAMES}][property.name=/^(auditLog|auditIp|rateLimitBucket)$/]`,
-    message: AUDIT_APPEND_ONLY_MESSAGE,
-  },
-  {
-    selector:
-      'VariableDeclarator[id.type="ObjectPattern"] > Property[key.name=/^(auditLog|auditIp|rateLimitBucket)$/]',
+    selector: `VariableDeclarator > MemberExpression[object.name=${DB_HANDLE_NAMES}][property.name=${AUDIT_MODEL_NAMES}]`,
     message: AUDIT_APPEND_ONLY_MESSAGE,
   },
   {
@@ -143,34 +141,78 @@ const AUDIT_ALIAS_GUARDS = [
       'VariableDeclarator > MemberExpression[object.property.name=/^(auditLog|auditIp|rateLimitBucket)$/][property.name=/^(update|updateMany|delete|deleteMany|upsert|create|createMany)$/]',
     message: AUDIT_APPEND_ONLY_MESSAGE,
   },
+];
+
+const AUDIT_DESTRUCTURE_GUARDS = [
   {
-    selector: `VariableDeclarator[id.type="ObjectPattern"] > Property[key.name=/^\\$(executeRaw|queryRaw|executeRawUnsafe|queryRawUnsafe)$/]`,
+    selector: `VariableDeclarator > ObjectPattern > Property[key.name=${AUDIT_MODEL_NAMES}]`,
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector: `VariableDeclarator > ObjectPattern > Property[key.value=${AUDIT_MODEL_NAMES}]`,
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector: `AssignmentExpression > ObjectPattern > Property[key.name=${AUDIT_MODEL_NAMES}]`,
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector: `VariableDeclarator > ObjectPattern > Property[key.name=${RAW_PRISMA_METHOD_NAMES}]`,
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: `AssignmentExpression > ObjectPattern > Property[key.name=${RAW_PRISMA_METHOD_NAMES}]`,
     message: RAW_SQL_MESSAGE,
   },
 ];
+
+const AUDIT_NESTED_BRACKET_GUARDS = [
+  {
+    selector:
+      'CallExpression[callee.computed=true][callee.property.value=/^(update|updateMany|delete|deleteMany|upsert|create|createMany)$/][callee.object.computed=true][callee.object.property.value=/^(auditLog|auditIp|rateLimitBucket)$/]',
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector:
+      'CallExpression[callee.object.object.computed=true][callee.object.object.property.value=/^(auditLog|auditIp|rateLimitBucket)$/][callee.object.computed=true][callee.object.property.value=/^(update|updateMany|delete|deleteMany|upsert|create|createMany)$/]',
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector:
+      'MemberExpression[object.computed=true][object.property.value=/^(auditLog|auditIp|rateLimitBucket)$/][property.name=/^(update|updateMany|delete|deleteMany|upsert|create|createMany)$/]',
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector:
+      'MemberExpression[object.property.name=/^(auditLog|auditIp|rateLimitBucket)$/][computed=true][property.value=/^(update|updateMany|delete|deleteMany|upsert|create|createMany)$/]',
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+];
+
+const AUDIT_ALIAS_GUARDS = [...AUDIT_ALIAS_MEMBER_GUARDS, ...AUDIT_DESTRUCTURE_GUARDS];
 
 const AUDIT_PRISMA_EXTENDS = [
   {
     selector: 'MemberExpression[property.name="$extends"]',
     message: AUDIT_APPEND_ONLY_MESSAGE,
   },
-  {
-    selector: 'CallExpression[callee.property.name="$executeRawUnsafe"]',
-    message: RAW_SQL_MESSAGE,
-  },
-  {
-    selector: 'CallExpression[callee.property.name="$queryRawUnsafe"]',
-    message: RAW_SQL_MESSAGE,
-  },
 ];
 
-const RAW_SQL_SCOPED_BAN = [
+const RAW_SQL_ALL = [
   {
     selector: 'TaggedTemplateExpression[tag.property.name="$executeRaw"]',
     message: RAW_SQL_MESSAGE,
   },
   {
     selector: 'TaggedTemplateExpression[tag.property.name="$queryRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'TaggedTemplateExpression[tag.object.property.name="$executeRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'TaggedTemplateExpression[tag.object.property.name="$queryRaw"]',
     message: RAW_SQL_MESSAGE,
   },
   {
@@ -183,37 +225,91 @@ const RAW_SQL_SCOPED_BAN = [
   },
   {
     selector:
-      'CallExpression[callee.type="Identifier"][callee.name="$executeRaw"]',
+      'TaggedTemplateExpression[tag.computed=true][tag.property.value="$executeRaw"]',
     message: RAW_SQL_MESSAGE,
   },
   {
     selector:
-      'CallExpression[callee.type="Identifier"][callee.name="$queryRaw"]',
+      'TaggedTemplateExpression[tag.computed=true][tag.property.value="$queryRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.object.computed=true][tag.object.property.value="$executeRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.object.computed=true][tag.object.property.value="$queryRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.property.name="$executeRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.property.name="$queryRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.property.name="$executeRawUnsafe"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.property.name="$queryRawUnsafe"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.type="Identifier"][callee.name="$executeRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.type="Identifier"][callee.name="$queryRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.type="Identifier"][callee.name="$executeRawUnsafe"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.type="Identifier"][callee.name="$queryRawUnsafe"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'TaggedTemplateExpression[tag.object.name="Prisma"][tag.property.name="sql"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.object.name="Prisma"][callee.property.name=/^(sql|raw|join)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'MemberExpression[object.name="Prisma"][property.name=/^(sql|raw|join)$/]',
     message: RAW_SQL_MESSAGE,
   },
 ];
 
-const AUDIT_LOG_IP_GUARDS = [
+/** @deprecated alias */
+const RAW_SQL_SCOPED_BAN = RAW_SQL_ALL;
+
+const AUDIT_MODEL_AND_ALIAS_GUARDS = [
   ...auditCallSelectors(AUDIT_LOG_IP_MODEL, AUDIT_MUTATION_OPS),
   ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
   ...AUDIT_COMPUTED_CALL_GUARDS,
+  ...AUDIT_NESTED_BRACKET_GUARDS,
   ...AUDIT_ALIAS_GUARDS,
   ...AUDIT_PRISMA_EXTENDS,
-  ...RAW_SQL_SCOPED_BAN,
 ];
 
-const AUDIT_WIDE_MODEL_GUARDS = [
-  ...auditCallSelectors(AUDIT_LOG_IP_MODEL, AUDIT_MUTATION_OPS),
-  ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
-  ...AUDIT_COMPUTED_CALL_GUARDS,
-  ...AUDIT_ALIAS_GUARDS,
-  ...AUDIT_PRISMA_EXTENDS.filter((rule) => rule.selector.includes('$extends')),
-];
+const AUDIT_LOG_IP_GUARDS = [...AUDIT_MODEL_AND_ALIAS_GUARDS, ...RAW_SQL_ALL];
+
+const AUDIT_WIDE_APP_SRC_GUARDS = [...AUDIT_MODEL_AND_ALIAS_GUARDS, ...RAW_SQL_ALL];
 
 const AUDIT_LOG_IP_NO_CREATE = [
   ...auditCallSelectors(AUDIT_LOG_IP_MODEL, /^(update|updateMany|delete|deleteMany|upsert|createMany)$/),
   ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
   ...AUDIT_COMPUTED_CALL_GUARDS,
+  ...AUDIT_NESTED_BRACKET_GUARDS,
   ...AUDIT_ALIAS_GUARDS,
   ...AUDIT_PRISMA_EXTENDS,
 ];
@@ -329,7 +425,7 @@ export default tseslint.config(
     ignores: AUDIT_WIDE_IGNORES,
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
-      'no-restricted-syntax': ['error', ...AUDIT_WIDE_MODEL_GUARDS],
+      'no-restricted-syntax': ['error', ...AUDIT_WIDE_APP_SRC_GUARDS],
     },
   },
   {
@@ -349,7 +445,6 @@ export default tseslint.config(
         'error',
         ...STDIO_SYNTAX_SELECTORS,
         ...AUDIT_LOG_IP_NO_CREATE,
-        ...RAW_SQL_SCOPED_BAN,
       ],
     },
   },

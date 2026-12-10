@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import { cpSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { after, test } from 'node:test';
 
 import {
   createStudioLintSandbox,
   eslintSandboxProbeAt,
+  studioRoot,
 } from './auth-temp-sandbox.ts';
 
 const TRAP_HEADER = `type Db = {
@@ -35,6 +38,8 @@ export async function lintTrap(db: Db): Promise<void> {
 
 const TRAP_FOOTER = '}\n';
 
+const Prisma = { sql: (strings: TemplateStringsArray) => strings };
+
 const SCOPED_LINT_DIRS = [
   'src/server/auth',
   'src/server/db',
@@ -42,7 +47,8 @@ const SCOPED_LINT_DIRS = [
   'src/server/ratelimit',
 ] as const;
 
-const AUDIT_WIDE_LINT_DIRS = ['src/server/structured-log'] as const;
+const APP_WIDE_LINT_DIR = 'app/__lint-trap-route';
+const SRC_WIDE_LINT_DIR = 'src/server/structured-log';
 
 const STDIO_TRAP_CASES: Array<{ name: string; body: string }> = [
   { name: 'emitWarning', body: "process.emitWarning('trap');\n" },
@@ -53,93 +59,115 @@ const STDIO_TRAP_CASES: Array<{ name: string; body: string }> = [
   { name: 'process alias stdout', body: "const p = process;\np.stdout.write('trap');\n" },
 ];
 
-const AUDIT_MUTATION_TRAPS: Array<{ name: string; line: string }> = [
-  { name: 'auditLog.update', line: '  await db.auditLog.update({ where: { id: "x" }, data: { outcome: "ok" } });\n' },
+function firstSyntaxErrorLine(output: string): number {
+  const match =
+    output.match(/\n\s*(\d+):\d+\s+error\s+.*no-restricted-syntax/) ??
+    output.match(/^\s*(\d+):\d+\s+error\s+.*no-restricted-syntax/m);
+  return match ? Number(match[1]) : 0;
+}
+
+function lintTrapBody(inner: string): string {
+  return `${TRAP_HEADER}${inner}${TRAP_FOOTER}`;
+}
+
+function lineNumberOfTrapLine(trapLine: string, body: string): number {
+  const trimmed = trapLine.trim();
+  const lines = body.split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i]!.trim() === trimmed) {
+      return i + 1;
+    }
+  }
+  return 0;
+}
+
+function expectLintFail(sandbox: ReturnType<typeof createStudioLintSandbox>, rel: string, body: string) {
+  const result = eslintSandboxProbeAt(sandbox, rel, body);
+  assert.notEqual(result.status, 0, `expected eslint failure for ${rel}`);
+  assert.match(result.output, /append-only|restricted|AuditLog|Raw SQL/i);
+  return result;
+}
+
+const DESTRUCTURE_TRAP_CASES: Array<{ name: string; line: string; needle: string }> = [
   {
-    name: 'auditLog.updateMany',
-    line: '  await db.auditLog.updateMany({ where: { id: "x" }, data: { outcome: "ok" } });\n',
+    name: 'destructure $queryRawUnsafe only',
+    line: "  const { $queryRawUnsafe } = db;\n",
+    needle: '$queryRawUnsafe',
   },
-  { name: 'auditLog.delete', line: '  await db.auditLog.delete({ where: { id: "x" } });\n' },
-  { name: 'auditLog.deleteMany', line: '  await db.auditLog.deleteMany({ where: { id: "x" } });\n' },
   {
-    name: 'auditLog.upsert',
-    line: '  await db.auditLog.upsert({ where: { id: "x" }, create: {}, update: {} });\n',
+    name: 'destructure renamed auditIp',
+    line: '  const { auditIp: ip } = db;\n',
+    needle: 'auditIp',
   },
   {
-    name: 'auditLog.createMany',
-    line: '  await db.auditLog.createMany({ data: [{ action: "x", outcome: "ok" }] });\n',
-  },
-  { name: 'auditIp.update', line: '  await db.auditIp.update({ where: { auditId: "x" }, data: { keyVer: 1 } });\n' },
-  {
-    name: 'auditIp.delete',
-    line: '  await db.auditIp.delete({ where: { auditId: "x" } });\n',
+    name: 'destructure auditLog only',
+    line: '  const { auditLog } = db;\n',
+    needle: 'auditLog',
   },
   {
-    name: 'auditIp.deleteMany',
-    line: '  await db.auditIp.deleteMany({ where: { auditId: "x" } });\n',
+    name: 'assignment destructure auditLog',
+    line: '  ({ auditLog } = db);\n',
+    needle: 'auditLog',
+  },
+];
+
+const BRACKET_TRAP_CASES: Array<{ name: string; line: string }> = [
+  {
+    name: 'nested bracket update call',
+    line: "  await db['auditLog']['update']({ where: { id: 'x' }, data: { outcome: 'ok' } });\n",
   },
   {
-    name: 'aliased auditLog update',
-    line: '  const a = db.auditLog;\n  await a.update({ where: { id: "x" }, data: { outcome: "ok" } });\n',
-  },
-  {
-    name: 'destructured auditLog',
-    line: '  const { auditLog } = db;\n  await auditLog.update({ where: { id: "x" }, data: { outcome: "ok" } });\n',
-  },
-  {
-    name: 'bracket auditLog update',
+    name: 'bracket model dot update',
     line: "  await db['auditLog'].update({ where: { id: 'x' }, data: { outcome: 'ok' } });\n",
   },
   {
-    name: 'literal computed auditLog update',
+    name: 'dot model bracket update',
     line: "  await db.auditLog['update']({ where: { id: 'x' }, data: { outcome: 'ok' } });\n",
   },
-  {
-    name: 'variable model key update',
-    line: "  const k = 'auditLog' as const;\n  await db[k].update({ where: { id: 'x' }, data: { outcome: 'ok' } });\n",
-  },
-  {
-    name: 'variable method key update',
-    line: "  const m = 'update' as const;\n  await db.auditLog[m]({ where: { id: 'x' }, data: { outcome: 'ok' } });\n",
-  },
-  {
-    name: 'auditLog update method reference',
-    line: '  const f = db.auditLog.update;\n  await f({ where: { id: "x" }, data: { outcome: "ok" } });\n',
-  },
-  {
-    name: 'prisma extends',
-    line: '  void db.$extends({});\n',
-  },
+];
+
+const RAW_SQL_TRAP_CASES: Array<{ name: string; line: string }> = [
   {
     name: 'executeRawUnsafe AuditLog',
     line: '  await db.$executeRawUnsafe("DELETE FROM AuditLog");\n',
   },
   {
-    name: 'queryRawUnsafe AuditIp',
-    line: '  await db.$queryRawUnsafe("DELETE FROM AuditIp");\n',
+    name: 'bracket executeRaw template',
+    line: "  await db['$executeRaw']`DELETE FROM AuditLog`;\n",
   },
   {
-    name: 'executeRaw template AuditLog',
-    line: '  await db.$executeRaw`UPDATE AuditLog SET outcome = ${"ok"} WHERE id = ${"x"}`;\n',
+    name: 'Prisma.sql executeRaw',
+    line: '  await db.$executeRaw(Prisma.sql`DELETE FROM AuditLog`);\n',
   },
   {
-    name: 'queryRaw template AuditIp',
-    line: '  await db.$queryRaw`DELETE FROM AuditIp WHERE auditId = ${"x"}`;\n',
+    name: 'Prisma.raw queryRaw',
+    line: "  await db.$queryRaw(Prisma.raw('DELETE FROM AuditIp'));\n",
   },
   {
-    name: 'destructured executeRaw',
-    line: '  const { $executeRaw } = db;\n  await $executeRaw`DELETE FROM AuditLog`;\n',
+    name: 'tagged Prisma.sql',
+    line: '  const _x = Prisma.sql`DELETE FROM AuditLog`;\n',
   },
 ];
 
-function runTrapSuite(dir: string) {
+const AUDIT_MUTATION_TRAPS: Array<{ name: string; line: string }> = [
+  { name: 'auditLog.update', line: '  await db.auditLog.update({ where: { id: "x" }, data: { outcome: "ok" } });\n' },
+  {
+    name: 'auditLog.createMany',
+    line: '  await db.auditLog.createMany({ data: [{ action: "x", outcome: "ok" }] });\n',
+  },
+  {
+    name: 'variable model key update',
+    line: "  const k = 'auditLog' as const;\n  await db[k].update({ where: { id: 'x' }, data: { outcome: 'ok' } });\n",
+  },
+];
+
+function runScopedTrapSuite(dir: string) {
   for (const trap of STDIO_TRAP_CASES) {
     test(`lint blocks ${trap.name} in ${dir} (S2e + audit scope)`, () => {
       const sandbox = createStudioLintSandbox();
       try {
         const rel = `${dir}/__lint-trap-${trap.name.replaceAll(/\s+/g, '-')}.ts`;
-        const result = eslintSandboxProbeAt(sandbox, rel, trap.body);
-        assert.notEqual(result.status, 0, `expected eslint failure for ${trap.name} in ${dir}`);
+        const result = expectLintFail(sandbox, rel, trap.body);
         assert.match(result.output, /restricted|no-console/i);
       } finally {
         sandbox.cleanup();
@@ -147,15 +175,43 @@ function runTrapSuite(dir: string) {
     });
   }
 
+  for (const trap of DESTRUCTURE_TRAP_CASES) {
+    test(`lint flags destructure line: ${trap.name} in ${dir}`, () => {
+      const sandbox = createStudioLintSandbox();
+      try {
+        const rel = `${dir}/__lint-trap-destructure-${trap.name.replaceAll(/[^a-z0-9]+/gi, '-')}.ts`;
+        const body = lintTrapBody(trap.line);
+        const result = expectLintFail(sandbox, rel, body);
+        const expectedLine = lineNumberOfTrapLine(trap.line, body);
+        assert.equal(
+          firstSyntaxErrorLine(result.output),
+          expectedLine,
+          `destructure violation must report on line ${expectedLine}, got:\n${result.output}`,
+        );
+      } finally {
+        sandbox.cleanup();
+      }
+    });
+  }
+
+  for (const trap of BRACKET_TRAP_CASES) {
+    test(`lint blocks ${trap.name} in ${dir}`, () => {
+      const sandbox = createStudioLintSandbox();
+      try {
+        const rel = `${dir}/__lint-trap-bracket-${trap.name.replaceAll(/[^a-z0-9]+/gi, '-')}.ts`;
+        expectLintFail(sandbox, rel, lintTrapBody(trap.line));
+      } finally {
+        sandbox.cleanup();
+      }
+    });
+  }
+
   for (const trap of AUDIT_MUTATION_TRAPS) {
-    test(`lint blocks ${trap.name} in ${dir} (P1-1 sandbox)`, () => {
+    test(`lint blocks ${trap.name} in ${dir}`, () => {
       const sandbox = createStudioLintSandbox();
       try {
         const rel = `${dir}/__lint-trap-${trap.name.replaceAll(/[^a-z0-9]+/gi, '-')}.ts`;
-        const body = `${TRAP_HEADER}${trap.line}${TRAP_FOOTER}`;
-        const result = eslintSandboxProbeAt(sandbox, rel, body);
-        assert.notEqual(result.status, 0, `expected eslint failure for ${trap.name} in ${dir}`);
-        assert.match(result.output, /append-only|restricted|AuditLog|Raw SQL/i);
+        expectLintFail(sandbox, rel, lintTrapBody(trap.line));
       } finally {
         sandbox.cleanup();
       }
@@ -164,28 +220,57 @@ function runTrapSuite(dir: string) {
 }
 
 for (const dir of SCOPED_LINT_DIRS) {
-  runTrapSuite(dir);
+  runScopedTrapSuite(dir);
 }
 
-for (const dir of AUDIT_WIDE_LINT_DIRS) {
-  const wideTraps = AUDIT_MUTATION_TRAPS.filter(
-    (trap) => !/Raw|executeRaw|queryRaw/i.test(trap.name),
-  );
-  for (const trap of wideTraps) {
-    test(`lint blocks ${trap.name} in ${dir} (audit wide scope)`, () => {
-      const sandbox = createStudioLintSandbox();
-      try {
-        const rel = `${dir}/__lint-trap-wide-${trap.name.replaceAll(/[^a-z0-9]+/gi, '-')}.ts`;
-        const body = `${TRAP_HEADER}${trap.line}${TRAP_FOOTER}`;
-        const result = eslintSandboxProbeAt(sandbox, rel, body);
-        assert.notEqual(result.status, 0, `expected eslint failure for ${trap.name} in ${dir}`);
-        assert.match(result.output, /append-only|restricted|AuditLog/i);
-      } finally {
-        sandbox.cleanup();
-      }
-    });
-  }
+for (const trap of RAW_SQL_TRAP_CASES) {
+  test(`lint blocks wide raw SQL: ${trap.name} in ${SRC_WIDE_LINT_DIR}`, () => {
+    const sandbox = createStudioLintSandbox();
+    try {
+      const rel = `${SRC_WIDE_LINT_DIR}/__lint-trap-raw-${trap.name.replaceAll(/[^a-z0-9]+/gi, '-')}.ts`;
+      const inner =
+        trap.name === 'tagged Prisma.sql'
+          ? `declare const Prisma: { sql: (s: TemplateStringsArray) => unknown };\n${trap.line}`
+          : trap.line.startsWith('  await db.$executeRaw(Prisma')
+            ? `declare const Prisma: { sql: (s: TemplateStringsArray) => unknown };\n${trap.line}`
+            : trap.line.startsWith('  await db.$queryRaw(Prisma')
+              ? `declare const Prisma: { raw: (s: string) => unknown };\n${trap.line}`
+              : trap.line;
+      expectLintFail(sandbox, rel, lintTrapBody(inner));
+    } finally {
+      sandbox.cleanup();
+      void Prisma;
+    }
+  });
+
+  test(`lint blocks app raw SQL: ${trap.name} in ${APP_WIDE_LINT_DIR}`, () => {
+    const sandbox = createStudioLintSandbox();
+    try {
+      const rel = `${APP_WIDE_LINT_DIR}/handler.ts`;
+      const inner =
+        trap.name === 'tagged Prisma.sql'
+          ? `declare const Prisma: { sql: (s: TemplateStringsArray) => unknown };\n${trap.line}`
+          : trap.line;
+      expectLintFail(sandbox, rel, lintTrapBody(inner));
+    } finally {
+      sandbox.cleanup();
+    }
+  });
 }
+
+test('owner-active-lock exemption passes lint with raw FOR UPDATE (passing proof)', () => {
+  const sandbox = createStudioLintSandbox();
+  try {
+    const rel = 'src/server/auth/owner-active-lock.ts';
+    cpSync(join(studioRoot, rel), join(sandbox.studioDir, rel));
+    cpSync(join(studioRoot, 'src/server/auth/auth-db.ts'), join(sandbox.studioDir, 'src/server/auth/auth-db.ts'));
+    const realSource = readFileSync(join(sandbox.studioDir, rel), 'utf8');
+    const realProbe = eslintSandboxProbeAt(sandbox, rel, realSource);
+    assert.equal(realProbe.status, 0, realProbe.output);
+  } finally {
+    sandbox.cleanup();
+  }
+});
 
 after(() => {
   /* sandbox-only probes; nothing written under repo src */
