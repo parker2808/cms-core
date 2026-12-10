@@ -83,7 +83,7 @@ async function upsertRateLimitRow(
 
 /**
  * Record an auth failure for an HMAC IP key (never a raw IP, P2-R58).
- * DB writes happen only after the in-memory threshold per instance (P2-T15).
+ * In-memory failure counts are per instance until threshold; only then one row is upserted (P2-T15).
  * On unique conflict during concurrent create, retry upsert once (fail-closed on repeated DB errors).
  */
 export async function recordRateLimitFailure(

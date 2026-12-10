@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { disableMember } from '../src/server/auth/member-status-service.ts';
+import { disableMember, setMemberStatus } from '../src/server/auth/member-status-service.ts';
 import { cleanupExpiredSessions } from '../src/server/auth/session-service.ts';
 import { runOwnerRecoveryAndAllowlist } from '../src/server/auth/sign-in-policy.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
@@ -32,6 +32,14 @@ function createIterationBarrier(parties: number) {
 function isAcceptableOwnerDisableReject(reason: unknown): boolean {
   if (!(reason instanceof Error)) return false;
   if (/last active owner/.test(reason.message)) return true;
+  if (/deadlock|write conflict|write-conflict|9007|8028|1213/i.test(reason.message)) {
+    return true;
+  }
+  return false;
+}
+
+function isAcceptableOwnerResetReject(reason: unknown): boolean {
+  if (!(reason instanceof Error)) return false;
   if (/deadlock|write conflict|write-conflict|9007|8028|1213/i.test(reason.message)) {
     return true;
   }
@@ -477,6 +485,192 @@ test(
 );
 
 test(
+  'owner reset demotes owner re-enabled at barrier (deterministic interleave)',
+  { timeout: INTEGRATION_TEST_TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for auth integration tests');
+      return;
+    }
+
+    const db = createDb({ url: tidbUrl });
+    const envGithubId = nextNumericGithubId();
+    const ownerAGithubId = nextNumericGithubId();
+    const ownerYGithubId = nextNumericGithubId();
+    const userEnv = await db.user.create({ data: { name: 'Env' } });
+    const userA = await db.user.create({ data: { name: 'A' } });
+    const userY = await db.user.create({ data: { name: 'Y' } });
+    await db.member.create({
+      data: {
+        githubId: envGithubId,
+        login: 'env',
+        role: 'owner',
+        status: 'active',
+        userId: userEnv.id,
+      },
+    });
+    await db.member.create({
+      data: {
+        githubId: ownerAGithubId,
+        login: 'oa',
+        role: 'owner',
+        status: 'active',
+        userId: userA.id,
+      },
+    });
+    const ownerY = await db.member.create({
+      data: {
+        githubId: ownerYGithubId,
+        login: 'oy',
+        role: 'owner',
+        status: 'disabled',
+        userId: userY.id,
+        disabledAt: new Date(),
+      },
+    });
+    const sessionDb = createDb({ url: tidbUrl });
+    const adapterApi = createStudioAdapter({ db: sessionDb });
+    await adapterApi.createSession!({
+      sessionToken: `y-${ownerYGithubId}`,
+      userId: userY.id,
+      expires: new Date(Date.now() + 120_000),
+    });
+    await sessionDb.$disconnect();
+
+    const enableClient = createDb({ url: tidbUrl });
+    try {
+      await runOwnerRecoveryAndAllowlist(
+        db,
+        { ownerGithubId: envGithubId, ownerReset: true },
+        envGithubId,
+        'env',
+        new Date(),
+        {
+          ownerResetBarrierSideEffect: async () => {
+            await setMemberStatus(enableClient, ownerY.id, 'active', null);
+            await enableClient.$disconnect();
+          },
+        },
+      );
+
+      const activeOwners = await db.member.count({
+        where: { role: 'owner', status: 'active' },
+      });
+      assert.equal(activeOwners, 1);
+      const refreshedY = await db.member.findUnique({ where: { id: ownerY.id } });
+      assert.equal(refreshedY?.role, 'member');
+      assert.equal(refreshedY?.status, 'disabled');
+      assert.equal(
+        (await db.session.findMany({ where: { userId: userY.id } })).length,
+        0,
+      );
+      const auditRow = await db.auditLog.findFirst({
+        where: { action: 'member.owner.reset', targetId: envGithubId },
+        orderBy: { at: 'desc' },
+      });
+      assert.ok(auditRow);
+      const meta = auditRow!.meta as { disabledOwners?: number };
+      assert.equal(meta.disabledOwners, 2);
+    } finally {
+      await db.auditLog.deleteMany({ where: { action: 'member.owner.reset' } }).catch(() => undefined);
+      await db.member
+        .deleteMany({ where: { githubId: { in: [envGithubId, ownerAGithubId, ownerYGithubId] } } })
+        .catch(() => undefined);
+      await db.user
+        .deleteMany({ where: { id: { in: [userEnv.id, userA.id, userY.id] } } })
+        .catch(() => undefined);
+      await db.$disconnect();
+    }
+  },
+);
+
+test(
+  'owner enable after reset lock cannot resurrect demoted owner (deterministic)',
+  { timeout: INTEGRATION_TEST_TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for auth integration tests');
+      return;
+    }
+
+    const db = createDb({ url: tidbUrl });
+    const envGithubId = nextNumericGithubId();
+    const ownerYGithubId = nextNumericGithubId();
+    const userEnv = await db.user.create({ data: { name: 'Env' } });
+    const userY = await db.user.create({ data: { name: 'Y' } });
+    await db.member.create({
+      data: {
+        githubId: envGithubId,
+        login: 'env',
+        role: 'owner',
+        status: 'active',
+        userId: userEnv.id,
+      },
+    });
+    const ownerY = await db.member.create({
+      data: {
+        githubId: ownerYGithubId,
+        login: 'oy',
+        role: 'owner',
+        status: 'disabled',
+        userId: userY.id,
+        disabledAt: new Date(),
+      },
+    });
+
+    const raceBarrier = createIterationBarrier(2);
+    let releaseAfterLock: (() => void) | undefined;
+    const afterLockGate = new Promise<void>((resolve) => {
+      releaseAfterLock = resolve;
+    });
+    const enableClient = createDb({ url: tidbUrl });
+    const resetClient = createDb({ url: tidbUrl });
+
+    try {
+      const enablePromise = (async () => {
+        await raceBarrier();
+        await afterLockGate;
+        await setMemberStatus(enableClient, ownerY.id, 'active', null);
+      })().finally(() => enableClient.$disconnect());
+
+      await runOwnerRecoveryAndAllowlist(
+        resetClient,
+        { ownerGithubId: envGithubId, ownerReset: true },
+        envGithubId,
+        'env',
+        new Date(),
+        {
+          awaitRaceBarrier: raceBarrier,
+          ownerResetAfterOwnerLock: async () => {
+            releaseAfterLock!();
+          },
+        },
+      );
+      await resetClient.$disconnect();
+      await enablePromise;
+
+      const refreshedY = await db.member.findUnique({ where: { id: ownerY.id } });
+      assert.equal(refreshedY?.role, 'member');
+      assert.equal(refreshedY?.status, 'disabled');
+      assert.equal(
+        await db.member.count({ where: { role: 'owner', status: 'active' } }),
+        1,
+      );
+    } finally {
+      await afterLockGate.catch(() => undefined);
+      await db.auditLog.deleteMany({ where: { action: 'member.owner.reset' } }).catch(() => undefined);
+      await db.member
+        .deleteMany({ where: { githubId: { in: [envGithubId, ownerYGithubId] } } })
+        .catch(() => undefined);
+      await db.user.deleteMany({ where: { id: { in: [userEnv.id, userY.id] } } }).catch(() => undefined);
+      await db.$disconnect();
+    }
+  },
+);
+
+test(
   'concurrent env-owner reset vs disable env owner never leaves zero owners (P1-b)',
   { timeout: CONCURRENT_OWNER_TEST_TIMEOUT_MS },
   async (t) => {
@@ -574,6 +768,14 @@ test(
             disableResult.status === 'rejected' ? disableResult.reason : undefined,
           ),
           `iteration ${iteration}: unexpected disable reject ${String(disableResult.reason)}`,
+        );
+      }
+      if (resetResult.status === 'rejected') {
+        assert.ok(
+          isAcceptableOwnerResetReject(
+            resetResult.status === 'rejected' ? resetResult.reason : undefined,
+          ),
+          `iteration ${iteration}: unexpected reset reject ${String(resetResult.reason)}`,
         );
       }
 

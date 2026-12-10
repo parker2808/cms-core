@@ -418,7 +418,7 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
       const sql = String.raw(strings);
       if (sql.includes('FOR UPDATE') && sql.includes('Member')) {
         return [...members.values()]
-          .filter((row) => row.role === 'owner' && row.status === 'active')
+          .filter((row) => row.role === 'owner')
           .map((row) => ({
             id: row.id,
             role: row.role,
@@ -433,7 +433,63 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
     },
     async $transaction<T>(fn: (tx: AuthDb) => Promise<T>, options?: unknown) {
       void options;
-      return fn(db as unknown as AuthDb);
+      const snapMembers = new Map(
+        [...members.entries()].map(([key, row]) => [key, { ...row }] as const),
+      );
+      const snapSessions = new Map(
+        [...sessions.entries()].map(([key, row]) => [key, { ...row }] as const),
+      );
+      const snapRateLimit = new Map(
+        [...rateLimitRows.entries()].map(([key, row]) => [key, { ...row }] as const),
+      );
+      const pendingAudits: Array<Record<string, unknown>> = [];
+      const pendingAuditIp: typeof auditIpRows = [];
+
+      const txAuditLog = {
+        async create({
+          data,
+          select,
+        }: {
+          data: Record<string, unknown>;
+          select?: { id: boolean };
+        }) {
+          const id = nextId('audit');
+          pendingAudits.push({ ...data, id, at: data.at ?? now() });
+          if (select?.id) return { id };
+          return { id };
+        },
+      };
+      const txAuditIp = {
+        async create({ data }: { data: { auditId: string; ipHmac: string; keyVer: number; at: Date } }) {
+          pendingAuditIp.push({ ...data });
+          return data;
+        },
+      };
+
+      const tx = {
+        ...db,
+        member: db.member,
+        session: db.session,
+        auditLog: txAuditLog,
+        auditIp: txAuditIp,
+      };
+
+      try {
+        const result = await fn(tx as unknown as AuthDb);
+        audits.push(...pendingAudits);
+        auditIpRows.push(...pendingAuditIp);
+        return result;
+      } catch (error) {
+        members.clear();
+        for (const [key, row] of snapMembers) members.set(key, row);
+        sessions.clear();
+        for (const [key, row] of snapSessions) sessions.set(key, row);
+        rateLimitRows.clear();
+        for (const [key, row] of snapRateLimit) rateLimitRows.set(key, row);
+        void pendingAudits;
+        void pendingAuditIp;
+        throw error;
+      }
     },
   };
 

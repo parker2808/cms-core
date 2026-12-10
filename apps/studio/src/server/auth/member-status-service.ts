@@ -30,7 +30,7 @@ export async function setMemberStatus(
       throw new Error('member not found');
     }
 
-    if (status === 'disabled') {
+    if (status === 'disabled' || status === 'active') {
       await testHooks.awaitRaceBarrier?.();
       const lockedOwners = await readLockedActiveOwnersForUpdate(tx, {
         usePlainRosterForTests: testHooks.usePlainRosterForTests,
@@ -39,12 +39,14 @@ export async function setMemberStatus(
       if (!fresh) {
         throw new Error('member not found');
       }
-      if (fresh.role === 'owner') {
-        const inputs: OwnerCountInput[] = lockedOwners.map((row) => ({
-          memberId: row.id,
-          role: row.role === 'owner' ? 'owner' : 'member',
-          status: row.status === 'active' ? 'active' : 'disabled',
-        }));
+      if (status === 'disabled' && fresh.role === 'owner') {
+        const inputs: OwnerCountInput[] = lockedOwners
+          .filter((row) => row.status === 'active')
+          .map((row) => ({
+            memberId: row.id,
+            role: row.role === 'owner' ? 'owner' : 'member',
+            status: row.status === 'active' ? 'active' : 'disabled',
+          }));
         if (wouldRemoveLastActiveOwner(inputs, memberId)) {
           throw new Error('cannot disable the last active owner');
         }

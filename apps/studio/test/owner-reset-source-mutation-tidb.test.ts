@@ -32,6 +32,16 @@ function mutateSignInAppendNoTx(sandbox: StudioSandbox) {
   writeFileSync(abs, source.replace(anchor, `          undefined,\n        );`));
 }
 
+function mutateMemberStatusAppendNoTx(sandbox: StudioSandbox) {
+  const rel = 'src/server/auth/member-status-service.ts';
+  const abs = join(sandbox.studioDir, rel);
+  const source = readFileSync(abs, 'utf8');
+  const anchor = `      tx,
+    );`;
+  if (!source.includes(anchor)) throw new Error('member status append tx anchor missing');
+  writeFileSync(abs, source.replace(anchor, `      undefined,\n    );`));
+}
+
 function mutateSignInPolicyNoTransaction(sandbox: StudioSandbox) {
   const rel = 'src/server/auth/sign-in-policy.ts';
   const abs = join(sandbox.studioDir, rel);
@@ -91,7 +101,7 @@ function mutateOwnerLockPlainRead(sandbox: StudioSandbox) {
   return tx.$queryRaw<LockedOwnerRow[]>\`
     SELECT id, role, status, userId
     FROM Member
-    WHERE role = \${'owner'} AND status = \${'active'}
+    WHERE role = \${'owner'}
     ORDER BY id
     FOR UPDATE\`;`;
   if (!source.includes(anchor)) throw new Error('lock anchor missing');
@@ -125,6 +135,59 @@ function isAcceptableOwnerDisableReject(reason: unknown): boolean {
   }
   return false;
 }
+
+test(
+  'mutation: setMemberStatus append without tx breaks rollback proof on TiDB',
+  { timeout: TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for owner reset mutation tests');
+      return;
+    }
+
+    const sandbox = createStudioLintSandbox();
+    copyAuthMutationTree(sandbox);
+    mutateMemberStatusAppendNoTx(sandbox);
+    const { disableMember } = await importSandboxModule<
+      typeof import('../src/server/auth/member-status-service.ts')
+    >(sandbox, 'src/server/auth/member-status-service.ts');
+
+    const db = createDb({ url: tidbUrl });
+    const ownerAGithubId = `${Date.now()}05`.slice(0, 20);
+    const targetGithubId = `${Date.now()}06`.slice(0, 20);
+    await db.member.create({
+      data: { githubId: ownerAGithubId, login: 'oa', role: 'owner', status: 'active' },
+    });
+    const target = await db.member.create({
+      data: { githubId: targetGithubId, login: 'tgt', role: 'member', status: 'active' },
+    });
+    const ownerA = await db.member.findUnique({ where: { githubId: ownerAGithubId } });
+
+    try {
+      await assert.rejects(
+        () =>
+          disableMember(db, target!.id, ownerA!.id, new Date(), {
+            memberStatusFailAfterAuditAppend: async () => {
+              throw new Error('injected');
+            },
+          }),
+        /injected/,
+      );
+      assert.equal(
+        await db.auditLog.count({ where: { action: 'member.disable', targetId: target!.id } }),
+        1,
+        'mutant must persist member.disable audit outside rolled-back tx',
+      );
+    } finally {
+      sandbox.cleanup();
+      await db.member
+        .deleteMany({ where: { githubId: { in: [ownerAGithubId, targetGithubId] } } })
+        .catch(() => undefined);
+      await db.$disconnect();
+    }
+  },
+);
 
 test(
   'mutation: append audit without tx breaks P1-a rollback proof on TiDB',
@@ -273,7 +336,7 @@ test(
 );
 
 test(
-  'mutation: owner reset without lock or demotion breaks env-owner P1-b race on TiDB',
+  'mutation: plain roster lock fails disabled-owner re-enable interleave on TiDB',
   { timeout: TIMEOUT_MS },
   async (t) => {
     if (!tidbUrl) {
@@ -285,6 +348,101 @@ test(
     const sandbox = createStudioLintSandbox();
     copyAuthMutationTree(sandbox);
     mutateSignInPolicyNoResetLock(sandbox);
+    const { runOwnerRecoveryAndAllowlist } = await importSandboxModule<
+      typeof import('../src/server/auth/sign-in-policy.ts')
+    >(sandbox, 'src/server/auth/sign-in-policy.ts');
+    const { setMemberStatus } = await importSandboxModule<
+      typeof import('../src/server/auth/member-status-service.ts')
+    >(sandbox, 'src/server/auth/member-status-service.ts');
+
+    const db = createDb({ url: tidbUrl });
+    const envGithubId = `${Date.now()}01`.slice(0, 20);
+    const ownerAGithubId = `${Date.now()}02`.slice(0, 20);
+    const ownerYGithubId = `${Date.now()}03`.slice(0, 20);
+    const userEnv = await db.user.create({ data: { name: 'Env' } });
+    const userA = await db.user.create({ data: { name: 'A' } });
+    const userY = await db.user.create({ data: { name: 'Y' } });
+    await db.member.create({
+      data: {
+        githubId: envGithubId,
+        login: 'env',
+        role: 'owner',
+        status: 'active',
+        userId: userEnv.id,
+      },
+    });
+    await db.member.create({
+      data: {
+        githubId: ownerAGithubId,
+        login: 'oa',
+        role: 'owner',
+        status: 'active',
+        userId: userA.id,
+      },
+    });
+    const ownerY = await db.member.create({
+      data: {
+        githubId: ownerYGithubId,
+        login: 'oy',
+        role: 'owner',
+        status: 'disabled',
+        userId: userY.id,
+        disabledAt: new Date(),
+      },
+    });
+    const enableClient = createDb({ url: tidbUrl });
+
+    try {
+      await runOwnerRecoveryAndAllowlist(
+        db,
+        { ownerGithubId: envGithubId, ownerReset: true },
+        envGithubId,
+        'env',
+        new Date(),
+        {
+          ownerResetBarrierSideEffect: async () => {
+            await setMemberStatus(enableClient, ownerY.id, 'active', null);
+            await enableClient.$disconnect();
+          },
+        },
+      );
+      const activeOwners = await db.member.count({
+        where: { role: 'owner', status: 'active' },
+      });
+      const refreshedY = await db.member.findUnique({ where: { id: ownerY.id } });
+      const mutantSurvived =
+        activeOwners > 1 ||
+        (refreshedY?.role === 'owner' && refreshedY.status === 'active');
+      assert.ok(
+        mutantSurvived,
+        'plain roster mutant must leave extra active owners when disabled owner is re-enabled at barrier',
+      );
+    } finally {
+      sandbox.cleanup();
+      await db.auditLog.deleteMany({ where: { action: 'member.owner.reset' } }).catch(() => undefined);
+      await db.member
+        .deleteMany({ where: { githubId: { in: [envGithubId, ownerAGithubId, ownerYGithubId] } } })
+        .catch(() => undefined);
+      await db.user
+        .deleteMany({ where: { id: { in: [userEnv.id, userA.id, userY.id] } } })
+        .catch(() => undefined);
+      await db.$disconnect();
+    }
+  },
+);
+
+test(
+  'mutation: skip demotion only breaks env-owner P1-b race on TiDB',
+  { timeout: TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for owner reset mutation tests');
+      return;
+    }
+
+    const sandbox = createStudioLintSandbox();
+    copyAuthMutationTree(sandbox);
     mutateSignInPolicySkipResetDemotion(sandbox);
     const { runOwnerRecoveryAndAllowlist } = await importSandboxModule<
       typeof import('../src/server/auth/sign-in-policy.ts')
@@ -293,82 +451,56 @@ test(
       typeof import('../src/server/auth/member-status-service.ts')
     >(sandbox, 'src/server/auth/member-status-service.ts');
 
-    let badIterations = 0;
-    for (let iteration = 0; iteration < 120; iteration += 1) {
-      const raceBarrier = createIterationBarrier(2);
-      const db = createDb({ url: tidbUrl });
-      const ownerAId = `${Date.now()}${iteration}01`.slice(0, 20);
-      const envOwnerId = `${Date.now()}${iteration}02`.slice(0, 20);
-      const userA = await db.user.create({ data: { name: 'A' } });
-      const userB = await db.user.create({ data: { name: 'B' } });
-      const ownerA = await db.member.create({
-        data: {
-          githubId: ownerAId,
-          login: `a-${iteration}`,
-          role: 'owner',
-          status: 'active',
-          userId: userA.id,
-        },
-      });
-      const envOwner = await db.member.create({
-        data: {
-          githubId: envOwnerId,
-          login: `e-${iteration}`,
-          role: 'owner',
-          status: 'active',
-          userId: userB.id,
-        },
-      });
-
-      const clientDisable = createDb({ url: tidbUrl });
-      const clientReset = createDb({ url: tidbUrl });
-      const swapOrder = iteration % 2 === 1;
-      const disableCall = () =>
+    const raceBarrier = createIterationBarrier(2);
+    const db = createDb({ url: tidbUrl });
+    const ownerAId = `${Date.now()}11`.slice(0, 20);
+    const envOwnerId = `${Date.now()}12`.slice(0, 20);
+    const userA = await db.user.create({ data: { name: 'A' } });
+    const userB = await db.user.create({ data: { name: 'B' } });
+    const ownerA = await db.member.create({
+      data: {
+        githubId: ownerAId,
+        login: 'a',
+        role: 'owner',
+        status: 'active',
+        userId: userA.id,
+      },
+    });
+    const envOwner = await db.member.create({
+      data: {
+        githubId: envOwnerId,
+        login: 'e',
+        role: 'owner',
+        status: 'active',
+        userId: userB.id,
+      },
+    });
+    const clientDisable = createDb({ url: tidbUrl });
+    const clientReset = createDb({ url: tidbUrl });
+    try {
+      await Promise.allSettled([
         disableMember(clientDisable, envOwner.id, ownerA.id, new Date(), {
           awaitRaceBarrier: raceBarrier,
-        }).finally(() => clientDisable.$disconnect());
-      const resetCall = () =>
+        }).finally(() => clientDisable.$disconnect()),
         runOwnerRecoveryAndAllowlist(
           clientReset,
           { ownerGithubId: envOwnerId, ownerReset: true },
           envOwnerId,
-          `e-${iteration}`,
+          'e',
           new Date(),
           { awaitRaceBarrier: raceBarrier },
-        ).finally(() => clientReset.$disconnect());
-      const results = await Promise.allSettled(
-        swapOrder ? [resetCall(), disableCall()] : [disableCall(), resetCall()],
-      );
-
-      const activeOwners = await db.member.count({
-        where: { role: 'owner', status: 'active' },
-      });
-      const envMember = await db.member.findUnique({ where: { githubId: envOwnerId } });
-      const peerA = await db.member.findUnique({ where: { githubId: ownerAId } });
-      const resetIndex = swapOrder ? 0 : 1;
-      const resetResult = results[resetIndex]!;
-      const strictPass =
-        activeOwners >= 1 &&
-        (resetResult.status !== 'fulfilled' ||
-          (activeOwners === 1 &&
-            envMember?.role === 'owner' &&
-            envMember.status === 'active' &&
-            peerA?.status === 'disabled'));
-      if (!strictPass) {
-        badIterations += 1;
-      }
-
+        ).finally(() => clientReset.$disconnect()),
+      ]);
+      const peerA = await db.member.findUnique({ where: { id: ownerA.id } });
+      assert.equal(peerA?.status, 'active', 'skip demotion mutant must leave peer owner active');
+      void envOwner;
       void ownerA;
+    } finally {
+      sandbox.cleanup();
       await db.member.deleteMany({ where: { githubId: { in: [ownerAId, envOwnerId] } } });
       await db.user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
       await db.$disconnect();
     }
-
-    sandbox.cleanup();
-    assert.ok(
-      badIterations >= 1,
-      `mutant reset lock removal must break P1-b (bad iterations ${badIterations}/120)`,
-    );
   },
 );
 

@@ -20,7 +20,8 @@ export function isVercelRuntime(env: ClientIpEnv = { vercel: process.env.VERCEL 
 }
 
 /**
- * Returns normalized IP only on Vercel; null locally and in tests (P2-R54).
+ * Returns a single client IP only on Vercel. Rejects list-shaped header values (comma-separated).
+ * Null locally and in tests (P2-R54).
  */
 export function getClientIp(
   request: NextRequest | undefined,
@@ -30,7 +31,6 @@ export function getClientIp(
     return null;
   }
   const raw = request?.headers.get(VERCEL_TRUSTED_CLIENT_IP_HEADER)?.trim();
-  if (!raw) return null;
-  const first = raw.split(',')[0]?.trim();
-  return first && first.length > 0 ? first : null;
+  if (!raw || raw.includes(',')) return null;
+  return raw.length > 0 ? raw : null;
 }

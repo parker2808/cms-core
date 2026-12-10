@@ -51,10 +51,14 @@ export async function runOwnerRecoveryAndAllowlist(
 
       if (env.ownerReset) {
         await testHooks.awaitRaceBarrier?.();
+        await testHooks.ownerResetBarrierSideEffect?.();
         const lockedOwners = await lockActiveOwnerRowsForUpdate(tx, {
           usePlainRosterForTests: testHooks.usePlainRosterForTests,
         });
-        const otherOwners = lockedOwners.filter((row) => row.id !== existing?.id);
+        await testHooks.ownerResetAfterOwnerLock?.();
+        const otherOwners = lockedOwners.filter(
+          (row) => row.id !== existing?.id && row.status === 'active',
+        );
         const ownerUserIds = otherOwners
           .map((row) => row.userId)
           .filter((id): id is string => id != null);

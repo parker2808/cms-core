@@ -17,6 +17,9 @@ export function normalizeIpForAudit(raw: string): string | null {
     if (/^\d+\.\d+\.\d+\.\d+:\d+$/.test(trimmed)) {
       return null;
     }
+    if (trimmed === ':::' || /^:::/.test(trimmed) || /:::$/.test(trimmed) || /\d:::/.test(trimmed)) {
+      return null;
+    }
     return normalizeIpv6(trimmed);
   }
 
@@ -49,7 +52,7 @@ function parseCanonicalIpv4(value: string): string | null {
 /** Returns null when mapped but invalid, undefined when not IPv4-mapped. */
 function tryIpv4MappedIpv6(value: string): string | null | undefined {
   const lower = value.toLowerCase();
-  const tailMatch = /^.*::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(lower);
+  const tailMatch = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(lower);
   if (tailMatch) {
     return parseCanonicalIpv4(tailMatch[1]!);
   }

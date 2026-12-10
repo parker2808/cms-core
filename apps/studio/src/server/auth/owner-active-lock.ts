@@ -8,37 +8,45 @@ export type LockedOwnerRow = {
 };
 
 export type OwnerLockReadOptions = {
-  /** Integration mutation checks only: plain findMany roster (must fail TiDB race). */
+  /** Integration mutation checks only: plain active roster without FOR UPDATE (must fail TiDB proofs). */
   usePlainRosterForTests?: boolean;
 };
 
 /**
- * Pessimistic read of active owners (CURRENT rows after lock wait). Use this result for
- * last-owner checks and owner reset demotions, not a separate snapshot findMany.
+ * Pessimistic lock on every Member row with role owner (any status). Use returned rows for
+ * demotion only when status is active; the lock blocks concurrent enable of disabled owners.
  */
-export async function readLockedActiveOwnersForUpdate(
+export async function readLockedOwnerRoleRowsForUpdate(
   tx: AuthDb,
   options: OwnerLockReadOptions = {},
 ): Promise<LockedOwnerRow[]> {
   if (options.usePlainRosterForTests) {
     const roster = await tx.member.findMany({
+      where: { role: 'owner' },
       select: { id: true, role: true, status: true, userId: true },
     });
-    return roster.filter((row) => row.role === 'owner' && row.status === 'active');
+    return roster.filter((row) => row.status === 'active');
   }
   await tx.$executeRaw`SET SESSION tidb_txn_mode = 'pessimistic'`;
   return tx.$queryRaw<LockedOwnerRow[]>`
     SELECT id, role, status, userId
     FROM Member
-    WHERE role = ${'owner'} AND status = ${'active'}
+    WHERE role = ${'owner'}
     ORDER BY id
     FOR UPDATE`;
 }
 
-/** Used before STUDIO_OWNER_RESET demotions (same lock as owner disable). */
+/** @deprecated alias for readLockedOwnerRoleRowsForUpdate */
+export async function readLockedActiveOwnersForUpdate(
+  tx: AuthDb,
+  options: OwnerLockReadOptions = {},
+): Promise<LockedOwnerRow[]> {
+  return readLockedOwnerRoleRowsForUpdate(tx, options);
+}
+
 export async function lockActiveOwnerRowsForUpdate(
   tx: AuthDb,
   options?: OwnerLockReadOptions,
 ): Promise<LockedOwnerRow[]> {
-  return readLockedActiveOwnersForUpdate(tx, options);
+  return readLockedOwnerRoleRowsForUpdate(tx, options);
 }

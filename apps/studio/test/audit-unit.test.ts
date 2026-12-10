@@ -43,6 +43,27 @@ test('member.owner.reset requires disabledOwners meta', () => {
 test('validateAuditMeta rejects non-plain meta values', () => {
   assert.throws(() => validateAuditMeta('auth.login.denied', new Date()), /plain object/);
   assert.throws(() => validateAuditMeta('settings.change', ['key']), /plain object/);
+  assert.throws(() => validateAuditMeta('auth.login.denied', new Map()), /plain object/);
+  class Box {
+    reason = 'x';
+  }
+  assert.throws(() => validateAuditMeta('auth.login.denied', new Box()), /plain object/);
+});
+
+test('validateAuditMeta byte limit boundary (P2-R47)', () => {
+  let reason = 'x';
+  while (Buffer.byteLength(JSON.stringify({ reason }), 'utf8') < AUDIT_META_MAX_BYTES) {
+    reason += 'x';
+  }
+  while (Buffer.byteLength(JSON.stringify({ reason }), 'utf8') > AUDIT_META_MAX_BYTES) {
+    reason = reason.slice(0, -1);
+  }
+  assert.equal(Buffer.byteLength(JSON.stringify({ reason }), 'utf8'), AUDIT_META_MAX_BYTES);
+  validateAuditMeta('auth.login.denied', { reason });
+  assert.throws(
+    () => validateAuditMeta('auth.login.denied', { reason: `${reason}x` }),
+    /exceeds/,
+  );
 });
 
 test('IPv4 canonicalization and rejection (P2-R53)', () => {
@@ -51,6 +72,12 @@ test('IPv4 canonicalization and rejection (P2-R53)', () => {
   assert.equal(normalizeIpForAudit('1.2.3.'), null);
   assert.equal(normalizeIpForAudit('1.02.3.4'), null);
   assert.equal(normalizeIpForAudit('203.0.113.5:443'), null);
+});
+
+test('IPv6 rejects triple-colon and embedded junk before mapped IPv4', () => {
+  assert.equal(normalizeIpForAudit(':::'), null);
+  assert.equal(normalizeIpForAudit('1:::2'), null);
+  assert.equal(normalizeIpForAudit('junk::ffff:1.2.3.4'), null);
 });
 
 test('IPv6 truncation and rejection (P2-R53)', () => {
@@ -131,6 +158,13 @@ test('getClientIp on Vercel uses trusted header only (P2-R54)', () => {
     headers: { get: (name: string) => headerMap.get(name) ?? null },
   } as Parameters<typeof getClientIp>[0];
   assert.equal(getClientIp(req, { vercel: '1' }), '203.0.113.5');
+  const listReq = {
+    headers: {
+      get: (name: string) =>
+        name === VERCEL_TRUSTED_CLIENT_IP_HEADER ? '203.0.113.5, 198.51.100.1' : null,
+    },
+  } as Parameters<typeof getClientIp>[0];
+  assert.equal(getClientIp(listReq, { vercel: '1' }), null, 'comma-separated lists are rejected');
   assert.equal(getClientIp(req, {}), null);
   assert.equal(getClientIp(undefined, { vercel: '1' }), null);
 });

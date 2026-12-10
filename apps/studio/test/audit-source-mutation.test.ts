@@ -33,7 +33,25 @@ test('mutation: rate limit DB write below threshold breaks unit proof', async ()
   sandbox.cleanup();
 });
 
-test('mutation: append audit outside transaction breaks TiDB rollback proof', async () => {
+test('fake transaction rolls back audit rows on throw (real repository)', async () => {
+  const db = createAuthTestDb(() => new Date('2026-06-01T12:00:00.000Z'));
+  const { appendAuditLog } = await import('../src/server/audit/audit-repository.ts');
+  await assert.rejects(
+    () =>
+      db.$transaction(async (tx) => {
+        await appendAuditLog(
+          db,
+          { action: 'auth.login.denied', outcome: 'denied', meta: { reason: 'x' } },
+          tx as never,
+        );
+        throw new Error('rollback');
+      }),
+    /rollback/,
+  );
+  assert.equal(db.__audits.length, 0);
+});
+
+test('mutation: append audit outside transaction leaves row after rollback', async () => {
   const sandbox = createStudioLintSandbox();
   copyAuthMutationTree(sandbox);
   const abs = join(sandbox.studioDir, 'src/server/audit/audit-repository.ts');
@@ -48,13 +66,10 @@ test('mutation: append audit outside transaction breaks TiDB rollback proof', as
   await assert.rejects(
     () =>
       db.$transaction(async (tx) => {
-        await tx.member.create({
-          data: { githubId: '9', login: 'x', role: 'member', status: 'active' },
-        });
         await mod.appendAuditLog(
           db,
           { action: 'auth.login.denied', outcome: 'denied', meta: { reason: 'x' } },
-          tx,
+          tx as never,
         );
         throw new Error('rollback');
       }),

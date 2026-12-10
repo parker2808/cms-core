@@ -11,14 +11,29 @@ const AUTH_SESSION_SCOPE = [
   'src/server/ratelimit/**/*.{ts,tsx}',
 ];
 
+const AUDIT_WIDE_SCOPE = ['app/**/*.{ts,tsx}', 'src/**/*.{ts,tsx}'];
+
+const AUDIT_WIDE_IGNORES = [
+  'src/generated/**',
+  'app/api/auth/**',
+  'src/server/auth/**',
+  'src/server/db/**',
+  'src/server/audit/**',
+  'src/server/ratelimit/**',
+];
+
 const AUDIT_APPEND_ONLY_MESSAGE =
   'AuditLog and AuditIp are append-only in application code; use audit-repository append and retention helpers.';
+
+const RAW_SQL_MESSAGE =
+  'Raw SQL must not touch AuditLog, AuditIp, or RateLimitBucket (use approved helpers only).';
 
 const NO_STDIO_OR_CONSOLE_MESSAGE =
   'Auth and session paths must not use console or direct process stdio (use structured-log outside these paths).';
 
 const AUDIT_LOG_IP_MODEL = /^(auditLog|auditIp)$/;
 const RATE_LIMIT_MODEL = /^rateLimitBucket$/;
+const DB_HANDLE_NAMES = /^(db|tx|client)$/;
 
 const STDIO_SYNTAX_SELECTORS = [
   {
@@ -71,7 +86,7 @@ const STDIO_SYNTAX_SELECTORS = [
   },
 ];
 
-const AUDIT_MUTATION_OPS = /^(update|updateMany|delete|deleteMany|upsert|create)$/;
+const AUDIT_MUTATION_OPS = /^(update|updateMany|delete|deleteMany|upsert|create|createMany)$/;
 
 function auditCallSelectors(modelPattern, opsPattern, message = AUDIT_APPEND_ONLY_MESSAGE) {
   return [
@@ -94,16 +109,43 @@ function auditCallSelectors(modelPattern, opsPattern, message = AUDIT_APPEND_ONL
   ];
 }
 
+const AUDIT_COMPUTED_CALL_GUARDS = [
+  {
+    selector: `CallExpression[callee.property.name=${AUDIT_MUTATION_OPS}][callee.object.object.name=${DB_HANDLE_NAMES}][callee.object.computed=true]`,
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector: `CallExpression[callee.property.name=${AUDIT_MUTATION_OPS}][callee.object.computed=true][callee.object.property.type="Identifier"]`,
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector: `CallExpression[callee.computed=true][callee.object.property.name=/^(auditLog|auditIp|rateLimitBucket)$/]`,
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector: `CallExpression[callee.computed=true][callee.object.type="MemberExpression"][callee.object.property.name=/^(auditLog|auditIp|rateLimitBucket)$/]`,
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+];
+
 const AUDIT_ALIAS_GUARDS = [
   {
-    selector:
-      'VariableDeclarator > MemberExpression[object.name="db"][property.name=/^(auditLog|auditIp)$/]',
+    selector: `VariableDeclarator > MemberExpression[object.name=${DB_HANDLE_NAMES}][property.name=/^(auditLog|auditIp|rateLimitBucket)$/]`,
     message: AUDIT_APPEND_ONLY_MESSAGE,
   },
   {
     selector:
-      'VariableDeclarator[id.type="ObjectPattern"] > Property[key.name=/^(auditLog|auditIp)$/]',
+      'VariableDeclarator[id.type="ObjectPattern"] > Property[key.name=/^(auditLog|auditIp|rateLimitBucket)$/]',
     message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector:
+      'VariableDeclarator > MemberExpression[object.property.name=/^(auditLog|auditIp|rateLimitBucket)$/][property.name=/^(update|updateMany|delete|deleteMany|upsert|create|createMany)$/]',
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector: `VariableDeclarator[id.type="ObjectPattern"] > Property[key.name=/^\\$(executeRaw|queryRaw|executeRawUnsafe|queryRawUnsafe)$/]`,
+    message: RAW_SQL_MESSAGE,
   },
 ];
 
@@ -114,27 +156,74 @@ const AUDIT_PRISMA_EXTENDS = [
   },
   {
     selector: 'CallExpression[callee.property.name="$executeRawUnsafe"]',
-    message: AUDIT_APPEND_ONLY_MESSAGE,
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.property.name="$queryRawUnsafe"]',
+    message: RAW_SQL_MESSAGE,
+  },
+];
+
+const RAW_SQL_SCOPED_BAN = [
+  {
+    selector: 'TaggedTemplateExpression[tag.property.name="$executeRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'TaggedTemplateExpression[tag.property.name="$queryRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'TaggedTemplateExpression[tag.name="$executeRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'TaggedTemplateExpression[tag.name="$queryRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'CallExpression[callee.type="Identifier"][callee.name="$executeRaw"]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'CallExpression[callee.type="Identifier"][callee.name="$queryRaw"]',
+    message: RAW_SQL_MESSAGE,
   },
 ];
 
 const AUDIT_LOG_IP_GUARDS = [
   ...auditCallSelectors(AUDIT_LOG_IP_MODEL, AUDIT_MUTATION_OPS),
   ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
+  ...AUDIT_COMPUTED_CALL_GUARDS,
   ...AUDIT_ALIAS_GUARDS,
   ...AUDIT_PRISMA_EXTENDS,
+  ...RAW_SQL_SCOPED_BAN,
+];
+
+const AUDIT_WIDE_MODEL_GUARDS = [
+  ...auditCallSelectors(AUDIT_LOG_IP_MODEL, AUDIT_MUTATION_OPS),
+  ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
+  ...AUDIT_COMPUTED_CALL_GUARDS,
+  ...AUDIT_ALIAS_GUARDS,
+  ...AUDIT_PRISMA_EXTENDS.filter((rule) => rule.selector.includes('$extends')),
 ];
 
 const AUDIT_LOG_IP_NO_CREATE = [
-  ...auditCallSelectors(AUDIT_LOG_IP_MODEL, /^(update|updateMany|delete|deleteMany|upsert)$/),
+  ...auditCallSelectors(AUDIT_LOG_IP_MODEL, /^(update|updateMany|delete|deleteMany|upsert|createMany)$/),
   ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
+  ...AUDIT_COMPUTED_CALL_GUARDS,
+  ...AUDIT_ALIAS_GUARDS,
   ...AUDIT_PRISMA_EXTENDS,
 ];
 
 const AUDIT_RETENTION_GUARDS = [
   ...auditCallSelectors('auditLog', AUDIT_MUTATION_OPS),
-  ...auditCallSelectors('auditIp', /^(update|delete|upsert|create)$/),
+  ...auditCallSelectors('auditIp', /^(update|delete|upsert|create|createMany)$/),
+  ...AUDIT_ALIAS_GUARDS,
   ...AUDIT_PRISMA_EXTENDS,
+  ...RAW_SQL_SCOPED_BAN,
 ];
 
 const SCOPED_NO_RESTRICTED_SYNTAX = [...STDIO_SYNTAX_SELECTORS, ...AUDIT_LOG_IP_GUARDS];
@@ -186,9 +275,17 @@ const SCOPED_STDIO_RULES = {
 /** Rate limit service may upsert/deleteMany RateLimitBucket only. */
 const RATE_LIMIT_SERVICE_GUARDS = [
   ...auditCallSelectors(AUDIT_LOG_IP_MODEL, AUDIT_MUTATION_OPS),
-  ...auditCallSelectors(RATE_LIMIT_MODEL, /^(update|updateMany|delete|create)$/),
+  ...auditCallSelectors(RATE_LIMIT_MODEL, /^(update|updateMany|delete|create|createMany)$/),
+  ...AUDIT_ALIAS_GUARDS,
   ...AUDIT_PRISMA_EXTENDS,
+  ...RAW_SQL_SCOPED_BAN,
   ...STDIO_SYNTAX_SELECTORS,
+];
+
+const OWNER_LOCK_GUARDS = [
+  ...auditCallSelectors(AUDIT_LOG_IP_MODEL, AUDIT_MUTATION_OPS),
+  ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
+  ...AUDIT_ALIAS_GUARDS,
 ];
 
 export default tseslint.config(
@@ -215,6 +312,12 @@ export default tseslint.config(
   },
   {
     files: AUTH_SESSION_SCOPE,
+    ignores: [
+      'src/server/auth/owner-active-lock.ts',
+      'src/server/audit/audit-repository.ts',
+      'src/server/audit/audit-ip-retention.ts',
+      'src/server/ratelimit/rate-limit-bucket.ts',
+    ],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
@@ -222,11 +325,32 @@ export default tseslint.config(
     },
   },
   {
+    files: AUDIT_WIDE_SCOPE,
+    ignores: AUDIT_WIDE_IGNORES,
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      'no-restricted-syntax': ['error', ...AUDIT_WIDE_MODEL_GUARDS],
+    },
+  },
+  {
+    files: ['src/server/auth/owner-active-lock.ts'],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...STDIO_SYNTAX_SELECTORS, ...OWNER_LOCK_GUARDS],
+    },
+  },
+  {
     files: ['src/server/audit/audit-repository.ts'],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
-      'no-restricted-syntax': ['error', ...STDIO_SYNTAX_SELECTORS, ...AUDIT_LOG_IP_NO_CREATE],
+      'no-restricted-syntax': [
+        'error',
+        ...STDIO_SYNTAX_SELECTORS,
+        ...AUDIT_LOG_IP_NO_CREATE,
+        ...RAW_SQL_SCOPED_BAN,
+      ],
     },
   },
   {
@@ -234,7 +358,11 @@ export default tseslint.config(
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
-      'no-restricted-syntax': ['error', ...STDIO_SYNTAX_SELECTORS, ...AUDIT_RETENTION_GUARDS],
+      'no-restricted-syntax': [
+        'error',
+        ...STDIO_SYNTAX_SELECTORS,
+        ...AUDIT_RETENTION_GUARDS,
+      ],
     },
   },
   {
