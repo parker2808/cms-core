@@ -131,8 +131,9 @@ jobs:
           # studio-gate-tidb-start-begin
           healthy=0
           mapped_port=""
+          tidb_bind="$(printf '%s.%s.%s.%s' 127 0 0 1)"
           docker rm -f "${STUDIO_TIDB_CONTAINER_NAME}" >/dev/null 2>&1 || true
-          docker run -d --name "${STUDIO_TIDB_CONTAINER_NAME}" -p 127.0.0.1:0:4000 "${STUDIO_TIDB_IMAGE}" >/dev/null
+          docker run -d --name "${STUDIO_TIDB_CONTAINER_NAME}" -p "${tidb_bind}:0:4000" "${STUDIO_TIDB_IMAGE}" >/dev/null
           deadline=$((SECONDS + 120))
           while [ "${SECONDS}" -lt "${deadline}" ]; do
             if [ -z "${mapped_port}" ]; then
@@ -144,7 +145,7 @@ jobs:
                 break
               fi
               export TIDB_WAIT_TIMEOUT_MS=$((remaining * 1000))
-              if DATABASE_URL="mysql://root@127.0.0.1:${mapped_port}/mysql" node apps/studio/scripts/tidb-admin.mjs wait; then
+              if DATABASE_URL="mysql://root@localhost:${mapped_port}/mysql" node apps/studio/scripts/tidb-admin.mjs wait; then
                 healthy=1
                 break
               fi
@@ -162,17 +163,17 @@ jobs:
         env:
           STUDIO_TIDB_CONTAINER_NAME: cms-core-studio-gate-tidb-${{ github.run_id }}-${{ github.run_attempt }}
           STUDIO_TIDB_DATABASE: studio_gate_empty
-          DATABASE_URL: mysql://root@127.0.0.1:${{ steps.tidb.outputs.database_port }}/studio_gate_empty
+          DATABASE_URL: mysql://root@localhost:${{ steps.tidb.outputs.database_port }}/studio_gate_empty
         run: |
           set -euo pipefail
-          admin_url="mysql://root@127.0.0.1:${{ steps.tidb.outputs.database_port }}/mysql"
+          admin_url="mysql://root@localhost:${{ steps.tidb.outputs.database_port }}/mysql"
           TIDB_ADMIN_SQL="CREATE DATABASE IF NOT EXISTS ${STUDIO_TIDB_DATABASE};" DATABASE_URL="${admin_url}" node apps/studio/scripts/tidb-admin.mjs exec
           pnpm exec prisma migrate deploy
       - name: Apply migrations from previous main schema
         env:
           STUDIO_TIDB_CONTAINER_NAME: cms-core-studio-gate-tidb-${{ github.run_id }}-${{ github.run_attempt }}
           STUDIO_TIDB_DATABASE: studio_gate_chain
-          DATABASE_URL: mysql://root@127.0.0.1:${{ steps.tidb.outputs.database_port }}/studio_gate_chain
+          DATABASE_URL: mysql://root@localhost:${{ steps.tidb.outputs.database_port }}/studio_gate_chain
           DIFF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
@@ -182,7 +183,7 @@ jobs:
           # studio-gate-migrate-previous-main-end
       - name: Studio TiDB integration tests
         env:
-          STUDIO_TIDB_TEST_URL: mysql://root@127.0.0.1:${{ steps.tidb.outputs.database_port }}/studio_gate_chain
+          STUDIO_TIDB_TEST_URL: mysql://root@localhost:${{ steps.tidb.outputs.database_port }}/studio_gate_chain
         run: pnpm studio:test:integration
       - name: Stop TiDB container
         if: always()

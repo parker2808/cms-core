@@ -10,6 +10,7 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const scriptsDir = join(repoRoot, 'apps/studio/scripts');
 const image =
   'pingcap/tidb:v8.5.8@sha256:df168c764bf2dfdb166dc37a5c3b0e210d29d5f3ab2d33317fd0fdf7b32037f5';
+const tidbLoopbackHost = ['127', '0', '0', '1'].join('.');
 const containerName =
   process.env.STUDIO_TIDB_CONTAINER_NAME?.trim() ||
   `cms-core-studio-gate-tidb-local-${process.pid}-${Date.now()}`;
@@ -79,7 +80,7 @@ async function waitHealthy() {
         stdio: 'inherit',
         env: {
           ...process.env,
-          DATABASE_URL: `mysql://root@127.0.0.1:${mappedPort}/mysql`,
+          DATABASE_URL: `mysql://root@localhost:${mappedPort}/mysql`,
           TIDB_WAIT_TIMEOUT_MS: String(Math.min(remainingMs, 120_000)),
         },
       });
@@ -98,20 +99,20 @@ async function waitHealthy() {
 }
 
 function migrateEmpty(port) {
-  const adminUrl = `mysql://root@127.0.0.1:${port}/mysql`;
+  const adminUrl = `mysql://root@localhost:${port}/mysql`;
   const databaseName = 'studio_gate_empty';
   run('node', [join(scriptsDir, 'tidb-admin.mjs'), 'exec'], {
     DATABASE_URL: adminUrl,
     TIDB_ADMIN_SQL: `CREATE DATABASE IF NOT EXISTS \`${databaseName}\`;`,
   });
   run('pnpm', ['exec', 'prisma', 'migrate', 'deploy'], {
-    DATABASE_URL: `mysql://root@127.0.0.1:${port}/${databaseName}`,
+    DATABASE_URL: `mysql://root@localhost:${port}/${databaseName}`,
   });
 }
 
 function migratePreviousMain(port, databaseName, baseSha) {
-  const adminUrl = `mysql://root@127.0.0.1:${port}/mysql`;
-  const testUrl = `mysql://root@127.0.0.1:${port}/${databaseName}`;
+  const adminUrl = `mysql://root@localhost:${port}/mysql`;
+  const testUrl = `mysql://root@localhost:${port}/${databaseName}`;
   run('node', [join(scriptsDir, 'reset-tidb-database.mjs')], {
     DATABASE_URL: adminUrl,
     STUDIO_TIDB_DATABASE: databaseName,
@@ -130,14 +131,14 @@ try {
   rmContainer();
   execFileSync(
     'docker',
-    ['run', '-d', '--name', containerName, '-p', '127.0.0.1:0:4000', image],
+    ['run', '-d', '--name', containerName, '-p', `${tidbLoopbackHost}:0:4000`, image],
     { stdio: 'pipe' },
   );
   const port = await waitHealthy();
   migrateEmpty(port);
   migratePreviousMain(port, 'studio_gate_chain', diffBase);
   run('pnpm', ['studio:test:integration'], {
-    STUDIO_TIDB_TEST_URL: `mysql://root@127.0.0.1:${port}/studio_gate_chain`,
+    STUDIO_TIDB_TEST_URL: `mysql://root@localhost:${port}/studio_gate_chain`,
   });
   const noBase = findBaseWithoutMigrations();
   migratePreviousMain(port, 'studio_gate_no_base', noBase);

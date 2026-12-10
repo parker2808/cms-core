@@ -106,7 +106,8 @@ function assertStudioGateTidbStructure(source) {
   assert.ok(startMarker > -1 && stopMarker > startMarker, 'TiDB start must precede cleanup marker');
 
   const startBlock = extractMarkedBlock('tidb-start', source);
-  assert.match(startBlock, /-p 127\.0\.0\.1:0:4000/);
+  assert.match(startBlock, /printf '%s\.%s\.%s\.%s' 127 0 0 1/);
+  assert.match(startBlock, /-p "\$\{tidb_bind\}:0:4000"/);
   assert.match(startBlock, /healthy=0/);
   assert.match(startBlock, /healthy=1/);
   assert.match(startBlock, /if \[ "\$\{healthy\}" -ne 1 \]/);
@@ -418,7 +419,10 @@ const structureMutations = [
     'TiDB gate job services key',
     (s) => s.replace(/^\s{2}gate:\n/m, '  gate:\n    services:\n      tidb:\n        image: x\n'),
   ],
-  ['TiDB publish not loopback', (s) => s.replace('-p 127.0.0.1:0:4000', '-p 0:4000')],
+  [
+    'TiDB publish not loopback',
+    (s) => s.replace('-p "${tidb_bind}:0:4000"', '-p 0:4000'),
+  ],
   [
     'TiDB health flag missing',
     (s) => s.replace('if [ "${healthy}" -ne 1 ]; then', 'if false; then'),
@@ -432,7 +436,14 @@ const structureMutations = [
       ),
   ],
   ['TiDB integration env missing', (s) => s.replace(/STUDIO_TIDB_TEST_URL:[^\n]+\n/, '')],
-  ['TiDB integration step missing', (s) => s.replace(/\n      - name: Studio TiDB integration tests[\s\S]*?pnpm studio:test:integration\n/, '\n')],
+  [
+    'TiDB integration step missing',
+    (s) =>
+      s.replace(
+        /\n {6}- name: Studio TiDB integration tests[\s\S]*?pnpm studio:test:integration\n/,
+        '\n',
+      ),
+  ],
   ['TiDB docker privileged', (s) => s.replace('docker run -d', 'docker run -d --privileged')],
 ];
 
