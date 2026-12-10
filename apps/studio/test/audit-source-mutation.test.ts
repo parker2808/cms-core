@@ -32,3 +32,34 @@ test('mutation: rate limit DB write below threshold breaks unit proof', async ()
   void RATE_LIMIT_FAILURE_THRESHOLD;
   sandbox.cleanup();
 });
+
+test('mutation: append audit outside transaction breaks TiDB rollback proof', async () => {
+  const sandbox = createStudioLintSandbox();
+  copyAuthMutationTree(sandbox);
+  const abs = join(sandbox.studioDir, 'src/server/audit/audit-repository.ts');
+  const source = readFileSync(abs, 'utf8');
+  writeFileSync(
+    abs,
+    source.replace('const client = tx ?? db;', 'const client = db; /* mutant: ignore tx */'),
+  );
+  const href = `${pathToFileURL(abs).href}?mut=${Date.now()}`;
+  const mod = (await import(href)) as typeof import('../src/server/audit/audit-repository.ts');
+  const db = createAuthTestDb(() => new Date('2026-06-01T12:00:00.000Z'));
+  await assert.rejects(
+    () =>
+      db.$transaction(async (tx) => {
+        await tx.member.create({
+          data: { githubId: '9', login: 'x', role: 'member', status: 'active' },
+        });
+        await mod.appendAuditLog(
+          db,
+          { action: 'auth.login.denied', outcome: 'denied', meta: { reason: 'x' } },
+          tx,
+        );
+        throw new Error('rollback');
+      }),
+    /rollback/,
+  );
+  assert.equal(db.__audits.length, 1, 'mutant must persist audit outside rolled-back tx');
+  sandbox.cleanup();
+});

@@ -184,9 +184,12 @@ test(
       assert.ok(row);
       assert.ok(row.count >= RATE_LIMIT_FAILURE_THRESHOLD);
       const expired = new Date(now.getTime() + RATE_LIMIT_WINDOW_MS + 1);
-      await recordRateLimitFailure(db, key, expired);
+      for (let i = 0; i < RATE_LIMIT_FAILURE_THRESHOLD; i += 1) {
+        await recordRateLimitFailure(db, key, expired);
+      }
       const rowAfter = await db.rateLimitBucket.findUnique({ where: { key } });
       assert.ok(rowAfter);
+      assert.equal(rowAfter.count, RATE_LIMIT_FAILURE_THRESHOLD);
     } finally {
       await db.rateLimitBucket.deleteMany({ where: { key } }).catch(() => undefined);
       await db.$disconnect();

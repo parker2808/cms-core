@@ -12,8 +12,6 @@ export const AUDIT_ACTIONS = [
   'member.role.change',
   'member.disable',
   'member.enable',
-  'member.disabled',
-  'member.reactivated',
   'member.owner.reset',
   'project.member.set',
   'release.publish',
@@ -27,13 +25,33 @@ export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 const DELIVERY_TOKEN_PREFIX = 'delivery.token.';
 
+const META_REQUIRED_ACTIONS = new Set<string>([
+  'auth.login.denied',
+  'member.owner.reset',
+  'member.role.change',
+  'member.add',
+  'project.member.set',
+  'settings.change',
+  'draft.import',
+]);
+
 export function isAuditAction(value: string): value is AuditAction {
   if ((AUDIT_ACTIONS as readonly string[]).includes(value)) return true;
   return value.startsWith(DELIVERY_TOKEN_PREFIX);
 }
 
+function assertKnownAction(action: string): void {
+  if (action.startsWith(DELIVERY_TOKEN_PREFIX)) return;
+  if (!(AUDIT_ACTIONS as readonly string[]).includes(action)) {
+    throw new Error(`unknown audit action: ${action}`);
+  }
+}
+
 function assertPlainObject(value: unknown): Record<string, unknown> {
   if (value == null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('audit meta must be a plain object');
+  }
+  if (Object.getPrototypeOf(value) !== Object.prototype) {
     throw new Error('audit meta must be a plain object');
   }
   return value as Record<string, unknown>;
@@ -89,10 +107,17 @@ function validateDeliveryTokenMeta(obj: Record<string, unknown>): void {
 
 /** Strict per-action meta validation (P2-R47). */
 export function validateAuditMeta(action: string, meta: unknown): Record<string, unknown> | null {
+  assertKnownAction(action);
+
+  if (META_REQUIRED_ACTIONS.has(action) && (meta === undefined || meta === null)) {
+    throw new Error(`audit meta is required for action ${action}`);
+  }
+
   if (meta === undefined || meta === null) {
     assertMetaSize(null);
     return null;
   }
+
   const obj = assertPlainObject(meta);
   if (action.startsWith(DELIVERY_TOKEN_PREFIX)) {
     validateDeliveryTokenMeta(obj);
@@ -108,8 +133,6 @@ export function validateAuditMeta(action: string, meta: unknown): Record<string,
       rejectUnknownKeys(obj, ['disabledOwners']);
       requireNumber(obj, 'disabledOwners');
       break;
-    case 'member.disabled':
-    case 'member.reactivated':
     case 'member.disable':
     case 'member.enable':
       rejectUnknownKeys(obj, ['fromRole', 'toRole', 'fromStatus', 'toStatus']);

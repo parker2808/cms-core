@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (S2f1 r2): Review fixes: merged eslint stdio and audit guards (no auth ignore), discriminating P1-b env-owner race, audit-after-failure rollback proofs, strict `validateAuditMeta`, hex pepper env, IP normalization and Vercel client IP rules, rate-limit window and key hardening, `member.disable`/`member.enable` audit names.
 - 10 Dec 2026 (S2f1): Audit repository (`append`/`list`), `AuditIp` HMAC and pepper loading,
   `RateLimitBucket` service, owner-reset transaction and lock proofs (P1-a/P1-b), eslint
   append-only guard for `AuditLog`/`AuditIp`, sandbox mutation traps, TiDB integration for audit

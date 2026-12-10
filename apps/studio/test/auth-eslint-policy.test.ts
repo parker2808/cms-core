@@ -17,6 +17,7 @@ const scopedRoots = [
   join(studioRoot, 'src/server/auth'),
   join(studioRoot, 'src/server/db'),
   join(studioRoot, 'src/server/audit'),
+  join(studioRoot, 'src/server/ratelimit'),
 ];
 
 const FORBIDDEN =

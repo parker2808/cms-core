@@ -72,6 +72,23 @@ test('studio auth logger maps Error name sentinel to unknown', () => {
   assert.ok(!lines.join('').includes('payload must not appear'));
 });
 
+test('audit append failure uses structured logger without options.logger', async () => {
+  await withOutputCapture(async (capture) => {
+    const db = createAuthTestDb(() => BASE);
+    db.auditLog.create = async () => {
+      throw new Error('audit down');
+    };
+    const config = buildStudioAuthConfig(studioTestEnv(), db, undefined, () => BASE);
+    await config.events!.signIn!({
+      user: { id: 'u1' },
+      account: { providerAccountId: '1' },
+    } as never);
+    const blob = capture.blob();
+    assert.ok(blob.includes('audit-append-failed'));
+    assert.ok(!blob.includes('audit down'));
+  });
+});
+
 test('studio auth logger warn keeps Auth.js warning codes', () => {
   const lines: string[] = [];
   const logger = createStudioAuthLogger((line) => lines.push(line));

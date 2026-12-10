@@ -48,12 +48,12 @@ export async function runOwnerRecoveryAndAllowlist(
   if (ownerId && githubId === ownerId) {
     await db.$transaction(async (tx: SignInDb) => {
       const existing = await tx.member.findUnique({ where: { githubId } });
-      const lockedOwners = await lockActiveOwnerRowsForUpdate(tx, {
-        usePlainRosterForTests: testHooks.usePlainRosterForTests,
-      });
 
       if (env.ownerReset) {
         await testHooks.awaitRaceBarrier?.();
+        const lockedOwners = await lockActiveOwnerRowsForUpdate(tx, {
+          usePlainRosterForTests: testHooks.usePlainRosterForTests,
+        });
         const otherOwners = lockedOwners.filter((row) => row.id !== existing?.id);
         const ownerUserIds = otherOwners
           .map((row) => row.userId)
@@ -69,8 +69,6 @@ export async function runOwnerRecoveryAndAllowlist(
           });
         }
 
-        await testHooks.ownerResetFailAfterMutations?.();
-
         await appendAuditLog(
           db,
           {
@@ -83,6 +81,8 @@ export async function runOwnerRecoveryAndAllowlist(
           },
           tx,
         );
+
+        await testHooks.ownerResetFailAfterAuditAppend?.();
       }
 
       if (existing) {

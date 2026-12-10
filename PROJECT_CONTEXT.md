@@ -31,7 +31,8 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   production-only migrate) merged on `main` (`f46690a`, `#46`).   S2e (Auth.js behind `apps/studio/src/server/auth`, custom adapter, route wiring) merged on
   `main` (`#47`, `c38d009`). S2f1 (audit repository, `AuditIp` HMAC, `RateLimitBucket`, owner-reset
   lock and transaction proofs) is in progress on branch
-  `feat/studio-s2f1-audit-ratelimit-owner-reset`. S2f2 (`defineRoute`, CSRF, contract tests) and
+  `feat/studio-s2f1-audit-ratelimit-owner-reset`; round 2 addresses P1/P2 review (eslint guard merge,
+  env-owner race, audit tx rollback, meta/pepper/IP/rate-limit hardening). S2f2 (`defineRoute`, CSRF, contract tests) and
   S2f3 (cron, `/api/health`, housekeeping) follow.
   S2h
   (Auth.js adapter spike and serverless TiDB adapter) follow. S3 through

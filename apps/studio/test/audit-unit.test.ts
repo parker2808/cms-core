@@ -2,16 +2,22 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 
-import { AUDIT_META_MAX_BYTES,validateAuditMeta } from '../src/server/audit/audit-action-meta.ts';
+import { AUDIT_META_MAX_BYTES, validateAuditMeta } from '../src/server/audit/audit-action-meta.ts';
 import {
   type AuditIpPepperConfig,
   hmacIpNormalized,
   loadAuditIpPepperConfig,
 } from '../src/server/audit/audit-pepper.ts';
 import { appendAuditLog, listAuditLogs } from '../src/server/audit/audit-repository.ts';
-import { getClientIp } from '../src/server/audit/client-ip.ts';
+import {
+  getClientIp,
+  isVercelRuntime,
+  VERCEL_TRUSTED_CLIENT_IP_HEADER,
+} from '../src/server/audit/client-ip.ts';
 import { normalizeIpForAudit } from '../src/server/audit/ip-normalize.ts';
 import { createAuthTestDb } from './auth-fixtures.ts';
+
+const VALID_PEPPER_HEX = randomBytes(32).toString('hex');
 
 function syntheticPepperConfig(): AuditIpPepperConfig {
   const pepper = randomBytes(32);
@@ -25,19 +31,64 @@ test('audit meta size and strict fields (P2-R47)', () => {
   assert.throws(() => validateAuditMeta('auth.login.denied', big));
 });
 
-test('IPv6 truncates to /64 (P2-R53)', () => {
+test('validateAuditMeta rejects unknown action before null meta (P2-R48 meta)', () => {
+  assert.throws(() => validateAuditMeta('bogus.action', undefined), /unknown audit action/);
+});
+
+test('member.owner.reset requires disabledOwners meta', () => {
+  assert.throws(() => validateAuditMeta('member.owner.reset', undefined), /required/);
+  validateAuditMeta('member.owner.reset', { disabledOwners: 0 });
+});
+
+test('validateAuditMeta rejects non-plain meta values', () => {
+  assert.throws(() => validateAuditMeta('auth.login.denied', new Date()), /plain object/);
+  assert.throws(() => validateAuditMeta('settings.change', ['key']), /plain object/);
+});
+
+test('IPv4 canonicalization and rejection (P2-R53)', () => {
   assert.equal(normalizeIpForAudit('203.0.113.5'), '203.0.113.5');
+  assert.equal(normalizeIpForAudit('999.1.1.1'), null);
+  assert.equal(normalizeIpForAudit('1.2.3.'), null);
+  assert.equal(normalizeIpForAudit('01.02.03.04'), null);
+  assert.equal(normalizeIpForAudit('203.0.113.5:443'), null);
+});
+
+test('IPv6 truncation and rejection (P2-R53)', () => {
   assert.match(
     normalizeIpForAudit('2001:db8:1234:5678::abcd') ?? '',
     /^2001:0db8:1234:5678::$/,
   );
+  assert.equal(normalizeIpForAudit('zzzz::1'), null);
+  assert.equal(normalizeIpForAudit('a::b::c'), null);
 });
 
-test('pepper shorter than 32 bytes rejected (P2-R55)', () => {
+test('IPv4-mapped IPv6 hashes embedded IPv4', () => {
+  assert.equal(normalizeIpForAudit('::ffff:203.0.113.9'), '203.0.113.9');
+});
+
+test('pepper hex decode and validation (P2-R55)', () => {
   assert.throws(() =>
     loadAuditIpPepperConfig({
       AUDIT_IP_PEPPER_CURRENT: '1',
       AUDIT_IP_PEPPER_1: 'short',
+    }),
+  );
+  const thirtyOneBytes = 'aa'.repeat(31);
+  assert.throws(() =>
+    loadAuditIpPepperConfig({
+      AUDIT_IP_PEPPER_CURRENT: '1',
+      AUDIT_IP_PEPPER_1: thirtyOneBytes,
+    }),
+  );
+  const cfg = loadAuditIpPepperConfig({
+    AUDIT_IP_PEPPER_CURRENT: '1',
+    AUDIT_IP_PEPPER_1: `  ${VALID_PEPPER_HEX}  `,
+  });
+  assert.equal(cfg.currentKeyVer, 1);
+  assert.throws(() =>
+    loadAuditIpPepperConfig({
+      AUDIT_IP_PEPPER_CURRENT: '2',
+      AUDIT_IP_PEPPER_1: VALID_PEPPER_HEX,
     }),
   );
 });
@@ -59,8 +110,29 @@ test('append stores HMAC not raw IP (P2-R51)', async () => {
   assert.equal((await db.auditIp.findMany())[0]!.ipHmac, ipHmac);
 });
 
-test('getClientIp is null off Vercel (P2-R54)', () => {
-  assert.equal(getClientIp(undefined, {}), null);
+test('wrong keyVer in config fails append path unit check', () => {
+  const config = syntheticPepperConfig();
+  assert.throws(
+    () => hmacIpNormalized('203.0.113.1', config, 99),
+    /not configured/,
+  );
+});
+
+test('getClientIp on Vercel uses trusted header only (P2-R54)', () => {
+  assert.equal(isVercelRuntime({}), false);
+  assert.equal(isVercelRuntime({ vercel: '0' }), false);
+  assert.equal(isVercelRuntime({ vercel: 'false' }), false);
+  assert.equal(isVercelRuntime({ vercel: '1' }), true);
+  const headerMap = new Map<string, string>([
+    [VERCEL_TRUSTED_CLIENT_IP_HEADER, '203.0.113.50'],
+    ['x-forwarded-for', '198.51.100.99'],
+  ]);
+  const req = {
+    headers: { get: (name: string) => headerMap.get(name) ?? null },
+  } as Parameters<typeof getClientIp>[0];
+  assert.equal(getClientIp(req, { vercel: '1' }), '203.0.113.50');
+  assert.equal(getClientIp(req, {}), null);
+  assert.equal(getClientIp(undefined, { vercel: '1' }), null);
 });
 
 test('list uses cursor page size 50 (P2-R49)', async () => {

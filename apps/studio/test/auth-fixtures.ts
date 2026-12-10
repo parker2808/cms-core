@@ -315,14 +315,14 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
       }: {
         where: { key: string };
         create: { key: string; windowStart: Date; count: number };
-        update: { count: { increment: number }; windowStart: Date };
+        update: { count: number; windowStart: Date };
       }) {
         const existing = rateLimitRows.get(where.key);
         if (!existing) {
           rateLimitRows.set(where.key, { ...create });
           return create;
         }
-        existing.count = Math.max(0, existing.count + update.count.increment);
+        existing.count = update.count;
         existing.windowStart = update.windowStart;
         return existing;
       },

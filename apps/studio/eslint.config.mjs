@@ -17,6 +17,180 @@ const AUDIT_APPEND_ONLY_MESSAGE =
 const NO_STDIO_OR_CONSOLE_MESSAGE =
   'Auth and session paths must not use console or direct process stdio (use structured-log outside these paths).';
 
+const AUDIT_LOG_IP_MODEL = /^(auditLog|auditIp)$/;
+const RATE_LIMIT_MODEL = /^rateLimitBucket$/;
+
+const STDIO_SYNTAX_SELECTORS = [
+  {
+    selector: 'VariableDeclarator > MemberExpression[object.name="console"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector:
+      'VariableDeclarator[id.type="ObjectPattern"] > MemberExpression[object.name="console"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector:
+      'MemberExpression[object.object.name="process"][object.property.name="stdout"][property.name="write"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector:
+      'MemberExpression[object.object.name="process"][object.property.name="stderr"][property.name="write"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector: 'MemberExpression[property.name="write"][object.property.name="stdout"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector: 'MemberExpression[property.name="write"][object.property.name="stderr"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.property.name="emitWarning"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.property.name="debuglog"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector: 'MemberExpression[object.name="globalThis"][property.name="console"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector: 'MemberExpression[object.name="window"][property.name="console"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector:
+      'CallExpression[callee.property.name=/^(log|info|warn|error|debug)$/][callee.object.property.name="console"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+];
+
+const AUDIT_MUTATION_OPS = /^(update|updateMany|delete|deleteMany|upsert|create)$/;
+
+function auditCallSelectors(modelPattern, opsPattern, message = AUDIT_APPEND_ONLY_MESSAGE) {
+  return [
+    {
+      selector: `CallExpression[callee.property.name=${opsPattern}][callee.object.property.name=${modelPattern}]`,
+      message,
+    },
+    {
+      selector: `CallExpression[callee.property.name=${opsPattern}][callee.object.name=${modelPattern}]`,
+      message,
+    },
+    {
+      selector: `CallExpression[callee.property.name=${opsPattern}][callee.object.type="MemberExpression"][callee.object.property.name=${modelPattern}]`,
+      message,
+    },
+    {
+      selector: `CallExpression[callee.property.name=${opsPattern}][callee.object.computed=true][callee.object.property.type="Literal"][callee.object.property.value=${modelPattern}]`,
+      message,
+    },
+  ];
+}
+
+const AUDIT_ALIAS_GUARDS = [
+  {
+    selector:
+      'VariableDeclarator > MemberExpression[object.name="db"][property.name=/^(auditLog|auditIp)$/]',
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector:
+      'VariableDeclarator[id.type="ObjectPattern"] > Property[key.name=/^(auditLog|auditIp)$/]',
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+];
+
+const AUDIT_PRISMA_EXTENDS = [
+  {
+    selector: 'MemberExpression[property.name="$extends"]',
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+  {
+    selector: 'CallExpression[callee.property.name="$executeRawUnsafe"]',
+    message: AUDIT_APPEND_ONLY_MESSAGE,
+  },
+];
+
+const AUDIT_LOG_IP_GUARDS = [
+  ...auditCallSelectors(AUDIT_LOG_IP_MODEL, AUDIT_MUTATION_OPS),
+  ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
+  ...AUDIT_ALIAS_GUARDS,
+  ...AUDIT_PRISMA_EXTENDS,
+];
+
+const AUDIT_LOG_IP_NO_CREATE = [
+  ...auditCallSelectors(AUDIT_LOG_IP_MODEL, /^(update|updateMany|delete|deleteMany|upsert)$/),
+  ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
+  ...AUDIT_PRISMA_EXTENDS,
+];
+
+const AUDIT_RETENTION_GUARDS = [
+  ...auditCallSelectors('auditLog', AUDIT_MUTATION_OPS),
+  ...auditCallSelectors('auditIp', /^(update|delete|upsert|create)$/),
+  ...AUDIT_PRISMA_EXTENDS,
+];
+
+const SCOPED_NO_RESTRICTED_SYNTAX = [...STDIO_SYNTAX_SELECTORS, ...AUDIT_LOG_IP_GUARDS];
+
+const SCOPED_LINTER_OPTS = {
+  noInlineConfig: true,
+  reportUnusedDisableDirectives: 'error',
+};
+
+const SCOPED_STDIO_RULES = {
+  'no-console': 'error',
+  'no-restricted-globals': [
+    'error',
+    { name: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+  ],
+  'no-restricted-properties': [
+    'error',
+    { object: 'globalThis', property: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+    { object: 'window', property: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+    { object: 'process', property: 'stdout', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+    { object: 'process', property: 'stderr', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+    {
+      object: 'process.stdout',
+      property: 'write',
+      message: NO_STDIO_OR_CONSOLE_MESSAGE,
+    },
+    {
+      object: 'process.stderr',
+      property: 'write',
+      message: NO_STDIO_OR_CONSOLE_MESSAGE,
+    },
+  ],
+  'no-restricted-imports': [
+    'error',
+    {
+      paths: [
+        { name: 'node:console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+        { name: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+        { name: 'node:process', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+        { name: 'node:fs', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+        { name: 'fs', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+        { name: 'node:util', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+        { name: 'util', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+      ],
+    },
+  ],
+};
+
+/** Rate limit service may upsert/deleteMany RateLimitBucket only. */
+const RATE_LIMIT_SERVICE_GUARDS = [
+  ...auditCallSelectors(AUDIT_LOG_IP_MODEL, AUDIT_MUTATION_OPS),
+  ...auditCallSelectors(RATE_LIMIT_MODEL, /^(update|updateMany|delete|create)$/),
+  ...AUDIT_PRISMA_EXTENDS,
+  ...STDIO_SYNTAX_SELECTORS,
+];
+
 export default tseslint.config(
   {
     ignores: ['.next/**', 'node_modules/**', 'next-env.d.ts', 'src/generated/**'],
@@ -41,129 +215,39 @@ export default tseslint.config(
   },
   {
     files: AUTH_SESSION_SCOPE,
-    linterOptions: {
-      noInlineConfig: true,
-      reportUnusedDisableDirectives: 'error',
-    },
+    linterOptions: SCOPED_LINTER_OPTS,
     rules: {
-      'no-console': 'error',
-      'no-restricted-globals': [
-        'error',
-        { name: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-      ],
-      'no-restricted-properties': [
-        'error',
-        { object: 'globalThis', property: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-        { object: 'window', property: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-        { object: 'process', property: 'stdout', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-        { object: 'process', property: 'stderr', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-        {
-          object: 'process.stdout',
-          property: 'write',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          object: 'process.stderr',
-          property: 'write',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-      ],
-      'no-restricted-imports': [
-        'error',
-        {
-          paths: [
-            { name: 'node:console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-            { name: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-            { name: 'node:process', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-            { name: 'node:fs', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-            { name: 'fs', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-            { name: 'node:util', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-            { name: 'util', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-          ],
-        },
-      ],
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector:
-            'VariableDeclarator > MemberExpression[object.name="console"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector:
-            'VariableDeclarator[id.type="ObjectPattern"] > MemberExpression[object.name="console"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector:
-            'MemberExpression[object.object.name="process"][object.property.name="stdout"][property.name="write"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector:
-            'MemberExpression[object.object.name="process"][object.property.name="stderr"][property.name="write"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector:
-            'MemberExpression[property.name="write"][object.property.name="stdout"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector:
-            'MemberExpression[property.name="write"][object.property.name="stderr"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector: 'CallExpression[callee.property.name="emitWarning"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector: 'CallExpression[callee.property.name="debuglog"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector: 'MemberExpression[object.name="globalThis"][property.name="console"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector: 'MemberExpression[object.name="window"][property.name="console"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-        {
-          selector:
-            'CallExpression[callee.property.name=/^(log|info|warn|error|debug)$/][callee.object.property.name="console"]',
-          message: NO_STDIO_OR_CONSOLE_MESSAGE,
-        },
-      ],
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX],
+    },
+  },
+  {
+    files: ['src/server/audit/audit-repository.ts'],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...STDIO_SYNTAX_SELECTORS, ...AUDIT_LOG_IP_NO_CREATE],
+    },
+  },
+  {
+    files: ['src/server/audit/audit-ip-retention.ts'],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...STDIO_SYNTAX_SELECTORS, ...AUDIT_RETENTION_GUARDS],
+    },
+  },
+  {
+    files: ['src/server/ratelimit/rate-limit-bucket.ts'],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...RATE_LIMIT_SERVICE_GUARDS],
     },
   },
   {
     files: ['app/**/*.{ts,tsx}', 'src/**/*.{ts,tsx}'],
-    ignores: [
-      'src/server/auth/**',
-      'app/api/auth/**',
-      'src/server/audit/audit-ip-retention.ts',
-      'src/server/ratelimit/rate-limit-bucket.ts',
-    ],
-    linterOptions: {
-      noInlineConfig: true,
-      reportUnusedDisableDirectives: 'error',
-    },
-    rules: {
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector:
-            'CallExpression[callee.property.name=/^(update|updateMany|delete|deleteMany)$/][callee.object.property.name=/^(auditLog|auditIp)$/]',
-          message: AUDIT_APPEND_ONLY_MESSAGE,
-        },
-      ],
-    },
-  },
-  {
-    files: ['app/**/*.{ts,tsx}', 'src/**/*.{ts,tsx}'],
-    ignores: ['src/server/auth/**', 'app/api/auth/**'],
+    ignores: ['src/server/auth/**', 'app/api/auth/**', ...AUTH_SESSION_SCOPE],
     rules: {
       'no-restricted-imports': [
         'error',

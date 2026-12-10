@@ -2,10 +2,23 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 
 const MIN_PEPPER_BYTES = 32;
 
+/** Peppers in env are lowercase hex (even length). Trim whitespace; never log values. */
 export type AuditIpPepperConfig = {
   currentKeyVer: number;
   peppers: Map<number, Buffer>;
 };
+
+function decodePepperHex(envKey: string, raw: string): Buffer {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || !/^[0-9a-fA-F]+$/.test(trimmed) || trimmed.length % 2 !== 0) {
+    throw new Error(`${envKey} must be hex-encoded`);
+  }
+  const buf = Buffer.from(trimmed, 'hex');
+  if (buf.length < MIN_PEPPER_BYTES) {
+    throw new Error(`${envKey} must decode to at least ${MIN_PEPPER_BYTES} bytes`);
+  }
+  return buf;
+}
 
 /** Load versioned peppers from env names AUDIT_IP_PEPPER_<n> and AUDIT_IP_PEPPER_CURRENT. */
 export function loadAuditIpPepperConfig(
@@ -25,13 +38,7 @@ export function loadAuditIpPepperConfig(
     const match = /^AUDIT_IP_PEPPER_(\d+)$/.exec(key);
     if (!match || value == null) continue;
     const ver = Number(match[1]);
-    const buf = Buffer.from(value, 'utf8');
-    if (buf.length < MIN_PEPPER_BYTES) {
-      throw new Error(
-        `AUDIT_IP_PEPPER_${ver} must be at least ${MIN_PEPPER_BYTES} bytes`,
-      );
-    }
-    peppers.set(ver, buf);
+    peppers.set(ver, decodePepperHex(`AUDIT_IP_PEPPER_${ver}`, value));
   }
 
   const current = peppers.get(currentKeyVer);

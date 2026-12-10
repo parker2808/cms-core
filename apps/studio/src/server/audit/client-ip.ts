@@ -10,6 +10,15 @@ export type ClientIpEnv = {
   vercel?: string | undefined;
 };
 
+/** Only a non-empty VERCEL that is not "0" or "false" counts as on-Vercel. */
+export function isVercelRuntime(env: ClientIpEnv = { vercel: process.env.VERCEL }): boolean {
+  const raw = env.vercel?.trim();
+  if (!raw) return false;
+  const lower = raw.toLowerCase();
+  if (lower === '0' || lower === 'false') return false;
+  return true;
+}
+
 /**
  * Returns normalized IP only on Vercel; null locally and in tests (P2-R54).
  */
@@ -17,7 +26,7 @@ export function getClientIp(
   request: NextRequest | undefined,
   env: ClientIpEnv = { vercel: process.env.VERCEL },
 ): string | null {
-  if (!env.vercel) {
+  if (!isVercelRuntime(env)) {
     return null;
   }
   const raw = request?.headers.get(VERCEL_TRUSTED_CLIENT_IP_HEADER)?.trim();

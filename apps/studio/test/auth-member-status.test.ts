@@ -52,7 +52,7 @@ test('disableMember refuses last active owner', async () => {
   await assert.rejects(disableMember(db, owner.id, null, BASE), /last active owner/);
 });
 
-test('disableMember writes member.disabled audit with actor, no IP fields', async () => {
+test('disableMember writes member.disable audit with actor, no IP fields', async () => {
   const db = createAuthTestDb(() => BASE);
   const ownerA = await db.member.create({
     data: { githubId: '10', login: 'oa', role: 'owner', status: 'active' },
@@ -65,11 +65,11 @@ test('disableMember writes member.disabled audit with actor, no IP fields', asyn
   });
   await disableMember(db, target.id, ownerA.id, BASE);
   const row = db.__audits.find(
-    (entry) => entry.action === 'member.disabled' && entry.targetId === target.id,
+    (entry) => entry.action === 'member.disable' && entry.targetId === target.id,
   );
   assert.ok(row);
   assert.equal(row!.actorId, ownerA.id);
-  assert.equal(row!.action, 'member.disabled');
+  assert.equal(row!.action, 'member.disable');
   assert.equal('ip' in (row as object), false);
   assert.equal('auditIp' in (row as object), false);
 });

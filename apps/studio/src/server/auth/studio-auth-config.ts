@@ -34,6 +34,7 @@ export function buildStudioAuthConfig(
   options: BuildStudioAuthConfigOptions = {},
 ): NextAuthConfig {
   const ua = coarseUaLabel(request?.headers.get('user-agent'));
+  const auditFailureLogger = options.logger ?? createStudioAuthLogger();
 
   return {
     secret: env.authSecret,
@@ -143,7 +144,9 @@ export function buildStudioAuthConfig(
             outcome: 'ok',
           });
         } catch {
-          options.logger?.warn('audit-append-failed' as Parameters<NonNullable<typeof options.logger>['warn']>[0]);
+          auditFailureLogger.warn(
+            'audit-append-failed' as Parameters<NonNullable<typeof options.logger>['warn']>[0],
+          );
         }
         await cleanupExpiredSessions(db, now(), 100);
       },
@@ -167,7 +170,9 @@ export function buildStudioAuthConfig(
             outcome: 'ok',
           });
         } catch {
-          options.logger?.warn('audit-append-failed' as Parameters<NonNullable<typeof options.logger>['warn']>[0]);
+          auditFailureLogger.warn(
+            'audit-append-failed' as Parameters<NonNullable<typeof options.logger>['warn']>[0],
+          );
         }
       },
     },
