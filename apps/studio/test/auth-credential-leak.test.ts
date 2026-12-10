@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { sessionCookieName } from '../src/server/auth/auth-env.ts';
 import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
+import { disableMember } from '../src/server/auth/member-status-service.ts';
 import { SESSION_SLIDING_MS } from '../src/server/auth/session-lifetime.ts';
 import { runOwnerRecoveryAndAllowlist } from '../src/server/auth/sign-in-policy.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
@@ -211,6 +212,106 @@ test('credential leak guard: adapter session and account paths', async () => {
     await adapter.getSessionAndUser!(SENTINEL_SESSION);
     await adapter.updateSession!({ sessionToken: SENTINEL_SESSION });
     await adapter.deleteSession!(SENTINEL_SESSION);
+    capture.assertNoSentinelLeak(sentinels());
+  } finally {
+    capture.restore();
+  }
+});
+
+test('credential leak guard: signIn denied-by-decision with account', async () => {
+  const capture = createOutputCapture();
+  capture.install();
+  try {
+    const db = createAuthTestDb(() => BASE);
+    await db.member.create({
+      data: {
+        githubId: '401',
+        login: 'blocked',
+        role: 'member',
+        status: 'disabled',
+      },
+    });
+    const env = leakTestEnv();
+    const config = buildStudioAuthConfig(env, db, undefined, () => BASE, {
+      logger: capture.logger,
+    });
+    const signIn = config.callbacks?.signIn;
+    const allowed = await signIn!({
+      account: oauthAccount('401'),
+      profile: { id: '401', login: 'blocked' },
+      user: { id: 'u401', email: '' },
+    } as never);
+    assert.equal(allowed, false);
+    capture.assertNoSentinelLeak(sentinels());
+  } finally {
+    capture.restore();
+  }
+});
+
+test('credential leak guard: events signIn and signOut', async () => {
+  const capture = createOutputCapture();
+  capture.install();
+  try {
+    const db = createAuthTestDb(() => BASE);
+    await db.member.create({
+      data: { githubId: '201', login: 'ev', role: 'member', status: 'active' },
+    });
+    const env = leakTestEnv();
+    const config = buildStudioAuthConfig(env, db, undefined, () => BASE, {
+      logger: capture.logger,
+    });
+    const signInEvent = config.events?.signIn;
+    const signOutEvent = config.events?.signOut;
+    await signInEvent!({
+      user: { id: 'u-ev', name: 'Ev' },
+      account: oauthAccount('201'),
+    } as never);
+    await signOutEvent!({ session: { userId: 'u-ev' } } as never);
+    capture.assertNoSentinelLeak(sentinels());
+  } finally {
+    capture.restore();
+  }
+});
+
+test('credential leak guard: disableMember path', async () => {
+  const capture = createOutputCapture();
+  capture.install();
+  try {
+    const db = createAuthTestDb(() => BASE);
+    const victim = await db.member.create({
+      data: { githubId: '402', login: 'victim', role: 'member', status: 'active' },
+    });
+    const owner = await db.member.create({
+      data: { githubId: '403', login: 'owner', role: 'owner', status: 'active' },
+    });
+    await disableMember(db, victim.id, owner.id, BASE);
+    capture.assertNoSentinelLeak(sentinels());
+  } finally {
+    capture.restore();
+  }
+});
+
+test('credential leak guard: auth HTTP route GET providers and POST signin', async () => {
+  const capture = createOutputCapture();
+  capture.install();
+  try {
+    const db = createAuthTestDb(() => BASE);
+    const env = leakTestEnv();
+    const getRes = await invokeStudioAuthHttp(
+      new Request('http://127.0.0.1:3000/api/auth/providers'),
+      { env, db, now: () => BASE, logger: capture.logger },
+    );
+    assert.equal(getRes.status, 200);
+    capture.assertNoSentinelLeak(sentinels());
+    const postRes = await invokeStudioAuthHttp(
+      new Request('http://127.0.0.1:3000/api/auth/signin/github', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'csrfToken=x',
+      }),
+      { env, db, now: () => BASE, logger: capture.logger },
+    );
+    assert.ok(postRes.status >= 300);
     capture.assertNoSentinelLeak(sentinels());
   } finally {
     capture.restore();

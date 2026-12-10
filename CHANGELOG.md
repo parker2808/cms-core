@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (S2e fix r6): Auth logger warn allowlist, P2 logger and mutation tests, temp-dir
+  eslint and spy sandboxes, expanded eslint sinks and leak coverage (179 `studio:test` cases).
 - 10 Dec 2026 (S2e fix r5): Extend leak harness to stdio and logger sinks, harden auth-scope
   eslint (noInlineConfig, console or stdio aliasing bans), structured auth.error logging
   with allowlisted codes only, and real-source mutation proofs.

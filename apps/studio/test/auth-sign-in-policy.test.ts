@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 
 import { maybeAppendLoginDenied } from '../src/server/audit/login-denied.ts';
 import type { AuthDb } from '../src/server/auth/auth-db.ts';
@@ -8,6 +11,7 @@ import {
   parseOwnerReset,
   runOwnerRecoveryAndAllowlist,
 } from '../src/server/auth/sign-in-policy.ts';
+import { copyAuthMutationTree, createStudioLintSandbox } from './auth-temp-sandbox.ts';
 
 type MemberRow = {
   id: string;
@@ -188,6 +192,28 @@ test('disabled member denied', async () => {
   if (!decision.allowed) assert.equal(decision.reason, 'disabled');
 });
 
+test('owner sign-in with ownerReset false leaves other owners active', async () => {
+  const { db, members } = createPolicyDb();
+  const other = await db.member.create({
+    data: {
+      githubId: '888',
+      login: 'other-owner',
+      role: 'owner',
+      status: 'active',
+      userId: 'user-other',
+    },
+  });
+  const decision = await runOwnerRecoveryAndAllowlist(
+    db,
+    { ownerGithubId: '100', ownerReset: false },
+    '100',
+    'owner',
+  );
+  assert.equal(decision.allowed, true);
+  assert.equal(members.get(other.id)?.status, 'active');
+  assert.equal(members.get(other.id)?.role, 'owner');
+});
+
 test('owner id always owner with reset disabling others in one transaction', async () => {
   const { db, members, sessions, audits } = createPolicyDb();
   const other = await db.member.create({
@@ -246,4 +272,36 @@ test('denied audit at most once per id per hour (P2-R13)', async () => {
   await maybeAppendLoginDenied(db, '900', now);
   await maybeAppendLoginDenied(db, '900', now);
   assert.equal(auditCreates, 1);
+});
+
+test('ownerReset if(true) sandbox mutant disables peer owners', async () => {
+  const sandbox = createStudioLintSandbox();
+  copyAuthMutationTree(sandbox);
+  const abs = join(sandbox.studioDir, 'src/server/auth/sign-in-policy.ts');
+  const text = readFileSync(abs, 'utf8').replaceAll('if (env.ownerReset)', 'if (true)');
+  writeFileSync(abs, text);
+  try {
+    const href = `${pathToFileURL(abs).href}?ownerResetMut=${Date.now()}`;
+    const { runOwnerRecoveryAndAllowlist: runMutant } = (await import(href)) as typeof import('../src/server/auth/sign-in-policy.ts');
+    const { db, members } = createPolicyDb();
+    const other = await db.member.create({
+      data: {
+        githubId: '888',
+        login: 'peer',
+        role: 'owner',
+        status: 'active',
+        userId: 'peer-u',
+      },
+    });
+    const decision = await runMutant(
+      db,
+      { ownerGithubId: '100', ownerReset: false },
+      '100',
+      'owner',
+    );
+    assert.equal(decision.allowed, true);
+    assert.equal(members.get(other.id)?.status, 'disabled');
+  } finally {
+    sandbox.cleanup();
+  }
 });

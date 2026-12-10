@@ -1,0 +1,150 @@
+import { execFileSync } from 'node:child_process';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const monorepoRoot = join(fileURLToPath(new URL('../', import.meta.url)), '..', '..');
+export const studioRoot = join(monorepoRoot, 'apps/studio');
+
+export type StudioSandbox = {
+  studioDir: string;
+  authDir: string;
+  cleanup: () => void;
+};
+
+export function createStudioLintSandbox(): StudioSandbox {
+  const base = mkdtempSync(join(tmpdir(), 'cms-studio-sandbox-'));
+  const studioDir = join(base, 'apps', 'studio');
+  const authDir = join(studioDir, 'src/server/auth');
+  mkdirSync(authDir, { recursive: true });
+  const eslintSrc = readFileSync(join(studioRoot, 'eslint.config.mjs'), 'utf8');
+  writeFileSync(
+    join(studioDir, 'eslint.config.mjs'),
+    eslintSrc.replace(
+      'tsconfigRootDir: import.meta.dirname',
+      `tsconfigRootDir: ${JSON.stringify(studioRoot)}`,
+    ),
+  );
+  writeFileSync(
+    join(studioDir, 'tsconfig.json'),
+    readFileSync(join(studioRoot, 'tsconfig.json'), 'utf8'),
+  );
+  const nodeModulesLink = join(studioDir, 'node_modules');
+  if (!existsSync(nodeModulesLink)) {
+    symlinkSync(join(studioRoot, 'node_modules'), nodeModulesLink, 'dir');
+  }
+  return {
+    studioDir,
+    authDir,
+    cleanup: () => rmSync(base, { recursive: true, force: true }),
+  };
+}
+
+export function copyAuthSourcesToSandbox(sandbox: StudioSandbox, relPaths: string[]) {
+  for (const rel of relPaths) {
+    const src = join(studioRoot, rel);
+    const dest = join(sandbox.studioDir, rel);
+    mkdirSync(dirname(dest), { recursive: true });
+    cpSync(src, dest);
+  }
+}
+
+export function writeSandboxAuthProbe(sandbox: StudioSandbox, name: string, body: string): string {
+  const rel = `src/server/auth/${name}`;
+  const abs = join(sandbox.studioDir, rel);
+  writeFileSync(abs, body);
+  return abs;
+}
+
+export function copyAuthMutationTree(sandbox: StudioSandbox) {
+  const relDirs = ['src/server/auth', 'src/server/audit'];
+  for (const rel of relDirs) {
+    const src = join(studioRoot, rel);
+    const dest = join(sandbox.studioDir, rel);
+    cpSync(src, dest, { recursive: true });
+  }
+  const structuredLogRel = 'src/server/structured-log.ts';
+  const structuredDest = join(sandbox.studioDir, structuredLogRel);
+  mkdirSync(dirname(structuredDest), { recursive: true });
+  cpSync(join(studioRoot, structuredLogRel), structuredDest);
+}
+
+export function eslintSandboxProbe(
+  sandbox: StudioSandbox,
+  probeName: string,
+  body: string,
+): { status: number; output: string } {
+  const rel = `src/server/auth/${probeName}`;
+  writeFileSync(join(sandbox.studioDir, rel), body);
+  let status = 0;
+  let output = '';
+  try {
+    execFileSync('pnpm', ['exec', 'eslint', rel], {
+      cwd: sandbox.studioDir,
+      stdio: 'pipe',
+      encoding: 'utf8',
+    });
+  } catch (error) {
+    const err = error as { status?: number; stdout?: string; stderr?: string };
+    status = err.status ?? 1;
+    output = `${err.stdout ?? ''}${err.stderr ?? ''}`;
+  }
+  return { status, output };
+}
+
+export function eslintSandboxMutant(
+  sandbox: StudioSandbox,
+  relPath: string,
+  insertAfter: string,
+  insertLine: string,
+): { status: number; output: string } {
+  const abs = join(sandbox.studioDir, relPath);
+  const original = readFileSync(abs, 'utf8');
+  if (!original.includes(insertAfter)) {
+    throw new Error(`mutation anchor missing in sandbox ${relPath}`);
+  }
+  writeFileSync(abs, original.replace(insertAfter, `${insertAfter}\n${insertLine}`));
+  let status = 0;
+  let output = '';
+  try {
+    execFileSync('pnpm', ['exec', 'eslint', relPath], {
+      cwd: sandbox.studioDir,
+      stdio: 'pipe',
+      encoding: 'utf8',
+    });
+  } catch (error) {
+    const err = error as { status?: number; stdout?: string; stderr?: string };
+    status = err.status ?? 1;
+    output = `${err.stdout ?? ''}${err.stderr ?? ''}`;
+  }
+  return { status, output };
+}
+
+const authTreeBaseline = execFileSync(
+  'git',
+  ['status', '--porcelain', 'apps/studio/src/server/auth', 'apps/studio/app/api/auth'],
+  { cwd: monorepoRoot, encoding: 'utf8' },
+);
+
+export function assertRepoAuthTreeClean() {
+  const status = execFileSync(
+    'git',
+    ['status', '--porcelain', 'apps/studio/src/server/auth', 'apps/studio/app/api/auth'],
+    { cwd: monorepoRoot, encoding: 'utf8' },
+  );
+  if (status !== authTreeBaseline) {
+    throw new Error(
+      `auth tree changed during mutation tests:\nbaseline:\n${authTreeBaseline}\nafter:\n${status}`,
+    );
+  }
+}

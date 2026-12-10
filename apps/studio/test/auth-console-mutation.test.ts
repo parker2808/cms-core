@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { after, test } from 'node:test';
 
-const studioRoot = join(fileURLToPath(new URL('../', import.meta.url)));
+import {
+  assertRepoAuthTreeClean,
+  copyAuthSourcesToSandbox,
+  createStudioLintSandbox,
+  eslintSandboxMutant,
+} from './auth-temp-sandbox.ts';
 
 type MutantTarget = {
   label: string;
@@ -14,6 +14,8 @@ type MutantTarget = {
   insertAfter: string;
   insertLine: string;
 };
+
+const SENTINEL_STDIO = 'r6-eslint-disable-member-stdout-sentinel';
 
 const ESLINT_MUTANTS: MutantTarget[] = [
   {
@@ -64,46 +66,46 @@ const ESLINT_MUTANTS: MutantTarget[] = [
     insertAfter: '  now: Date = new Date(),\n): Promise<SignInDecision> {',
     insertLine: '  console.log(githubId);',
   },
+  {
+    label: 'events signIn aliased stdout',
+    source: 'src/server/auth/studio-auth-config.ts',
+    insertAfter: 'async signIn({ user, account }) {',
+    insertLine:
+      '        const w = process.stdout.write.bind(process.stdout);\n        w(String(account?.access_token ?? ""));',
+  },
+  {
+    label: 'events signOut aliased stdout',
+    source: 'src/server/auth/studio-auth-config.ts',
+    insertAfter: 'async signOut(message) {',
+    insertLine:
+      '        const w = process.stdout.write.bind(process.stdout);\n        w(String(message && typeof message === "object" ? "x" : ""));',
+  },
+  {
+    label: 'disableMember aliased stdout',
+    source: 'src/server/auth/member-status-service.ts',
+    insertAfter: '): Promise<void> {\n  await setMemberStatus',
+    insertLine: `  const w = process.stdout.write.bind(process.stdout);\n  w("${SENTINEL_STDIO}");\n`,
+  },
 ];
 
-function eslintOnTmpCopy(target: MutantTarget): { status: number; output: string; tmpPath: string } {
-  const original = readFileSync(join(studioRoot, target.source), 'utf8');
-  const mutated = original.replace(
-    target.insertAfter,
-    `${target.insertAfter}\n${target.insertLine}`,
-  );
-  const tmpDir = mkdtempSync(join(tmpdir(), 'cms-r5-eslint-mutant-'));
-  const tmpPath = join(tmpDir, target.source.split('/').pop() ?? 'mutant.ts');
-  writeFileSync(tmpPath, mutated);
-  const scopedProbe = join(
-    studioRoot,
-    'src/server/auth',
-    `__eslint-mutant-${target.label.replaceAll(/[^a-z0-9]+/gi, '-')}.ts`,
-  );
-  writeFileSync(scopedProbe, mutated);
-  let status = 0;
-  let output = '';
+function eslintOnSandboxCopy(target: MutantTarget): { status: number; output: string } {
+  const sandbox = createStudioLintSandbox();
   try {
-    execFileSync('pnpm', ['exec', 'eslint', scopedProbe], {
-      cwd: studioRoot,
-      stdio: 'pipe',
-      encoding: 'utf8',
-    });
-  } catch (error) {
-    const err = error as { status?: number; stdout?: string; stderr?: string };
-    status = err.status ?? 1;
-    output = `${err.stdout ?? ''}${err.stderr ?? ''}`;
+    copyAuthSourcesToSandbox(sandbox, [target.source]);
+    return eslintSandboxMutant(sandbox, target.source, target.insertAfter, target.insertLine);
   } finally {
-    rmSync(scopedProbe, { force: true });
-    rmSync(tmpDir, { recursive: true, force: true });
+    sandbox.cleanup();
   }
-  return { status, output, tmpPath };
 }
 
 for (const target of ESLINT_MUTANTS) {
-  test(`eslint kills real-source mutation: ${target.label}`, () => {
-    const result = eslintOnTmpCopy(target);
+  test(`eslint kills sandbox mutation: ${target.label}`, () => {
+    const result = eslintOnSandboxCopy(target);
     assert.notEqual(result.status, 0, `expected eslint failure for ${target.label}`);
     assert.match(result.output, /no-console|restricted/, result.output);
   });
 }
+
+after(() => {
+  assertRepoAuthTreeClean();
+});

@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { fileURLToPath } from 'node:url';
 
 import { SESSION_SLIDING_MS } from '../src/server/auth/session-lifetime.ts';
 import { createAuthTestDb, studioTestEnv } from './auth-fixtures.ts';
 import { buildSentinels, withOutputCapture } from './auth-output-capture.ts';
+import {
+  assertRepoAuthTreeClean,
+  copyAuthMutationTree,
+  createStudioLintSandbox,
+  type StudioSandbox,
+} from './auth-temp-sandbox.ts';
 
-const studioRoot = join(fileURLToPath(new URL('../', import.meta.url)));
 const BASE = new Date('2026-06-01T12:00:00.000Z');
-const SENTINEL = 'r5-real-source-mutant-session-token';
+const SENTINEL = 'r6-real-source-mutant-session-token';
 
 function minimalSentinels() {
   return buildSentinels({
@@ -19,46 +23,57 @@ function minimalSentinels() {
     sessionHash: 'unused-hash',
     authSecret: 'unused-secret-minimum-32-characters-x',
     githubClientSecret: 'unused-client-secret-minimum-length',
-    githubAccessToken: 'r5-unused-access-token-value',
-    githubRefreshToken: 'r5-unused-refresh-token-value',
-    githubIdToken: 'r5-unused-id-token-value',
+    githubAccessToken: 'r6-unused-access-token-value',
+    githubRefreshToken: 'r6-unused-refresh-token-value',
+    githubIdToken: 'r6-unused-id-token-value',
   });
 }
 
-async function withMutatedSource(
-  relPath: string,
-  insertAfter: string,
-  insertLine: string,
-  run: () => Promise<void>,
-) {
-  const abs = join(studioRoot, relPath);
-  const original = readFileSync(abs, 'utf8');
-  if (!original.includes(insertAfter)) {
-    throw new Error(`mutation anchor missing in ${relPath}`);
-  }
-  writeFileSync(abs, original.replace(insertAfter, `${insertAfter}\n${insertLine}`));
-  try {
-    await run();
-  } finally {
-    writeFileSync(abs, original);
-  }
-}
-
-async function importFresh<T>(relPath: string): Promise<T> {
-  const abs = join(studioRoot, relPath);
-  const href = `${pathToFileURL(abs).href}?mut=${Date.now()}`;
+async function importSandboxModule<T>(sandbox: StudioSandbox, relPath: string): Promise<T> {
+  const abs = join(sandbox.studioDir, relPath);
+  const href = `${pathToFileURL(abs).href}?sandbox=${Date.now()}`;
   return import(href) as Promise<T>;
 }
 
-test('real source mutation: adapter createSession console.log fails spy', async () => {
-  await withMutatedSource(
-    'src/server/auth/studio-adapter.ts',
-    'async createSession({ sessionToken, userId, expires }) {',
-    '      console.log(sessionToken);',
-    async () => {
+async function withSandboxMutatedSource(
+  relPath: string,
+  insertAfter: string,
+  insertLine: string,
+  run: (sandbox: StudioSandbox) => Promise<void>,
+) {
+  const sandbox = createStudioLintSandbox();
+  copyAuthMutationTree(sandbox);
+  const abs = join(sandbox.studioDir, relPath);
+  const original = readFileSync(abs, 'utf8');
+  if (!original.includes(insertAfter)) {
+    sandbox.cleanup();
+    throw new Error(`mutation anchor missing in sandbox ${relPath}`);
+  }
+  writeFileSync(abs, original.replace(insertAfter, `${insertAfter}\n${insertLine}`));
+  try {
+    await run(sandbox);
+  } finally {
+    sandbox.cleanup();
+  }
+}
+
+const SPY_MUTANTS: Array<{
+  name: string;
+  relPath: string;
+  insertAfter: string;
+  insertLine: string;
+  run: (sandbox: StudioSandbox) => Promise<void>;
+}> = [
+  {
+    name: 'adapter createSession console.log',
+    relPath: 'src/server/auth/studio-adapter.ts',
+    insertAfter: 'async createSession({ sessionToken, userId, expires }) {',
+    insertLine: '      console.log(sessionToken);',
+    run: async (sandbox) => {
       await withOutputCapture(async (capture) => {
         const { createStudioAdapter } =
-          await importFresh<typeof import('../src/server/auth/studio-adapter.ts')>(
+          await importSandboxModule<typeof import('../src/server/auth/studio-adapter.ts')>(
+            sandbox,
             'src/server/auth/studio-adapter.ts',
           );
         const db = createAuthTestDb(() => BASE);
@@ -77,18 +92,17 @@ test('real source mutation: adapter createSession console.log fails spy', async 
         assert.throws(() => capture.assertNoSentinelLeak(minimalSentinels()));
       });
     },
-  );
-});
-
-test('real source mutation: adapter getSessionAndUser stdout.write fails spy', async () => {
-  await withMutatedSource(
-    'src/server/auth/studio-adapter.ts',
-    'async getSessionAndUser(sessionToken) {',
-    '      process.stdout.write(sessionToken);',
-    async () => {
+  },
+  {
+    name: 'adapter getSessionAndUser stdout.write',
+    relPath: 'src/server/auth/studio-adapter.ts',
+    insertAfter: 'async getSessionAndUser(sessionToken) {',
+    insertLine: '      process.stdout.write(sessionToken);',
+    run: async (sandbox) => {
       await withOutputCapture(async (capture) => {
         const { createStudioAdapter } =
-          await importFresh<typeof import('../src/server/auth/studio-adapter.ts')>(
+          await importSandboxModule<typeof import('../src/server/auth/studio-adapter.ts')>(
+            sandbox,
             'src/server/auth/studio-adapter.ts',
           );
         const db = createAuthTestDb(() => BASE);
@@ -108,18 +122,17 @@ test('real source mutation: adapter getSessionAndUser stdout.write fails spy', a
         assert.throws(() => capture.assertNoSentinelLeak(minimalSentinels()));
       });
     },
-  );
-});
-
-test('real source mutation: session callback console.log fails spy', async () => {
-  await withMutatedSource(
-    'src/server/auth/studio-auth-config.ts',
-    'async session({ session, user }) {',
-    '        console.log((session as { sessionToken?: string }).sessionToken);',
-    async () => {
+  },
+  {
+    name: 'session callback console.log',
+    relPath: 'src/server/auth/studio-auth-config.ts',
+    insertAfter: 'async session({ session, user }) {',
+    insertLine: '        console.log((session as { sessionToken?: string }).sessionToken);',
+    run: async (sandbox) => {
       await withOutputCapture(async (capture) => {
         const { buildStudioAuthConfig } =
-          await importFresh<typeof import('../src/server/auth/studio-auth-config.ts')>(
+          await importSandboxModule<typeof import('../src/server/auth/studio-auth-config.ts')>(
+            sandbox,
             'src/server/auth/studio-auth-config.ts',
           );
         const db = createAuthTestDb(() => BASE);
@@ -133,18 +146,17 @@ test('real source mutation: session callback console.log fails spy', async () =>
         assert.throws(() => capture.assertNoSentinelLeak(minimalSentinels()));
       });
     },
-  );
-});
-
-test('real source mutation: signIn callback console.log fails spy', async () => {
-  await withMutatedSource(
-    'src/server/auth/studio-auth-config.ts',
-    'async signIn({ account, profile }) {',
-    '        console.log(account?.providerAccountId);',
-    async () => {
+  },
+  {
+    name: 'signIn callback console.log',
+    relPath: 'src/server/auth/studio-auth-config.ts',
+    insertAfter: 'async signIn({ account, profile }) {',
+    insertLine: '        console.log(account?.providerAccountId);',
+    run: async (sandbox) => {
       await withOutputCapture(async (capture) => {
         const { buildStudioAuthConfig } =
-          await importFresh<typeof import('../src/server/auth/studio-auth-config.ts')>(
+          await importSandboxModule<typeof import('../src/server/auth/studio-auth-config.ts')>(
+            sandbox,
             'src/server/auth/studio-auth-config.ts',
           );
         const db = createAuthTestDb(() => BASE);
@@ -161,18 +173,17 @@ test('real source mutation: signIn callback console.log fails spy', async () => 
         assert.throws(() => capture.assertNoSentinelLeak(minimalSentinels()));
       });
     },
-  );
-});
-
-test('real source mutation: owner reset console.log fails spy', async () => {
-  await withMutatedSource(
-    'src/server/auth/sign-in-policy.ts',
-    '  now: Date = new Date(),\n): Promise<SignInDecision> {',
-    '  console.log(githubId);',
-    async () => {
+  },
+  {
+    name: 'owner reset console.log',
+    relPath: 'src/server/auth/sign-in-policy.ts',
+    insertAfter: '  now: Date = new Date(),\n): Promise<SignInDecision> {',
+    insertLine: '  console.log(githubId);',
+    run: async (sandbox) => {
       await withOutputCapture(async (capture) => {
         const { runOwnerRecoveryAndAllowlist } =
-          await importFresh<typeof import('../src/server/auth/sign-in-policy.ts')>(
+          await importSandboxModule<typeof import('../src/server/auth/sign-in-policy.ts')>(
+            sandbox,
             'src/server/auth/sign-in-policy.ts',
           );
         const db = createAuthTestDb(() => BASE);
@@ -186,5 +197,90 @@ test('real source mutation: owner reset console.log fails spy', async () => {
         assert.throws(() => capture.assertNoSentinelLeak(minimalSentinels()));
       });
     },
-  );
+  },
+  {
+    name: 'events signIn aliased stdout',
+    relPath: 'src/server/auth/studio-auth-config.ts',
+    insertAfter: 'async signIn({ user, account }) {',
+    insertLine:
+      '        const w = process.stdout.write.bind(process.stdout);\n        w(String(account?.access_token ?? SENTINEL));',
+    run: async (sandbox) => {
+      await withOutputCapture(async (capture) => {
+        const { buildStudioAuthConfig } =
+          await importSandboxModule<typeof import('../src/server/auth/studio-auth-config.ts')>(
+            sandbox,
+            'src/server/auth/studio-auth-config.ts',
+          );
+        const db = createAuthTestDb(() => BASE);
+        const config = buildStudioAuthConfig(studioTestEnv(), db, undefined, () => BASE);
+        const signInEvent = config.events?.signIn;
+        assert.equal(typeof signInEvent, 'function');
+        await signInEvent!({
+          user: { id: 'u-ev', name: 'n' },
+          account: {
+            provider: 'github',
+            type: 'oauth',
+            providerAccountId: '1',
+            access_token: SENTINEL,
+          },
+        } as never);
+        assert.throws(() => capture.assertNoSentinelLeak(minimalSentinels()));
+      });
+    },
+  },
+  {
+    name: 'events signOut aliased stdout',
+    relPath: 'src/server/auth/studio-auth-config.ts',
+    insertAfter: 'async signOut(message) {',
+    insertLine: `        const w = process.stdout.write.bind(process.stdout);\n        w("${SENTINEL}");`,
+    run: async (sandbox) => {
+      await withOutputCapture(async (capture) => {
+        const { buildStudioAuthConfig } =
+          await importSandboxModule<typeof import('../src/server/auth/studio-auth-config.ts')>(
+            sandbox,
+            'src/server/auth/studio-auth-config.ts',
+          );
+        const db = createAuthTestDb(() => BASE);
+        const config = buildStudioAuthConfig(studioTestEnv(), db, undefined, () => BASE);
+        const signOutEvent = config.events?.signOut;
+        assert.equal(typeof signOutEvent, 'function');
+        await signOutEvent!({ session: { userId: 'u-out' } } as never);
+        assert.throws(() => capture.assertNoSentinelLeak(minimalSentinels()));
+      });
+    },
+  },
+  {
+    name: 'disableMember aliased stdout',
+    relPath: 'src/server/auth/member-status-service.ts',
+    insertAfter: '): Promise<void> {\n  await setMemberStatus',
+    insertLine: `  const w = process.stdout.write.bind(process.stdout);\n  w("${SENTINEL}");\n`,
+    run: async (sandbox) => {
+      await withOutputCapture(async (capture) => {
+        const { disableMember } =
+          await importSandboxModule<typeof import('../src/server/auth/member-status-service.ts')>(
+            sandbox,
+            'src/server/auth/member-status-service.ts',
+          );
+        const db = createAuthTestDb(() => BASE);
+        const member = await db.member.create({
+          data: { githubId: '77', login: 'v', role: 'member', status: 'active' },
+        });
+        const owner = await db.member.create({
+          data: { githubId: '78', login: 'o', role: 'owner', status: 'active' },
+        });
+        await disableMember(db, member.id, owner.id, BASE);
+        assert.throws(() => capture.assertNoSentinelLeak(minimalSentinels()));
+      });
+    },
+  },
+];
+
+for (const mutant of SPY_MUTANTS) {
+  test(`sandbox source mutation spy kills: ${mutant.name}`, async () => {
+    await withSandboxMutatedSource(mutant.relPath, mutant.insertAfter, mutant.insertLine, mutant.run);
+  });
+}
+
+after(() => {
+  assertRepoAuthTreeClean();
 });

@@ -64,6 +64,20 @@ export default tseslint.config(
           message: NO_STDIO_OR_CONSOLE_MESSAGE,
         },
       ],
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'node:console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+            { name: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+            { name: 'node:process', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+            { name: 'node:fs', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+            { name: 'fs', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+            { name: 'node:util', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+            { name: 'util', message: NO_STDIO_OR_CONSOLE_MESSAGE },
+          ],
+        },
+      ],
       'no-restricted-syntax': [
         'error',
         {
@@ -84,6 +98,37 @@ export default tseslint.config(
         {
           selector:
             'MemberExpression[object.object.name="process"][object.property.name="stderr"][property.name="write"]',
+          message: NO_STDIO_OR_CONSOLE_MESSAGE,
+        },
+        {
+          selector:
+            'MemberExpression[property.name="write"][object.property.name="stdout"]',
+          message: NO_STDIO_OR_CONSOLE_MESSAGE,
+        },
+        {
+          selector:
+            'MemberExpression[property.name="write"][object.property.name="stderr"]',
+          message: NO_STDIO_OR_CONSOLE_MESSAGE,
+        },
+        {
+          selector: 'CallExpression[callee.property.name="emitWarning"]',
+          message: NO_STDIO_OR_CONSOLE_MESSAGE,
+        },
+        {
+          selector: 'CallExpression[callee.property.name="debuglog"]',
+          message: NO_STDIO_OR_CONSOLE_MESSAGE,
+        },
+        {
+          selector: 'MemberExpression[object.name="globalThis"][property.name="console"]',
+          message: NO_STDIO_OR_CONSOLE_MESSAGE,
+        },
+        {
+          selector: 'MemberExpression[object.name="window"][property.name="console"]',
+          message: NO_STDIO_OR_CONSOLE_MESSAGE,
+        },
+        {
+          selector:
+            'CallExpression[callee.property.name=/^(log|info|warn|error|debug)$/][callee.object.property.name="console"]',
           message: NO_STDIO_OR_CONSOLE_MESSAGE,
         },
       ],
