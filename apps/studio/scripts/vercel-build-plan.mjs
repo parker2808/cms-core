@@ -111,18 +111,23 @@ export function planVercelBuildSteps({ env = process.env, repoRoot, studioDir })
  */
 export async function executeVercelBuildPlan(
   plan,
-  { runStep, env = process.env, log = console.log },
+  { runStep, env = process.env, log = console.log, errorLog = console.error },
 ) {
   log(plan.migrateLine);
   if (!plan.ok) {
-    console.error(plan.error);
+    if (plan.error) {
+      errorLog(plan.error);
+    }
     return 1;
   }
   for (const step of plan.steps ?? []) {
     log(`step: ${step.name}`);
     const code = await runStep(step, env);
-    if (code !== 0) {
-      return code;
+    if (typeof code !== 'number' || !Number.isInteger(code) || code !== 0) {
+      if (typeof code === 'number' && Number.isInteger(code)) {
+        return code;
+      }
+      return 1;
     }
   }
   return 0;
