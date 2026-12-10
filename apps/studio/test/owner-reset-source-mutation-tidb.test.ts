@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-import { disableMember } from '../src/server/auth/member-status-service.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
 import { createDb } from '../src/server/db/index.ts';
 import {
@@ -17,25 +16,10 @@ const tidbUrl = process.env.STUDIO_TIDB_TEST_URL?.trim();
 const ciEnabled = process.env.CI === 'true' || process.env.CI === '1';
 const TIMEOUT_MS = 180_000;
 
-function createIterationBarrier(parties: number) {
-  let arrived = 0;
-  let release: (() => void) | undefined;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return async () => {
-    arrived += 1;
-    if (arrived >= parties && release) {
-      release();
-    }
-    await gate;
-  };
-}
-
-async function importSandboxPolicy(sandbox: StudioSandbox) {
-  const abs = join(sandbox.studioDir, 'src/server/auth/sign-in-policy.ts');
+async function importSandboxModule<T>(sandbox: StudioSandbox, relPath: string): Promise<T> {
+  const abs = join(sandbox.studioDir, relPath);
   const href = `${pathToFileURL(abs).href}?mut=${Date.now()}`;
-  return import(href) as Promise<typeof import('../src/server/auth/sign-in-policy.ts')>;
+  return import(href) as Promise<T>;
 }
 
 function mutateSignInPolicyNoTransaction(sandbox: StudioSandbox) {
@@ -74,6 +58,30 @@ function mutateOwnerLockPlainRead(sandbox: StudioSandbox) {
   writeFileSync(abs, source.replace(anchor, replacement));
 }
 
+function createIterationBarrier(parties: number) {
+  let arrived = 0;
+  let release: (() => void) | undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return async () => {
+    arrived += 1;
+    if (arrived >= parties && release) {
+      release();
+    }
+    await gate;
+  };
+}
+
+function isAcceptableOwnerDisableReject(reason: unknown): boolean {
+  if (!(reason instanceof Error)) return false;
+  if (/last active owner/.test(reason.message)) return true;
+  if (/deadlock|write conflict|write-conflict|9007|8028|1213/i.test(reason.message)) {
+    return true;
+  }
+  return false;
+}
+
 test(
   'mutation: non-transactional owner reset breaks P1-a rollback proof on TiDB',
   { timeout: TIMEOUT_MS },
@@ -87,11 +95,13 @@ test(
     const sandbox = createStudioLintSandbox();
     copyAuthMutationTree(sandbox);
     mutateSignInPolicyNoTransaction(sandbox);
-    const { runOwnerRecoveryAndAllowlist } = await importSandboxPolicy(sandbox);
+    const { runOwnerRecoveryAndAllowlist } = await importSandboxModule<
+      typeof import('../src/server/auth/sign-in-policy.ts')
+    >(sandbox, 'src/server/auth/sign-in-policy.ts');
 
     const db = createDb({ url: tidbUrl });
-    const ownerAId = `${Date.now()}01`;
-    const ownerBId = `${Date.now()}02`;
+    const ownerAId = `${Date.now()}01`.slice(0, 20);
+    const ownerBId = `${Date.now()}02`.slice(0, 20);
     const userA = await db.user.create({ data: { name: 'A' } });
     const ownerA = await db.member.create({
       data: {
@@ -144,7 +154,7 @@ test(
 );
 
 test(
-  'mutation: plain owner lock read breaks P1-b race proof on TiDB',
+  'mutation: plain owner lock read breaks concurrent owner disable race on TiDB',
   { timeout: TIMEOUT_MS },
   async (t) => {
     if (!tidbUrl) {
@@ -156,13 +166,12 @@ test(
     const sandbox = createStudioLintSandbox();
     copyAuthMutationTree(sandbox);
     mutateOwnerLockPlainRead(sandbox);
-    const { runOwnerRecoveryAndAllowlist } = await importSandboxPolicy(sandbox);
+    const { disableMember } = await importSandboxModule<
+      typeof import('../src/server/auth/member-status-service.ts')
+    >(sandbox, 'src/server/auth/member-status-service.ts');
 
     let badIterations = 0;
-    const dbProbe = createDb({ url: tidbUrl });
-    await dbProbe.$disconnect();
-
-    for (let iteration = 0; iteration < 10; iteration += 1) {
+    for (let iteration = 0; iteration < 20; iteration += 1) {
       const raceBarrier = createIterationBarrier(2);
       const db = createDb({ url: tidbUrl });
       const ownerAId = `${Date.now()}${iteration}01`.slice(0, 20);
@@ -172,16 +181,16 @@ test(
       const ownerA = await db.member.create({
         data: {
           githubId: ownerAId,
-          login: 'a',
+          login: `a-${iteration}`,
           role: 'owner',
           status: 'active',
           userId: userA.id,
         },
       });
-      await db.member.create({
+      const ownerB = await db.member.create({
         data: {
           githubId: ownerBId,
-          login: 'b',
+          login: `b-${iteration}`,
           role: 'owner',
           status: 'active',
           userId: userB.id,
@@ -190,24 +199,28 @@ test(
 
       const clientA = createDb({ url: tidbUrl });
       const clientB = createDb({ url: tidbUrl });
-      await Promise.allSettled([
-        disableMember(clientA, ownerA.id, null, new Date(), { awaitRaceBarrier: raceBarrier }).finally(
+      const results = await Promise.allSettled([
+        disableMember(clientA, ownerB.id, ownerA.id, new Date(), { awaitRaceBarrier: raceBarrier }).finally(
           () => clientA.$disconnect(),
         ),
-        runOwnerRecoveryAndAllowlist(
-          clientB,
-          { ownerGithubId: ownerBId, ownerReset: true },
-          ownerBId,
-          'b',
-          new Date(),
-          { awaitRaceBarrier: raceBarrier },
-        ).finally(() => clientB.$disconnect()),
+        disableMember(clientB, ownerA.id, ownerB.id, new Date(), { awaitRaceBarrier: raceBarrier }).finally(
+          () => clientB.$disconnect(),
+        ),
       ]);
 
       const activeOwners = await db.member.count({
         where: { role: 'owner', status: 'active' },
       });
-      if (activeOwners < 1) {
+      const fulfilled = results.filter((result) => result.status === 'fulfilled');
+      const rejected = results.filter((result) => result.status === 'rejected');
+      const strictPass =
+        activeOwners === 1 &&
+        fulfilled.length === 1 &&
+        rejected.length === 1 &&
+        isAcceptableOwnerDisableReject(
+          rejected[0]!.status === 'rejected' ? rejected[0]!.reason : undefined,
+        );
+      if (!strictPass) {
         badIterations += 1;
       }
 
@@ -219,7 +232,7 @@ test(
     sandbox.cleanup();
     assert.ok(
       badIterations >= 1,
-      `mutant lock removal must break race proof (bad iterations ${badIterations}/10)`,
+      `mutant lock removal must break race proof (bad iterations ${badIterations}/20)`,
     );
   },
 );
