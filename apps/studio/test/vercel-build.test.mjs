@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   executeVercelBuildPlan,
@@ -105,7 +105,6 @@ test('production main without DATABASE_URL fails before steps', async () => {
   const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
   assert.equal(plan.ok, false);
   const calls = [];
-  const stderr = [];
   const code = await executeVercelBuildPlan(plan, {
     env,
     log: () => {},
