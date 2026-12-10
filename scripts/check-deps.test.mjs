@@ -206,6 +206,30 @@ test('live workspace boundary includes packages/builder and apps/studio', () => 
   assert.deepEqual(checkAllDependencyBoundaries(root), []);
 });
 
+test('live studio tree has no Auth.js imports outside src/server/auth (ADR-13)', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const studioRoot = join(root, 'apps', 'studio');
+  const failures = checkDependencies(studioRoot, 'studio').filter((line) =>
+    line.includes('Auth.js imports'),
+  );
+  assert.deepEqual(failures, []);
+});
+
+test('studio rejects next-auth outside src/server/auth (ADR-13)', () => {
+  const studioRoot = '/tmp/studio-auth-import';
+  const allowed = join(studioRoot, 'src', 'server', 'auth', 'config.ts');
+  const denied = join(studioRoot, 'src', 'server', 'routes.ts');
+  assert.deepEqual(
+    scanSource("import NextAuth from 'next-auth';", allowed, studioRoot, checkStudioSpecifier),
+    [],
+  );
+  assert.equal(
+    scanSource("import GitHub from 'next-auth/providers/github';", denied, studioRoot, checkStudioSpecifier)
+      .length,
+    1,
+  );
+});
+
 test('studio package rejects lil.p and lil-p imports and allows cms-core subpaths', () => {
   const studioRoot = '/tmp/studio-cms-core';
   const file = join(studioRoot, 'src', 'entry.ts');

@@ -135,6 +135,8 @@ DB-stored sessions (not stateless JWT) so the owner can revoke a session or memb
 | P2-R20 | Cookie name and flags | `__Host-studio.session` in production; `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`. Plain name on local http | `__Host-` forces host-only and Secure; JS cannot read; Lax blocks cross-site POST |
 | P2-R21 | CSRF token | Second cookie `__Host-studio.csrf` (HttpOnly, Secure, SameSite=Lax, Path=/, same lifetime); DB stores only `Session.csrfHash` | Section 7 (decided P2.6) |
 | P2-R22 | Lifetime | 7 days sliding (refresh at most every 12 h) and **30 days absolute cap** from `createdAt` (decided P2.5) | Single-person tool: convenient without immortal sessions |
+
+S2e note (10 Dec 2026): Auth.js may extend the session cookie `Expires` on session reads without applying the 30-day cap in application logic. Studio still enforces the cap in TiDB (`createdAt` plus 30 days): expired sessions are rejected and deleted even when the cookie looks fresh.
 | P2-R23 | Per request | One joined query: Session, User, Member and assigned projects; **memoized per request** via React `cache()`; `disabled` or expired state is 401 | Revocation immediate; target at most +30 ms p95 (proposed, unmeasured) |
 | P2-R24 | Revocation | Disabling or removing a member deletes all their `Session` rows in the **same transaction**. Owner has "sign out other devices" | No ghost-session window |
 | P2-R25 | Expired-session cleanup | Delete at most 100 expired rows on each sign-in, and the same delete from the daily Hobby cron (Part 10). The design stays correct if the cron never runs | Do not depend on cron for correctness |
@@ -480,6 +482,27 @@ Numbering continues after ADR-09 of Part 1.
 | P2-K7 | Multiple tabs and CSRF desync cause confusing 403s | low | Cookie shared across tabs; refresh and retry exactly once; clear banner; two-tab test |
 | P2-K8 | Owner loses GitHub access (lost 2FA) | mid | Recover the account at GitHub, or set `STUDIO_OWNER_GITHUB_ID` to a new numeric id and sign in. If a hostile owner row remains, set `STUDIO_OWNER_RESET=1`, sign in once, then remove it. Export audit and releases to the owner's machine (Part 10) |
 | P2-K9 | A single owner is a single point of failure | low | Accepted in v1 (solo); a second owner can be added, the model is ready |
+
+### Decision notes (10 Dec 2026, S2e implementation)
+
+- **P2-K1 / version pin:** `next-auth@5.0.0-beta.32` (ISC license) is the latest `beta` dist-tag on npm
+  and the first patched release for fail-open misconfiguration
+  [GHSA-8fpg-xm3f-6cx3](https://github.com/advisories/GHSA-8fpg-xm3f-6cx3) (fixed in beta.32; beta.0
+  through beta.31 vulnerable). Transitive `@auth/core@0.41.3`. Peers accept Next 16 and React 19.
+  Studio does not rely on middleware existence checks; wrappers and services remain the real boundary (P2-R4).
+- **P2-K2 / adapter:** `@auth/prisma-adapter` is not used. A small adapter in
+  `apps/studio/src/server/auth/studio-adapter.ts` maps Auth.js session APIs to the S2d Prisma schema
+  (`tokenHash`, no OAuth token columns, placeholder `csrfHash` until S2f).
+- **S2e fix r2 / pages.signIn and pages.error:** `pages.signIn` `/login` and `pages.error` `/denied`
+  are wired in Auth.js config now; the routes ship in the screens PR (S2g). Until then, denials redirect
+  to paths that do not exist yet. That is acceptable: no session is issued on deny.
+- **S2e fix r2 / trustHost:** `trustHost: true` relies on Vercel host validation for deployed Studio.
+  Pin `AUTH_URL` or `STUDIO_ORIGIN` when the Auth.js version documents safe pinning without breaking
+  Preview; otherwise keep trustHost and document the reliance here.
+- **S2e fix r2 / denied audit volume:** `auth.login.denied` is capped at one row per GitHub id per hour.
+  Volume is bounded by real GitHub numeric ids attempting sign-in; shared `RateLimitBucket` comes in S2f.
+- **S2e fix r2 / STUDIO_OWNER_RESET:** `parseOwnerReset` accepts only the exact string `1` (no trim).
+  Remove the env var after the one recovery sign-in.
 
 ## 16. Open questions
 

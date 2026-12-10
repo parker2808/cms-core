@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (S2e fix r6): Auth logger warn allowlist, P2 logger and mutation tests, temp-dir
+  eslint and spy sandboxes, expanded eslint sinks and leak coverage (179 `studio:test` cases).
+- 10 Dec 2026 (S2e fix r5): Extend leak harness to stdio and logger sinks, harden auth-scope
+  eslint (noInlineConfig, console or stdio aliasing bans), structured auth.error logging
+  with allowlisted codes only, and real-source mutation proofs.
+- 10 Dec 2026 (S2e fix r4): Credential-leak spy tests (console and Auth.js logger) on auth
+  paths, `no-console` eslint gate on `src/server/auth`, `db`, and `audit`, silent default
+  Auth.js logger, and console-mutation proofs via eslint plus harness.
+- 10 Dec 2026 (S2e fix r3): Sanitize `/api/auth/session` JSON (no token or userId fields),
+  pessimistic `SELECT ... FOR UPDATE` roster for last-owner checks (no snapshot `findMany`,
+  no `GET_LOCK`), `disableMember` audit `actorId`, memoized auth DB handle, and expanded auth
+  mutation plus TiDB concurrent owner-disable tests (`tidb_txn_mode=pessimistic`,
+  `transaction_isolation=REPEATABLE-READ`).
+- 10 Dec 2026 (S2e fix r2): Auth.js adapter `getUserByEmail` stub (P2-R10), secure `__Host-`
+  session cookies by default on production and Preview, revoke sessions for disabled members,
+  `disableMember`/`setMemberStatus` with last-owner invariant, `STUDIO_OWNER_RESET` exact `1` only,
+  `basePath: '/api/auth'`, and offline `@auth/core` handler and mutation tests.
+- 10 Dec 2026 (S2e): Wire Auth.js v5 (`next-auth@5.0.0-beta.32`) behind `apps/studio/src/server/auth`
+  with a custom database adapter (session token hashes only, no GitHub token storage), GitHub
+  `read:user` sign-in policy, owner recovery, session services, `/api/auth/[...nextauth]` route,
+  import-boundary enforcement, and unit/integration auth tests on the TiDB container.
 - 10 Dec 2026 (S2d3 round 3): Remove symlink-skippable `vercel-build.mjs` entry guard; entry child-process
   and source scans for env override, console leak, and missing-command fail-open; runner uses caller env only.
 - 10 Dec 2026 (S2d3 round 2): Harden Vercel build plan tests (step arg scan, sentinel leak,
