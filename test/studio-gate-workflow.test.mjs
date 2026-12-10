@@ -405,7 +405,7 @@ test('migrate-from-previous-main fails closed when DIFF_BASE is missing', () => 
       stdio: 'pipe',
       env: {
         ...process.env,
-        DATABASE_URL: 'mysql://root@127.0.0.1:4000/studio_gate',
+        DATABASE_URL: 'mysql://root@localhost:4000/studio_gate',
         DIFF_BASE: '',
       },
     });

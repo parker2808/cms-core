@@ -43,8 +43,8 @@ try {
   if (!port) {
     throw new Error('could not resolve TiDB host port');
   }
-  const adminUrl = `mysql://root@127.0.0.1:${port}/mysql`;
-  const testUrl = `mysql://root@127.0.0.1:${port}/${databaseName}`;
+  const adminUrl = `mysql://root@localhost:${port}/mysql`;
+  const testUrl = `mysql://root@localhost:${port}/${databaseName}`;
   run('node', [join(repoRoot, 'apps/studio/scripts/tidb-admin.mjs'), 'wait'], {
     DATABASE_URL: adminUrl,
   });
