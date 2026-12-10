@@ -276,6 +276,10 @@ const RAW_SQL_ALL = [
     message: RAW_SQL_MESSAGE,
   },
   {
+    selector: `VariableDeclarator > MemberExpression[object.name=${DB_HANDLE_NAMES}][property.name=${RAW_PRISMA_METHOD_NAMES}]`,
+    message: RAW_SQL_MESSAGE,
+  },
+  {
     selector: 'TaggedTemplateExpression[tag.object.name="Prisma"][tag.property.name="sql"]',
     message: RAW_SQL_MESSAGE,
   },
@@ -287,10 +291,86 @@ const RAW_SQL_ALL = [
     selector: 'MemberExpression[object.name="Prisma"][property.name=/^(sql|raw|join)$/]',
     message: RAW_SQL_MESSAGE,
   },
+  {
+    selector:
+      'CallExpression[callee.computed=true][callee.property.type="Literal"][callee.property.value=/^(\\$executeRaw|\\$queryRaw|\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'CallExpression[callee.computed=true][callee.property.type="TemplateLiteral"][callee.property.quasis.0.value.raw=/^(\\$executeRaw|\\$queryRaw|\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'CallExpression[callee.object.name=/^(db|tx|client)$/][callee.computed=true][callee.property.type="Literal"][callee.property.value=/^(\\$executeRaw|\\$queryRaw|\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'CallExpression[callee.object.name=/^(db|tx|client)$/][callee.computed=true][callee.property.type="TemplateLiteral"][callee.property.quasis.0.value.raw=/^(\\$executeRaw|\\$queryRaw|\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.computed=true][tag.property.type="Literal"][tag.property.value=/^(\\$executeRaw|\\$queryRaw)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.computed=true][tag.property.type="TemplateLiteral"][tag.property.quasis.0.value.raw=/^(\\$executeRaw|\\$queryRaw)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.computed=true][tag.property.value=/^(\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.object.name=/^(db|tx|client)$/][tag.computed=true][tag.property.type="Literal"][tag.property.value=/^(\\$executeRaw|\\$queryRaw|\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.object.name=/^(db|tx|client)$/][tag.computed=true][tag.property.type="TemplateLiteral"][tag.property.quasis.0.value.raw=/^(\\$executeRaw|\\$queryRaw|\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
 ];
 
-/** @deprecated alias */
-const RAW_SQL_SCOPED_BAN = RAW_SQL_ALL;
+const OWNER_LOCK_RAW_SQL_BANS = [
+  ...RAW_SQL_ALL.filter((entry) => {
+    const selector = entry.selector;
+    if (selector === 'TaggedTemplateExpression[tag.property.name="$executeRaw"]') {
+      return false;
+    }
+    if (selector === 'TaggedTemplateExpression[tag.property.name="$queryRaw"]') {
+      return false;
+    }
+    if (selector === 'TaggedTemplateExpression[tag.name="$executeRaw"]') {
+      return false;
+    }
+    if (selector === 'TaggedTemplateExpression[tag.name="$queryRaw"]') {
+      return false;
+    }
+    return true;
+  }),
+  {
+    selector:
+      "TaggedTemplateExpression[tag.property.name=\"$executeRaw\"][quasi.quasis.0.value.raw!=/^\\s*SET SESSION tidb_txn_mode = 'pessimistic'/]",
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.property.name="$queryRaw"][quasi.quasis.0.value.raw!=/^\\s*SELECT\\s/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.property.name="$queryRaw"][quasi.quasis.1.value.raw!=/FOR UPDATE/]',
+    message: RAW_SQL_MESSAGE,
+  },
+];
 
 const AUDIT_MODEL_AND_ALIAS_GUARDS = [
   ...auditCallSelectors(AUDIT_LOG_IP_MODEL, AUDIT_MUTATION_OPS),
@@ -307,6 +387,10 @@ const AUDIT_WIDE_APP_SRC_GUARDS = [...AUDIT_MODEL_AND_ALIAS_GUARDS, ...RAW_SQL_A
 
 const AUDIT_LOG_IP_NO_CREATE = [
   ...auditCallSelectors(AUDIT_LOG_IP_MODEL, /^(update|updateMany|delete|deleteMany|upsert|createMany)$/),
+  ...auditCallSelectors(
+    'auditIp',
+    /^(update|updateMany|delete|deleteMany|upsert|createMany)$/,
+  ),
   ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
   ...AUDIT_COMPUTED_CALL_GUARDS,
   ...AUDIT_NESTED_BRACKET_GUARDS,
@@ -316,10 +400,13 @@ const AUDIT_LOG_IP_NO_CREATE = [
 
 const AUDIT_RETENTION_GUARDS = [
   ...auditCallSelectors('auditLog', AUDIT_MUTATION_OPS),
-  ...auditCallSelectors('auditIp', /^(update|delete|upsert|create|createMany)$/),
+  ...auditCallSelectors('auditIp', /^(update|updateMany|delete|upsert|create|createMany)$/),
+  ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
+  ...AUDIT_COMPUTED_CALL_GUARDS,
+  ...AUDIT_NESTED_BRACKET_GUARDS,
   ...AUDIT_ALIAS_GUARDS,
   ...AUDIT_PRISMA_EXTENDS,
-  ...RAW_SQL_SCOPED_BAN,
+  ...RAW_SQL_ALL,
 ];
 
 const SCOPED_NO_RESTRICTED_SYNTAX = [...STDIO_SYNTAX_SELECTORS, ...AUDIT_LOG_IP_GUARDS];
@@ -372,15 +459,19 @@ const SCOPED_STDIO_RULES = {
 const RATE_LIMIT_SERVICE_GUARDS = [
   ...auditCallSelectors(AUDIT_LOG_IP_MODEL, AUDIT_MUTATION_OPS),
   ...auditCallSelectors(RATE_LIMIT_MODEL, /^(update|updateMany|delete|create|createMany)$/),
+  ...AUDIT_COMPUTED_CALL_GUARDS,
+  ...AUDIT_NESTED_BRACKET_GUARDS,
   ...AUDIT_ALIAS_GUARDS,
   ...AUDIT_PRISMA_EXTENDS,
-  ...RAW_SQL_SCOPED_BAN,
+  ...RAW_SQL_ALL,
   ...STDIO_SYNTAX_SELECTORS,
 ];
 
 const OWNER_LOCK_GUARDS = [
   ...auditCallSelectors(AUDIT_LOG_IP_MODEL, AUDIT_MUTATION_OPS),
   ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
+  ...AUDIT_COMPUTED_CALL_GUARDS,
+  ...AUDIT_NESTED_BRACKET_GUARDS,
   ...AUDIT_ALIAS_GUARDS,
 ];
 
@@ -433,7 +524,12 @@ export default tseslint.config(
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
-      'no-restricted-syntax': ['error', ...STDIO_SYNTAX_SELECTORS, ...OWNER_LOCK_GUARDS],
+      'no-restricted-syntax': [
+        'error',
+        ...STDIO_SYNTAX_SELECTORS,
+        ...OWNER_LOCK_GUARDS,
+        ...OWNER_LOCK_RAW_SQL_BANS,
+      ],
     },
   },
   {
@@ -445,6 +541,7 @@ export default tseslint.config(
         'error',
         ...STDIO_SYNTAX_SELECTORS,
         ...AUDIT_LOG_IP_NO_CREATE,
+        ...RAW_SQL_ALL,
       ],
     },
   },
