@@ -1,31 +1,31 @@
 import type { NextRequest } from 'next/server';
 
-import { createDb } from '../../../../../src/server/db/index.ts';
+import { getSharedStudioDb } from '../../../../../src/server/db/studio-db-singleton.ts';
 import {
   buildCsrfIssueResponse,
   readCsrfRouteDeps,
 } from '../../../../../src/server/http/csrf-issue-response.ts';
 
-/** Bootstrap: GET issues CSRF without a CSRF gate (P2-R45 state-free GET for issuance). */
+/** Bootstrap: GET returns token without rotating when the csrf cookie matches the session hash. */
 export async function GET(request: NextRequest) {
   const base = readCsrfRouteDeps();
-  const db = createDb({ url: base.databaseUrl });
+  const db = getSharedStudioDb(base.databaseUrl);
   return buildCsrfIssueResponse(request, {
     db,
-    now: base.now,
+    now: new Date(),
     studioOrigin: base.studioOrigin,
-    requireWriteOrigin: false,
+    mode: 'bootstrap',
   });
 }
 
-/** Desync refresh after 403 CSRF_INVALID (section 7 table, ADR-14). Origin and session required. */
+/** Desync refresh after 403 CSRF_INVALID (section 7 table, ADR-14). */
 export async function POST(request: NextRequest) {
   const base = readCsrfRouteDeps();
-  const db = createDb({ url: base.databaseUrl });
+  const db = getSharedStudioDb(base.databaseUrl);
   return buildCsrfIssueResponse(request, {
     db,
-    now: base.now,
+    now: new Date(),
     studioOrigin: base.studioOrigin,
-    requireWriteOrigin: true,
+    mode: 'refresh',
   });
 }

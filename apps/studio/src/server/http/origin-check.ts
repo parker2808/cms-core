@@ -29,3 +29,25 @@ export function checkStudioWriteOrigin(
   }
   return { ok: true };
 }
+
+/** CSRF bootstrap/refresh routes: Origin and Sec-Fetch-Site on GET and POST (ADR-14). */
+export function checkStudioCsrfRouteOrigin(
+  request: StudioIncomingRequest,
+  configuredOrigin: string | null,
+): OriginCheckResult {
+  if (!configuredOrigin) {
+    return { ok: false, code: 'origin_missing' };
+  }
+  const origin = request.headers.get('origin');
+  if (!origin) {
+    return { ok: false, code: 'origin_missing' };
+  }
+  if (origin !== configuredOrigin) {
+    return { ok: false, code: 'origin_mismatch' };
+  }
+  const fetchSite = request.headers.get('sec-fetch-site');
+  if (fetchSite && fetchSite !== 'same-origin') {
+    return { ok: false, code: 'fetch_site_cross' };
+  }
+  return { ok: true };
+}

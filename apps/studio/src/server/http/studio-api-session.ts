@@ -16,6 +16,7 @@ export type LoadedStudioSession =
       login: string;
       sessionId: string;
       csrfHash: string;
+      sessionExpiresAt: Date;
     }
   | { ok: false; reason: 'no_session' | 'expired' | 'disabled' | 'db_error' };
 
@@ -79,6 +80,7 @@ async function loadStudioSessionUncached(
       login: member.login,
       sessionId: row.id,
       csrfHash: row.csrfHash,
+      sessionExpiresAt: row.expires,
     };
   } catch {
     return { ok: false, reason: 'db_error' };

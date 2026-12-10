@@ -5,16 +5,21 @@ import { readStudioAuthEnv } from '../auth/auth-env.ts';
 import type { AuthenticatedActor } from '../auth/policy.ts';
 import type { Action, Resource } from '../auth/policy.ts';
 import type { StudioDb } from '../db/index.ts';
+import { getSharedStudioDb } from '../db/studio-db-singleton.ts';
 import { writeStructuredLog } from '../structured-log.ts';
-import { studioErrorResponse } from './api-response.ts';
+import { actionFailure, actionSuccess } from './action-result.ts';
 import { readCookieValue } from './cookie-header.ts';
+import { shouldAppendCsrfRejectAudit } from './csrf-rate-limit.ts';
 import { verifyCsrfTokenParam } from './csrf-verify.ts';
 import { checkStudioWriteOrigin } from './origin-check.ts';
 import { authorizeAction } from './permission-status.ts';
 import { resolveRequestId } from './request-id.ts';
+import { assertStrictRouteInputSchema } from './strict-input-schema.ts';
 import { loadStudioSessionForRequest } from './studio-api-session.ts';
 import type { StudioIncomingRequest } from './studio-request.ts';
 import { studioRequestUrl } from './studio-request.ts';
+
+const MAX_ACTION_JSON_BYTES = 64 * 1024;
 
 export type ActionHandlerContext<TInput> = {
   input: TInput;
@@ -54,10 +59,22 @@ function syntheticRequestFromHeaders(headerStore: Headers): StudioIncomingReques
   });
 }
 
+function parseActionJsonInput(raw: string): unknown {
+  if (Buffer.byteLength(raw, 'utf8') > MAX_ACTION_JSON_BYTES) {
+    throw new Error('payload_too_large');
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new Error('invalid_json');
+  }
+}
+
 export function defineAction<TInput>(
   config: DefineActionConfig<TInput>,
   deps: DefineActionDeps = {},
 ) {
+  assertStrictRouteInputSchema(config.input, 'defineAction');
   const env = readStudioAuthEnv();
   const studioOrigin = deps.studioOrigin ?? env.studioOrigin;
 
@@ -73,64 +90,76 @@ export function defineAction<TInput>(
     const request = syntheticRequestFromHeaders(headerStore);
     const requestId = resolveRequestId(request);
     const now = deps.now?.() ?? new Date();
-    const db =
-      deps.db ??
-      (await import('../db/index.ts')).createDb({
-        url: env.databaseUrl,
-      });
-
-    const origin = checkStudioWriteOrigin(request, studioOrigin);
-    if (!origin.ok) {
-      return studioErrorResponse('FORBIDDEN', 403, { authenticated: true });
-    }
+    const db = deps.db ?? getSharedStudioDb(env.databaseUrl);
 
     const session = await loadStudioSessionForRequest(request, { db, now });
     if (!session.ok) {
       if (session.reason === 'db_error') {
-        return studioErrorResponse('UNAVAILABLE', 503);
+        return actionFailure('UNAVAILABLE', requestId);
       }
-      return studioErrorResponse('UNAUTHORIZED', 401);
+      return actionFailure('UNAUTHORIZED', requestId);
     }
 
-    let rawInput: unknown = maybeInput;
-    const csrfToken =
-      csrfOrForm instanceof FormData
-        ? (() => {
-            const fromField = csrfOrForm.get('_csrf');
-            const inputField = csrfOrForm.get('input');
-            rawInput =
-              typeof inputField === 'string'
-                ? JSON.parse(inputField)
-                : Object.fromEntries(csrfOrForm);
-            return typeof fromField === 'string' ? fromField : null;
-          })()
-        : csrfOrForm;
+    const origin = checkStudioWriteOrigin(request, studioOrigin);
+    if (!origin.ok) {
+      return actionFailure('FORBIDDEN', requestId);
+    }
+
+  let rawInput: unknown = maybeInput;
+    let csrfToken: string | null;
+    if (csrfOrForm instanceof FormData) {
+      const fromField = csrfOrForm.get('_csrf');
+      csrfToken = typeof fromField === 'string' ? fromField : null;
+      const inputField = csrfOrForm.get('input');
+      if (typeof inputField === 'string') {
+        try {
+          rawInput = parseActionJsonInput(inputField);
+        } catch (error) {
+          if (error instanceof Error && error.message === 'payload_too_large') {
+            return actionFailure('VALIDATION_ERROR', requestId);
+          }
+          return actionFailure('VALIDATION_ERROR', requestId);
+        }
+      } else {
+        rawInput = Object.fromEntries(csrfOrForm);
+      }
+    } else {
+      csrfToken = csrfOrForm;
+    }
 
     const csrf = verifyCsrfTokenParam(csrfToken, session.csrfHash);
     if (!csrf.ok) {
       try {
-        await appendAuditLog(db, {
-          actorId: session.actor.memberId,
-          action: 'csrf.reject',
-          outcome: 'denied',
-          requestId,
-        });
+        if (await shouldAppendCsrfRejectAudit(db, session.actor.memberId, now)) {
+          await appendAuditLog(db, {
+            actorId: session.actor.memberId,
+            action: 'csrf.reject',
+            outcome: 'denied',
+            requestId,
+          });
+        }
       } catch {
         // ignore
       }
-      return studioErrorResponse('CSRF_INVALID', 403, { authenticated: true });
+      return actionFailure('CSRF_INVALID', requestId);
     }
 
     const parsed = config.input.safeParse(rawInput ?? {});
     if (!parsed.success) {
-      return studioErrorResponse('VALIDATION_ERROR', 422, { authenticated: true });
+      return actionFailure('VALIDATION_ERROR', requestId);
     }
 
-    const resource = config.resolveResource(parsed.data);
+    let resource: Resource;
+    try {
+      resource = config.resolveResource(parsed.data);
+    } catch {
+      return actionFailure('VALIDATION_ERROR', requestId);
+    }
+
     const denyStatus = authorizeAction(session.actor, config.action, resource);
     if (denyStatus !== null) {
       const code = denyStatus === 404 ? 'NOT_FOUND' : 'FORBIDDEN';
-      return studioErrorResponse(code, denyStatus, { authenticated: true });
+      return actionFailure(code, requestId);
     }
 
     try {
@@ -149,7 +178,7 @@ export function defineAction<TInput>(
         ms: Date.now() - started,
         status: 200,
       });
-      return result;
+      return actionSuccess(result);
     } catch {
       logWrite({
         level: 'error',
@@ -160,7 +189,7 @@ export function defineAction<TInput>(
         ms: Date.now() - started,
         status: 500,
       });
-      return studioErrorResponse('UNAVAILABLE', 500, { authenticated: true });
+      return actionFailure('UNAVAILABLE', requestId);
     }
   };
 }

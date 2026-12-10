@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 11 Dec 2026 (S2f2a r2): CSRF GET bootstrap without per-request rotate; rate-limited `csrf.reject`
+  audit; `defineAction` order and serializable results; shared DB singleton; strict input schemas;
+  P2-R32 403/404 mapping; wrapper order and CSRF tests (review round 1).
 - 11 Dec 2026 (S2f2a): Studio `defineRoute` / `defineAction`, per-session CSRF (hash in DB,
   `GET`/`POST /api/studio/session/csrf`), `removeMember` via `StudioTx.removeMemberRows`, eslint
   `unknown`/`Reflect` guards, wrapper matrix and TiDB integration tests; `check:deps` allows

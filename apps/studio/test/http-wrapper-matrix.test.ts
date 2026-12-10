@@ -117,7 +117,7 @@ test('desync then POST refresh restores CSRF (ADR-14)', async () => {
       method: 'POST',
       headers: actionHeaders(plain, ''),
     }),
-    { db, now: BASE, studioOrigin: HTTP_TEST_ORIGIN, requireWriteOrigin: true },
+    { db, now: BASE, studioOrigin: HTTP_TEST_ORIGIN, mode: 'refresh' },
   );
   assert.equal(refresh.status, 200);
   const payload = (await refresh.json()) as { token: string };
@@ -264,19 +264,19 @@ test('requestId propagation and log redaction', async () => {
   const { plain, csrf } = await seedSession(db, BASE, 'owner');
   const lines: string[] = [];
   const route = ownerRoute(db, lines);
-  const rid = 'client-rid-abc';
   const response = await route.POST!(
     asStudioRequest(`${HTTP_TEST_ORIGIN}/api/studio/w`, {
       method: 'POST',
       headers: actionHeaders(plain, csrf, {
-        'x-request-id': rid,
+        'x-request-id': 'client-rid-abc',
         authorization: 'Bearer sk-sentinel-secret-token-value',
       }),
       body: JSON.stringify({ ping: 'x' }),
     }),
   );
   const json = (await response.json()) as { requestId: string };
-  assert.equal(json.requestId, rid);
+  assert.match(json.requestId, /^[0-9a-f-]{36}$/i);
+  assert.notEqual(json.requestId, 'client-rid-abc');
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.ok(lines.length > 0);
   assert.ok(!lines.join('').includes('sk-sentinel'));

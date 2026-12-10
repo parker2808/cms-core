@@ -513,9 +513,16 @@ Numbering continues after ADR-09 of Part 1.
   minutes (in-memory below threshold); `AuditIp` retention 90 days with batches of 500. Measure in ops.
 - **S2f2a / member.remove audit:** Section 8 table omits delete; P2-R16 requires audited deletes. Code
   uses `member.remove` with empty meta (same transaction as `StudioTx.removeMemberRows`).
-- **S2f2a / CSRF routes:** `GET /api/studio/session/csrf` bootstraps token (P2-R61 step 5).
-  `POST /api/studio/session/csrf` is the desync refresh path (section 7 table, ADR-14): Origin and
-  session checked, no CSRF on the refresh call. S2f2b ships `CsrfProvider` auto-retry once.
+- **S2f2a / CSRF routes (r2):** `GET /api/studio/session/csrf` is read-mostly bootstrap (P2-R45):
+  matching `__Host-studio.csrf` cookie vs `Session.csrfHash` returns the same token without a DB
+  write; absent cookie issues once; mismatch returns 403 (client uses POST refresh). Origin and
+  Sec-Fetch-Site apply on GET and POST. Cookie Max-Age follows session `expires`; cleared on
+  sign-out. First plain token after sign-in: adapter stores only the hash; browser receives the
+  cookie via GET bootstrap (or POST refresh). `POST .../csrf` rotates once on desync (section 7).
+  S2f2b ships `CsrfProvider` auto-retry once.
+- **S2f2a / env owner (P2-R12):** `removeMember` may remove the env-owner member only when another
+  active owner remains; sign-in with `STUDIO_OWNER_GITHUB_ID` recreates active owner via existing
+  sign-in policy.
 
 ## 16. Open questions
 

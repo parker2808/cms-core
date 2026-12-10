@@ -11,9 +11,20 @@ export function getStudioAuthRuntime() {
   return studioAuth;
 }
 
+import { formatClearCsrfCookie } from '../http/csrf-cookie.ts';
+
+async function postWithCsrfCleanup(request: NextRequest): Promise<Response> {
+  const response = await getStudioAuthRuntime().handlers.POST(request);
+  const path = new URL(request.url).pathname;
+  if (path.endsWith('/signout')) {
+    response.headers.append('set-cookie', formatClearCsrfCookie());
+  }
+  return response;
+}
+
 export const handlers = {
   GET: (request: NextRequest) => getStudioAuthRuntime().handlers.GET(request),
-  POST: (request: NextRequest) => getStudioAuthRuntime().handlers.POST(request),
+  POST: (request: NextRequest) => postWithCsrfCleanup(request),
 };
 
 export function auth() {

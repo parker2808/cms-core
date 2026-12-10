@@ -58,10 +58,12 @@ test(
         removeMember(db, rowA!.id, rowB!.id, new Date(), { awaitRaceBarrier: barrier }),
         removeMember(db, rowB!.id, rowA!.id, new Date(), { awaitRaceBarrier: barrier }),
       ]);
+      const successes = results.filter((result) => result.status === 'fulfilled');
+      assert.equal(successes.length, 1);
       const activeOwners = await integrationPrisma(db).member.count({
         where: { role: 'owner', status: 'active' },
       });
-      assert.ok(activeOwners >= 1);
+      assert.equal(activeOwners, 1);
       for (const result of results) {
         if (result.status === 'rejected') {
           assert.ok(

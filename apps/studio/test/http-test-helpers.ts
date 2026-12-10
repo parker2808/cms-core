@@ -1,4 +1,4 @@
-import { sessionCookieName } from '../src/server/auth/auth-env.ts';
+import { csrfCookieName, sessionCookieName } from '../src/server/auth/auth-env.ts';
 import { generateCsrfToken, hashCsrfToken } from '../src/server/auth/csrf-token.ts';
 import { SESSION_SLIDING_MS } from '../src/server/auth/session-lifetime.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
@@ -77,6 +77,10 @@ export async function seedSession(
 
 export function sessionCookie(plain: string): string {
   return `${sessionCookieName()}=${plain}`;
+}
+
+export function csrfCookie(token: string): string {
+  return `${csrfCookieName()}=${encodeURIComponent(token)}`;
 }
 
 export function actionHeaders(

@@ -87,6 +87,10 @@ export function copyAuthMutationTree(sandbox: StudioSandbox) {
   const structuredDest = join(sandbox.studioDir, structuredLogRel);
   mkdirSync(dirname(structuredDest), { recursive: true });
   cpSync(join(studioRoot, structuredLogRel), structuredDest);
+  const generatedSrc = join(studioRoot, 'src', 'generated');
+  if (existsSync(generatedSrc)) {
+    cpSync(generatedSrc, join(sandbox.studioDir, 'src', 'generated'), { recursive: true });
+  }
 }
 
 function eslintCliBin(): string {

@@ -6,6 +6,7 @@ import tseslint from 'typescript-eslint';
 const AUTH_SESSION_SCOPE = [
   'app/api/auth/**/*.{ts,tsx}',
   'src/server/auth/**/*.{ts,tsx}',
+  'src/server/http/**/*.{ts,tsx}',
   'src/server/audit/**/*.{ts,tsx}',
   'src/server/ratelimit/**/*.{ts,tsx}',
 ];
@@ -16,6 +17,7 @@ const AUDIT_WIDE_IGNORES = [
   'src/generated/**',
   'app/api/auth/**',
   'src/server/auth/**',
+  'src/server/http/**',
   'src/server/db/**',
   'src/server/audit/**',
   'src/server/ratelimit/**',

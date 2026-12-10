@@ -32,8 +32,6 @@ export function studioErrorResponse(
 }
 
 export function mapThrownHandlerError(error: unknown): Response {
-  if (error instanceof Error && error.message.includes('sentinel-leak')) {
-    return studioErrorResponse('UNAVAILABLE', 500, { authenticated: true });
-  }
+  void error;
   return studioErrorResponse('UNAVAILABLE', 500, { authenticated: true });
 }

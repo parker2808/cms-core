@@ -29,10 +29,10 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   schema) merged as `#44` on `main` (`3ac8a91`). S2d2 (Prisma client factory, TiDB container CI jobs, integration tests)
   merged on `main` (`27edf48`). S2d3 (Vercel `vercel-build` script with classifier gate and
   production-only migrate) merged on `main` (`f46690a`, `#46`). S2e (Auth.js behind `apps/studio/src/server/auth`, custom adapter, route wiring) merged on
-  `main` (`#47`, `c38d009`).   S2f1 (audit repository, `AuditIp` HMAC, `RateLimitBucket`, owner-reset
+  `main` (`#47`, `c38d009`). S2f1 (audit repository, `AuditIp` HMAC, `RateLimitBucket`, owner-reset
   lock and transaction proofs) merged on `main` (`#48`, `f73803e`). S2f2a (`defineRoute`,
-  `defineAction`, per-session CSRF, `removeMember` least privilege) is in progress on branch
-  `feat/studio-s2f2a-define-route-csrf`. S2f2b (`check-routes`, contract tests for 14 actions,
+  `defineAction`, per-session CSRF, `removeMember` least privilege) draft PR `#49`, r2 review fixes
+  on `feat/studio-s2f2a-define-route-csrf`. S2f2b (`check-routes`, contract tests for 14 actions,
   `CsrfProvider`/`useAction`) and S2f3 (cron, `/api/health`, housekeeping) follow.
   S2h
   (Auth.js adapter spike and serverless TiDB adapter) follow. S3 through

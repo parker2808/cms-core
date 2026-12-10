@@ -134,6 +134,7 @@ const STUDIO_DB_PRIVILEGED_BASENAMES = new Set([
   'capability-handles.ts',
   'wrap-studio-db.ts',
   'studio-db-internal.ts',
+  'remove-member-rows.ts',
 ]);
 
 function resolveStudioRelativeImport(specifier, file, packageRoot) {

@@ -27,11 +27,19 @@ test('defineAction mirrors route CSRF and validation', async () => {
       headersForTest: actionHeaders(owner.plain, owner.csrf),
     },
   );
-  const ok = await action(owner.csrf, { note: 'hi' });
-  assert.deepEqual(ok, { echo: 'hi' });
+  const ok = (await action(owner.csrf, { note: 'hi' })) as {
+    ok: boolean;
+    data?: { echo: string };
+  };
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.data, { echo: 'hi' });
 
-  const bad = (await action('wrong', { note: 'hi' })) as Response;
-  assert.equal(bad.status, 403);
+  const bad = (await action('wrong', { note: 'hi' })) as {
+    ok: boolean;
+    error?: { code: string };
+  };
+  assert.equal(bad.ok, false);
+  assert.equal(bad.error?.code, 'CSRF_INVALID');
 });
 
 test('defineAction FormData _csrf path', async () => {
@@ -54,6 +62,7 @@ test('defineAction FormData _csrf path', async () => {
       headersForTest: actionHeaders(owner.plain, owner.csrf),
     },
   );
-  const result = await action(form);
-  assert.deepEqual(result, { note: 'form' });
+  const result = (await action(form)) as { ok: boolean; data?: { note: string } };
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.data, { note: 'form' });
 });

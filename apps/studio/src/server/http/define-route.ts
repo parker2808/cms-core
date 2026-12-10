@@ -5,16 +5,19 @@ import { readStudioAuthEnv } from '../auth/auth-env.ts';
 import type { AuthenticatedActor } from '../auth/policy.ts';
 import type { Action, Resource } from '../auth/policy.ts';
 import type { StudioDb } from '../db/index.ts';
+import { getSharedStudioDb } from '../db/studio-db-singleton.ts';
 import { writeStructuredLog } from '../structured-log.ts';
 import {
   mapThrownHandlerError,
   studioErrorResponse,
   studioJson,
 } from './api-response.ts';
+import { shouldAppendCsrfRejectAudit } from './csrf-rate-limit.ts';
 import { verifyCsrfForWriteRequest } from './csrf-verify.ts';
 import { checkStudioWriteOrigin } from './origin-check.ts';
 import { authorizeAction } from './permission-status.ts';
 import { resolveRequestId } from './request-id.ts';
+import { assertStrictRouteInputSchema } from './strict-input-schema.ts';
 import { loadStudioSessionForRequest } from './studio-api-session.ts';
 import type { StudioIncomingRequest } from './studio-request.ts';
 import { studioRequestUrl } from './studio-request.ts';
@@ -34,6 +37,7 @@ export type DefineRouteDeps = {
   now?: () => Date;
   studioOrigin?: string | null;
   logWrite?: typeof writeStructuredLog;
+  mapHandlerError?: typeof mapThrownHandlerError;
 };
 
 export type DefineRouteConfig<TInput> = {
@@ -44,24 +48,45 @@ export type DefineRouteConfig<TInput> = {
   handler: (ctx: RouteHandlerContext<TInput>) => Promise<unknown>;
 };
 
+function methodAllowsList(methods: readonly string[]): string {
+  return methods.map((m) => m.toUpperCase()).join(', ');
+}
+
 async function readJsonBody(request: StudioIncomingRequest): Promise<unknown> {
+  const contentLength = request.headers.get('content-length');
+  if (contentLength) {
+    const length = Number(contentLength);
+    if (Number.isFinite(length) && length > MAX_JSON_BODY_BYTES) {
+      throw new Error('payload_too_large');
+    }
+  }
   const raw = await request.text();
   if (Buffer.byteLength(raw, 'utf8') > MAX_JSON_BODY_BYTES) {
-    throw new Error('body too large');
+    throw new Error('payload_too_large');
   }
   if (raw.length === 0) {
     return {};
   }
-  return JSON.parse(raw);
+  try {
+    return JSON.parse(raw);
+  } catch {
+    throw new Error('invalid_json');
+  }
 }
 
-function zodErrorResponse(): Response {
+function validationErrorResponse(): Response {
   return studioErrorResponse('VALIDATION_ERROR', 422, { authenticated: true });
 }
 
+function payloadTooLargeResponse(): Response {
+  return studioErrorResponse('VALIDATION_ERROR', 413, { authenticated: true });
+}
+
 export function defineRoute<TInput>(config: DefineRouteConfig<TInput>, deps: DefineRouteDeps = {}) {
+  assertStrictRouteInputSchema(config.input, 'defineRoute');
   const env = readStudioAuthEnv();
   const studioOrigin = deps.studioOrigin ?? env.studioOrigin;
+  const mapError = deps.mapHandlerError ?? mapThrownHandlerError;
 
   async function handle(request: StudioIncomingRequest): Promise<Response> {
     const started = Date.now();
@@ -69,15 +94,13 @@ export function defineRoute<TInput>(config: DefineRouteConfig<TInput>, deps: Def
     const requestId = resolveRequestId(request);
     const method = request.method.toUpperCase();
     if (!config.methods.map((m) => m.toUpperCase()).includes(method)) {
-      return studioErrorResponse('METHOD_NOT_ALLOWED', 405);
+      const response = studioErrorResponse('METHOD_NOT_ALLOWED', 405);
+      response.headers.set('allow', methodAllowsList(config.methods));
+      return response;
     }
 
     const now = deps.now?.() ?? new Date();
-    const db =
-      deps.db ??
-      (await import('../db/index.ts')).createDb({
-        url: env.databaseUrl,
-      });
+    const db = deps.db ?? getSharedStudioDb(env.databaseUrl);
 
     const session = await loadStudioSessionForRequest(request, { db, now });
     if (!session.ok) {
@@ -95,12 +118,14 @@ export function defineRoute<TInput>(config: DefineRouteConfig<TInput>, deps: Def
     const csrf = verifyCsrfForWriteRequest(request, session.csrfHash);
     if (!csrf.ok) {
       try {
-        await appendAuditLog(db, {
-          actorId: session.actor.memberId,
-          action: 'csrf.reject',
-          outcome: 'denied',
-          requestId,
-        });
+        if (await shouldAppendCsrfRejectAudit(db, session.actor.memberId, now)) {
+          await appendAuditLog(db, {
+            actorId: session.actor.memberId,
+            action: 'csrf.reject',
+            outcome: 'denied',
+            requestId,
+          });
+        }
       } catch {
         // audit failure does not open the request
       }
@@ -111,21 +136,29 @@ export function defineRoute<TInput>(config: DefineRouteConfig<TInput>, deps: Def
     try {
       const url = studioRequestUrl(request);
       if (method === 'GET' || method === 'HEAD') {
-        const params = Object.fromEntries(url.searchParams.entries());
-        rawInput = params;
+        rawInput = Object.fromEntries(url.searchParams.entries());
       } else {
         rawInput = await readJsonBody(request);
       }
-    } catch {
-      return zodErrorResponse();
+    } catch (error) {
+      if (error instanceof Error && error.message === 'payload_too_large') {
+        return payloadTooLargeResponse();
+      }
+      return validationErrorResponse();
     }
 
     const parsed = config.input.safeParse(rawInput);
     if (!parsed.success) {
-      return zodErrorResponse();
+      return validationErrorResponse();
     }
 
-    const resource = config.resolveResource(parsed.data, request);
+    let resource: Resource;
+    try {
+      resource = config.resolveResource(parsed.data, request);
+    } catch {
+      return studioErrorResponse('VALIDATION_ERROR', 422, { authenticated: true });
+    }
+
     const denyStatus = authorizeAction(session.actor, config.action, resource);
     if (denyStatus !== null) {
       const code = denyStatus === 404 ? 'NOT_FOUND' : 'FORBIDDEN';
@@ -150,7 +183,7 @@ export function defineRoute<TInput>(config: DefineRouteConfig<TInput>, deps: Def
         status: 200,
       });
       return studioJson(result ?? { ok: true }, 200, { authenticated: true });
-    } catch (error) {
+    } catch {
       logWrite({
         level: 'error',
         event: 'studio.route.error',
@@ -160,7 +193,7 @@ export function defineRoute<TInput>(config: DefineRouteConfig<TInput>, deps: Def
         ms: Date.now() - started,
         status: 500,
       });
-      return mapThrownHandlerError(error);
+      return mapError(new Error('handler_failed'));
     }
   }
 
