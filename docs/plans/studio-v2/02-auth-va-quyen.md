@@ -491,6 +491,16 @@ Numbering continues after ADR-09 of Part 1.
 - **P2-K2 / adapter:** `@auth/prisma-adapter` is not used. A small adapter in
   `apps/studio/src/server/auth/studio-adapter.ts` maps Auth.js session APIs to the S2d Prisma schema
   (`tokenHash`, no OAuth token columns, placeholder `csrfHash` until S2f).
+- **S2e fix r2 / pages.signIn and pages.error:** `pages.signIn` `/login` and `pages.error` `/denied`
+  are wired in Auth.js config now; the routes ship in the screens PR (S2g). Until then, denials redirect
+  to paths that do not exist yet. That is acceptable: no session is issued on deny.
+- **S2e fix r2 / trustHost:** `trustHost: true` relies on Vercel host validation for deployed Studio.
+  Pin `AUTH_URL` or `STUDIO_ORIGIN` when the Auth.js version documents safe pinning without breaking
+  Preview; otherwise keep trustHost and document the reliance here.
+- **S2e fix r2 / denied audit volume:** `auth.login.denied` is capped at one row per GitHub id per hour.
+  Volume is bounded by real GitHub numeric ids attempting sign-in; shared `RateLimitBucket` comes in S2f.
+- **S2e fix r2 / STUDIO_OWNER_RESET:** `parseOwnerReset` accepts only the exact string `1` (no trim).
+  Remove the env var after the one recovery sign-in.
 
 ## 16. Open questions
 

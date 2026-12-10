@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (S2e fix r2): Auth.js adapter `getUserByEmail` stub (P2-R10), secure `__Host-`
+  session cookies by default on production and Preview, revoke sessions for disabled members,
+  `disableMember`/`setMemberStatus` with last-owner invariant, `STUDIO_OWNER_RESET` exact `1` only,
+  `basePath: '/api/auth'`, and offline `@auth/core` handler and mutation tests.
 - 10 Dec 2026 (S2e): Wire Auth.js v5 (`next-auth@5.0.0-beta.32`) behind `apps/studio/src/server/auth`
   with a custom database adapter (session token hashes only, no GitHub token storage), GitHub
   `read:user` sign-in policy, owner recovery, session services, `/api/auth/[...nextauth]` route,

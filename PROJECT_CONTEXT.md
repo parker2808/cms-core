@@ -30,7 +30,8 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   merged on `main` (`27edf48`). S2d3 (Vercel `vercel-build` script with classifier gate and
   production-only migrate) merged on `main` (`f46690a`, `#46`). S2e (Auth.js behind
   `apps/studio/src/server/auth`, custom adapter, route wiring) is in this PR on branch
-  `feat/studio-s2e-auth-js-server-auth`. S2h
+  `feat/studio-s2e-auth-js-server-auth` (fix r2: review P1/P2 auth, cookie, sessions, tests).
+  S2h
   (Auth.js adapter spike and serverless TiDB adapter) follow. S3 through
   S11 are not dispatched. First auth migration uses `relationMode = "prisma"` until the S2 TiDB
   foreign-key spike is recorded.
