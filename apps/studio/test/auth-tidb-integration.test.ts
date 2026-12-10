@@ -234,8 +234,10 @@ test(
     const probeDb = createDb({ url: tidbUrl });
     const txnModes = await probeTiDbTransactionDiagnostics(probeDb);
     await probeDb.$disconnect();
-    assert.ok(txnModes[0], 'tidb txn mode probe');
-    t.diagnostic(`tidb_txn_mode=${txnModes[0]!.tidb_txn_mode} transaction_isolation=${txnModes[0]!.transaction_isolation}`);
+    assert.ok(txnModes.tidb_txn_mode, 'tidb txn mode probe');
+    t.diagnostic(
+      `tidb_txn_mode=${txnModes.tidb_txn_mode} transaction_isolation=${txnModes.transaction_isolation}`,
+    );
 
     const ownerIds: string[] = [];
     const userIds: string[] = [];

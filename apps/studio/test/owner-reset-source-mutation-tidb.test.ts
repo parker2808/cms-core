@@ -51,11 +51,21 @@ function mutateSignInPolicyNoTransaction(sandbox: StudioSandbox) {
   if (!source.includes(anchor) || !source.includes(close)) {
     throw new Error('transaction anchor missing');
   }
+  const noTxOpen = `{
+      const tx: StudioTx = {
+        member: db.member,
+        user: db.user,
+        account: db.account,
+        session: db.session,
+        auditLog: db.auditLog,
+        auditIp: db.auditIp,
+        rateLimitBucket: db.rateLimitBucket,
+        lockOwnerRows: (options) => db.$transaction((inner) => inner.lockOwnerRows(options)),
+      };
+      /* mutant: no outer transaction */`;
   writeFileSync(
     abs,
-    source
-      .replace(anchor, '{\n      const tx: StudioTx = db;\n      /* mutant: no transaction */')
-      .replace(close, '    }\n    return { allowed: true };'),
+    source.replace(anchor, noTxOpen).replace(close, '    }\n    return { allowed: true };'),
   );
 }
 
