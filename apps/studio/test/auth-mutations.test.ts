@@ -12,8 +12,10 @@ import {
   parseOwnerReset,
   runOwnerRecoveryAndAllowlist,
 } from '../src/server/auth/sign-in-policy.ts';
+import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
 import { hashSessionToken } from '../src/server/auth/token-hash.ts';
+import { createAuthTestDb, studioTestEnv } from './auth-fixtures.ts';
 
 test('mutation: plain session token must not be stored', async () => {
   const sessions: Array<{ tokenHash: string }> = [];
@@ -172,4 +174,64 @@ test('mutation: getUserByEmail must exist', () => {
 
 test('mutation: preview cookie stays __Host-', () => {
   assert.equal(sessionCookieName({ nodeEnv: 'production', studioOrigin: null }), '__Host-studio.session');
+});
+
+test('mutation: updateSession must reject disabled members', async () => {
+  const row = {
+    id: 's1',
+    tokenHash: hashSessionToken('live'),
+    userId: 'u1',
+    expires: new Date(Date.now() + 100_000),
+    createdAt: new Date(),
+    lastSeenAt: new Date(Date.now() - SESSION_REFRESH_INTERVAL_MS - 1),
+  };
+  let deleted = false;
+  const db = {
+    session: {
+      async findUnique() {
+        return row;
+      },
+      async delete() {
+        deleted = true;
+        return row;
+      },
+      async update() {
+        throw new Error('should not refresh disabled member');
+      },
+    },
+    member: { async findUnique() { return { status: 'disabled' }; } },
+  } as unknown as AuthDb;
+  const adapter = createStudioAdapter({ db, now: () => new Date() });
+  const out = await adapter.updateSession!({ sessionToken: 'live' });
+  assert.equal(out, null);
+  assert.equal(deleted, true);
+});
+
+test('mutation: session API response must not echo sessionToken', async () => {
+  const db = createAuthTestDb(() => new Date());
+  const adapter = createStudioAdapter({ db, now: () => new Date() });
+  const user = await adapter.createUser!({
+    id: 'pending',
+    name: 'm',
+    email: '',
+    emailVerified: null,
+  });
+  await db.member.create({
+    data: { githubId: '808', login: 'm', role: 'member', status: 'active', userId: user.id },
+  });
+  const plain = 'mutation-session-token-leak';
+  await adapter.createSession!({
+    sessionToken: plain,
+    userId: user.id,
+    expires: new Date(Date.now() + SESSION_SLIDING_MS),
+  });
+  const res = await invokeStudioAuthHttp(
+    new Request('http://127.0.0.1:3000/api/auth/session', {
+      headers: { cookie: `${sessionCookieName()}=${plain}` },
+    }),
+    { env: studioTestEnv({ ownerGithubId: null }), db, now: () => new Date() },
+  );
+  const text = await res.text();
+  assert.ok(!text.includes('"sessionToken"'));
+  assert.ok(!text.includes(plain));
 });

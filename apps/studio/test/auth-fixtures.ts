@@ -59,6 +59,7 @@ export type AuthTestDb = AuthDb & {
   __users: Map<string, UserRow>;
   __sessions: Map<string, SessionRow>;
   __members: Map<string, MemberRow>;
+  __audits: Record<string, unknown>[];
 };
 
 export function createAuthTestDb(now: () => Date): AuthTestDb {
@@ -75,6 +76,7 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
     __users: users,
     __sessions: sessions,
     __members: members,
+    __audits: audits,
     user: {
       async create({ data }: { data: { name: string | null; image: string | null } }) {
         const row: UserRow = { id: nextId('u'), name: data.name, image: data.image };
@@ -307,6 +309,9 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
         audits.push({ ...data, at: now() });
         return { id: nextId('audit') };
       },
+    },
+    async $queryRaw() {
+      return [];
     },
     async $transaction<T>(fn: (tx: AuthDb) => Promise<T>) {
       return fn(db as unknown as AuthDb);

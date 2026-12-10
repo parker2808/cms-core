@@ -105,6 +105,9 @@ function createPolicyDb() {
         return { id: `a-${audits.length}` };
       },
     },
+    async $queryRaw() {
+      return [];
+    },
     async $transaction<T>(fn: (tx: typeof db) => Promise<T>) {
       return fn(db);
     },
@@ -148,6 +151,17 @@ test('active member allowed; unknown denied', async () => {
     'stranger',
   );
   assert.equal(deny.allowed, false);
+});
+
+test('unset owner env does not admit empty github id at policy', async () => {
+  const { db } = createPolicyDb();
+  const decision = await runOwnerRecoveryAndAllowlist(
+    db,
+    { ownerGithubId: null, ownerReset: false },
+    '',
+    'empty',
+  );
+  assert.equal(decision.allowed, false);
 });
 
 test('disabled member denied', async () => {

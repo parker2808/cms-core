@@ -11,7 +11,16 @@ import {
 } from '../src/server/auth/session-lifetime.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
 import { buildStudioAuthConfig } from '../src/server/auth/studio-auth-config.ts';
+import { hashSessionToken } from '../src/server/auth/token-hash.ts';
 import { createAuthTestDb, studioTestEnv } from './auth-fixtures.ts';
+
+function assertSessionBodySafe(jsonText: string, plainToken: string) {
+  assert.doesNotMatch(jsonText, /"sessionToken"/);
+  assert.doesNotMatch(jsonText, /"userId"/);
+  assert.doesNotMatch(jsonText, /tokenHash/);
+  assert.ok(!jsonText.includes(plainToken));
+  assert.ok(!jsonText.includes(hashSessionToken(plainToken)));
+}
 
 const BASE = new Date('2026-06-01T12:00:00.000Z');
 const realtime = () => new Date();
@@ -83,11 +92,71 @@ test('GET /api/auth/session returns member fields for active member', async () =
     db,
   );
   assert.equal(res.status, 200);
-  const session = (await res.json()) as {
+  const jsonText = await res.text();
+  assertSessionBodySafe(jsonText, plain);
+  const session = JSON.parse(jsonText) as {
     user?: { memberId?: string; role?: string };
   };
   assert.equal(session.user?.memberId, member.id);
   assert.equal(session.user?.role, 'owner');
+});
+
+test('GET /api/auth/session never exposes adapter session fields (P1-A)', async () => {
+  const db = createAuthTestDb(realtime);
+  await db.member.create({
+    data: {
+      githubId: '44',
+      login: 'carol',
+      role: 'member',
+      status: 'active',
+    },
+  });
+  const member = [...db.__members.values()].find((m) => m.githubId === '44')!;
+  const adapter = createStudioAdapter({ db, now: realtime });
+  const user = await adapter.createUser!({
+    id: 'pending',
+    name: 'Carol',
+    email: '',
+    emailVerified: null,
+  });
+  await db.member.update({
+    where: { id: member.id },
+    data: { userId: user.id },
+  });
+  const plain = 'probe-session-plain-token-value';
+  await adapter.createSession!({
+    sessionToken: plain,
+    userId: user.id,
+    expires: new Date(Date.now() + SESSION_SLIDING_MS),
+  });
+  const res = await authRequest(
+    new Request('http://127.0.0.1:3000/api/auth/session', {
+      headers: { cookie: `${sessionCookieName()}=${plain}` },
+    }),
+    studioTestEnv({ ownerGithubId: null }),
+    db,
+  );
+  assert.equal(res.status, 200);
+  assertSessionBodySafe(await res.text(), plain);
+});
+
+test('session callback returning raw adapter session must fail review guard', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const config = buildStudioAuthConfig(studioTestEnv(), db, undefined, () => BASE);
+  const sessionCb = config.callbacks!.session!;
+  const leaked = await sessionCb({
+    session: {
+      sessionToken: 'valid',
+      userId: 'u-1',
+      expires: BASE.toISOString(),
+      user: { name: 'x', email: '', emailVerified: null },
+    },
+    user: { id: 'u-1', name: 'x', email: '', emailVerified: null, image: null },
+    token: {},
+    newSession: undefined,
+  } as never);
+  assert.equal('sessionToken' in (leaked as object), false);
+  assert.equal('userId' in (leaked as object), false);
 });
 
 test('session endpoint returns empty for disabled member', async () => {
@@ -193,6 +262,31 @@ test('signIn callback cases for github id shape', async () => {
     account: {},
   } as never);
   assert.equal(denyEmptyOwner, false);
+});
+
+test('signIn: disabled and unknown members both fail closed the same way', async () => {
+  const db = createAuthTestDb(() => BASE);
+  await db.member.create({
+    data: { githubId: '501', login: 'off', role: 'member', status: 'disabled' },
+  });
+  const config = buildStudioAuthConfig(
+    studioTestEnv({ ownerGithubId: null }),
+    db,
+    undefined,
+    () => BASE,
+  );
+  const signIn = config.callbacks!.signIn!.bind(config.callbacks);
+  const disabled = await signIn({
+    profile: { id: '501' },
+    account: { providerAccountId: '501' },
+  } as never);
+  const unknown = await signIn({
+    profile: { id: '502' },
+    account: { providerAccountId: '502' },
+  } as never);
+  assert.equal(disabled, false);
+  assert.equal(unknown, false);
+  assert.equal(disabled, unknown);
 });
 
 test('signIn: empty owner env does not match undefined profile id', async () => {

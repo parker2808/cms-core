@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (S2e fix r3): Sanitize `/api/auth/session` JSON (no token or userId fields),
+  `SELECT ... FOR UPDATE` on active owners for disable and owner-reset paths, `disableMember`
+  audit `actorId`, memoized auth DB handle, and expanded auth mutation plus TiDB race tests.
 - 10 Dec 2026 (S2e fix r2): Auth.js adapter `getUserByEmail` stub (P2-R10), secure `__Host-`
   session cookies by default on production and Preview, revoke sessions for disabled members,
   `disableMember`/`setMemberStatus` with last-owner invariant, `STUDIO_OWNER_RESET` exact `1` only,

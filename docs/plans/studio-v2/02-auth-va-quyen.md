@@ -135,6 +135,8 @@ DB-stored sessions (not stateless JWT) so the owner can revoke a session or memb
 | P2-R20 | Cookie name and flags | `__Host-studio.session` in production; `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, no `Domain`. Plain name on local http | `__Host-` forces host-only and Secure; JS cannot read; Lax blocks cross-site POST |
 | P2-R21 | CSRF token | Second cookie `__Host-studio.csrf` (HttpOnly, Secure, SameSite=Lax, Path=/, same lifetime); DB stores only `Session.csrfHash` | Section 7 (decided P2.6) |
 | P2-R22 | Lifetime | 7 days sliding (refresh at most every 12 h) and **30 days absolute cap** from `createdAt` (decided P2.5) | Single-person tool: convenient without immortal sessions |
+
+S2e note (10 Dec 2026): Auth.js may extend the session cookie `Expires` on session reads without applying the 30-day cap in application logic. Studio still enforces the cap in TiDB (`createdAt` plus 30 days): expired sessions are rejected and deleted even when the cookie looks fresh.
 | P2-R23 | Per request | One joined query: Session, User, Member and assigned projects; **memoized per request** via React `cache()`; `disabled` or expired state is 401 | Revocation immediate; target at most +30 ms p95 (proposed, unmeasured) |
 | P2-R24 | Revocation | Disabling or removing a member deletes all their `Session` rows in the **same transaction**. Owner has "sign out other devices" | No ghost-session window |
 | P2-R25 | Expired-session cleanup | Delete at most 100 expired rows on each sign-in, and the same delete from the daily Hobby cron (Part 10). The design stays correct if the cron never runs | Do not depend on cron for correctness |

@@ -3,12 +3,14 @@ import { test } from 'node:test';
 
 import type { AuthDb } from '../src/server/auth/auth-db.ts';
 import {
+  nextSessionExpiry,
   SESSION_ABSOLUTE_MS,
   SESSION_REFRESH_INTERVAL_MS,
   SESSION_SLIDING_MS,
 } from '../src/server/auth/session-lifetime.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
 import { hashSessionToken } from '../src/server/auth/token-hash.ts';
+import { createAuthTestDb } from './auth-fixtures.ts';
 
 type SessionRow = {
   id: string;
@@ -173,6 +175,9 @@ function createFakeDb(now: () => Date) {
         return { id: 'audit-1' };
       },
     },
+    async $queryRaw() {
+      return [];
+    },
     async $transaction<T>(fn: (tx: typeof db) => Promise<T>) {
       return fn(db);
     },
@@ -204,7 +209,7 @@ test('linkAccount drops OAuth tokens (P2-R26)', async () => {
   const { db, accounts, now } = createFakeDb(() => new Date());
   const adapter = createStudioAdapter({ db, now });
   const user = await adapter.createUser!({ id: 'x', name: 'a', email: '', emailVerified: null });
-  await adapter.linkAccount!({
+  const linked = await adapter.linkAccount!({
     userId: user.id,
     type: 'oauth',
     provider: 'github',
@@ -215,6 +220,9 @@ test('linkAccount drops OAuth tokens (P2-R26)', async () => {
   } as never);
   assert.equal(accounts.length, 1);
   assert.equal(Object.keys(accounts[0]!).includes('access_token'), false);
+  assert.equal(Object.keys(linked as object).includes('access_token'), false);
+  assert.equal(Object.keys(linked as object).includes('refresh_token'), false);
+  assert.equal(Object.keys(linked as object).includes('id_token'), false);
 });
 
 test('getSessionAndUser hashes incoming token', async () => {
@@ -285,6 +293,90 @@ test('getUserByEmail always null (P2-R10)', async () => {
   const { db, now } = createFakeDb(() => new Date());
   const adapter = createStudioAdapter({ db, now });
   assert.equal(await adapter.getUserByEmail!('a@b.c'), null);
+});
+
+test('getUserByEmail stays null when a Member user exists for the email', async () => {
+  const now = () => new Date('2026-05-01T00:00:00.000Z');
+  const db = createAuthTestDb(now);
+  const adapter = createStudioAdapter({ db, now });
+  const user = await adapter.createUser!({
+    id: 'pending',
+    name: 'Linked',
+    email: 'member@example.com',
+    emailVerified: null,
+  });
+  await db.member.create({
+    data: {
+      githubId: '9001',
+      login: 'linked',
+      role: 'member',
+      status: 'active',
+      userId: user.id,
+    },
+  });
+  assert.equal(await adapter.getUserByEmail!('member@example.com'), null);
+});
+
+test('nextSessionExpiry clamps refresh to createdAt plus 30 days', () => {
+  const createdAt = new Date('2026-01-01T00:00:00.000Z');
+  const now = new Date(createdAt.getTime() + 29 * 24 * 60 * 60 * 1000);
+  const expires = nextSessionExpiry(createdAt, now);
+  assert.equal(expires.getTime(), createdAt.getTime() + SESSION_ABSOLUTE_MS);
+  const slidingOnly = new Date(now.getTime() + SESSION_SLIDING_MS);
+  assert.ok(slidingOnly.getTime() > expires.getTime());
+});
+
+test('updateSession clamps expiry near absolute cap', async () => {
+  const anchor = new Date('2026-01-01T00:00:00.000Z');
+  let current = new Date(anchor.getTime());
+  const now = () => current;
+  const { db } = createFakeDb(now);
+  const adapter = createStudioAdapter({ db, now });
+  const user = await adapter.createUser!({ id: 'u1', name: 'a', email: '', emailVerified: null });
+  const plain = 'near-cap-token';
+  const sessionCreatedAt = new Date(current.getTime());
+  await adapter.createSession!({
+    sessionToken: plain,
+    userId: user.id,
+    expires: new Date(anchor.getTime() + SESSION_ABSOLUTE_MS),
+  });
+  current = new Date(
+    anchor.getTime() + 29 * 24 * 60 * 60 * 1000 + SESSION_REFRESH_INTERVAL_MS + 1,
+  );
+  const refreshed = await adapter.updateSession!({ sessionToken: plain });
+  assert.ok(refreshed);
+  assert.equal(refreshed!.expires.getTime(), sessionCreatedAt.getTime() + SESSION_ABSOLUTE_MS);
+});
+
+test('adapter and session paths never log session tokens', async () => {
+  const plain = 'console-leak-probe-token';
+  const messages: string[] = [];
+  const originalLog = console.log;
+  const originalError = console.error;
+  console.log = (...args: unknown[]) => {
+    messages.push(args.map(String).join(' '));
+  };
+  console.error = (...args: unknown[]) => {
+    messages.push(args.map(String).join(' '));
+  };
+  try {
+    const { db, now } = createFakeDb(() => new Date('2026-06-01T00:00:00.000Z'));
+    const adapter = createStudioAdapter({ db, now });
+    const user = await adapter.createUser!({ id: 'u1', name: 'a', email: '', emailVerified: null });
+    await adapter.createSession!({
+      sessionToken: plain,
+      userId: user.id,
+      expires: new Date(Date.now() + SESSION_SLIDING_MS),
+    });
+    await adapter.getSessionAndUser!(plain);
+    await adapter.updateSession!({ sessionToken: plain });
+    const blob = messages.join('\n');
+    assert.ok(!blob.includes(plain));
+    assert.ok(!blob.includes(hashSessionToken(plain)));
+  } finally {
+    console.log = originalLog;
+    console.error = originalError;
+  }
 });
 
 test('disabled member session is revoked on read', async () => {
