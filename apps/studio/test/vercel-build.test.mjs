@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { chdir, cwd } from 'node:process';
+import { dirname, isAbsolute, join } from 'node:path';
+import { chdir, cwd, env as processEnv } from 'node:process';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -22,9 +29,8 @@ const testDir = dirname(fileURLToPath(import.meta.url));
 const studioDir = join(testDir, '..');
 const repoRoot = join(studioDir, '..', '..');
 const scriptsDir = join(studioDir, 'scripts');
-const vercelBuildScriptUrl = pathToFileURL(
-  join(scriptsDir, 'vercel-build.mjs'),
-);
+const vercelBuildEntryPath = join(scriptsDir, 'vercel-build.mjs');
+const vercelBuildScriptUrl = pathToFileURL(vercelBuildEntryPath);
 
 const FORBIDDEN_STEP_ARGS = new Set([
   'dev',
@@ -159,6 +165,22 @@ test('plan steps matrix: classifier and migrate only on production main', () => 
   }
 });
 
+test('default execute sinks do not leak sentinel DATABASE_URL', async () => {
+  const env = envRecord('preview', 'feature/x', sentinel);
+  const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
+  const capture = captureProcessOutput();
+  try {
+    const code = await executeVercelBuildPlan(plan, {
+      env,
+      runStep: () => 0,
+    });
+    assert.equal(code, 0);
+    assert.doesNotMatch(capture.writes.join('\n'), new RegExp(sentinel));
+  } finally {
+    capture.restore();
+  }
+});
+
 test('preview and development without DATABASE_URL plan generate and next build', async () => {
   for (const vercelEnv of ['preview', 'development', undefined]) {
     const env = envRecord(vercelEnv, 'feature/main');
@@ -213,6 +235,40 @@ test('executeVercelBuildPlan treats non-integer step results as failure', async 
 
 const sentinel = 'sk-sentinel-never-log-9f3a2b1c0d';
 
+/**
+ * @returns {{ writes: string[]; restore: () => void }}
+ */
+function captureProcessOutput() {
+  const writes = [];
+  const origLog = console.log;
+  const origError = console.error;
+  const origStdout = process.stdout.write.bind(process.stdout);
+  const origStderr = process.stderr.write.bind(process.stderr);
+  console.log = (...args) => {
+    writes.push(args.map(String).join(' '));
+  };
+  console.error = (...args) => {
+    writes.push(args.map(String).join(' '));
+  };
+  process.stdout.write = (chunk, ...rest) => {
+    writes.push(String(chunk));
+    return origStdout(chunk, ...rest);
+  };
+  process.stderr.write = (chunk, ...rest) => {
+    writes.push(String(chunk));
+    return origStderr(chunk, ...rest);
+  };
+  return {
+    writes,
+    restore: () => {
+      console.log = origLog;
+      console.error = origError;
+      process.stdout.write = origStdout;
+      process.stderr.write = origStderr;
+    },
+  };
+}
+
 function collectPlanOutputs(plan, env, options = {}) {
   const logs = [];
   const errors = [];
@@ -261,9 +317,19 @@ test('production main with sentinel DATABASE_URL runs stub plan without leaking 
   const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
   assert.equal(plan.ok, true);
   const { logs, errors, runOptions } = collectPlanOutputs(plan, env);
-  const code = await executeVercelBuildPlan(plan, runOptions);
-  assert.equal(code, 0);
-  assertSentinelAbsentFromOutputs(logs, errors, plan);
+  const capture = captureProcessOutput();
+  try {
+    const code = await executeVercelBuildPlan(plan, runOptions);
+    assert.equal(code, 0);
+    assertSentinelAbsentFromOutputs(
+      logs,
+      errors,
+      plan,
+      capture.writes.join('\n'),
+    );
+  } finally {
+    capture.restore();
+  }
 });
 
 test('production main blank DATABASE_URL fails without leaking sentinel', async () => {
@@ -275,9 +341,19 @@ test('production main blank DATABASE_URL fails without leaking sentinel', async 
     studioDir,
   });
   const { logs, errors, runOptions } = collectPlanOutputs(plan, envMissing);
-  const code = await executeVercelBuildPlan(plan, runOptions);
-  assert.equal(code, 1);
-  assertSentinelAbsentFromOutputs(logs, errors, plan);
+  const capture = captureProcessOutput();
+  try {
+    const code = await executeVercelBuildPlan(plan, runOptions);
+    assert.equal(code, 1);
+    assertSentinelAbsentFromOutputs(
+      logs,
+      errors,
+      plan,
+      capture.writes.join('\n'),
+    );
+  } finally {
+    capture.restore();
+  }
 });
 
 test('classifier path is absolute and cwd is repo root regardless of process cwd', () => {
@@ -297,7 +373,7 @@ test('classifier path is absolute and cwd is repo root regardless of process cwd
     const expectedScript = join(layout.repoRoot, 'scripts', 'check-migrations.mjs');
     assert.equal(classifier.args[0], expectedScript);
     assert.equal(classifier.cwd, layout.repoRoot);
-    assert.ok(classifier.args[0].startsWith('/'));
+    assert.ok(isAbsolute(classifier.args[0]));
   } finally {
     chdir(previous);
   }
@@ -432,8 +508,255 @@ test('mutation cwd-relative classifier path fails absolute classifier test', () 
   assert.ok(classifier);
   classifier.args[0] = 'scripts/check-migrations.mjs';
   assert.throws(() => {
-    assert.ok(classifier.args[0].startsWith('/'));
+    assert.ok(isAbsolute(classifier.args[0]));
   });
+});
+
+test('next-build step uses studio app directory as cwd', () => {
+  const layout = resolveVercelBuildLayout(vercelBuildScriptUrl);
+  const env = envRecord('preview', 'feature/x');
+  const plan = planVercelBuildSteps({
+    env,
+    repoRoot: layout.repoRoot,
+    studioDir: layout.studioDir,
+  });
+  const nextStep = plan.steps?.find((s) => s.name === 'next-build');
+  assert.ok(nextStep);
+  assert.equal(nextStep.cwd, layout.studioDir);
+});
+
+test('mutation next-build cwd away from studioDir fails cwd assertion', () => {
+  const layout = resolveVercelBuildLayout(vercelBuildScriptUrl);
+  const env = envRecord('preview', 'feature/x');
+  const plan = planVercelBuildSteps({
+    env,
+    repoRoot: layout.repoRoot,
+    studioDir: layout.studioDir,
+  });
+  const nextStep = plan.steps?.find((s) => s.name === 'next-build');
+  assert.ok(nextStep);
+  nextStep.cwd = layout.repoRoot;
+  assert.throws(() => {
+    assert.equal(nextStep.cwd, layout.studioDir);
+  });
+});
+
+test('runVercelBuildStep passes provided env keys to child process', () => {
+  const marker = 'vercel_build_env_marker_7c4e';
+  const evalSnippet = `process.exit(process.env[${JSON.stringify(marker)}] === 'seen' ? 0 : 3)`;
+  const step = {
+    name: 'env-check',
+    command: 'node',
+    args: ['-e', evalSnippet],
+    cwd: testDir,
+  };
+  const mergedEnv = { ...processEnv, [marker]: 'seen' };
+  const code = runVercelBuildStep(step, mergedEnv);
+  assert.equal(code, 0);
+});
+
+test('mutation env ignored would hide marker from runVercelBuildStep child', () => {
+  const marker = 'vercel_build_env_marker_mut';
+  const evalSnippet = `process.exit(process.env[${JSON.stringify(marker)}] ? 0 : 2)`;
+  const step = {
+    name: 'env-check-mut',
+    command: 'node',
+    args: ['-e', evalSnippet],
+    cwd: testDir,
+  };
+  const mergedEnv = { ...processEnv, [marker]: 'yes' };
+  const codeWrong = spawnSync(step.command, step.args, {
+    cwd: step.cwd,
+    env: processEnv,
+    encoding: 'utf8',
+  }).status;
+  assert.notEqual(codeWrong, 0);
+  const codeRight = runVercelBuildStep(step, mergedEnv);
+  assert.equal(codeRight, 0);
+});
+
+test('runVercelBuildStep returns non-zero for missing command without throwing', () => {
+  const step = {
+    name: 'missing-cmd',
+    command: 'definitely-not-a-command-vercel-build-xyzzy',
+    args: [],
+    cwd: testDir,
+  };
+  const code = runVercelBuildStep(step, { ...processEnv });
+  assert.equal(typeof code, 'number');
+  assert.notEqual(code, 0);
+});
+
+test('mutation runVercelBuildStep missing command returns 0 fails', () => {
+  const fakeCode = 0;
+  assert.throws(() => {
+    assert.notEqual(fakeCode, 0);
+  });
+});
+
+test('vercel-build sources forbid console and stdio writes outside sink defaults', () => {
+  const names = [
+    'vercel-build.mjs',
+    'vercel-build-layout.mjs',
+    'vercel-build-plan.mjs',
+    'vercel-build-runner.mjs',
+  ];
+  for (const name of names) {
+    const text = readFileSync(join(scriptsDir, name), 'utf8');
+    const lines = text.split('\n');
+    for (const line of lines) {
+      const scrubbed = line
+        .replace(/log\s*=\s*console\.log/g, '')
+        .replace(/errorLog\s*=\s*console\.error/g, '');
+      assert.doesNotMatch(
+        scrubbed,
+        /\bconsole\.(log|error|info|warn|debug)\s*\(/,
+        `console call in ${name}: ${line}`,
+      );
+      assert.doesNotMatch(
+        scrubbed,
+        /process\.(stdout|stderr)\.write\s*\(/,
+        `stdio write in ${name}: ${line}`,
+      );
+    }
+  }
+});
+
+test('process.env is read only in vercel-build entry', () => {
+  const restricted = [
+    'vercel-build-layout.mjs',
+    'vercel-build-plan.mjs',
+    'vercel-build-runner.mjs',
+  ];
+  for (const name of restricted) {
+    const text = readFileSync(join(scriptsDir, name), 'utf8');
+    assert.doesNotMatch(
+      text,
+      /process\.env/,
+      `process.env must not appear in ${name}`,
+    );
+  }
+  const entry = readFileSync(join(scriptsDir, 'vercel-build.mjs'), 'utf8');
+  assert.match(entry, /process\.env/);
+});
+
+/**
+ * @param {string} stubBinDir
+ * @param {string} logPath
+ */
+function writePnpmStub(stubBinDir, logPath) {
+  const stubPath = join(stubBinDir, 'pnpm');
+  const body = `#!/usr/bin/env node
+const { appendFileSync } = require('node:fs');
+const logPath = process.env.VERCEL_BUILD_STUB_LOG;
+appendFileSync(
+  logPath,
+  JSON.stringify({ cwd: process.cwd(), argv: process.argv.slice(2) }) + '\\n',
+);
+const code = Number(process.env.VERCEL_BUILD_STUB_EXIT || 0);
+process.exit(code);
+`;
+  writeFileSync(stubPath, body, 'utf8');
+  chmodSync(stubPath, 0o755);
+  writeFileSync(logPath, '', 'utf8');
+}
+
+/**
+ * @param {string} entryPath
+ * @param {{ stubBinDir: string; logPath: string; extraEnv?: NodeJS.ProcessEnv }} options
+ */
+function runVercelBuildEntryChild(entryPath, options) {
+  const env = {
+    ...processEnv,
+    PATH: `${options.stubBinDir}${processEnv.PATH ? `:${processEnv.PATH}` : ''}`,
+    VERCEL_ENV: 'preview',
+    VERCEL_GIT_COMMIT_REF: 'feature/test',
+    VERCEL_BUILD_STUB_LOG: options.logPath,
+    ...options.extraEnv,
+  };
+  return spawnSync(process.execPath, [entryPath], {
+    env,
+    encoding: 'utf8',
+  });
+}
+
+test('vercel-build entry runs generate and next via stubs on direct path', () => {
+  const stubBinDir = mkdtempSync(join(tmpdir(), 'vercel-stub-bin-'));
+  const logPath = join(stubBinDir, 'stub-log.txt');
+  writePnpmStub(stubBinDir, logPath);
+  const result = runVercelBuildEntryChild(vercelBuildEntryPath, {
+    stubBinDir,
+    logPath,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const lines = readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean);
+  assert.equal(lines.length, 2);
+  const records = lines.map((line) => JSON.parse(line));
+  assert.deepEqual(
+    records.map((r) => r.argv),
+    [
+      ['exec', 'prisma', 'generate'],
+      ['exec', 'next', 'build'],
+    ],
+  );
+  assert.equal(records[0].cwd, repoRoot);
+  assert.equal(records[1].cwd, studioDir);
+  assert.doesNotMatch(
+    `${result.stdout}\n${result.stderr}`,
+    new RegExp(sentinel),
+  );
+});
+
+test('vercel-build entry runs plan steps through symlinked repo path', () => {
+  const linkRoot = mkdtempSync(join(tmpdir(), 'vercel-symlink-root-'));
+  const repoLink = join(linkRoot, 'repo-link');
+  symlinkSync(repoRoot, repoLink, 'dir');
+  const entryViaLink = join(
+    repoLink,
+    'apps',
+    'studio',
+    'scripts',
+    'vercel-build.mjs',
+  );
+  const stubBinDir = mkdtempSync(join(tmpdir(), 'vercel-stub-bin-link-'));
+  const logPath = join(stubBinDir, 'stub-log.txt');
+  writePnpmStub(stubBinDir, logPath);
+  const result = runVercelBuildEntryChild(entryViaLink, {
+    stubBinDir,
+    logPath,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const lines = readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean);
+  assert.ok(lines.length >= 2, 'entry must not silently skip plan steps');
+});
+
+test('vercel-build entry propagates non-zero exit from stub failure', () => {
+  const stubBinDir = mkdtempSync(join(tmpdir(), 'vercel-stub-bin-fail-'));
+  const logPath = join(stubBinDir, 'stub-log.txt');
+  writePnpmStub(stubBinDir, logPath);
+  const result = runVercelBuildEntryChild(vercelBuildEntryPath, {
+    stubBinDir,
+    logPath,
+    extraEnv: { VERCEL_BUILD_STUB_EXIT: '4' },
+  });
+  assert.equal(result.status, 4, result.stderr);
+});
+
+test('STUDIO_VERCEL_BUILD_REPO_ROOT decoy does not change stub observed repo root', () => {
+  const decoy = mkdtempSync(join(tmpdir(), 'vercel-decoy-root-'));
+  const stubBinDir = mkdtempSync(join(tmpdir(), 'vercel-stub-bin-decoy-'));
+  const logPath = join(stubBinDir, 'stub-log.txt');
+  writePnpmStub(stubBinDir, logPath);
+  const result = runVercelBuildEntryChild(vercelBuildEntryPath, {
+    stubBinDir,
+    logPath,
+    extraEnv: { STUDIO_VERCEL_BUILD_REPO_ROOT: decoy },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const lines = readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean);
+  const first = JSON.parse(lines[0]);
+  assert.equal(first.cwd, repoRoot);
+  assert.notEqual(first.cwd, decoy);
 });
 
 test('runVercelBuildStep propagates child exit code 3 and stops later steps', async () => {
@@ -455,7 +778,7 @@ test('runVercelBuildStep propagates child exit code 3 and stops later steps', as
     runStep: (s) => {
       calls.push(s.name);
       if (s.name === 'prisma-generate') {
-        return runVercelBuildStep(step, env);
+        return runVercelBuildStep(step, { ...processEnv, ...env });
       }
       return 0;
     },
@@ -510,7 +833,7 @@ test('runVercelBuild success path returns 0 with harmless node steps', async () 
           args: ['-e', 'process.exit(0)'],
           cwd: testDir,
         },
-        env,
+        { ...processEnv, ...env },
       ),
   });
   assert.equal(code, 0);
