@@ -131,6 +131,13 @@ function assertStudioGateTidbStructure(source) {
   assert.match(gateSection, /STUDIO_TIDB_TEST_URL:/);
   assert.match(gateSection, /pnpm studio:test:integration/);
   assert.match(gateSection, /name: Studio production build/);
+  const productionBuildStep = gateSection.match(
+    /- name: Studio production build\n([\s\S]*?)(?=\n {6}- name:)/,
+  )?.[1];
+  assert.ok(productionBuildStep, 'Studio production build step body');
+  assert.match(productionBuildStep, /VERCEL_ENV: preview/);
+  assert.match(productionBuildStep, /vercel-build/);
+  assert.doesNotMatch(productionBuildStep, /DATABASE_URL/);
   assert.doesNotMatch(gateSection, /\$\{\{\s*secrets\./);
 
   const positions = [
@@ -459,6 +466,22 @@ const structureMutations = [
       ),
   ],
   ['TiDB docker privileged', (s) => s.replace('docker run -d', 'docker run -d --privileged')],
+  [
+    'Studio production build uses legacy studio:build',
+    (s) => s.replace('pnpm studio:vercel-build', 'pnpm studio:build'),
+  ],
+  [
+    'Studio production build VERCEL_ENV not preview',
+    (s) => s.replace('VERCEL_ENV: preview', 'VERCEL_ENV: production'),
+  ],
+  [
+    'Studio production build sets DATABASE_URL',
+    (s) =>
+      s.replace(
+        'VERCEL_ENV: preview\n        run: pnpm studio:vercel-build',
+        'VERCEL_ENV: preview\n          DATABASE_URL: mysql://root@localhost/test\n        run: pnpm studio:vercel-build',
+      ),
+  ],
 ];
 
 test('migrate-from-previous-main fails closed when DIFF_BASE is missing', () => {

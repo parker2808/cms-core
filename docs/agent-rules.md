@@ -47,8 +47,11 @@ gzip sizes (P1-N4 caps on core, react ESM/CJS, and CSS); root
 Studio-related paths change. `apps/studio` is a private Next.js workspace app (not in the root
 tarball). Run `pnpm studio:prisma:generate` after a clean checkout (output under
 `apps/studio/src/generated/`, gitignored). Then `pnpm studio:lint`, `pnpm studio:typecheck`,
-`pnpm studio:test`, `pnpm studio:build`, and `pnpm studio:prisma:validate` (`studio:*` scripts
-invoke generate and `pnpm build` first where applicable). TiDB integration tests use
+`pnpm studio:test`, `pnpm studio:build`, `pnpm studio:vercel-build`, and `pnpm studio:prisma:validate` (`studio:*` scripts
+invoke generate and `pnpm build` first where applicable). `apps/studio` `vercel-build` runs
+`prisma generate` and `next build`; only when `VERCEL_ENV=production` and `VERCEL_GIT_COMMIT_REF=main`
+it runs `scripts/check-migrations.mjs` then `prisma migrate deploy` (requires Production
+`DATABASE_URL`). Preview builds omit migrate and need no `DATABASE_URL`. TiDB integration tests use
 `STUDIO_TIDB_TEST_URL` on a throwaway container only.
 
 `@parker2808/cms-core` exports independently built ESM/CJS subpaths:

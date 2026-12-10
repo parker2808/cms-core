@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- 10 Dec 2026 (S2d3 round 3): Remove symlink-skippable `vercel-build.mjs` entry guard; entry child-process
+  and source scans for env override, console leak, and missing-command fail-open; runner uses caller env only.
+- 10 Dec 2026 (S2d3 round 2): Harden Vercel build plan tests (step arg scan, sentinel leak,
+  cwd-independent classifier path, spawn runner module) and remove `STUDIO_VERCEL_BUILD_REPO_ROOT`.
+- 10 Dec 2026 (S2d3): Add `apps/studio` `vercel-build` script with a unit-tested plan for
+  Production `main` classifier and `prisma migrate deploy`, Preview-safe generate and `next build`
+  without `DATABASE_URL`; `studio-gate` Studio production build step runs it in Preview mode.
 - 10 Dec 2026 (S2d2): Prisma 7 `prisma-client` generator with MariaDB driver adapter factory in
   `apps/studio/src/server/db`, generated client under `apps/studio/src/generated/` (gitignored),
   `studio:prisma:generate`, Studio TiDB integration tests behind `STUDIO_TIDB_TEST_URL`, and

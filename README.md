@@ -87,6 +87,7 @@ pnpm studio:lint
 pnpm studio:typecheck
 pnpm studio:test
 pnpm studio:build
+pnpm studio:vercel-build
 pnpm studio:prisma:validate
 pnpm check:migrations
 ```
