@@ -46,7 +46,7 @@ function mutateSignInPolicyNoTransaction(sandbox: StudioSandbox) {
   const rel = 'src/server/auth/sign-in-policy.ts';
   const abs = join(sandbox.studioDir, rel);
   const source = readFileSync(abs, 'utf8');
-  const anchor = 'await db.$transaction(async (tx: SignInDb) => {';
+  const anchor = 'await db.$transaction(async (tx: StudioTx) => {';
   const close = '    });\n    return { allowed: true };';
   if (!source.includes(anchor) || !source.includes(close)) {
     throw new Error('transaction anchor missing');
@@ -54,7 +54,7 @@ function mutateSignInPolicyNoTransaction(sandbox: StudioSandbox) {
   writeFileSync(
     abs,
     source
-      .replace(anchor, '{\n      const tx: SignInDb = db;\n      /* mutant: no transaction */')
+      .replace(anchor, '{\n      const tx: StudioTx = db;\n      /* mutant: no transaction */')
       .replace(close, '    }\n    return { allowed: true };'),
   );
 }
