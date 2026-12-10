@@ -43,6 +43,10 @@ export function createStudioLintSandbox(): StudioSandbox {
   if (!existsSync(nodeModulesLink)) {
     symlinkSync(join(studioRoot, 'node_modules'), nodeModulesLink, 'dir');
   }
+  const monorepoModulesLink = join(studioDir, 'monorepo_node_modules');
+  if (!existsSync(monorepoModulesLink)) {
+    symlinkSync(join(monorepoRoot, 'node_modules'), monorepoModulesLink, 'dir');
+  }
   return {
     studioDir,
     authDir,
@@ -79,27 +83,49 @@ export function copyAuthMutationTree(sandbox: StudioSandbox) {
   cpSync(join(studioRoot, structuredLogRel), structuredDest);
 }
 
-export function eslintSandboxProbe(
+function eslintCliBin(): string {
+  return join(studioRoot, 'node_modules', 'eslint', 'bin', 'eslint.js');
+}
+
+function runSandboxEslintStdin(
   sandbox: StudioSandbox,
-  probeName: string,
-  body: string,
+  stdinFilename: string,
+  source: string,
 ): { status: number; output: string } {
-  const rel = `src/server/auth/${probeName}`;
-  writeFileSync(join(sandbox.studioDir, rel), body);
+  const config = join(sandbox.studioDir, 'eslint.config.mjs');
   let status = 0;
   let output = '';
   try {
-    execFileSync('pnpm', ['exec', 'eslint', rel], {
-      cwd: sandbox.studioDir,
-      stdio: 'pipe',
-      encoding: 'utf8',
-    });
+    execFileSync(
+      process.execPath,
+      [eslintCliBin(), '--config', config, '--stdin', '--stdin-filename', stdinFilename],
+      {
+        cwd: sandbox.studioDir,
+        input: source,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          NODE_PATH: [join(studioRoot, 'node_modules'), join(monorepoRoot, 'node_modules')].join(
+            process.platform === 'win32' ? ';' : ':',
+          ),
+        },
+      },
+    );
   } catch (error) {
     const err = error as { status?: number; stdout?: string; stderr?: string };
     status = err.status ?? 1;
     output = `${err.stdout ?? ''}${err.stderr ?? ''}`;
   }
   return { status, output };
+}
+
+export function eslintSandboxProbe(
+  sandbox: StudioSandbox,
+  probeName: string,
+  body: string,
+): { status: number; output: string } {
+  return runSandboxEslintStdin(sandbox, `src/server/auth/${probeName}`, body);
 }
 
 export function eslintSandboxMutant(
@@ -113,21 +139,8 @@ export function eslintSandboxMutant(
   if (!original.includes(insertAfter)) {
     throw new Error(`mutation anchor missing in sandbox ${relPath}`);
   }
-  writeFileSync(abs, original.replace(insertAfter, `${insertAfter}\n${insertLine}`));
-  let status = 0;
-  let output = '';
-  try {
-    execFileSync('pnpm', ['exec', 'eslint', relPath], {
-      cwd: sandbox.studioDir,
-      stdio: 'pipe',
-      encoding: 'utf8',
-    });
-  } catch (error) {
-    const err = error as { status?: number; stdout?: string; stderr?: string };
-    status = err.status ?? 1;
-    output = `${err.stdout ?? ''}${err.stderr ?? ''}`;
-  }
-  return { status, output };
+  const mutated = original.replace(insertAfter, `${insertAfter}\n${insertLine}`);
+  return runSandboxEslintStdin(sandbox, relPath, mutated);
 }
 
 const authTreeBaseline = execFileSync(
