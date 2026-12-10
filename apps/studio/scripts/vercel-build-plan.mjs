@@ -1,0 +1,129 @@
+import { join } from 'node:path';
+
+/**
+ * @typedef {{ name: string; command: string; args: string[]; cwd: string; needsDatabaseUrl?: boolean }} VercelBuildStep
+ */
+
+/**
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {boolean}
+ */
+export function shouldRunProductionMigrate(env) {
+  return env.VERCEL_ENV === 'production' && env.VERCEL_GIT_COMMIT_REF === 'main';
+}
+
+/**
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {string}
+ */
+export function formatMigrateDecisionLine(env) {
+  if (shouldRunProductionMigrate(env)) {
+    return 'migrate: yes (VERCEL_ENV=production, VERCEL_GIT_COMMIT_REF=main)';
+  }
+  const vercelEnv = env.VERCEL_ENV;
+  if (vercelEnv !== 'production') {
+    if (vercelEnv === undefined) {
+      return 'migrate: no (VERCEL_ENV unset)';
+    }
+    if (vercelEnv === '') {
+      return 'migrate: no (VERCEL_ENV empty)';
+    }
+    return 'migrate: no (VERCEL_ENV!=production)';
+  }
+  const ref = env.VERCEL_GIT_COMMIT_REF;
+  if (ref === undefined) {
+    return 'migrate: no (VERCEL_GIT_COMMIT_REF unset)';
+  }
+  if (ref === '') {
+    return 'migrate: no (VERCEL_GIT_COMMIT_REF empty)';
+  }
+  return 'migrate: no (VERCEL_GIT_COMMIT_REF!=main)';
+}
+
+/**
+ * @param {{ env?: NodeJS.ProcessEnv; repoRoot: string; studioDir: string }} options
+ * @returns {{
+ *   ok: boolean;
+ *   migrateLine: string;
+ *   steps?: VercelBuildStep[];
+ *   error?: string;
+ * }}
+ */
+export function planVercelBuildSteps({ env = process.env, repoRoot, studioDir }) {
+  const migrateLine = formatMigrateDecisionLine(env);
+  const runMigrate = shouldRunProductionMigrate(env);
+
+  if (runMigrate) {
+    const databaseUrl = env.DATABASE_URL?.trim() ?? '';
+    if (!databaseUrl) {
+      return {
+        ok: false,
+        migrateLine,
+        error:
+          'DATABASE_URL is required for Production main builds before migrations run',
+      };
+    }
+  }
+
+  /** @type {VercelBuildStep[]} */
+  const steps = [];
+
+  if (runMigrate) {
+    steps.push({
+      name: 'migration-classifier',
+      command: 'node',
+      args: [join(repoRoot, 'scripts', 'check-migrations.mjs')],
+      cwd: repoRoot,
+    });
+    steps.push({
+      name: 'prisma-migrate-deploy',
+      command: 'pnpm',
+      args: ['exec', 'prisma', 'migrate', 'deploy'],
+      cwd: repoRoot,
+      needsDatabaseUrl: true,
+    });
+  }
+
+  steps.push({
+    name: 'prisma-generate',
+    command: 'pnpm',
+    args: ['exec', 'prisma', 'generate'],
+    cwd: repoRoot,
+  });
+  steps.push({
+    name: 'next-build',
+    command: 'pnpm',
+    args: ['exec', 'next', 'build'],
+    cwd: studioDir,
+  });
+
+  return { ok: true, migrateLine, steps };
+}
+
+/**
+ * @param {ReturnType<typeof planVercelBuildSteps>} plan
+ * @param {{
+ *   runStep: (step: VercelBuildStep, env: NodeJS.ProcessEnv) => number | Promise<number>;
+ *   env?: NodeJS.ProcessEnv;
+ *   log?: (line: string) => void;
+ * }} options
+ * @returns {Promise<number>}
+ */
+export async function executeVercelBuildPlan(
+  plan,
+  { runStep, env = process.env, log = console.log },
+) {
+  log(plan.migrateLine);
+  if (!plan.ok) {
+    console.error(plan.error);
+    return 1;
+  }
+  for (const step of plan.steps ?? []) {
+    log(`step: ${step.name}`);
+    const code = await runStep(step, env);
+    if (code !== 0) {
+      return code;
+    }
+  }
+  return 0;
+}

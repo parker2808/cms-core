@@ -26,9 +26,9 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   `main`; S2b2 (`scripts/sql-tokenizer.mjs`, migration classifier hardening) merged as `#42`;
   S2a (`apps/studio` workspace skeleton) merged as `#41` (`55504cf` squash on `main`); S2c
   (`studio-gate.yml`, `studio-gate-result`) merged as `#43`. S2d (`can()` and auth/ops Prisma
-  schema) merged as `#44` on `main` (`3ac8a91`). S2d2 (Prisma
-  client factory, TiDB container CI jobs, integration tests) is in progress on draft PR
-  `feat/studio-s2d2-prisma-client-tidb-ci`. S2d3 (Vercel Production migrate script) and S2h
+  schema) merged as `#44` on `main` (`3ac8a91`). S2d2 (Prisma client factory, TiDB container CI jobs, integration tests) merged on `main`
+  (`27edf48`). S2d3 (Vercel `vercel-build` script with classifier gate and production-only migrate)
+  is in progress on branch `feat/studio-s2d3-vercel-build-script`. S2h
   (Auth.js adapter spike and serverless TiDB adapter) follow. S3 through
   S11 are not dispatched. First auth migration uses `relationMode = "prisma"` until the S2 TiDB
   foreign-key spike is recorded.

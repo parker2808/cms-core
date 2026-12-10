@@ -10,9 +10,10 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "vercel-build": "node scripts/vercel-build.mjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --experimental-strip-types --test test/can-policy.test.ts test/create-db.test.ts test/prisma-schema.test.ts test/structured-log.test.ts test/validate-page-tree-at-save.test.ts",
+    "test": "node --experimental-strip-types --test test/can-policy.test.ts test/create-db.test.ts test/prisma-schema.test.ts test/structured-log.test.ts test/validate-page-tree-at-save.test.ts test/vercel-build.test.mjs",
     "test:integration": "node --experimental-strip-types --test test/tidb-integration.test.ts",
     "start": "next start"
   },

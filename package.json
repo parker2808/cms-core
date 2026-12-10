@@ -106,7 +106,8 @@
     "studio:test": "pnpm studio:prisma:generate && pnpm build && pnpm --filter @parker2808/cms-studio test",
     "studio:test:integration": "pnpm studio:prisma:generate && pnpm --filter @parker2808/cms-studio test:integration",
     "studio:gate:tidb-workflow": "node apps/studio/scripts/run-gate-tidb-workflow-sequence.mjs",
-    "studio:build": "pnpm studio:prisma:generate && pnpm build && pnpm --filter @parker2808/cms-studio build"
+    "studio:build": "pnpm studio:prisma:generate && pnpm build && pnpm --filter @parker2808/cms-studio build",
+    "studio:vercel-build": "pnpm build && pnpm --filter @parker2808/cms-studio run vercel-build"
   },
   "peerDependencies": {
     "react": "^19.0.0",
