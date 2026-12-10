@@ -106,8 +106,8 @@ function assertStudioGateTidbStructure(source) {
   assert.ok(startMarker > -1 && stopMarker > startMarker, 'TiDB start must precede cleanup marker');
 
   const startBlock = extractMarkedBlock('tidb-start', source);
-  assert.match(startBlock, /\$\(\(0x7f\)\)/);
-  assert.match(startBlock, /-p "\$\{tidb_bind\}:0:4000"/);
+  assert.match(startBlock, /-p "127\.0\.0\.1:0:4000"/);
+  assert.doesNotMatch(startBlock, /tidb_bind/);
   assert.match(startBlock, /healthy=0/);
   assert.match(startBlock, /healthy=1/);
   assert.match(startBlock, /if \[ "\$\{healthy\}" -ne 1 \]/);
@@ -125,6 +125,8 @@ function assertStudioGateTidbStructure(source) {
   assert.match(gateSection, /name: Start TiDB container/);
   assert.match(gateSection, /name: Apply migrations from empty database/);
   assert.match(gateSection, /name: Apply migrations from previous main schema/);
+  const previousMainBlock = extractMarkedBlock('migrate-previous-main', source);
+  assert.match(previousMainBlock, /reset-tidb-database\.mjs/);
   assert.match(gateSection, /name: Studio TiDB integration tests/);
   assert.match(gateSection, /STUDIO_TIDB_TEST_URL:/);
   assert.match(gateSection, /pnpm studio:test:integration/);
@@ -421,7 +423,19 @@ const structureMutations = [
   ],
   [
     'TiDB publish not loopback',
-    (s) => s.replace('-p "${tidb_bind}:0:4000"', '-p 0:4000'),
+    (s) => s.replace('-p "127.0.0.1:0:4000"', '-p 0:4000'),
+  ],
+  [
+    'TiDB publish all interfaces',
+    (s) => s.replace('-p "127.0.0.1:0:4000"', '-p "0.0.0.0:0:4000"'),
+  ],
+  [
+    'TiDB previous-main reset missing',
+    (s) =>
+      s.replace(
+        /# studio-gate-migrate-previous-main-begin\n([\s\S]*?)# studio-gate-migrate-previous-main-end/,
+        '# studio-gate-migrate-previous-main-begin\n          node apps/studio/scripts/migrate-from-previous-main.mjs\n          # studio-gate-migrate-previous-main-end',
+      ),
   ],
   [
     'TiDB health flag missing',

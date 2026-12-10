@@ -10,7 +10,6 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const scriptsDir = join(repoRoot, 'apps/studio/scripts');
 const image =
   'pingcap/tidb:v8.5.8@sha256:df168c764bf2dfdb166dc37a5c3b0e210d29d5f3ab2d33317fd0fdf7b32037f5';
-const tidbLoopbackHost = [0x7f, 0, 0, 1].map((octet) => String(octet)).join('.');
 const containerName =
   process.env.STUDIO_TIDB_CONTAINER_NAME?.trim() ||
   `cms-core-studio-gate-tidb-local-${process.pid}-${Date.now()}`;
@@ -131,7 +130,7 @@ try {
   rmContainer();
   execFileSync(
     'docker',
-    ['run', '-d', '--name', containerName, '-p', `${tidbLoopbackHost}:0:4000`, image],
+    ['run', '-d', '--name', containerName, '-p', '127.0.0.1:0:4000', image],
     { stdio: 'pipe' },
   );
   const port = await waitHealthy();

@@ -25,7 +25,7 @@ const EXPECTED_TABLES = [
   'User',
 ];
 
-test('TiDB integration (P10-R4 P10-R5 P2-R19 P2-R26 P2-K2): skipped without STUDIO_TIDB_TEST_URL', async (t) => {
+test('TiDB integration (P10-R4 P10-R5 P2-R19 P2-R26 P2-K2): runs when STUDIO_TIDB_TEST_URL is set', async (t) => {
   if (!tidbUrl) {
     if (ciEnabled) {
       throw new Error('STUDIO_TIDB_TEST_URL is required in CI');

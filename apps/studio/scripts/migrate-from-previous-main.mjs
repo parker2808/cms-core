@@ -9,9 +9,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const defaultRepoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const repoRoot = process.env.STUDIO_MIGRATE_REPO_ROOT?.trim() || defaultRepoRoot;
 const baseRef = process.env.DIFF_BASE?.trim() ?? '';
 const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
+const dryRun = process.env.STUDIO_MIGRATE_CHAIN_DRY_RUN === '1';
 
 if (!databaseUrl) {
   console.error('DATABASE_URL is required');
@@ -22,7 +24,11 @@ function runGit(args) {
   return execFileSync('git', args, { cwd: repoRoot, encoding: 'utf8' }).trim();
 }
 
-function runPrismaDeploy() {
+function runPrismaDeploy(phase) {
+  if (dryRun) {
+    console.log(`[dry-run] prisma migrate deploy (${phase})`);
+    return;
+  }
   execFileSync('pnpm', ['exec', 'prisma', 'migrate', 'deploy'], {
     cwd: repoRoot,
     stdio: 'inherit',
@@ -73,7 +79,7 @@ try {
 
 if (!baseHasMigrations) {
   console.log('Base ref has no prisma/migrations; apply PR migrations only');
-  runPrismaDeploy();
+  runPrismaDeploy('head-only-no-base-tree');
   process.exit(0);
 }
 
@@ -95,7 +101,7 @@ const headDirs = listMigrationDirs(headMigrationsDir);
 if (baseDirs.join(',') === headDirs.join(',')) {
   console.log('Base migrations match PR migrations; apply PR migrations only');
   rmSync(baseSnapshot, { recursive: true, force: true });
-  runPrismaDeploy();
+  runPrismaDeploy('head-only-base-matches');
   process.exit(0);
 }
 
@@ -106,11 +112,11 @@ rmSync(headMigrationsDir, { recursive: true, force: true });
 cpSync(extracted, headMigrationsDir, { recursive: true });
 try {
   console.log('Applying base ref migrations first');
-  runPrismaDeploy();
+  runPrismaDeploy('base-ref-first');
   rmSync(headMigrationsDir, { recursive: true, force: true });
   cpSync(join(backup, 'migrations'), headMigrationsDir, { recursive: true });
   console.log('Applying PR migrations on top of base');
-  runPrismaDeploy();
+  runPrismaDeploy('pr-head-on-base');
 } finally {
   rmSync(headMigrationsDir, { recursive: true, force: true });
   cpSync(join(backup, 'migrations'), headMigrationsDir, { recursive: true });

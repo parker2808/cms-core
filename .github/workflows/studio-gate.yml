@@ -131,9 +131,8 @@ jobs:
           # studio-gate-tidb-start-begin
           healthy=0
           mapped_port=""
-          tidb_bind="$(printf '%s.%s.%s.%s' $((0x7f)) 0 0 1)"
           docker rm -f "${STUDIO_TIDB_CONTAINER_NAME}" >/dev/null 2>&1 || true
-          docker run -d --name "${STUDIO_TIDB_CONTAINER_NAME}" -p "${tidb_bind}:0:4000" "${STUDIO_TIDB_IMAGE}" >/dev/null
+          docker run -d --name "${STUDIO_TIDB_CONTAINER_NAME}" -p "127.0.0.1:0:4000" "${STUDIO_TIDB_IMAGE}" >/dev/null
           deadline=$((SECONDS + 120))
           while [ "${SECONDS}" -lt "${deadline}" ]; do
             if [ -z "${mapped_port}" ]; then
@@ -163,10 +162,11 @@ jobs:
         env:
           STUDIO_TIDB_CONTAINER_NAME: cms-core-studio-gate-tidb-${{ github.run_id }}-${{ github.run_attempt }}
           STUDIO_TIDB_DATABASE: studio_gate_empty
+          TIDB_PORT: ${{ steps.tidb.outputs.database_port }}
           DATABASE_URL: mysql://root@localhost:${{ steps.tidb.outputs.database_port }}/studio_gate_empty
         run: |
           set -euo pipefail
-          admin_url="mysql://root@localhost:${{ steps.tidb.outputs.database_port }}/mysql"
+          admin_url="mysql://root@localhost:${TIDB_PORT}/mysql"
           TIDB_ADMIN_SQL="CREATE DATABASE IF NOT EXISTS ${STUDIO_TIDB_DATABASE};" DATABASE_URL="${admin_url}" node apps/studio/scripts/tidb-admin.mjs exec
           pnpm exec prisma migrate deploy
       - name: Apply migrations from previous main schema
