@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
+import { getRateLimitServiceDb } from '../src/server/db/index.ts';
 import { RATE_LIMIT_FAILURE_THRESHOLD } from '../src/server/ratelimit/rate-limit-bucket.ts';
 import { createAuthTestDb } from './auth-fixtures.ts';
 import { copyAuthMutationTree, createStudioLintSandbox } from './auth-temp-sandbox.ts';
@@ -23,10 +24,10 @@ test('mutation: rate limit DB write below threshold breaks unit proof', async ()
   const href = `${pathToFileURL(abs).href}?mut=${Date.now()}`;
   const mod = (await import(href)) as typeof import('../src/server/ratelimit/rate-limit-bucket.ts');
   const db = createAuthTestDb(() => new Date('2026-06-01T12:00:00.000Z'));
-  await mod.recordRateLimitFailure(db, 'a'.repeat(64));
-  assert.equal(
-    (await db.rateLimitBucket.findMany()).length,
-    1,
+  const key = 'a'.repeat(64);
+  await mod.recordRateLimitFailure(getRateLimitServiceDb(db), key);
+  assert.ok(
+    await db.rateLimitBucket.findUnique({ where: { key } }),
     'mutant must write before threshold',
   );
   void RATE_LIMIT_FAILURE_THRESHOLD;

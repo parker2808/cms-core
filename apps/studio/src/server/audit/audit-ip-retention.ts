@@ -1,15 +1,13 @@
-import type { PrismaClient } from '../../generated/prisma/client.ts';
+import type { AuditIpRetentionDb } from '../db/index.ts';
 
 export const AUDIT_IP_RETENTION_DAYS = 90;
 export const AUDIT_IP_DELETE_BATCH_MAX = 500;
-
-export type AuditIpDb = Pick<PrismaClient, 'auditIp'>;
 
 /**
  * Delete AuditIp rows older than the retention window (P2-R57). Bounded batch (cron wires in S2f3).
  */
 export async function deleteExpiredAuditIpRows(
-  db: AuditIpDb,
+  db: AuditIpRetentionDb,
   now: Date = new Date(),
   batchSize: number = AUDIT_IP_DELETE_BATCH_MAX,
 ): Promise<number> {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
@@ -360,6 +360,7 @@ function parseLintTargetsFromConfig(): LintTarget[] {
     'src/server/auth/sign-in-policy.ts',
     'src/server/auth/member-status-service.ts',
     'src/server/auth/studio-adapter.ts',
+    'src/server/auth/owner-active-lock.ts',
     'src/server/audit/login-denied.ts',
     'src/server/db/create-db.ts',
   ].filter((rel) => !ignored.has(rel));
@@ -478,39 +479,6 @@ for (const target of LINT_TARGETS) {
     }
   });
 }
-
-test('owner-active-lock.ts real sources pass (only documented raw exemption)', () => {
-  const sandbox = createStudioLintSandbox();
-  try {
-    const rel = 'src/server/auth/owner-active-lock.ts';
-    cpSync(join(studioRoot, rel), join(sandbox.studioDir, rel));
-    cpSync(join(studioRoot, 'src/server/auth/auth-db.ts'), join(sandbox.studioDir, 'src/server/auth/auth-db.ts'));
-    const realSource = readFileSync(join(sandbox.studioDir, rel), 'utf8');
-    const realProbe = eslintSandboxProbeAt(sandbox, rel, realSource);
-    assert.equal(realProbe.status, 0, realProbe.output);
-  } finally {
-    sandbox.cleanup();
-  }
-});
-
-const OWNER_BAD_RAW_LINES = [
-  '  await db.$executeRawUnsafe("DELETE FROM Member");\n',
-  '  await db.$queryRawUnsafe("DELETE FROM AuditLog");\n',
-  "  await db['$executeRaw']('DELETE FROM AuditLog');\n",
-];
-
-test('owner-active-lock rejects non-exempt raw probes', () => {
-  const sandbox = createStudioLintSandbox();
-  try {
-    const rel = 'src/server/auth/owner-active-lock.ts';
-    for (const line of OWNER_BAD_RAW_LINES) {
-      const result = eslintSandboxProbeAt(sandbox, rel, lintTrapBody(line));
-      assert.notEqual(result.status, 0, `expected raw rejection for ${line.trim()}`);
-    }
-  } finally {
-    sandbox.cleanup();
-  }
-});
 
 test('config mutation proof: audit-repository without RAW_SQL_ALL lets DELETE raw pass', () => {
   const base = mkdtempSync(join(tmpdir(), 'cms-eslint-mutant-'));

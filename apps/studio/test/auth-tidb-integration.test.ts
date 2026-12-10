@@ -6,7 +6,8 @@ import { cleanupExpiredSessions } from '../src/server/auth/session-service.ts';
 import { runOwnerRecoveryAndAllowlist } from '../src/server/auth/sign-in-policy.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
 import { hashSessionToken } from '../src/server/auth/token-hash.ts';
-import { createDb } from '../src/server/db/index.ts';
+import { createDb, getAuditIntegrationCleanupDb } from '../src/server/db/index.ts';
+import { probeTiDbTransactionDiagnostics } from './tidb-integration-probes.ts';
 
 const tidbUrl = process.env.STUDIO_TIDB_TEST_URL?.trim();
 const ciEnabled = process.env.CI === 'true' || process.env.CI === '1';
@@ -231,9 +232,7 @@ test(
     }
 
     const probeDb = createDb({ url: tidbUrl });
-    const txnModes = await probeDb.$queryRaw<
-      Array<{ tidb_txn_mode: string; transaction_isolation: string }>
-    >`SELECT @@tidb_txn_mode AS tidb_txn_mode, @@transaction_isolation AS transaction_isolation`;
+    const txnModes = await probeTiDbTransactionDiagnostics(probeDb);
     await probeDb.$disconnect();
     assert.ok(txnModes[0], 'tidb txn mode probe');
     t.diagnostic(`tidb_txn_mode=${txnModes[0]!.tidb_txn_mode} transaction_isolation=${txnModes[0]!.transaction_isolation}`);
@@ -565,15 +564,20 @@ test(
         (await db.session.findMany({ where: { userId: userY.id } })).length,
         0,
       );
-      const auditRow = await db.auditLog.findFirst({
+      const auditRows = await db.auditLog.findMany({
         where: { action: 'member.owner.reset', targetId: envGithubId },
         orderBy: { at: 'desc' },
+        take: 1,
       });
-      assert.ok(auditRow);
-      const meta = auditRow!.meta as { disabledOwners?: number };
+      assert.equal(auditRows.length, 1);
+      const auditRow = auditRows[0]!;
+      const meta = auditRow.meta as { disabledOwners?: number };
       assert.equal(meta.disabledOwners, 2);
     } finally {
-      await db.auditLog.deleteMany({ where: { action: 'member.owner.reset' } }).catch(() => undefined);
+      const auditCleanup = getAuditIntegrationCleanupDb(db);
+      await auditCleanup.auditLog
+        .deleteMany({ where: { action: 'member.owner.reset' } })
+        .catch(() => undefined);
       await db.member
         .deleteMany({ where: { githubId: { in: [envGithubId, ownerAGithubId, ownerYGithubId] } } })
         .catch(() => undefined);
@@ -667,7 +671,10 @@ test(
         1,
       );
     } finally {
-      await db.auditLog.deleteMany({ where: { action: 'member.owner.reset' } }).catch(() => undefined);
+      const auditCleanup = getAuditIntegrationCleanupDb(db);
+      await auditCleanup.auditLog
+        .deleteMany({ where: { action: 'member.owner.reset' } })
+        .catch(() => undefined);
       await db.member
         .deleteMany({ where: { githubId: { in: [envGithubId, ownerYGithubId] } } })
         .catch(() => undefined);

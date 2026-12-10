@@ -124,7 +124,29 @@ function isStudioAuthAllowedFile(relativePath) {
   return relativePath === authDir || relativePath.startsWith(authDir + sep);
 }
 
+const STUDIO_DB_DIR = join('src', 'server', 'db');
+
+function isStudioDbFactoryFile(relativePath) {
+  return relativePath === STUDIO_DB_DIR || relativePath.startsWith(`${STUDIO_DB_DIR}${sep}`);
+}
+
+export function checkStudioPrismaGeneratedImport(specifier, file, packageRoot) {
+  if (specifier.startsWith('node:')) return null;
+  const relativePath = relative(packageRoot, file);
+  if (isStudioDbFactoryFile(relativePath)) return null;
+  if (
+    specifier.includes('generated/prisma') ||
+    specifier === '@prisma/client' ||
+    specifier.startsWith('@prisma/client/')
+  ) {
+    return `${file}: Prisma generated client imports are only allowed under apps/studio/src/server/db`;
+  }
+  return null;
+}
+
 export function checkStudioSpecifier(specifier, file, packageRoot) {
+  const prismaFailure = checkStudioPrismaGeneratedImport(specifier, file, packageRoot);
+  if (prismaFailure) return prismaFailure;
   if (specifier.startsWith('node:')) return null;
   const relativePath = relative(packageRoot, file);
   if (isStudioAuthLibraryImport(specifier)) {

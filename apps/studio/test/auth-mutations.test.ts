@@ -51,7 +51,7 @@ test('mutation: plain session token must not be stored', async () => {
       async findMany() { return []; },
     },
     auditLog: {
-      async findFirst() { return null; },
+      async findMany() { return []; },
       async create() { return { id: 'a1' }; },
     },
     async $transaction<T>(fn: (tx: AuthDb) => Promise<T>) {
@@ -98,7 +98,7 @@ test('mutation: disabled member denied at sign-in policy', async () => {
       return fn(db as unknown as AuthDb);
     },
     session: { async deleteMany() { return { count: 0 }; } },
-    auditLog: { async create() { return { id: 'a' }; }, async findFirst() { return null; } },
+    auditLog: { async create() { return { id: 'a' }; }, async findMany() { return []; } },
   } as unknown as AuthDb;
   const decision = await runOwnerRecoveryAndAllowlist(
     db,

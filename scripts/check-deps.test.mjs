@@ -9,6 +9,7 @@ import {
   checkAllDependencyBoundaries,
   checkBuilderSpecifier,
   checkDependencies,
+  checkStudioPrismaGeneratedImport,
   checkStudioSpecifier,
   scanSource,
 } from './check-deps.mjs';
@@ -314,6 +315,41 @@ test('studio manifest rejects host dependencies', () => {
     "import { validateTreeForPublish } from '@parker2808/cms-core/tree';\nexport { validateTreeForPublish };",
   );
   assert.deepEqual(checkDependencies(studioRoot, 'studio'), []);
+});
+
+test('studio policy blocks Prisma generated client outside server/db', () => {
+  const studioRoot = mkdtempSync(join(tmpdir(), 'cms-studio-prisma-'));
+  mkdirSync(join(studioRoot, 'src', 'server', 'auth'), { recursive: true });
+  mkdirSync(join(studioRoot, 'src', 'server', 'db'), { recursive: true });
+  writeFileSync(
+    join(studioRoot, 'package.json'),
+    JSON.stringify({
+      name: '@parker2808/cms-studio',
+      dependencies: {
+        '@parker2808/cms-core': 'workspace:*',
+        next: '16.5.1',
+        react: '19.1.7',
+        'react-dom': '19.1.7',
+      },
+    }),
+  );
+  const authFile = join(studioRoot, 'src', 'server', 'auth', 'leak.ts');
+  const dbFile = join(studioRoot, 'src', 'server', 'db', 'factory.ts');
+  writeFileSync(
+    authFile,
+    "import { PrismaClient } from '../../generated/prisma/client.ts';\nexport { PrismaClient };",
+  );
+  writeFileSync(
+    dbFile,
+    "import { PrismaClient } from '../../generated/prisma/client.ts';\nexport { PrismaClient };",
+  );
+  assert.ok(
+    checkStudioPrismaGeneratedImport('../../generated/prisma/client.ts', authFile, studioRoot),
+  );
+  assert.equal(
+    checkStudioPrismaGeneratedImport('../../generated/prisma/client.ts', dbFile, studioRoot),
+    null,
+  );
 });
 
 test('studio policy scans fixtures for forbidden host imports', () => {

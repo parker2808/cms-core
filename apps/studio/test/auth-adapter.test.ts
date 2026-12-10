@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import type { AuthDb } from '../src/server/auth/auth-db.ts';
 import {
   nextSessionExpiry,
   SESSION_ABSOLUTE_MS,
@@ -10,6 +9,7 @@ import {
 } from '../src/server/auth/session-lifetime.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
 import { hashSessionToken } from '../src/server/auth/token-hash.ts';
+import type { StudioDb, StudioTx } from '../src/server/db/index.ts';
 import { createAuthTestDb } from './auth-fixtures.ts';
 
 type SessionRow = {
@@ -166,24 +166,60 @@ function createFakeDb(now: () => Date) {
       async create() {
         throw new Error('not implemented');
       },
+      async findMany() {
+        return [];
+      },
+      async delete() {
+        throw new Error('not implemented');
+      },
     },
     auditLog: {
-      async findFirst() {
-        return null;
+      async findMany() {
+        return [];
       },
       async create() {
         return { id: 'audit-1' };
       },
     },
-    async $queryRaw() {
-      return [];
+    auditIp: {
+      async create() {
+        return { auditId: 'a1' };
+      },
+      async findMany() {
+        return [];
+      },
     },
-    async $transaction<T>(fn: (tx: typeof db) => Promise<T>) {
-      return fn(db);
+    rateLimitBucket: {
+      async findUnique() {
+        return null;
+      },
+      async findMany() {
+        return [];
+      },
+      async upsert() {
+        return { key: 'k', count: 0, windowStart: new Date() };
+      },
+      async deleteMany() {
+        return { count: 0 };
+      },
+    },
+    async $disconnect() {},
+    async $transaction<T>(fn: (tx: StudioTx) => Promise<T>) {
+      const tx = {
+        member: db.member,
+        user: db.user,
+        account: db.account,
+        session: db.session,
+        auditLog: db.auditLog,
+        auditIp: db.auditIp,
+        rateLimitBucket: db.rateLimitBucket,
+        lockOwnerRows: async () => [],
+      };
+      return fn(tx as unknown as StudioTx);
     },
   };
 
-  return { db: db as unknown as AuthDb, sessions, accounts, now };
+  return { db: db as unknown as StudioDb, sessions, accounts, now };
 }
 
 test('adapter stores only token hash (P2-R19)', async () => {

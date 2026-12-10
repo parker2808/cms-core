@@ -77,11 +77,16 @@ test('disableMember writes member.disable audit with actor, no IP fields', async
 test('disable path locks active owners before update', async () => {
   const db = createAuthTestDb(() => BASE);
   let lockStep = 0;
-  const originalQueryRaw = db.$queryRaw.bind(db);
-  db.$queryRaw = async (...args: unknown[]) => {
-    lockStep = 1;
-    return originalQueryRaw(...(args as never));
-  };
+  const originalTransaction = db.$transaction.bind(db);
+  db.$transaction = async (fn, options) =>
+    originalTransaction(async (tx) => {
+      const originalLock = tx.lockOwnerRows.bind(tx);
+      tx.lockOwnerRows = async (...args) => {
+        lockStep = 1;
+        return originalLock(...args);
+      };
+      return fn(tx);
+    }, options);
   let updateStep = 0;
   const originalUpdate = db.member.update.bind(db.member);
   db.member.update = async (...args: unknown[]) => {

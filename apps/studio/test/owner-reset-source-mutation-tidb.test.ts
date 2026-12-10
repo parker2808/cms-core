@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
-import { createDb } from '../src/server/db/index.ts';
+import { createDb, getAuditIntegrationCleanupDb } from '../src/server/db/index.ts';
 import {
   copyAuthMutationTree,
   createStudioLintSandbox,
@@ -97,18 +97,13 @@ function mutateOwnerLockPlainRead(sandbox: StudioSandbox) {
   const rel = 'src/server/auth/owner-active-lock.ts';
   const abs = join(sandbox.studioDir, rel);
   const source = readFileSync(abs, 'utf8');
-  const anchor = `  await tx.$executeRaw\`SET SESSION tidb_txn_mode = 'pessimistic'\`;
-  return tx.$queryRaw<LockedOwnerRow[]>\`
-    SELECT id, role, status, userId
-    FROM Member
-    WHERE role = \${'owner'}
-    ORDER BY id
-    FOR UPDATE\`;`;
+  const anchor = '  return tx.lockOwnerRows(options);';
   if (!source.includes(anchor)) throw new Error('lock anchor missing');
   const replacement = `  const roster = await tx.member.findMany({
+    where: { role: 'owner' },
     select: { id: true, role: true, status: true, userId: true },
   });
-  return roster.filter((row) => row.role === 'owner' && row.status === 'active');`;
+  return roster.filter((row) => row.status === 'active');`;
   writeFileSync(abs, source.replace(anchor, replacement));
 }
 
@@ -419,7 +414,10 @@ test(
       );
     } finally {
       sandbox.cleanup();
-      await db.auditLog.deleteMany({ where: { action: 'member.owner.reset' } }).catch(() => undefined);
+      const auditCleanup = getAuditIntegrationCleanupDb(db);
+      await auditCleanup.auditLog
+        .deleteMany({ where: { action: 'member.owner.reset' } })
+        .catch(() => undefined);
       await db.member
         .deleteMany({ where: { githubId: { in: [envGithubId, ownerAGithubId, ownerYGithubId] } } })
         .catch(() => undefined);

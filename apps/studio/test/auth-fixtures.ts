@@ -1,5 +1,5 @@
-import type { AuthDb } from '../src/server/auth/auth-db.ts';
 import type { StudioAuthEnv } from '../src/server/auth/auth-env.ts';
+import type { LockedOwnerRow, StudioDb, StudioTx } from '../src/server/db/index.ts';
 
 export function studioTestEnv(overrides: Partial<StudioAuthEnv> = {}): StudioAuthEnv {
   return {
@@ -55,7 +55,7 @@ type ProjectMemberRow = {
   role: string;
 };
 
-export type AuthTestDb = AuthDb & {
+export type AuthTestDb = StudioDb & {
   __users: Map<string, UserRow>;
   __sessions: Map<string, SessionRow>;
   __members: Map<string, MemberRow>;
@@ -367,6 +367,18 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
           meta: row.meta ?? null,
         }));
         if (where?.action) rows = rows.filter((r) => r.action === where.action);
+        if (where?.targetId) {
+          rows = rows.filter((r) => r.targetId === where.targetId);
+        }
+        if (
+          where?.at &&
+          typeof where.at === 'object' &&
+          where.at !== null &&
+          'gte' in where.at
+        ) {
+          const gte = (where.at as { gte: Date }).gte;
+          rows = rows.filter((r) => r.at >= gte);
+        }
         rows.sort((a, b) => b.at.getTime() - a.at.getTime() || b.id.localeCompare(a.id));
         if (cursor) {
           const idx = rows.findIndex((r) => r.id === cursor.id);
@@ -414,24 +426,7 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
         return { id };
       },
     },
-    async $queryRaw(strings: TemplateStringsArray) {
-      const sql = String.raw(strings);
-      if (sql.includes('FOR UPDATE') && sql.includes('Member')) {
-        return [...members.values()]
-          .filter((row) => row.role === 'owner')
-          .map((row) => ({
-            id: row.id,
-            role: row.role,
-            status: row.status,
-            userId: row.userId,
-          }));
-      }
-      return [];
-    },
-    async $executeRaw() {
-      return 0;
-    },
-    async $transaction<T>(fn: (tx: AuthDb) => Promise<T>, options?: unknown) {
+    async $transaction<T>(fn: (tx: StudioTx) => Promise<T>, options?: unknown) {
       void options;
       const snapMembers = new Map(
         [...members.entries()].map(([key, row]) => [key, { ...row }] as const),
@@ -466,16 +461,41 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
         },
       };
 
+      const lockOwnerRows = async (
+        lockOptions: { usePlainRosterForTests?: boolean } = {},
+      ): Promise<LockedOwnerRow[]> => {
+        const roster = [...members.values()].filter((row) => row.role === 'owner');
+        if (lockOptions.usePlainRosterForTests) {
+          return roster
+            .filter((row) => row.status === 'active')
+            .map((row) => ({
+              id: row.id,
+              role: row.role,
+              status: row.status,
+              userId: row.userId,
+            }));
+        }
+        return roster.map((row) => ({
+          id: row.id,
+          role: row.role,
+          status: row.status,
+          userId: row.userId,
+        }));
+      };
+
       const tx = {
-        ...db,
         member: db.member,
+        user: db.user,
+        account: db.account,
         session: db.session,
         auditLog: txAuditLog,
         auditIp: txAuditIp,
+        rateLimitBucket: db.rateLimitBucket,
+        lockOwnerRows,
       };
 
       try {
-        const result = await fn(tx as unknown as AuthDb);
+        const result = await fn(tx as unknown as StudioTx);
         audits.push(...pendingAudits);
         auditIpRows.push(...pendingAuditIp);
         return result;
@@ -491,6 +511,7 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
         throw error;
       }
     },
+    async $disconnect() {},
   };
 
   return db as unknown as AuthTestDb;

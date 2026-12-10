@@ -1,4 +1,7 @@
-import type { PrismaClient } from '../../generated/prisma/client.ts';
+import type {
+  RateLimitMaintenanceDb,
+  RateLimitServiceDb,
+} from '../db/index.ts';
 
 /** Proposed constants (measure and tune in ops, P2-T15). */
 export const RATE_LIMIT_FAILURE_THRESHOLD = 5;
@@ -7,8 +10,6 @@ export const RATE_LIMIT_DELETE_BATCH_MAX = 500;
 /** HMAC-SHA256 hex key length for rate-limit buckets. */
 export const RATE_LIMIT_KEY_HEX_LEN = 64;
 export const RATE_LIMIT_MEMORY_KEY_CAP = 10_000;
-
-export type RateLimitDb = Pick<PrismaClient, 'rateLimitBucket'>;
 
 type MemoryWindow = {
   failures: number;
@@ -69,7 +70,7 @@ function isUniqueConflict(error: unknown): boolean {
 }
 
 async function upsertRateLimitRow(
-  db: RateLimitDb,
+  db: RateLimitServiceDb,
   key: string,
   windowStart: Date,
   count: number,
@@ -87,7 +88,7 @@ async function upsertRateLimitRow(
  * On unique conflict during concurrent create, retry upsert once (fail-closed on repeated DB errors).
  */
 export async function recordRateLimitFailure(
-  db: RateLimitDb,
+  db: RateLimitServiceDb,
   key: string,
   now: Date = new Date(),
 ): Promise<void> {
@@ -112,7 +113,7 @@ export async function recordRateLimitFailure(
  * Fail-closed for auth failure paths when DB errors (documented at call sites in S2f2).
  */
 export async function isRateLimited(
-  db: RateLimitDb,
+  db: RateLimitServiceDb,
   key: string,
   now: Date = new Date(),
 ): Promise<boolean> {
@@ -133,7 +134,7 @@ export async function isRateLimited(
 }
 
 export async function deleteStaleRateLimitBuckets(
-  db: RateLimitDb,
+  db: RateLimitMaintenanceDb,
   now: Date = new Date(),
   batchSize: number = RATE_LIMIT_DELETE_BATCH_MAX,
 ): Promise<number> {

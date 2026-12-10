@@ -6,7 +6,6 @@ import tseslint from 'typescript-eslint';
 const AUTH_SESSION_SCOPE = [
   'app/api/auth/**/*.{ts,tsx}',
   'src/server/auth/**/*.{ts,tsx}',
-  'src/server/db/**/*.{ts,tsx}',
   'src/server/audit/**/*.{ts,tsx}',
   'src/server/ratelimit/**/*.{ts,tsx}',
 ];
@@ -338,40 +337,6 @@ const RAW_SQL_ALL = [
   },
 ];
 
-const OWNER_LOCK_RAW_SQL_BANS = [
-  ...RAW_SQL_ALL.filter((entry) => {
-    const selector = entry.selector;
-    if (selector === 'TaggedTemplateExpression[tag.property.name="$executeRaw"]') {
-      return false;
-    }
-    if (selector === 'TaggedTemplateExpression[tag.property.name="$queryRaw"]') {
-      return false;
-    }
-    if (selector === 'TaggedTemplateExpression[tag.name="$executeRaw"]') {
-      return false;
-    }
-    if (selector === 'TaggedTemplateExpression[tag.name="$queryRaw"]') {
-      return false;
-    }
-    return true;
-  }),
-  {
-    selector:
-      "TaggedTemplateExpression[tag.property.name=\"$executeRaw\"][quasi.quasis.0.value.raw!=/^\\s*SET SESSION tidb_txn_mode = 'pessimistic'/]",
-    message: RAW_SQL_MESSAGE,
-  },
-  {
-    selector:
-      'TaggedTemplateExpression[tag.property.name="$queryRaw"][quasi.quasis.0.value.raw!=/^\\s*SELECT\\s/]',
-    message: RAW_SQL_MESSAGE,
-  },
-  {
-    selector:
-      'TaggedTemplateExpression[tag.property.name="$queryRaw"][quasi.quasis.1.value.raw!=/FOR UPDATE/]',
-    message: RAW_SQL_MESSAGE,
-  },
-];
-
 const AUDIT_MODEL_AND_ALIAS_GUARDS = [
   ...auditCallSelectors(AUDIT_LOG_IP_MODEL, AUDIT_MUTATION_OPS),
   ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
@@ -410,6 +375,17 @@ const AUDIT_RETENTION_GUARDS = [
 ];
 
 const SCOPED_NO_RESTRICTED_SYNTAX = [...STDIO_SYNTAX_SELECTORS, ...AUDIT_LOG_IP_GUARDS];
+
+const OWNER_LOCK_FILE = 'src/server/db/owner-lock.ts';
+
+const STUDIO_DB_MUTATION_GUARDS = [
+  ...auditCallSelectors(AUDIT_LOG_IP_MODEL, AUDIT_MUTATION_OPS),
+  ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
+  ...AUDIT_COMPUTED_CALL_GUARDS,
+  ...AUDIT_NESTED_BRACKET_GUARDS,
+  ...AUDIT_ALIAS_GUARDS,
+  ...AUDIT_PRISMA_EXTENDS,
+];
 
 const SCOPED_LINTER_OPTS = {
   noInlineConfig: true,
@@ -467,13 +443,20 @@ const RATE_LIMIT_SERVICE_GUARDS = [
   ...STDIO_SYNTAX_SELECTORS,
 ];
 
-const OWNER_LOCK_GUARDS = [
-  ...auditCallSelectors(AUDIT_LOG_IP_MODEL, AUDIT_MUTATION_OPS),
-  ...auditCallSelectors(RATE_LIMIT_MODEL, AUDIT_MUTATION_OPS),
-  ...AUDIT_COMPUTED_CALL_GUARDS,
-  ...AUDIT_NESTED_BRACKET_GUARDS,
-  ...AUDIT_ALIAS_GUARDS,
-];
+const PRISMA_GENERATED_IMPORT_RULE = {
+  'no-restricted-imports': [
+    'error',
+    {
+      patterns: [
+        {
+          group: ['**/generated/prisma/**', '**/generated/prisma/*'],
+          message:
+            'Import the narrowed StudioDb from src/server/db only; PrismaClient stays inside server/db factories.',
+        },
+      ],
+    },
+  ],
+};
 
 export default tseslint.config(
   {
@@ -500,7 +483,6 @@ export default tseslint.config(
   {
     files: AUTH_SESSION_SCOPE,
     ignores: [
-      'src/server/auth/owner-active-lock.ts',
       'src/server/audit/audit-repository.ts',
       'src/server/audit/audit-ip-retention.ts',
       'src/server/ratelimit/rate-limit-bucket.ts',
@@ -520,16 +502,20 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/server/auth/owner-active-lock.ts'],
+    files: ['src/server/db/**/*.{ts,tsx}'],
+    ignores: [OWNER_LOCK_FILE],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
-      'no-restricted-syntax': [
-        'error',
-        ...STDIO_SYNTAX_SELECTORS,
-        ...OWNER_LOCK_GUARDS,
-        ...OWNER_LOCK_RAW_SQL_BANS,
-      ],
+      'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX],
+    },
+  },
+  {
+    files: [OWNER_LOCK_FILE],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...STDIO_SYNTAX_SELECTORS, ...STUDIO_DB_MUTATION_GUARDS],
     },
   },
   {
@@ -566,8 +552,25 @@ export default tseslint.config(
     },
   },
   {
+    files: ['app/**/*.{ts,tsx}', 'src/**/*.{ts,tsx}', 'test/**/*.{ts,tsx}'],
+    ignores: [
+      'src/server/db/**',
+      'src/generated/**',
+      'src/server/auth/**',
+      'app/api/auth/**',
+      'src/server/audit/**',
+      'src/server/ratelimit/**',
+    ],
+    rules: PRISMA_GENERATED_IMPORT_RULE,
+  },
+  {
     files: ['app/**/*.{ts,tsx}', 'src/**/*.{ts,tsx}'],
-    ignores: ['src/server/auth/**', 'app/api/auth/**', ...AUTH_SESSION_SCOPE],
+    ignores: [
+      'src/server/auth/**',
+      'app/api/auth/**',
+      ...AUTH_SESSION_SCOPE,
+      'src/server/db/**',
+    ],
     rules: {
       'no-restricted-imports': [
         'error',

@@ -1,5 +1,5 @@
-import { appendAuditLog, type AuditDb } from '../audit/audit-repository.ts';
-import type { AuthDb } from './auth-db.ts';
+import { appendAuditLog } from '../audit/audit-repository.ts';
+import type { StudioDb, StudioTx } from '../db/index.ts';
 import {
   type OwnerCountInput,
   wouldRemoveLastActiveOwner,
@@ -10,21 +10,19 @@ import { deleteSessionsForMember } from './session-service.ts';
 
 export type MemberStatus = 'active' | 'disabled';
 
-type MemberDb = AuthDb & AuditDb;
-
 /**
  * Sets allowlist status and revokes sessions in one transaction (P2-R24).
  * Enforces the last-active-owner invariant when disabling.
  */
 export async function setMemberStatus(
-  db: MemberDb,
+  db: StudioDb,
   memberId: string,
   status: MemberStatus,
   actorMemberId: string | null,
   now: Date = new Date(),
   testHooks: OwnerConcurrencyTestHooks = {},
 ): Promise<void> {
-  await db.$transaction(async (tx: MemberDb) => {
+  await db.$transaction(async (tx: StudioTx) => {
     const member = await tx.member.findUnique({ where: { id: memberId } });
     if (!member) {
       throw new Error('member not found');
@@ -85,7 +83,7 @@ export async function setMemberStatus(
  * Caller must run can() before invoking once S2f wires the admin API (not enforced here).
  */
 export async function disableMember(
-  db: MemberDb,
+  db: StudioDb,
   memberId: string,
   actorMemberId: string | null,
   now: Date = new Date(),

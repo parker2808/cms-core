@@ -115,6 +115,8 @@ jobs:
         run: pnpm studio:lint
       - name: Studio typecheck
         run: pnpm studio:typecheck
+      - name: Studio typecheck traps
+        run: pnpm studio:typecheck:traps
       - name: Studio unit tests
         run: pnpm studio:test
       - name: Prisma validate

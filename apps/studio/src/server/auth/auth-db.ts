@@ -1,16 +1,4 @@
-import type { PrismaClient } from '../../generated/prisma/client.ts';
+export type { StudioDb, StudioTx } from '../db/index.ts';
 
-/** Prisma handle for auth; tests may substitute a fake that matches these surfaces. */
-export type AuthDb = Pick<
-  PrismaClient,
-  | 'user'
-  | 'account'
-  | 'session'
-  | 'member'
-  | 'auditLog'
-  | 'auditIp'
-  | 'rateLimitBucket'
-  | '$transaction'
-  | '$queryRaw'
-  | '$executeRaw'
->;
+/** Prefer {@link StudioDb}; kept for gradual call-site naming. */
+export type AuthDb = import('../db/index.ts').StudioDb;

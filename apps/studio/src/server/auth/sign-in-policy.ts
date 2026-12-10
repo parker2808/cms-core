@@ -1,5 +1,5 @@
-import { appendAuditLog, type AuditDb } from '../audit/audit-repository.ts';
-import type { AuthDb } from './auth-db.ts';
+import { appendAuditLog } from '../audit/audit-repository.ts';
+import type { StudioDb, StudioTx } from '../db/index.ts';
 import { lockActiveOwnerRowsForUpdate } from './owner-active-lock.ts';
 import type { OwnerConcurrencyTestHooks } from './owner-concurrency.ts';
 
@@ -29,14 +29,12 @@ export function parseOwnerReset(raw: string | undefined): boolean {
   return raw === '1';
 }
 
-type SignInDb = AuthDb & AuditDb;
-
 /**
  * Owner recovery and allowlist gate for the Auth.js signIn callback (P2-R8, P2-R9, P2-R12).
  * Mutations run before returning allowed; on DB error callers must deny (fail closed).
  */
 export async function runOwnerRecoveryAndAllowlist(
-  db: SignInDb,
+  db: StudioDb,
   env: AuthEnvSignIn,
   githubId: string,
   login: string,
@@ -46,7 +44,7 @@ export async function runOwnerRecoveryAndAllowlist(
   const ownerId = env.ownerGithubId;
 
   if (ownerId && githubId === ownerId) {
-    await db.$transaction(async (tx: SignInDb) => {
+    await db.$transaction(async (tx: StudioTx) => {
       const existing = await tx.member.findUnique({ where: { githubId } });
 
       if (env.ownerReset) {
@@ -130,7 +128,7 @@ export async function runOwnerRecoveryAndAllowlist(
 
 /** Links Member.userId after Auth.js created or loaded the User row. */
 export async function linkMemberToUser(
-  db: AuthDb,
+  db: StudioDb,
   githubId: string,
   userId: string,
 ): Promise<void> {

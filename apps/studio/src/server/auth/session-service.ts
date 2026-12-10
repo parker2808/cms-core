@@ -1,10 +1,12 @@
-import type { AuthDb } from './auth-db.ts';
+import type { StudioDb, StudioTx } from '../db/index.ts';
+
+type SessionMemberTx = Pick<StudioTx, 'member' | 'session'>;
 
 /** Disabling or removing a member deletes sessions in the same transaction (P2-R24). */
 export async function deleteSessionsForMember(
-  db: AuthDb,
+  db: StudioDb,
   memberId: string,
-  tx?: AuthDb,
+  tx?: SessionMemberTx,
 ): Promise<number> {
   const client = tx ?? db;
   const member = await client.member.findUnique({
@@ -18,7 +20,7 @@ export async function deleteSessionsForMember(
 
 /** Owner "sign out other devices" (P2-R24). Keeps the current session row. */
 export async function signOutOtherDevices(
-  db: AuthDb,
+  db: StudioDb,
   userId: string,
   currentSessionTokenHash: string,
 ): Promise<number> {
@@ -33,7 +35,7 @@ export async function signOutOtherDevices(
 
 /** Delete at most `limit` expired session rows (P2-R25). */
 export async function cleanupExpiredSessions(
-  db: AuthDb,
+  db: StudioDb,
   now: Date = new Date(),
   limit = 100,
 ): Promise<number> {

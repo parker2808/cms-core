@@ -85,6 +85,7 @@ Studio app (`apps/studio`, private, not packed in the root tarball):
 pnpm studio:prisma:generate
 pnpm studio:lint
 pnpm studio:typecheck
+pnpm studio:typecheck:traps
 pnpm studio:test
 pnpm studio:test:integration
 pnpm studio:build

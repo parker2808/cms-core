@@ -16,7 +16,13 @@ import {
   listAuditLogs,
 } from '../src/server/audit/audit-repository.ts';
 import { normalizeIpForAudit } from '../src/server/audit/ip-normalize.ts';
-import { createDb } from '../src/server/db/index.ts';
+import {
+  createDb,
+  getAuditIntegrationCleanupDb,
+  getAuditIpRetentionDb,
+  getRateLimitMaintenanceDb,
+  getRateLimitServiceDb,
+} from '../src/server/db/index.ts';
 import {
   deleteStaleRateLimitBuckets,
   RATE_LIMIT_FAILURE_THRESHOLD,
@@ -126,7 +132,8 @@ test(
       assert.ok(!blob.includes(SENTINEL_V6));
     } finally {
       await db.auditIp.deleteMany().catch(() => undefined);
-      await db.auditLog.deleteMany().catch(() => undefined);
+      const cleanupAll = getAuditIntegrationCleanupDb(db);
+      await cleanupAll.auditLog.deleteMany().catch(() => undefined);
       await db.$disconnect();
     }
   },
@@ -161,7 +168,8 @@ test(
       const page2 = await listAuditLogs(db, { action: 'auth.logout' }, page1.nextCursor);
       assert.equal(page2.rows.length, 3);
     } finally {
-      await db.auditLog.deleteMany({ where: { id: { in: ids } } }).catch(() => undefined);
+      const cleanupBatch = getAuditIntegrationCleanupDb(db);
+      await cleanupBatch.auditLog.deleteMany({ where: { id: { in: ids } } }).catch(() => undefined);
       await db.$disconnect();
     }
   },
@@ -182,20 +190,22 @@ test(
     const now = new Date('2026-06-01T12:00:00.000Z');
     try {
       for (let i = 0; i < RATE_LIMIT_FAILURE_THRESHOLD; i += 1) {
-        await recordRateLimitFailure(db, key, now);
+        await recordRateLimitFailure(getRateLimitServiceDb(db), key, now);
       }
       const row = await db.rateLimitBucket.findUnique({ where: { key } });
       assert.ok(row);
       assert.ok(row.count >= RATE_LIMIT_FAILURE_THRESHOLD);
       const expired = new Date(now.getTime() + RATE_LIMIT_WINDOW_MS + 1);
       for (let i = 0; i < RATE_LIMIT_FAILURE_THRESHOLD; i += 1) {
-        await recordRateLimitFailure(db, key, expired);
+        await recordRateLimitFailure(getRateLimitServiceDb(db), key, expired);
       }
       const rowAfter = await db.rateLimitBucket.findUnique({ where: { key } });
       assert.ok(rowAfter);
       assert.equal(rowAfter.count, RATE_LIMIT_FAILURE_THRESHOLD);
     } finally {
-      await db.rateLimitBucket.deleteMany({ where: { key } }).catch(() => undefined);
+      await getRateLimitMaintenanceDb(db).rateLimitBucket
+        .deleteMany({ where: { key } })
+        .catch(() => undefined);
       await db.$disconnect();
     }
   },
@@ -229,19 +239,24 @@ test(
           },
         });
       }
-      const deleted = await deleteExpiredAuditIpRows(db, new Date('2026-06-01T00:00:00.000Z'));
+      const retentionDb = getAuditIpRetentionDb(db);
+      const deleted = await deleteExpiredAuditIpRows(
+        retentionDb,
+        new Date('2026-06-01T00:00:00.000Z'),
+      );
       assert.equal(deleted, AUDIT_IP_DELETE_BATCH_MAX);
-      const remaining = await db.auditIp.count();
-      assert.equal(remaining, 5);
+      const remaining = await retentionDb.auditIp.findMany({ select: { auditId: true } });
+      assert.equal(remaining.length, 5);
       const staleDeleted = await deleteStaleRateLimitBuckets(
-        db,
+        getRateLimitMaintenanceDb(db),
         new Date('2099-01-01T00:00:00.000Z'),
         10,
       );
       assert.equal(staleDeleted, 0);
     } finally {
-      await db.auditIp.deleteMany().catch(() => undefined);
-      await db.auditLog.deleteMany({ where: { id: { in: auditIds } } }).catch(() => undefined);
+      const cleanup = getAuditIntegrationCleanupDb(db);
+      await cleanup.auditIp.deleteMany().catch(() => undefined);
+      await cleanup.auditLog.deleteMany({ where: { id: { in: auditIds } } }).catch(() => undefined);
       await db.$disconnect();
     }
   },
@@ -305,7 +320,8 @@ test(
     } finally {
       sandbox.cleanup();
       await db.member.deleteMany({ where: { githubId } }).catch(() => undefined);
-      await db.auditLog.deleteMany({ where: { targetId: githubId } }).catch(() => undefined);
+      const cleanupGithub = getAuditIntegrationCleanupDb(db);
+      await cleanupGithub.auditLog.deleteMany({ where: { targetId: githubId } }).catch(() => undefined);
       await db.$disconnect();
     }
   },

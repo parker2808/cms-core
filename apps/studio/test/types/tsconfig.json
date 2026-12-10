@@ -1,0 +1,4 @@
+{
+  "extends": "../../tsconfig.json",
+  "include": ["./studio-db-traps.ts", "./studio-db-traps-positive.ts"]
+}

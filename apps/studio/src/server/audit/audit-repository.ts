@@ -1,4 +1,4 @@
-import type { PrismaClient } from '../../generated/prisma/client.ts';
+import type { StudioDb, StudioTx } from '../db/index.ts';
 import { validateAuditMeta } from './audit-action-meta.ts';
 import {
   type AuditIpPepperConfig,
@@ -7,10 +7,9 @@ import {
 } from './audit-pepper.ts';
 import { normalizeIpForAudit } from './ip-normalize.ts';
 
-export type AuditDb = Pick<
-  PrismaClient,
-  'auditLog' | 'auditIp' | '$transaction' | 'member'
->;
+export type AuditWriteHandle = Pick<StudioTx, 'auditLog' | 'auditIp'>;
+
+export type AuditListDb = Pick<StudioDb, 'auditLog'>;
 
 export type AuditAppendInput = {
   action: string;
@@ -60,9 +59,9 @@ export const AUDIT_LIST_PAGE_SIZE = 50;
  * Owner-only list filtering is enforced by callers via can() (P2-R49).
  */
 export async function appendAuditLog(
-  db: AuditDb,
+  db: AuditWriteHandle,
   input: AuditAppendInput,
-  tx?: AuditDb,
+  tx?: AuditWriteHandle,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ id: string }> {
   const meta = validateAuditMeta(input.action, input.meta);
@@ -101,7 +100,7 @@ export async function appendAuditLog(
 }
 
 export async function listAuditLogs(
-  db: AuditDb,
+  db: AuditListDb,
   filter: AuditListFilter,
   cursor: string | null = null,
   pageSize: number = AUDIT_LIST_PAGE_SIZE,
