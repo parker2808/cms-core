@@ -71,7 +71,13 @@ export function writeSandboxAuthProbe(sandbox: StudioSandbox, name: string, body
 }
 
 export function copyAuthMutationTree(sandbox: StudioSandbox) {
-  const relDirs = ['src/server/auth', 'src/server/audit', 'src/server/ratelimit'];
+  const relDirs = [
+    'src/server/auth',
+    'src/server/audit',
+    'src/server/ratelimit',
+    'src/server/http',
+    'src/server/db',
+  ];
   for (const rel of relDirs) {
     const src = join(studioRoot, rel);
     const dest = join(sandbox.studioDir, rel);

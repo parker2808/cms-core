@@ -98,7 +98,10 @@ Generated Prisma client files live under `apps/studio/src/generated/` (gitignore
 `pnpm studio:prisma:generate` after a clean checkout before Studio typecheck, test or build.
 TiDB integration tests run only when `STUDIO_TIDB_TEST_URL` points at a throwaway container.
 Auth.js (next-auth v5) is confined to `apps/studio/src/server/auth`; the App Router route
-`app/api/auth/[...nextauth]/route.ts` re-exports handlers from that module only.
+`app/api/auth/[...nextauth]/route.ts` re-exports handlers from that module only. Studio API
+routes under `app/api/studio/**` use `defineRoute` / `defineAction` in
+`apps/studio/src/server/http/` (session, Origin, CSRF, `can()`, strict zod). CSRF bootstrap
+and desync refresh: `GET` and `POST /api/studio/session/csrf`.
 
 Pull requests and `main` run `release-gate.yml` (`standalone`) and `studio-gate.yml`
 (`studio-gate-result` is the required Studio check once enabled on the branch rule). Details:

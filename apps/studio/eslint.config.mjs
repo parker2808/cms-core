@@ -348,7 +348,23 @@ const AUDIT_MODEL_AND_ALIAS_GUARDS = [
 
 const AUDIT_LOG_IP_GUARDS = [...AUDIT_MODEL_AND_ALIAS_GUARDS, ...RAW_SQL_ALL];
 
-const AUDIT_WIDE_APP_SRC_GUARDS = [...AUDIT_MODEL_AND_ALIAS_GUARDS, ...RAW_SQL_ALL];
+const TYPE_SAFETY_GUARDS = [
+  {
+    selector: 'TSAsExpression > TSUnknownKeyword',
+    message: 'Do not cast through unknown; narrow types explicitly.',
+  },
+  {
+    selector:
+      'CallExpression[callee.object.name="Reflect"][callee.property.name=/^(get|apply|construct)$/]',
+    message: 'Reflect access to StudioDb-like objects is forbidden (use typed delegates).',
+  },
+];
+
+const AUDIT_WIDE_APP_SRC_GUARDS = [
+  ...AUDIT_MODEL_AND_ALIAS_GUARDS,
+  ...RAW_SQL_ALL,
+  ...TYPE_SAFETY_GUARDS,
+];
 
 const AUDIT_LOG_IP_NO_CREATE = [
   ...auditCallSelectors(AUDIT_LOG_IP_MODEL, /^(update|updateMany|delete|deleteMany|upsert|createMany)$/),
@@ -374,7 +390,11 @@ const AUDIT_RETENTION_GUARDS = [
   ...RAW_SQL_ALL,
 ];
 
-const SCOPED_NO_RESTRICTED_SYNTAX = [...STDIO_SYNTAX_SELECTORS, ...AUDIT_LOG_IP_GUARDS];
+const SCOPED_NO_RESTRICTED_SYNTAX = [
+  ...STDIO_SYNTAX_SELECTORS,
+  ...AUDIT_LOG_IP_GUARDS,
+  ...TYPE_SAFETY_GUARDS,
+];
 
 const OWNER_LOCK_FILE = 'src/server/db/owner-lock.ts';
 

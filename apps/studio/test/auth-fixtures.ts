@@ -56,6 +56,7 @@ type ProjectMemberRow = {
 };
 
 export type AuthTestDb = Omit<StudioDb, 'member' | 'auditIp'> & {
+  addProjectMember: (memberId: string, projectId: string, role: 'editor' | 'viewer') => void;
   member: StudioDb['member'] & {
     findMany: (args?: unknown) => Promise<unknown[]>;
   };
@@ -83,6 +84,9 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
   const nextId = (prefix: string) => `${prefix}-${++idSeq}`;
 
   const db = {
+    addProjectMember(memberId: string, projectId: string, role: 'editor' | 'viewer') {
+      projectMembers.push({ memberId, projectId, role });
+    },
     __users: users,
     __sessions: sessions,
     __members: members,
@@ -150,9 +154,18 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
         where,
         include,
       }: {
-        where: { tokenHash: string };
+        where: { tokenHash?: string; id?: string };
         include?: { user: boolean };
       }) {
+        if (where.id) {
+          const row = [...sessions.values()].find((entry) => entry.id === where.id);
+          if (!row) return null;
+          if (include?.user) {
+            return { ...row, user: users.get(row.userId) ?? null };
+          }
+          return row;
+        }
+        if (!where.tokenHash) return null;
         const row = sessions.get(where.tokenHash);
         if (!row) return null;
         if (include?.user) {
@@ -165,10 +178,11 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
         data,
       }: {
         where: { id: string };
-        data: Partial<Pick<SessionRow, 'expires' | 'lastSeenAt'>>;
+        data: Partial<Pick<SessionRow, 'expires' | 'lastSeenAt' | 'csrfHash'>>;
       }) {
         const row = [...sessions.values()].find((entry) => entry.id === where.id);
         if (!row) throw new Error('session missing');
+        if (data.csrfHash) row.csrfHash = data.csrfHash;
         if (data.expires) row.expires = data.expires;
         if (data.lastSeenAt) row.lastSeenAt = data.lastSeenAt;
         return row;
@@ -445,6 +459,11 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
       const snapMembers = new Map(
         [...members.entries()].map(([key, row]) => [key, { ...row }] as const),
       );
+      const snapUsers = new Map(
+        [...users.entries()].map(([key, row]) => [key, { ...row }] as const),
+      );
+      const snapAccounts = [...accounts];
+      const snapProjectMembers = [...projectMembers];
       const snapSessions = new Map(
         [...sessions.entries()].map(([key, row]) => [key, { ...row }] as const),
       );
@@ -497,6 +516,26 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
         }));
       };
 
+      const removeMemberRows = async (memberId: string) => {
+        const member = members.get(memberId);
+        if (!member) throw new Error('member not found');
+        for (let index = projectMembers.length - 1; index >= 0; index -= 1) {
+          if (projectMembers[index]!.memberId === memberId) {
+            projectMembers.splice(index, 1);
+          }
+        }
+        if (member.userId) {
+          for (const [key, row] of sessions) {
+            if (row.userId === member.userId) sessions.delete(key);
+          }
+          for (let index = accounts.length - 1; index >= 0; index -= 1) {
+            if (accounts[index]!.userId === member.userId) accounts.splice(index, 1);
+          }
+          users.delete(member.userId);
+        }
+        members.delete(memberId);
+      };
+
       const tx = {
         member: db.member,
         user: db.user,
@@ -506,6 +545,7 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
         auditIp: txAuditIp,
         rateLimitBucket: db.rateLimitBucket,
         lockOwnerRows,
+        removeMemberRows,
       };
 
       try {
@@ -516,6 +556,12 @@ export function createAuthTestDb(now: () => Date): AuthTestDb {
       } catch (error) {
         members.clear();
         for (const [key, row] of snapMembers) members.set(key, row);
+        users.clear();
+        for (const [key, row] of snapUsers) users.set(key, row);
+        accounts.length = 0;
+        accounts.push(...snapAccounts);
+        projectMembers.length = 0;
+        projectMembers.push(...snapProjectMembers);
         sessions.clear();
         for (const [key, row] of snapSessions) sessions.set(key, row);
         rateLimitRows.clear();

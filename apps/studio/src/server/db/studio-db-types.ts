@@ -47,6 +47,8 @@ export type StudioTx = {
   auditIp: StudioAuditIp;
   rateLimitBucket: StudioRateLimitBucket;
   lockOwnerRows: (options?: OwnerLockReadOptions) => Promise<LockedOwnerRow[]>;
+  /** Sole supported member delete path (P2-R16). */
+  removeMemberRows: (memberId: string) => Promise<void>;
 };
 
 export type StudioDb = {

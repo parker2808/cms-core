@@ -9,6 +9,7 @@ export {
 export { invokeStudioAuthHttp } from './auth-http.ts';
 export { auth, handlers, signIn, signOut } from './auth-runtime.ts';
 export { createStudioAuth } from './create-studio-auth.ts';
+export { removeMember, RemoveMemberError } from './member-removal-service.ts';
 export { disableMember, setMemberStatus } from './member-status-service.ts';
 export { can } from './policy.ts';
 export { getStudioSession } from './request-session.ts';

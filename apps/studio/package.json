@@ -14,8 +14,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "typecheck:traps": "node scripts/studio-traps-typecheck-guard.mjs && tsc --noEmit -p test/types/tsconfig.json",
-    "test": "node --experimental-strip-types --test test/audit-eslint-policy.test.ts test/audit-unit.test.ts test/audit-source-mutation.test.ts test/rate-limit-unit.test.ts test/auth-adapter.test.ts test/auth-console-mutation.test.ts test/auth-credential-leak.test.ts test/auth-env.test.ts test/auth-eslint-policy.test.ts test/auth-member-status.test.ts test/auth-mutations.test.ts test/auth-real-source-mutation.test.ts test/auth-sign-in-policy.test.ts test/auth-studio-auth-logger.test.ts test/auth-studio-auth.test.ts test/can-policy.test.ts test/create-db.test.ts test/db-index-exports-guard.test.ts test/db-policy-traps.test.ts test/prisma-schema.test.ts test/studio-typecheck-traps-selfcheck.test.ts test/structured-log.test.ts test/validate-page-tree-at-save.test.ts test/vercel-build.test.mjs",
-    "test:integration": "node --experimental-strip-types --test --test-concurrency=1 --test-timeout=180000 test/tidb-integration.test.ts test/auth-tidb-integration.test.ts test/audit-tidb-integration.test.ts test/owner-reset-source-mutation-tidb.test.ts",
+    "test": "node --experimental-strip-types --test test/audit-eslint-policy.test.ts test/audit-unit.test.ts test/audit-source-mutation.test.ts test/rate-limit-unit.test.ts test/auth-adapter.test.ts test/auth-console-mutation.test.ts test/auth-credential-leak.test.ts test/auth-env.test.ts test/auth-eslint-policy.test.ts test/auth-member-removal.test.ts test/auth-member-status.test.ts test/auth-mutations.test.ts test/auth-real-source-mutation.test.ts test/auth-sign-in-policy.test.ts test/auth-studio-auth-logger.test.ts test/auth-studio-auth.test.ts test/can-policy.test.ts test/create-db.test.ts test/csrf-token.test.ts test/db-index-exports-guard.test.ts test/db-policy-traps.test.ts test/http-define-action.test.ts test/http-wrapper-mutation.test.ts test/http-wrapper-matrix.test.ts test/http-wrapper.test.ts test/prisma-schema.test.ts test/studio-typecheck-traps-selfcheck.test.ts test/structured-log.test.ts test/validate-page-tree-at-save.test.ts test/vercel-build.test.mjs",
+    "test:integration": "node --experimental-strip-types --test --test-concurrency=1 --test-timeout=180000 test/tidb-integration.test.ts test/auth-tidb-integration.test.ts test/audit-tidb-integration.test.ts test/owner-reset-source-mutation-tidb.test.ts test/remove-member-tidb-integration.test.ts",
     "start": "next start"
   },
   "dependencies": {
@@ -27,7 +27,8 @@
     "next": "16.5.1",
     "next-auth": "5.0.0-beta.32",
     "react": "19.1.7",
-    "react-dom": "19.1.7"
+    "react-dom": "19.1.7",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

@@ -102,3 +102,16 @@ export function sessionCookieOptions(env: SessionCookieEnv = {}): {
     secure,
   };
 }
+
+export function csrfCookieName(env: SessionCookieEnv = {}): string {
+  return isLocalDevSessionCookie(env) ? 'studio.csrf' : '__Host-studio.csrf';
+}
+
+export function csrfCookieOptions(env: SessionCookieEnv = {}): {
+  httpOnly: true;
+  sameSite: 'lax';
+  path: '/';
+  secure: boolean;
+} {
+  return sessionCookieOptions(env);
+}

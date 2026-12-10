@@ -511,6 +511,11 @@ Numbering continues after ADR-09 of Part 1.
   Never use `x-forwarded-for` as trusted input.
 - **S2f1 / proposed ops defaults (P2.9 pending):** `RateLimitBucket` threshold 5 failures per 15
   minutes (in-memory below threshold); `AuditIp` retention 90 days with batches of 500. Measure in ops.
+- **S2f2a / member.remove audit:** Section 8 table omits delete; P2-R16 requires audited deletes. Code
+  uses `member.remove` with empty meta (same transaction as `StudioTx.removeMemberRows`).
+- **S2f2a / CSRF routes:** `GET /api/studio/session/csrf` bootstraps token (P2-R61 step 5).
+  `POST /api/studio/session/csrf` is the desync refresh path (section 7 table, ADR-14): Origin and
+  session checked, no CSRF on the refresh call. S2f2b ships `CsrfProvider` auto-retry once.
 
 ## 16. Open questions
 

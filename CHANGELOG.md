@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 11 Dec 2026 (S2f2a): Studio `defineRoute` / `defineAction`, per-session CSRF (hash in DB,
+  `GET`/`POST /api/studio/session/csrf`), `removeMember` via `StudioTx.removeMemberRows`, eslint
+  `unknown`/`Reflect` guards, wrapper matrix and TiDB integration tests.
 - 10 Dec 2026 (S2f1 r7 option A): Full `PrismaClient` only in a module-private `WeakMap` inside
   `wrap-studio-db.ts`; no exported internal client reader; integration cleanup handles live under
   `server/db/testing/` (not `db/index.ts`); eslint and `check:deps` block privileged db imports
