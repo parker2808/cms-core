@@ -1,4 +1,4 @@
-import { type ZodObject, type ZodRawShape, z, type ZodType } from 'zod';
+import { z, type ZodObject, type ZodRawShape, type ZodType } from 'zod';
 
 import { assertStrictRouteInputSchema } from './strict-input-schema.ts';
 

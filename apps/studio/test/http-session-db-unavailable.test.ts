@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { z } from 'zod';
 
+import { CSRF_HEADER } from '../src/server/http/csrf-verify.ts';
 import { defineAction } from '../src/server/http/define-action.ts';
 import { defineRoute } from '../src/server/http/define-route.ts';
 import { createAuthTestDb } from './auth-fixtures.ts';
@@ -14,7 +15,6 @@ import {
   sessionCookie,
   studioRouteInputSchema,
 } from './http-test-helpers.ts';
-import { CSRF_HEADER } from '../src/server/http/csrf-verify.ts';
 
 const BASE = new Date('2026-04-02T00:00:00.000Z');
 const routeInput = studioRouteInputSchema(z.object({ ping: z.string() }).strict());
