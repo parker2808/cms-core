@@ -109,7 +109,13 @@ export function checkBuilderSpecifier(specifier, file, packageRoot) {
 }
 
 const STUDIO_BARE_IMPORTS = new Set(['next', 'react', 'react-dom', 'mariadb', 'zod']);
+const STUDIO_TEST_ONLY_BARE_IMPORTS = new Set(['eslint']);
 const STUDIO_PACKAGE_IMPORT_PREFIXES = ['@prisma/'];
+
+function isStudioTestFile(file, packageRoot) {
+  const relativePath = relative(packageRoot, file).split(sep).join('/');
+  return relativePath.startsWith('test/');
+}
 
 function isStudioAuthLibraryImport(specifier) {
   return (
@@ -210,6 +216,9 @@ export function checkStudioSpecifier(specifier, file, packageRoot) {
     return null;
   }
   if (!specifier.startsWith('.')) {
+    if (STUDIO_TEST_ONLY_BARE_IMPORTS.has(specifier) && isStudioTestFile(file, packageRoot)) {
+      return null;
+    }
     const bare = specifier.split('/')[0];
     if (STUDIO_BARE_IMPORTS.has(bare)) return null;
     if (STUDIO_PACKAGE_IMPORT_PREFIXES.some((prefix) => specifier.startsWith(prefix))) {
