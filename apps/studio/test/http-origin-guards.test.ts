@@ -13,10 +13,12 @@ import {
   HTTP_TEST_ORIGIN,
   seedSession,
   sessionCookie,
+  studioRouteInputSchema,
 } from './http-test-helpers.ts';
 
 const BASE = new Date('2026-03-06T00:00:00.000Z');
-const postInput = z.object({ ping: z.string().min(1) }).strict();
+const postRouteInput = studioRouteInputSchema(z.object({ ping: z.string().min(1) }).strict());
+const postActionInput = z.object({ ping: z.string().min(1) }).strict();
 
 test('defineRoute rejects write without Origin header', async () => {
   const db = createAuthTestDb(() => BASE);
@@ -25,7 +27,7 @@ test('defineRoute rejects write without Origin header', async () => {
     {
       action: 'settings.manage',
       methods: ['POST'],
-      input: postInput,
+      input: postRouteInput,
       resolveResource: () => ({}),
       handler: async () => ({ ok: true }),
     },
@@ -52,7 +54,7 @@ test('defineRoute rejects write when studio origin is unset', async () => {
     {
       action: 'settings.manage',
       methods: ['POST'],
-      input: postInput,
+      input: postRouteInput,
       resolveResource: () => ({}),
       handler: async () => ({ ok: true }),
     },
@@ -79,7 +81,7 @@ test('defineAction rejects without Origin header', async () => {
   const action = defineAction(
     {
       action: 'settings.manage',
-      input: postInput,
+      input: postActionInput,
       resolveResource: () => ({}),
       handler: async () => ({ ok: true }),
     },
@@ -99,7 +101,7 @@ test('defineAction rejects when studio origin is unset', async () => {
   const action = defineAction(
     {
       action: 'settings.manage',
-      input: postInput,
+      input: postActionInput,
       resolveResource: () => ({}),
       handler: async () => ({ ok: true }),
     },

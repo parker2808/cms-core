@@ -10,11 +10,12 @@ import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
 import { CSRF_HEADER } from '../src/server/http/csrf-verify.ts';
 import { defineRoute } from '../src/server/http/define-route.ts';
 import { createAuthTestDb, studioTestEnv } from './auth-fixtures.ts';
+import { studioRouteInputSchema } from './http-test-helpers.ts';
 
 const BASE = new Date('2026-03-02T00:00:00.000Z');
 const ORIGIN = 'http://localhost:3000';
 
-const inputSchema = z.object({ ping: z.string().min(1) }).strict();
+const inputSchema = studioRouteInputSchema(z.object({ ping: z.string().min(1) }).strict());
 
 async function seedOwnerSession(db: ReturnType<typeof createAuthTestDb>) {
   const adapter = createStudioAdapter({ db, now: () => BASE });
@@ -138,7 +139,7 @@ test('defineRoute success sets no-store', async () => {
       methods: ['POST'],
       input: inputSchema,
       resolveResource: () => ({}),
-      handler: async ({ input }) => ({ pong: input.ping }),
+      handler: async ({ input }) => ({ pong: input.body.ping }),
     },
     { db, studioOrigin: ORIGIN, now: () => BASE },
   );

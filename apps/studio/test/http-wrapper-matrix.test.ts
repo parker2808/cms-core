@@ -16,11 +16,16 @@ import {
   HTTP_TEST_ORIGIN,
   seedSession,
   sessionCookie,
+  studioRouteInputSchema,
 } from './http-test-helpers.ts';
 
 const BASE = new Date('2026-03-03T00:00:00.000Z');
-const postInput = z.object({ ping: z.string().min(1) }).strict();
-const getProjectInput = z.object({ projectId: z.string().min(1) }).strict();
+const postInput = studioRouteInputSchema(z.object({ ping: z.string().min(1) }).strict());
+const getProjectInput = studioRouteInputSchema(
+  z.object({}).strict(),
+  z.object({ projectId: z.string().min(1) }).strict(),
+  z.object({}).strict(),
+);
 
 function ownerRoute(db: ReturnType<typeof createAuthTestDb>, logLines: string[] = []) {
   return defineRoute(
@@ -46,7 +51,7 @@ function projectReadRoute(db: ReturnType<typeof createAuthTestDb>) {
       action: 'project.read',
       methods: ['GET'],
       input: getProjectInput,
-      resolveResource: (input) => ({ projectId: input.projectId, scope: 'project' }),
+      resolveResource: ({ query }) => ({ projectId: query.projectId, scope: 'project' }),
       handler: async () => ({ ok: true }),
     },
     { db, studioOrigin: HTTP_TEST_ORIGIN, now: () => BASE },
@@ -183,6 +188,17 @@ test('422 validation variants and 405 method', async () => {
     }),
   );
   assert.equal(wrongType.status, 422);
+
+  const member = await seedSession(db, BASE, 'member');
+  const underprivilegedUnknown = await route.POST!(
+    asStudioRequest(`${HTTP_TEST_ORIGIN}/api/studio/w`, {
+      method: 'POST',
+      headers: actionHeaders(member.plain, member.csrf),
+      body: JSON.stringify({ ping: 'x', extra: true }),
+    }),
+  );
+  assert.equal(underprivilegedUnknown.status, 422);
+
   const method = await route.GET!(
     asStudioRequest(`${HTTP_TEST_ORIGIN}/api/studio/w`, {
       method: 'GET',

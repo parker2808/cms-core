@@ -12,17 +12,19 @@ import {
   asStudioRequest,
   HTTP_TEST_ORIGIN,
   seedSession,
+  studioRouteInputSchema,
 } from './http-test-helpers.ts';
 
 const BASE = new Date('2026-03-06T12:00:00.000Z');
-const strictInput = z.object({ ping: z.string().min(1) }).strict();
-const looseInput = z.object({ ping: z.string().min(1) });
+const strictActionInput = z.object({ ping: z.string().min(1) }).strict();
+const looseActionInput = z.object({ ping: z.string().min(1) });
+const strictRouteInput = studioRouteInputSchema(z.object({ ping: z.string().min(1) }).strict());
 
 test('assertStrictRouteInputSchema rejects non-strict object', () => {
-  assert.throws(() => assertStrictRouteInputSchema(looseInput, 'probe'), /strict/);
+  assert.throws(() => assertStrictRouteInputSchema(looseActionInput, 'probe'), /strict/);
 });
 
-test('defineRoute rejects non-strict input schema at definition time', () => {
+test('defineRoute rejects flat non-structured input schema', () => {
   const db = createAuthTestDb(() => BASE);
   assert.throws(
     () =>
@@ -30,7 +32,27 @@ test('defineRoute rejects non-strict input schema at definition time', () => {
         {
           action: 'settings.manage',
           methods: ['POST'],
-          input: looseInput,
+          // @ts-expect-error flat route schemas are rejected at definition time
+          input: strictActionInput,
+          resolveResource: () => ({}),
+          handler: async () => ({ ok: true }),
+        },
+        { db, studioOrigin: HTTP_TEST_ORIGIN, now: () => BASE },
+      ),
+    /route_input_required|strict/,
+  );
+});
+
+test('defineRoute rejects non-strict body part at definition time', () => {
+  const db = createAuthTestDb(() => BASE);
+  const looseBodyRoute = studioRouteInputSchema(z.object({ ping: z.string().min(1) }));
+  assert.throws(
+    () =>
+      defineRoute(
+        {
+          action: 'settings.manage',
+          methods: ['POST'],
+          input: looseBodyRoute,
           resolveResource: () => ({}),
           handler: async () => ({ ok: true }),
         },
@@ -47,7 +69,7 @@ test('defineAction rejects non-strict input schema at definition time', () => {
       defineAction(
         {
           action: 'settings.manage',
-          input: looseInput,
+          input: looseActionInput,
           resolveResource: () => ({}),
           handler: async () => ({ ok: true }),
         },
@@ -57,14 +79,14 @@ test('defineAction rejects non-strict input schema at definition time', () => {
   );
 });
 
-test('defineRoute returns 422 for unknown JSON fields', async () => {
+test('defineRoute returns 422 for unknown JSON fields in body', async () => {
   const db = createAuthTestDb(() => BASE);
   const { plain, csrf } = await seedSession(db, BASE, 'owner');
   const route = defineRoute(
     {
       action: 'settings.manage',
       methods: ['POST'],
-      input: strictInput,
+      input: strictRouteInput,
       resolveResource: () => ({}),
       handler: async () => ({ ok: true }),
     },
@@ -86,7 +108,7 @@ test('defineAction returns VALIDATION_ERROR for unknown fields', async () => {
   const action = defineAction(
     {
       action: 'settings.manage',
-      input: strictInput,
+      input: strictActionInput,
       resolveResource: () => ({}),
       handler: async () => ({ ok: true }),
     },

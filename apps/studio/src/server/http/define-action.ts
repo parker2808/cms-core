@@ -7,6 +7,7 @@ import type { Action, Resource } from '../auth/policy.ts';
 import type { StudioDb } from '../db/index.ts';
 import { getSharedStudioDb } from '../db/studio-db-singleton.ts';
 import { writeStructuredLog } from '../structured-log.ts';
+import { denyActionProjectMembership } from './action-project-guard.ts';
 import { actionFailure, actionSuccess } from './action-result.ts';
 import { readCookieValue } from './cookie-header.ts';
 import { shouldAppendCsrfRejectAudit } from './csrf-rate-limit.ts';
@@ -70,6 +71,19 @@ function parseActionJsonInput(raw: string): unknown {
   }
 }
 
+function formDataFieldsWithoutCsrf(form: FormData): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of form.entries()) {
+    if (key === '_csrf') {
+      continue;
+    }
+    if (typeof value === 'string') {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
 export function defineAction<TInput>(
   config: DefineActionConfig<TInput>,
   deps: DefineActionDeps = {},
@@ -105,7 +119,7 @@ export function defineAction<TInput>(
       return actionFailure('FORBIDDEN', requestId);
     }
 
-  let rawInput: unknown = maybeInput;
+    let rawInput: unknown = maybeInput;
     let csrfToken: string | null;
     if (csrfOrForm instanceof FormData) {
       const fromField = csrfOrForm.get('_csrf');
@@ -121,7 +135,7 @@ export function defineAction<TInput>(
           return actionFailure('VALIDATION_ERROR', requestId);
         }
       } else {
-        rawInput = Object.fromEntries(csrfOrForm);
+        rawInput = formDataFieldsWithoutCsrf(csrfOrForm);
       }
     } else {
       csrfToken = csrfOrForm;
@@ -147,6 +161,11 @@ export function defineAction<TInput>(
     const parsed = config.input.safeParse(rawInput ?? {});
     if (!parsed.success) {
       return actionFailure('VALIDATION_ERROR', requestId);
+    }
+
+    const projectDeny = denyActionProjectMembership(session.actor, parsed.data);
+    if (projectDeny !== null) {
+      return actionFailure('NOT_FOUND', requestId);
     }
 
     let resource: Resource;

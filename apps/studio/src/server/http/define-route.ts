@@ -17,14 +17,18 @@ import { verifyCsrfForWriteRequest } from './csrf-verify.ts';
 import { checkStudioWriteOrigin } from './origin-check.ts';
 import { authorizeAction } from './permission-status.ts';
 import { resolveRequestId } from './request-id.ts';
-import { assertStrictRouteInputSchema } from './strict-input-schema.ts';
+import {
+  assertRouteStructuredInputSchema,
+  type RouteResolveParts,
+  type RouteStructuredInput,
+} from './route-structured-input.ts';
 import { loadStudioSessionForRequest } from './studio-api-session.ts';
 import type { StudioIncomingRequest } from './studio-request.ts';
 import { studioRequestUrl } from './studio-request.ts';
 
 const MAX_JSON_BODY_BYTES = 64 * 1024;
 
-export type RouteHandlerContext<TInput> = {
+export type RouteHandlerContext<TInput extends RouteStructuredInput> = {
   input: TInput;
   actor: AuthenticatedActor;
   db: StudioDb;
@@ -40,16 +44,25 @@ export type DefineRouteDeps = {
   mapHandlerError?: typeof mapThrownHandlerError;
 };
 
-export type DefineRouteConfig<TInput> = {
+export type DefineRouteConfig<TInput extends RouteStructuredInput> = {
   action: Action;
   methods: readonly ('GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE')[];
   input: z.ZodType<TInput>;
-  resolveResource: (input: TInput, request: StudioIncomingRequest) => Resource;
+  resolveResource: (parts: RouteResolveParts<TInput>) => Resource;
   handler: (ctx: RouteHandlerContext<TInput>) => Promise<unknown>;
 };
 
 function methodAllowsList(methods: readonly string[]): string {
   return methods.map((m) => m.toUpperCase()).join(', ');
+}
+
+function readRouteParams(request: StudioIncomingRequest): Record<string, string> {
+  const maybe = request as StudioIncomingRequest & { routeParams?: Record<string, string> };
+  const params = maybe.routeParams;
+  if (!params || typeof params !== 'object') {
+    return {};
+  }
+  return params;
 }
 
 async function readJsonBody(request: StudioIncomingRequest): Promise<unknown> {
@@ -82,8 +95,11 @@ function payloadTooLargeResponse(): Response {
   return studioErrorResponse('VALIDATION_ERROR', 413, { authenticated: true });
 }
 
-export function defineRoute<TInput>(config: DefineRouteConfig<TInput>, deps: DefineRouteDeps = {}) {
-  assertStrictRouteInputSchema(config.input, 'defineRoute');
+export function defineRoute<TInput extends RouteStructuredInput>(
+  config: DefineRouteConfig<TInput>,
+  deps: DefineRouteDeps = {},
+) {
+  assertRouteStructuredInputSchema(config.input, 'defineRoute');
   const env = readStudioAuthEnv();
   const studioOrigin = deps.studioOrigin ?? env.studioOrigin;
   const mapError = deps.mapHandlerError ?? mapThrownHandlerError;
@@ -135,10 +151,13 @@ export function defineRoute<TInput>(config: DefineRouteConfig<TInput>, deps: Def
     let rawInput: unknown;
     try {
       const url = studioRequestUrl(request);
+      const query = Object.fromEntries(url.searchParams.entries());
+      const params = readRouteParams(request);
       if (method === 'GET' || method === 'HEAD') {
-        rawInput = Object.fromEntries(url.searchParams.entries());
+        rawInput = { query, params, body: {} };
       } else {
-        rawInput = await readJsonBody(request);
+        const body = await readJsonBody(request);
+        rawInput = { query, params, body };
       }
     } catch (error) {
       if (error instanceof Error && error.message === 'payload_too_large') {
@@ -154,7 +173,11 @@ export function defineRoute<TInput>(config: DefineRouteConfig<TInput>, deps: Def
 
     let resource: Resource;
     try {
-      resource = config.resolveResource(parsed.data, request);
+      const resolveParts: RouteResolveParts<TInput> = {
+        query: parsed.data.query,
+        params: parsed.data.params,
+      } as RouteResolveParts<TInput>;
+      resource = config.resolveResource(resolveParts);
     } catch {
       return studioErrorResponse('VALIDATION_ERROR', 422, { authenticated: true });
     }

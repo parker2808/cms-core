@@ -13,6 +13,13 @@ export function assertStrictRouteInputSchema(schema: ZodType, label: string): vo
   }
   const shapeKeys = Object.keys(schema.shape);
   if (shapeKeys.length === 0) {
+    if (label.endsWith('.query') || label.endsWith('.params') || label.endsWith('.body')) {
+      const emptyProbe = schema.safeParse({ [PROBE_KEY]: true });
+      if (emptyProbe.success) {
+        throw new Error(`${label}: ${STRICT_ISSUE} use .strict() on z.object()`);
+      }
+      return;
+    }
     throw new Error(`${label}: ${STRICT_ISSUE} input object must declare fields`);
   }
   const sample: Record<string, unknown> = { [PROBE_KEY]: true };
@@ -31,6 +38,10 @@ export function assertStrictRouteInputSchema(schema: ZodType, label: string): vo
     const numberTrial = field.safeParse(1);
     if (numberTrial.success) {
       sample[key] = numberTrial.data;
+      continue;
+    }
+    if (field instanceof ZodObject && Object.keys(field.shape).length === 0) {
+      sample[key] = {};
       continue;
     }
     throw new Error(`${label}: ${STRICT_ISSUE} could not build probe input`);

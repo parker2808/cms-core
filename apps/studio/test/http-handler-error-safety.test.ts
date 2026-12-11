@@ -13,11 +13,13 @@ import {
   asStudioRequest,
   HTTP_TEST_ORIGIN,
   seedSession,
+  studioRouteInputSchema,
 } from './http-test-helpers.ts';
 
 const BASE = new Date('2026-03-06T18:00:00.000Z');
 const SENTINEL = 'studio-sentinel-stack-leak-xyzzy';
-const inputSchema = z.object({ ping: z.string().min(1) }).strict();
+const routeInputSchema = studioRouteInputSchema(z.object({ ping: z.string().min(1) }).strict());
+const actionInputSchema = z.object({ ping: z.string().min(1) }).strict();
 
 function throwSentinel(): never {
   const error = new Error(`${SENTINEL}-message`);
@@ -46,7 +48,7 @@ test('defineRoute handler throw does not leak sentinel to body, headers, or logs
     {
       action: 'settings.manage',
       methods: ['POST'],
-      input: inputSchema,
+      input: routeInputSchema,
       resolveResource: () => ({}),
       handler: async () => {
         throwSentinel();
@@ -84,7 +86,7 @@ test('defineAction handler throw does not leak sentinel to result or logs', asyn
   const action = defineAction(
     {
       action: 'settings.manage',
-      input: inputSchema,
+      input: actionInputSchema,
       resolveResource: () => ({}),
       handler: async () => {
         throwSentinel();

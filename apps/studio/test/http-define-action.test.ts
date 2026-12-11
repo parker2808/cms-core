@@ -66,3 +66,54 @@ test('defineAction FormData _csrf path', async () => {
   assert.equal(result.ok, true);
   assert.deepEqual(result.data, { note: 'form' });
 });
+
+test('defineAction FormData plain fields omit _csrf from parse input', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const owner = await seedSession(db, BASE, 'owner');
+  const form = new FormData();
+  form.set('_csrf', owner.csrf);
+  form.set('note', 'plain');
+  const action = defineAction(
+    {
+      action: 'settings.manage',
+      input: inputSchema,
+      resolveResource: () => ({}),
+      handler: async ({ input }) => input,
+    },
+    {
+      db,
+      studioOrigin: HTTP_TEST_ORIGIN,
+      now: () => BASE,
+      headersForTest: actionHeaders(owner.plain, owner.csrf),
+    },
+  );
+  const result = (await action(form)) as { ok: boolean; data?: { note: string } };
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.data, { note: 'plain' });
+});
+
+test('defineAction FormData rejects unknown extra field with 422', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const owner = await seedSession(db, BASE, 'owner');
+  const form = new FormData();
+  form.set('_csrf', owner.csrf);
+  form.set('note', 'ok');
+  form.set('extra', 'nope');
+  const action = defineAction(
+    {
+      action: 'settings.manage',
+      input: inputSchema,
+      resolveResource: () => ({}),
+      handler: async () => ({ ok: true }),
+    },
+    {
+      db,
+      studioOrigin: HTTP_TEST_ORIGIN,
+      now: () => BASE,
+      headersForTest: actionHeaders(owner.plain, owner.csrf),
+    },
+  );
+  const result = (await action(form)) as { ok: boolean; error?: { code: string } };
+  assert.equal(result.ok, false);
+  assert.equal(result.error?.code, 'VALIDATION_ERROR');
+});

@@ -43,7 +43,11 @@ export async function removeMember(
       throw new RemoveMemberError('not_found', 'member not found');
     }
 
-    if (fresh.role === 'owner' && fresh.status === 'active') {
+    const targetLocked = lockedOwners.find((row) => row.id === targetMemberId);
+    const targetRole = targetLocked?.role ?? fresh.role;
+    const targetStatus = targetLocked?.status ?? fresh.status;
+
+    if (targetRole === 'owner' && targetStatus === 'active') {
       const inputs: OwnerCountInput[] = lockedOwners
         .filter((row) => row.status === 'active')
         .map((row) => ({

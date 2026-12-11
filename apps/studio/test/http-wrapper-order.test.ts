@@ -7,10 +7,17 @@ import { CSRF_HEADER } from '../src/server/http/csrf-verify.ts';
 import { defineAction } from '../src/server/http/define-action.ts';
 import { defineRoute } from '../src/server/http/define-route.ts';
 import { createAuthTestDb } from './auth-fixtures.ts';
-import { actionHeaders, asStudioRequest, HTTP_TEST_ORIGIN, seedSession } from './http-test-helpers.ts';
+import {
+  actionHeaders,
+  asStudioRequest,
+  HTTP_TEST_ORIGIN,
+  seedSession,
+  studioRouteInputSchema,
+} from './http-test-helpers.ts';
 
 const BASE = new Date('2026-03-07T00:00:00.000Z');
-const input = z.object({ ping: z.string() }).strict();
+const routeInput = studioRouteInputSchema(z.object({ ping: z.string() }).strict());
+const actionInput = z.object({ ping: z.string() }).strict();
 
 test('defineRoute: no session wins before Origin/CSRF/validation', async () => {
   const db = createAuthTestDb(() => BASE);
@@ -18,7 +25,7 @@ test('defineRoute: no session wins before Origin/CSRF/validation', async () => {
     {
       action: 'settings.manage',
       methods: ['POST'],
-      input,
+      input: routeInput,
       resolveResource: () => ({}),
       handler: async () => ({ ok: true }),
     },
@@ -41,7 +48,7 @@ test('defineRoute: bad Origin wins before validation when authenticated', async 
     {
       action: 'settings.manage',
       methods: ['POST'],
-      input,
+      input: routeInput,
       resolveResource: () => ({}),
       handler: async () => ({ ok: true }),
     },
@@ -68,7 +75,7 @@ test('defineRoute: bad CSRF wins before 422 invalid JSON', async () => {
     {
       action: 'settings.manage',
       methods: ['POST'],
-      input,
+      input: routeInput,
       resolveResource: () => ({}),
       handler: async () => ({ ok: true }),
     },
@@ -90,7 +97,7 @@ test('defineAction: session before Origin (cross-origin unauthenticated shape)',
   const action = defineAction(
     {
       action: 'settings.manage',
-      input,
+      input: actionInput,
       resolveResource: () => ({}),
       handler: async () => ({ ok: true }),
     },
@@ -112,7 +119,7 @@ test('defineAction: Origin before CSRF before validation', async () => {
   const badOriginAction = defineAction(
     {
       action: 'settings.manage',
-      input,
+      input: actionInput,
       resolveResource: () => ({}),
       handler: async () => ({ ok: true }),
     },
@@ -132,7 +139,7 @@ test('defineAction: Origin before CSRF before validation', async () => {
   const badCsrfAction = defineAction(
     {
       action: 'settings.manage',
-      input,
+      input: actionInput,
       resolveResource: () => ({}),
       handler: async () => ({ ok: true }),
     },

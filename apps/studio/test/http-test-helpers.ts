@@ -3,9 +3,15 @@ import { generateCsrfToken, hashCsrfToken } from '../src/server/auth/csrf-token.
 import { SESSION_SLIDING_MS } from '../src/server/auth/session-lifetime.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
 import { CSRF_HEADER } from '../src/server/http/csrf-verify.ts';
+import { studioRouteInputSchema } from '../src/server/http/route-structured-input.ts';
 import { createAuthTestDb } from './auth-fixtures.ts';
 
 export const HTTP_TEST_ORIGIN = 'http://localhost:3000';
+
+const HTTP_TEST_AUTH_SECRET = 'studio-http-test-auth-secret-32ch!';
+if (!process.env.AUTH_SECRET?.trim()) {
+  process.env.AUTH_SECRET = HTTP_TEST_AUTH_SECRET;
+}
 
 export function asStudioRequest(url: string, init: RequestInit) {
   const request = new Request(url, init);
@@ -98,3 +104,5 @@ export function actionHeaders(
     ...extra,
   });
 }
+
+export { studioRouteInputSchema };
