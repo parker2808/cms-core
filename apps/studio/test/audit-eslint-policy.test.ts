@@ -410,6 +410,9 @@ const RAW_FORMS = enumerateRawForms();
 const MUTATION_FORMS = enumerateMutationForms();
 const LINT_TARGETS = parseLintTargetsFromConfig();
 
+let matrixTestsExecuted = 0;
+let totalMatrixLintCalls = 0;
+
 test('matrix metadata: lint targets discovered from eslint.config.mjs', () => {
   assert.ok(LINT_TARGETS.length >= 10, `expected many targets, got ${LINT_TARGETS.length}`);
   assert.ok(LINT_TARGETS.some((t) => t.relPath === 'src/server/audit/audit-repository.ts'));
@@ -439,13 +442,17 @@ test('matrix exact pin counts and lint targets', () => {
 
 for (const target of LINT_TARGETS) {
   test(`raw-sql matrix @ ${target.relPath} (${RAW_FORMS.length} forms)`, async () => {
+    matrixTestsExecuted += 1;
     const sandbox = createStudioLintSandbox();
     try {
       const linter = await createSandboxLinter(sandbox);
+      let lintCalls = 0;
       for (const form of RAW_FORMS) {
         const { body, preamble } = buildRawFormBody(form);
         const source = preamble ? `${preamble}${body}` : body;
         const result = await linter.lintText(source, target.relPath);
+        lintCalls += 1;
+        totalMatrixLintCalls += 1;
         assert.notEqual(
           result.status,
           0,
@@ -453,6 +460,7 @@ for (const target of LINT_TARGETS) {
         );
         assert.match(result.output, /Raw SQL|restricted-syntax/i);
       }
+      assert.equal(lintCalls, RAW_FORMS.length, `raw-sql lint count @ ${target.relPath}`);
     } finally {
       sandbox.cleanup();
     }
@@ -461,13 +469,17 @@ for (const target of LINT_TARGETS) {
 
 for (const target of LINT_TARGETS) {
   test(`audit-mutation matrix @ ${target.relPath} (${MUTATION_FORMS.length} forms)`, async () => {
+    matrixTestsExecuted += 1;
     const sandbox = createStudioLintSandbox();
     try {
       const linter = await createSandboxLinter(sandbox);
+      let lintCalls = 0;
       for (const form of MUTATION_FORMS) {
         const body = lintTrapBody(form.lines);
         const allowed = mutationAllowed(target.relPath, form);
         const result = await linter.lintText(body, target.relPath);
+        lintCalls += 1;
+        totalMatrixLintCalls += 1;
         if (allowed) {
           assert.equal(result.status, 0, `expected allowed ${form.id} @ ${target.relPath}`);
         } else {
@@ -497,6 +509,7 @@ for (const target of LINT_TARGETS) {
           }
         }
       }
+      assert.equal(lintCalls, MUTATION_FORMS.length, `mutation lint count @ ${target.relPath}`);
     } finally {
       sandbox.cleanup();
     }
@@ -591,5 +604,7 @@ test('matrix dimensions snapshot', () => {
 });
 
 after(() => {
-  /* probes live only in temp sandboxes */
+  assert.equal(matrixTestsExecuted, LINT_TARGETS.length * 2, 'matrix test count');
+  const cells = (RAW_FORMS.length + MUTATION_FORMS.length) * LINT_TARGETS.length;
+  assert.equal(totalMatrixLintCalls, cells, 'matrix lint call count');
 });

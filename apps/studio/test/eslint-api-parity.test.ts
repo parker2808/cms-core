@@ -12,12 +12,7 @@ import {
 
 const studioRoot = join(fileURLToPath(new URL('../', import.meta.url)));
 
-type ParityCase = {
-  id: string;
-  relPath: string;
-  source: string;
-  expectApiThrow?: boolean;
-};
+type ParityCase = { id: string; relPath: string; source: string };
 
 const TRAP_HEADER = `type Db = { auditLog: { update: (args: unknown) => Promise<unknown> }; $executeRawUnsafe: (sql: string) => Promise<unknown> };
 export async function lintTrap(db: Db): Promise<void> {
@@ -91,14 +86,18 @@ const IGNORED_REL = 'src/generated/__parity-ignore-probe.ts';
 
 function ruleLineSetFromJson(stdout: string): Set<string> {
   const parsed = JSON.parse(stdout) as Array<{
-    messages: Array<{ ruleId: string | null; line: number; severity: number }>;
+    messages: Array<{ ruleId: string | null; line: number; severity: number; message: string }>;
   }>;
   const set = new Set<string>();
   for (const file of parsed) {
     for (const msg of file.messages) {
-      if (msg.severity >= 2 && msg.ruleId) {
-        set.add(`${msg.ruleId}@${msg.line}`);
+      if (msg.severity < 2) {
+        continue;
       }
+      const ruleId =
+        msg.ruleId ??
+        (msg.message.includes('Parsing error') ? 'parsing-error' : 'error-no-rule');
+      set.add(`${ruleId}@${msg.line}`);
     }
   }
   return set;
@@ -106,8 +105,16 @@ function ruleLineSetFromJson(stdout: string): Set<string> {
 
 function ruleLineSetFromStylish(output: string): Set<string> {
   const set = new Set<string>();
-  for (const match of output.matchAll(/^\s*(\d+):\d+\s+error\s+.+\s+([\w@/-]+)\s*$/gm)) {
-    set.add(`${match[2]}@${match[1]}`);
+  for (const line of output.replace(/\r\n/g, '\n').split('\n')) {
+    const parsing = line.match(/^\s*(\d+):\d+\s+error\s+Parsing error/i);
+    if (parsing) {
+      set.add(`parsing-error@${parsing[1]}`);
+      continue;
+    }
+    const withRule = line.match(/^\s*(\d+):\d+\s+error\s+.+\s+([\w@/-]+)\s*$/);
+    if (withRule) {
+      set.add(`${withRule[2]}@${withRule[1]}`);
+    }
   }
   return set;
 }
@@ -152,11 +159,6 @@ test('ESLint API parity vs CLI on fixed probe sample', async () => {
         ]);
         const cliStylish = runSandboxEslintStdin(sandbox, probe.relPath, probe.source);
         assert.equal(apiResult.status, cliJson.status, `status ${probe.id}`);
-        if (probe.id === 'fatal-parse') {
-          assert.match(apiResult.output, /error/i);
-          assert.match(cliStylish.output, /error/i);
-          continue;
-        }
         const apiRules = ruleLineSetFromStylish(apiResult.output);
         const cliRules = ruleLineSetFromJson(cliJson.output);
         assert.deepEqual(apiRules, cliRules, `rule lines ${probe.id}`);
