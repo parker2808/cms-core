@@ -183,7 +183,7 @@ export function defineRoute<TInput>(config: DefineRouteConfig<TInput>, deps: Def
         status: 200,
       });
       return studioJson(result ?? { ok: true }, 200, { authenticated: true });
-    } catch {
+    } catch (error) {
       logWrite({
         level: 'error',
         event: 'studio.route.error',
@@ -193,7 +193,7 @@ export function defineRoute<TInput>(config: DefineRouteConfig<TInput>, deps: Def
         ms: Date.now() - started,
         status: 500,
       });
-      return mapError(new Error('handler_failed'));
+      return mapError(error);
     }
   }
 

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 11 Dec 2026 (S2f2a r3): Tests for six mutation survivors (Origin unset/missing, strict zod on Zod 4,
+  P2-R63 resolveResource contract, handler error redaction, TiDB removeMember lock/tx races);
+  `defineRoute` passes thrown errors through `mapThrownHandlerError`; stricter `assertStrictRouteInputSchema`.
 - 11 Dec 2026 (S2f2a r2): CSRF GET bootstrap without per-request rotate; rate-limited `csrf.reject`
   audit; `defineAction` order and serializable results; shared DB singleton; strict input schemas;
   P2-R32 403/404 mapping; wrapper order and CSRF tests (review round 1).

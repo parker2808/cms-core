@@ -5,6 +5,7 @@ import {
   removeMember,
   RemoveMemberError,
 } from '../src/server/auth/member-removal-service.ts';
+import { setMemberStatus } from '../src/server/auth/member-status-service.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
 import { createDb } from '../src/server/db/index.ts';
 import { integrationPrisma } from './studio-integration-prisma.ts';
@@ -135,6 +136,107 @@ test(
         .deleteMany({ where: { githubId: { in: [ownerA, ownerB, target] } } })
         .catch(() => undefined);
       await integrationPrisma(db).user.delete({ where: { id: user.id } }).catch(() => undefined);
+      await db.$disconnect();
+    }
+  },
+);
+
+test(
+  'removeMember plain roster read loses last-owner race (lock required)',
+  { timeout: TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for TiDB integration tests');
+      return;
+    }
+    let badIterations = 0;
+    for (let iteration = 0; iteration < 15; iteration += 1) {
+      const db = createDb({ url: tidbUrl });
+      const ownerA = nextNumericGithubId();
+      const ownerB = nextNumericGithubId();
+      await db.member.create({
+        data: { githubId: ownerA, login: `loa-${iteration}`, role: 'owner', status: 'active' },
+      });
+      await db.member.create({
+        data: { githubId: ownerB, login: `lob-${iteration}`, role: 'owner', status: 'active' },
+      });
+      const rowA = await db.member.findUnique({ where: { githubId: ownerA } });
+      const rowB = await db.member.findUnique({ where: { githubId: ownerB } });
+      const barrier = createIterationBarrier(2);
+      try {
+        const clientA = createDb({ url: tidbUrl });
+        const clientB = createDb({ url: tidbUrl });
+        await Promise.allSettled([
+          removeMember(clientA, rowB!.id, rowA!.id, new Date(), {
+            awaitRaceBarrier: barrier,
+            usePlainRosterForTests: true,
+          }).finally(() => clientA.$disconnect()),
+          removeMember(clientB, rowA!.id, rowB!.id, new Date(), {
+            awaitRaceBarrier: barrier,
+            usePlainRosterForTests: true,
+          }).finally(() => clientB.$disconnect()),
+        ]);
+        const activeOwners = await integrationPrisma(db).member.count({
+          where: { role: 'owner', status: 'active' },
+        });
+        if (activeOwners < 1) badIterations += 1;
+      } finally {
+        await integrationPrisma(db).member
+          .deleteMany({ where: { githubId: { in: [ownerA, ownerB] } } })
+          .catch(() => undefined);
+        await db.$disconnect();
+      }
+    }
+    assert.ok(
+      badIterations >= 1,
+      'plain roster remove race must show at least one unsafe iteration (proves FOR UPDATE lock matters)',
+    );
+  },
+);
+
+test(
+  'removeMember vs disableMember race never leaves zero active owners (P2-R16 lock)',
+  { timeout: TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for TiDB integration tests');
+      return;
+    }
+    const db = createDb({ url: tidbUrl });
+    const ownerA = nextNumericGithubId();
+    const ownerB = nextNumericGithubId();
+    await db.member.create({
+      data: { githubId: ownerA, login: 'race-oa', role: 'owner', status: 'active' },
+    });
+    await db.member.create({
+      data: { githubId: ownerB, login: 'race-ob', role: 'owner', status: 'active' },
+    });
+    const rowA = await db.member.findUnique({ where: { githubId: ownerA } });
+    const rowB = await db.member.findUnique({ where: { githubId: ownerB } });
+    const barrier = createIterationBarrier(2);
+    try {
+      const clientA = createDb({ url: tidbUrl });
+      const clientB = createDb({ url: tidbUrl });
+      const results = await Promise.allSettled([
+        removeMember(clientA, rowB!.id, rowA!.id, new Date(), { awaitRaceBarrier: barrier }).finally(
+          () => clientA.$disconnect(),
+        ),
+        setMemberStatus(clientB, rowA!.id, 'disabled', rowB!.id, new Date(), {
+          awaitRaceBarrier: barrier,
+        }).finally(() => clientB.$disconnect()),
+      ]);
+      const activeOwners = await integrationPrisma(db).member.count({
+        where: { role: 'owner', status: 'active' },
+      });
+      assert.equal(activeOwners, 1);
+      const fulfilled = results.filter((result) => result.status === 'fulfilled');
+      assert.equal(fulfilled.length, 1);
+    } finally {
+      await integrationPrisma(db).member
+        .deleteMany({ where: { githubId: { in: [ownerA, ownerB] } } })
+        .catch(() => undefined);
       await db.$disconnect();
     }
   },
