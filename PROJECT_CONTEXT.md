@@ -32,7 +32,7 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   `main` (`#47`, `c38d009`). S2f1 (audit repository, `AuditIp` HMAC, `RateLimitBucket`, owner-reset
   lock and transaction proofs) merged on `main` (`#48`, `f73803e`). S2f2a (`defineRoute`,
   `defineAction`, per-session CSRF, `removeMember` least privilege) draft PR `#49`, r2 review fixes
-  on `feat/studio-s2f2a-define-route-csrf`. S2f2b (`check-routes`, contract tests for 14 actions,
+  on `feat/studio-s2f2a-define-route-csrf` (`9f55b97` r3: mutation survivor tests all KILLED). S2f2b (`check-routes`, contract tests for 14 actions,
   `CsrfProvider`/`useAction`) and S2f3 (cron, `/api/health`, housekeeping) follow.
   S2h
   (Auth.js adapter spike and serverless TiDB adapter) follow. S3 through
