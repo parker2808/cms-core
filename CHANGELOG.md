@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- 11 Dec 2026 (S2f2a r4): Structured `defineRoute` input `{ query, params, body }` with
+  `resolveResource({ query, params })` only; compile-time traps (`studio-route-resolve-traps.ts`);
+  `defineAction` project membership before `can()`, FormData `_csrf` stripped before parse; CSRF
+  cookie policy tests; rate-limited `csrf.reject` audit contract tests; DB-down 503 on session load;
+  `removeMember` target role/status from locked owner rows.
 - 11 Dec 2026 (S2f2a r3): Tests for six mutation survivors (Origin unset/missing, strict zod on Zod 4,
   P2-R63 resolveResource contract, handler error redaction, TiDB removeMember lock/tx races);
   `defineRoute` passes thrown errors through `mapThrownHandlerError`; stricter `assertStrictRouteInputSchema`.
