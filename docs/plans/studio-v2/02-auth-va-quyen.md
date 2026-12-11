@@ -162,6 +162,8 @@ Figure (proposed). Every request to `/api/studio/*` passes one wrapper `defineRo
 | P2-R36 | **Contract test:** (route, method) x (anonymous, viewer, editor, owner) must equal the full matrix above, including `project.manage`, `channel.manage`, `ops.read` and `ops.export`. Includes the two-project release test (P8-R24) and the scope-resolution test (P2-R63) for token import, `GET /api/studio/tokens?scope=`, `GET /api/studio/components/:type?scope=` and `GET /api/studio/fragments?scope=` | Catches a wrapper that is present but declares the wrong action, and a release response that leaks another project |
 | P2-R37 | Delivery API does not use this wrapper and **ignores cookies**; conversely a delivery token cannot call `/api/studio/*` | Two surfaces, two credential types (Part 9) |
 | P2-R63 | Scope or project in the path or query is resolved to a project id, then `can()`, then 404 if that project is not visible. Scope and project are never taken from the body | Shared rule for Parts 4, 5 and 6. `shared` is not a project id. It is the shared scope and uses `draft.edit.shared` or `project.read` as the route says |
+| P2-R63 (S2f2a r4, structural) | `defineRoute` input is `{ query, params, body }`. `resolveResource` receives only `{ query, params }` so body keys cannot influence authz. Compile-time traps in `apps/studio/test/types/studio-route-resolve-traps.ts` plus `pnpm studio:typecheck:traps` enforce the split | Replaces the string contract test; same security intent as the row above |
+| P2-R43 (actions, r4) | `defineAction` may accept `projectId` inside parsed input for handler convenience, but membership is checked against that id **before** `can()`. `resolveResource` must not treat body `projectId` as the authz project unless the route already put it in query/path | Prevents smuggling a visible project id in JSON/FormData while `resolveResource` reads a hidden id from query |
 | P2-R64 | `GET /api/cron/housekeeping` is the daily Vercel Hobby cron. It is not behind `defineRoute`. It accepts only `Authorization: Bearer <CRON_SECRET>`, compared with `timingSafeEqual`, otherwise 401. Deletes are bounded and idempotent: expired `Session`, old `RateLimitBucket`, `AuditIp` past retention, and `OpsError` beyond N. `check-routes` allowlists this route. A test rejects a missing or wrong secret. The route is excluded from the P2-R30 proxy matcher | Gate test. Correctness does not depend on the cron running (P2-R25, P2-R57) |
 
 ## 7. CSRF and response headers
@@ -511,6 +513,18 @@ Numbering continues after ADR-09 of Part 1.
   Never use `x-forwarded-for` as trusted input.
 - **S2f1 / proposed ops defaults (P2.9 pending):** `RateLimitBucket` threshold 5 failures per 15
   minutes (in-memory below threshold); `AuditIp` retention 90 days with batches of 500. Measure in ops.
+- **S2f2a / member.remove audit:** Section 8 table omits delete; P2-R16 requires audited deletes. Code
+  uses `member.remove` with empty meta (same transaction as `StudioTx.removeMemberRows`).
+- **S2f2a / CSRF routes (r2):** `GET /api/studio/session/csrf` is read-mostly bootstrap (P2-R45):
+  matching `__Host-studio.csrf` cookie vs `Session.csrfHash` returns the same token without a DB
+  write; absent cookie issues once; mismatch returns 403 (client uses POST refresh). Origin and
+  Sec-Fetch-Site apply on GET and POST. Cookie Max-Age follows session `expires`; cleared on
+  sign-out. First plain token after sign-in: adapter stores only the hash; browser receives the
+  cookie via GET bootstrap (or POST refresh). `POST .../csrf` rotates once on desync (section 7).
+  S2f2b ships `CsrfProvider` auto-retry once.
+- **S2f2a / env owner (P2-R12):** `removeMember` may remove the env-owner member only when another
+  active owner remains; sign-in with `STUDIO_OWNER_GITHUB_ID` recreates active owner via existing
+  sign-in policy.
 
 ## 16. Open questions
 

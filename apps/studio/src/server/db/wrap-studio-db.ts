@@ -1,6 +1,7 @@
 import type { PrismaClient } from '../../generated/prisma/client.ts';
 import type { Prisma } from '../../generated/prisma/client.ts';
 import { lockOwnerRowsOnTransaction } from './owner-lock.ts';
+import { removeMemberRowsOnTransaction } from './remove-member-rows.ts';
 import type { StudioDb, StudioTx } from './studio-db-types.ts';
 
 type PrismaTx = Prisma.TransactionClient;
@@ -29,6 +30,7 @@ function asStudioTx(tx: PrismaTx): StudioTx {
     auditIp: tx.auditIp,
     rateLimitBucket: tx.rateLimitBucket,
     lockOwnerRows: (options) => lockOwnerRowsOnTransaction(tx, options),
+    removeMemberRows: (memberId) => removeMemberRowsOnTransaction(tx, memberId),
   };
 }
 

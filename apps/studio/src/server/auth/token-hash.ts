@@ -5,6 +5,4 @@ export function hashSessionToken(plainToken: string): string {
   return createHash('sha256').update(plainToken, 'utf8').digest('hex');
 }
 
-/** Placeholder until S2f sets per-session CSRF hashes (ADR-14). */
-export const PLACEHOLDER_CSRF_HASH =
-  'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+export { generateCsrfToken, hashCsrfToken } from './csrf-token.ts';

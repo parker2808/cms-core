@@ -108,7 +108,7 @@ export function checkBuilderSpecifier(specifier, file, packageRoot) {
   return relativeEscape(specifier, file, packageRoot);
 }
 
-const STUDIO_BARE_IMPORTS = new Set(['next', 'react', 'react-dom', 'mariadb']);
+const STUDIO_BARE_IMPORTS = new Set(['next', 'react', 'react-dom', 'mariadb', 'zod']);
 const STUDIO_PACKAGE_IMPORT_PREFIXES = ['@prisma/'];
 
 function isStudioAuthLibraryImport(specifier) {
@@ -134,6 +134,7 @@ const STUDIO_DB_PRIVILEGED_BASENAMES = new Set([
   'capability-handles.ts',
   'wrap-studio-db.ts',
   'studio-db-internal.ts',
+  'remove-member-rows.ts',
 ]);
 
 function resolveStudioRelativeImport(specifier, file, packageRoot) {

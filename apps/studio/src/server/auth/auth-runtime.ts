@@ -11,9 +11,17 @@ export function getStudioAuthRuntime() {
   return studioAuth;
 }
 
+import { applySignOutCsrfCookieCleanup } from './signout-csrf-cleanup.ts';
+
+async function postWithCsrfCleanup(request: NextRequest): Promise<Response> {
+  const response = await getStudioAuthRuntime().handlers.POST(request);
+  applySignOutCsrfCookieCleanup(response, request.url);
+  return response;
+}
+
 export const handlers = {
   GET: (request: NextRequest) => getStudioAuthRuntime().handlers.GET(request),
-  POST: (request: NextRequest) => getStudioAuthRuntime().handlers.POST(request),
+  POST: (request: NextRequest) => postWithCsrfCleanup(request),
 };
 
 export function auth() {

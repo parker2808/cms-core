@@ -84,7 +84,10 @@ async function forbiddenOnStudioDb() {
     await tx.auditIp.deleteMany({ where: { auditId: 'a' } });
     // @ts-expect-error rateLimitBucket.deleteMany is not on StudioTx
     await tx.rateLimitBucket.deleteMany({ where: { key: 'k' } });
+    // @ts-expect-error member.delete is not on StudioTx
+    await tx.member.delete({ where: { id: 'm' } });
     void tx.lockOwnerRows;
+    void tx.removeMemberRows;
   });
 }
 

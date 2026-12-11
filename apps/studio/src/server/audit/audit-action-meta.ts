@@ -12,6 +12,7 @@ export const AUDIT_ACTIONS = [
   'member.role.change',
   'member.disable',
   'member.enable',
+  'member.remove',
   'member.owner.reset',
   'project.member.set',
   'release.publish',
@@ -140,6 +141,9 @@ export function validateAuditMeta(action: string, meta: unknown): Record<string,
       optionalString(obj, 'toRole');
       optionalString(obj, 'fromStatus');
       optionalString(obj, 'toStatus');
+      break;
+    case 'member.remove':
+      rejectUnknownKeys(obj, []);
       break;
     case 'member.role.change':
       rejectUnknownKeys(obj, ['fromRole', 'toRole']);

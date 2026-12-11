@@ -32,8 +32,10 @@ async function allowedOnStudioDb() {
       },
     });
     await innerTx.lockOwnerRows();
+    await innerTx.removeMemberRows('m-remove');
   });
   void tx.auditLog.findMany;
+  void tx.removeMemberRows;
 }
 
 void allowedOnStudioDb;

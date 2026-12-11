@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- 11 Dec 2026 (S2f2a r6 closeout): `defineRoute` rejects non-`z.object` top-level input schemas at definition time (F1).
+- 11 Dec 2026 (S2f2a r5): Action `projectId` membership gate skips workspace owners via
+  `isWorkspaceOwner` (same rule as `can()`); CSRF cookie clear on 401 session bootstrap and
+  `/api/auth/signout`; mutation grid rows 22 to 24.
+- 11 Dec 2026 (S2f2a r4): Structured `defineRoute` input `{ query, params, body }` with
+  `resolveResource({ query, params })` only; compile-time traps (`studio-route-resolve-traps.ts`);
+  `defineAction` project membership before `can()`, FormData `_csrf` stripped before parse; CSRF
+  cookie policy tests; rate-limited `csrf.reject` audit contract tests; DB-down 503 on session load;
+  `removeMember` target role/status from locked owner rows.
+- 11 Dec 2026 (S2f2a r3): Tests for six mutation survivors (Origin unset/missing, strict zod on Zod 4,
+  P2-R63 resolveResource contract, handler error redaction, TiDB removeMember lock/tx races);
+  `defineRoute` passes thrown errors through `mapThrownHandlerError`; stricter `assertStrictRouteInputSchema`.
+- 11 Dec 2026 (S2f2a r2): CSRF GET bootstrap without per-request rotate; rate-limited `csrf.reject`
+  audit; `defineAction` order and serializable results; shared DB singleton; strict input schemas;
+  P2-R32 403/404 mapping; wrapper order and CSRF tests (review round 1).
+- 11 Dec 2026 (S2f2a): Studio `defineRoute` / `defineAction`, per-session CSRF (hash in DB,
+  `GET`/`POST /api/studio/session/csrf`), `removeMember` via `StudioTx.removeMemberRows`, eslint
+  `unknown`/`Reflect` guards, wrapper matrix and TiDB integration tests; `check:deps` allows
+  Studio `zod` (direct dependency `4.6.7`, MIT).
 - 10 Dec 2026 (S2f1 r7 option A): Full `PrismaClient` only in a module-private `WeakMap` inside
   `wrap-studio-db.ts`; no exported internal client reader; integration cleanup handles live under
   `server/db/testing/` (not `db/index.ts`); eslint and `check:deps` block privileged db imports

@@ -4,7 +4,8 @@
     "./studio-db-traps.ts",
     "./studio-db-traps-positive.ts",
     "./studio-db-index-surface-traps.ts",
-    "./studio-db-import-traps.ts"
+    "./studio-db-import-traps.ts",
+    "./studio-route-resolve-traps.ts"
   ],
   "exclude": ["node_modules"]
 }

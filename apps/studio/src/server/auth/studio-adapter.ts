@@ -11,7 +11,7 @@ import {
   nextSessionExpiry,
   shouldRefreshSessionLastSeen,
 } from './session-lifetime.ts';
-import { hashSessionToken, PLACEHOLDER_CSRF_HASH } from './token-hash.ts';
+import { generateCsrfToken, hashCsrfToken, hashSessionToken } from './token-hash.ts';
 
 export type StudioAdapterOptions = {
   db: AuthDb;
@@ -116,10 +116,11 @@ export function createStudioAdapter(options: StudioAdapterOptions): Adapter {
       const tokenHash = hashSessionToken(sessionToken);
       const createdAt = now();
       const uaLabel = uaLabelForSession();
+      const csrfPlain = generateCsrfToken();
       await db.session.create({
         data: {
           tokenHash,
-          csrfHash: PLACEHOLDER_CSRF_HASH,
+          csrfHash: hashCsrfToken(csrfPlain),
           userId,
           expires,
           createdAt,

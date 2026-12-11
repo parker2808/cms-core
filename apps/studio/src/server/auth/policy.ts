@@ -56,11 +56,16 @@ function hasAnyProjectAssignment(actor: AuthenticatedActor): boolean {
   return Object.keys(actor.projects).length > 0;
 }
 
+/** Workspace owners bypass project-assignment checks ({@link can} uses the same rule). */
+export function isWorkspaceOwner(actor: AuthenticatedActor): boolean {
+  return actor.role === 'owner';
+}
+
 export function can(actor: Actor, action: Action, resource: Resource = {}): boolean {
   if (actor === null) {
     return false;
   }
-  if (actor.role === 'owner') {
+  if (isWorkspaceOwner(actor)) {
     return true;
   }
 

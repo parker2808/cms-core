@@ -18,6 +18,7 @@ const expectedTraps = [
   'studio-db-traps-positive.ts',
   'studio-db-index-surface-traps.ts',
   'studio-db-import-traps.ts',
+  'studio-route-resolve-traps.ts',
 ];
 
 const expectedSorted = expectedTraps.slice().sort();

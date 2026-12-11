@@ -11,5 +11,5 @@ test('studio:typecheck:traps program compiles all four test/types trap files', (
     cwd: studioRoot,
     encoding: 'utf8',
   });
-  assert.match(output, /OK \(4 trap files/);
+  assert.match(output, /OK \(5 trap files/);
 });

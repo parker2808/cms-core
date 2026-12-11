@@ -71,7 +71,13 @@ export function writeSandboxAuthProbe(sandbox: StudioSandbox, name: string, body
 }
 
 export function copyAuthMutationTree(sandbox: StudioSandbox) {
-  const relDirs = ['src/server/auth', 'src/server/audit', 'src/server/ratelimit'];
+  const relDirs = [
+    'src/server/auth',
+    'src/server/audit',
+    'src/server/ratelimit',
+    'src/server/http',
+    'src/server/db',
+  ];
   for (const rel of relDirs) {
     const src = join(studioRoot, rel);
     const dest = join(sandbox.studioDir, rel);
@@ -81,6 +87,10 @@ export function copyAuthMutationTree(sandbox: StudioSandbox) {
   const structuredDest = join(sandbox.studioDir, structuredLogRel);
   mkdirSync(dirname(structuredDest), { recursive: true });
   cpSync(join(studioRoot, structuredLogRel), structuredDest);
+  const generatedSrc = join(studioRoot, 'src', 'generated');
+  if (existsSync(generatedSrc)) {
+    cpSync(generatedSrc, join(sandbox.studioDir, 'src', 'generated'), { recursive: true });
+  }
 }
 
 function eslintCliBin(): string {
