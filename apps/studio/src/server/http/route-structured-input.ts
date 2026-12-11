@@ -37,7 +37,9 @@ export function studioRouteInputSchema<
 /** Reject route schemas that are not strict { query, params, body } objects (P2-R6). */
 export function assertRouteStructuredInputSchema(schema: ZodType, label: string): void {
   if (!(schema instanceof z.ZodObject)) {
-    return;
+    throw new Error(
+      `${label}: studio.route_input_required input must be z.object({ query, params, body }).strict()`,
+    );
   }
   const shape = schema.shape;
   for (const key of ROUTE_PART_KEYS) {

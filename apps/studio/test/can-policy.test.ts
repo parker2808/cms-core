@@ -15,6 +15,8 @@ import {
   type Resource,
   STUDIO_ACTIONS,
 } from '../src/server/auth/policy.ts';
+import { denyActionProjectMembership } from '../src/server/http/action-project-guard.ts';
+import { httpStatusForPermissionDeny } from '../src/server/http/permission-status.ts';
 
 const PROJECT = 'proj_lilp';
 const P1 = 'proj_p1';
@@ -277,4 +279,36 @@ test('P2-R16: owner remains and role change invariants', () => {
   assert.equal(memberCannotChangeOwnRole('x', 'y'), false);
   assert.equal(onlyOwnerMayChangeRoles('owner'), true);
   assert.equal(onlyOwnerMayChangeRoles('member'), false);
+});
+
+test('assigned member: prototype-named project ids deny project.read and draft.edit (closeout)', () => {
+  const memberP1: AuthenticatedActor = {
+    memberId: 'm-p1-editor',
+    role: 'member',
+    projects: { [P1]: 'editor' },
+  };
+  const onP1: Resource = { projectId: P1, scope: 'project' };
+  assert.equal(can(memberP1, 'project.read', onP1), true);
+  assert.equal(can(memberP1, 'draft.edit', onP1), true);
+  for (const projectId of ['toString', '__proto__', 'constructor'] as const) {
+    const spoofed: Resource = { projectId, scope: 'project' };
+    assert.equal(can(memberP1, 'project.read', spoofed), false, `project.read ${projectId}`);
+    assert.equal(can(memberP1, 'draft.edit', spoofed), false, `draft.edit ${projectId}`);
+  }
+});
+
+test('httpStatusForPermissionDeny and denyActionProjectMembership return 404 for toString project id', () => {
+  const memberP1: AuthenticatedActor = {
+    memberId: 'm-p1-editor',
+    role: 'member',
+    projects: { [P1]: 'editor' },
+  };
+  assert.equal(
+    httpStatusForPermissionDeny(memberP1, 'project.read', {
+      projectId: 'toString',
+      scope: 'project',
+    }),
+    404,
+  );
+  assert.equal(denyActionProjectMembership(memberP1, { projectId: 'toString' }), 404);
 });

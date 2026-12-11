@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 11 Dec 2026 (S2f2a r6 closeout): `defineRoute` rejects non-`z.object` top-level input schemas at definition time (F1).
 - 11 Dec 2026 (S2f2a r5): Action `projectId` membership gate skips workspace owners via
   `isWorkspaceOwner` (same rule as `can()`); CSRF cookie clear on 401 session bootstrap and
   `/api/auth/signout`; mutation grid rows 22 to 24.

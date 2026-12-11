@@ -102,6 +102,70 @@ test('defineRoute returns 422 for unknown JSON fields in body', async () => {
   assert.equal(response.status, 422);
 });
 
+const routeDefineOpts = (db: ReturnType<typeof createAuthTestDb>) => ({
+  db,
+  studioOrigin: HTTP_TEST_ORIGIN,
+  now: () => BASE,
+});
+
+const routeSkeleton = {
+  action: 'settings.manage' as const,
+  methods: ['POST'] as const,
+  resolveResource: () => ({}),
+  handler: async () => ({ ok: true }),
+};
+
+test('defineRoute rejects non-ZodObject top-level input at definition time (F1)', () => {
+  const db = createAuthTestDb(() => BASE);
+  const opts = routeDefineOpts(db);
+  const reject = (input: unknown) => {
+    assert.throws(
+      () => defineRoute({ ...routeSkeleton, input: input as never }, opts),
+      /route_input_required/,
+    );
+  };
+  reject(z.any());
+  reject(z.unknown());
+  reject(z.record(z.string(), z.unknown()));
+  reject(
+    z
+      .object({
+        query: z.object({}).strict(),
+        params: z.object({}).strict(),
+        body: z.object({ ping: z.string().min(1) }).strict(),
+      })
+      .strict()
+      .transform((value) => value),
+  );
+  reject(
+    z
+      .object({
+        query: z.object({}).strict(),
+        params: z.object({}).strict(),
+        body: z.object({ ping: z.string().min(1) }).strict(),
+      })
+      .strict()
+      .pipe(
+        z.object({
+          query: z.object({}).strict(),
+          params: z.object({}).strict(),
+          body: z.object({ ping: z.string().min(1) }).strict(),
+        }),
+      ),
+  );
+});
+
+test('defineRoute accepts studioRouteInputSchema with strict body (F1 control)', () => {
+  const db = createAuthTestDb(() => BASE);
+  defineRoute(
+    {
+      ...routeSkeleton,
+      input: strictRouteInput,
+    },
+    routeDefineOpts(db),
+  );
+});
+
 test('defineAction returns VALIDATION_ERROR for unknown fields', async () => {
   const db = createAuthTestDb(() => BASE);
   const owner = await seedSession(db, BASE, 'owner');
