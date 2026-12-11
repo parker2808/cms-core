@@ -11,14 +11,11 @@ export function getStudioAuthRuntime() {
   return studioAuth;
 }
 
-import { formatClearCsrfCookie } from '../http/csrf-cookie.ts';
+import { applySignOutCsrfCookieCleanup } from './signout-csrf-cleanup.ts';
 
 async function postWithCsrfCleanup(request: NextRequest): Promise<Response> {
   const response = await getStudioAuthRuntime().handlers.POST(request);
-  const path = new URL(request.url).pathname;
-  if (path.endsWith('/signout')) {
-    response.headers.append('set-cookie', formatClearCsrfCookie());
-  }
+  applySignOutCsrfCookieCleanup(response, request.url);
   return response;
 }
 

@@ -1,4 +1,4 @@
-import type { AuthenticatedActor } from '../auth/policy.ts';
+import { type AuthenticatedActor, isWorkspaceOwner } from '../auth/policy.ts';
 
 export function readActionProjectId(input: unknown): string | null {
   if (!input || typeof input !== 'object' || !('projectId' in input)) {
@@ -18,6 +18,9 @@ export function denyActionProjectMembership(
 ): 404 | null {
   const projectId = readActionProjectId(input);
   if (!projectId) {
+    return null;
+  }
+  if (isWorkspaceOwner(actor)) {
     return null;
   }
   if (!Object.hasOwn(actor.projects, projectId)) {

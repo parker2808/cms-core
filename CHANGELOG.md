@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- 11 Dec 2026 (S2f2a r5): Action `projectId` membership gate skips workspace owners via
+  `isWorkspaceOwner` (same rule as `can()`); CSRF cookie clear on 401 session bootstrap and
+  `/api/auth/signout`; mutation grid rows 22 to 24.
 - 11 Dec 2026 (S2f2a r4): Structured `defineRoute` input `{ query, params, body }` with
   `resolveResource({ query, params })` only; compile-time traps (`studio-route-resolve-traps.ts`);
   `defineAction` project membership before `can()`, FormData `_csrf` stripped before parse; CSRF

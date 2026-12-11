@@ -31,9 +31,10 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   production-only migrate) merged on `main` (`f46690a`, `#46`). S2e (Auth.js behind `apps/studio/src/server/auth`, custom adapter, route wiring) merged on
   `main` (`#47`, `c38d009`). S2f1 (audit repository, `AuditIp` HMAC, `RateLimitBucket`, owner-reset
   lock and transaction proofs) merged on `main` (`#48`, `f73803e`). S2f2a (`defineRoute`,
-  `defineAction`, per-session CSRF, `removeMember` least privilege) draft PR `#49`, r2–r3 on
-  `feat/studio-s2f2a-define-route-csrf`; r4 (branch `s2f2a-fix-r4`, not pushed from `f49e23e` yet)
-  adds P2-R63 structured route input, action `projectId` membership gate, FormData `_csrf` strip,
+  `defineAction`, per-session CSRF, `removeMember` least privilege) draft PR `#49` on
+  `feat/studio-s2f2a-define-route-csrf` (r2 to r3 review rounds on `main` lineage); r4 at `f94bf6b`
+  adds P2-R63 structured route input, action `projectId` membership gate (r5: owner bypass aligned
+  with `can()`), FormData `_csrf` strip,
   CSRF cookie/audit/503 tests, and plan note in `02-auth-va-quyen.md`. S2f2b (`check-routes`, contract tests for 14 actions,
   `CsrfProvider`/`useAction`) and S2f3 (cron, `/api/health`, housekeeping) follow.
   S2h
