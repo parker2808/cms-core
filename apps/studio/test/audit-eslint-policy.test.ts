@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 
 import {
+  createSandboxLinter,
   createStudioLintSandbox,
-  eslintSandboxProbeAt,
   studioRoot,
 } from './auth-temp-sandbox.ts';
 
@@ -416,14 +416,36 @@ test('matrix metadata: lint targets discovered from eslint.config.mjs', () => {
   assert.ok(LINT_TARGETS.some((t) => t.relPath === 'src/server/auth/owner-active-lock.ts'));
 });
 
+test('matrix exact pin counts and lint targets', () => {
+  assert.equal(RAW_FORMS.length, 131);
+  assert.equal(MUTATION_FORMS.length, 29);
+  assert.equal(LINT_TARGETS.length, 12);
+  const relPaths = LINT_TARGETS.map((t) => t.relPath).sort();
+  assert.deepEqual(relPaths, [
+    'app/__matrix-lint-probe/route.ts',
+    'app/api/auth/session/route.ts',
+    'src/server/audit/audit-ip-retention.ts',
+    'src/server/audit/audit-repository.ts',
+    'src/server/audit/login-denied.ts',
+    'src/server/auth/member-status-service.ts',
+    'src/server/auth/owner-active-lock.ts',
+    'src/server/auth/sign-in-policy.ts',
+    'src/server/auth/studio-adapter.ts',
+    'src/server/db/create-db.ts',
+    'src/server/ratelimit/rate-limit-bucket.ts',
+    'src/server/structured-log/__matrix-lint-probe.ts',
+  ]);
+});
+
 for (const target of LINT_TARGETS) {
-  test(`raw-sql matrix @ ${target.relPath} (${RAW_FORMS.length} forms)`, () => {
+  test(`raw-sql matrix @ ${target.relPath} (${RAW_FORMS.length} forms)`, async () => {
     const sandbox = createStudioLintSandbox();
     try {
+      const linter = await createSandboxLinter(sandbox);
       for (const form of RAW_FORMS) {
         const { body, preamble } = buildRawFormBody(form);
         const source = preamble ? `${preamble}${body}` : body;
-        const result = eslintSandboxProbeAt(sandbox, target.relPath, source);
+        const result = await linter.lintText(source, target.relPath);
         assert.notEqual(
           result.status,
           0,
@@ -438,13 +460,14 @@ for (const target of LINT_TARGETS) {
 }
 
 for (const target of LINT_TARGETS) {
-  test(`audit-mutation matrix @ ${target.relPath} (${MUTATION_FORMS.length} forms)`, () => {
+  test(`audit-mutation matrix @ ${target.relPath} (${MUTATION_FORMS.length} forms)`, async () => {
     const sandbox = createStudioLintSandbox();
     try {
+      const linter = await createSandboxLinter(sandbox);
       for (const form of MUTATION_FORMS) {
         const body = lintTrapBody(form.lines);
         const allowed = mutationAllowed(target.relPath, form);
-        const result = eslintSandboxProbeAt(sandbox, target.relPath, body);
+        const result = await linter.lintText(body, target.relPath);
         if (allowed) {
           assert.equal(result.status, 0, `expected allowed ${form.id} @ ${target.relPath}`);
         } else {
@@ -480,10 +503,18 @@ for (const target of LINT_TARGETS) {
   });
 }
 
-test('config mutation proof: audit-repository without RAW_SQL_ALL lets DELETE raw pass', () => {
+test('config mutation proof: audit-repository without RAW_SQL_ALL lets DELETE raw pass', async () => {
   const base = mkdtempSync(join(tmpdir(), 'cms-eslint-mutant-'));
   const sandbox = createStudioLintSandbox();
   try {
+    const rel = 'src/server/audit/audit-repository.ts';
+    const body = lintTrapBody('  await db.$executeRawUnsafe("DELETE FROM AuditLog");\n');
+    const strictLinter = await createSandboxLinter(sandbox);
+    const strictResult = await strictLinter.lintText(body, rel);
+    assert.notEqual(strictResult.status, 0, 'strict config must flag repository raw SQL');
+    assert.match(strictResult.output, /no-restricted-syntax/i);
+    assert.match(strictResult.output, /Raw SQL/i);
+
     const configPath = join(sandbox.studioDir, 'eslint.config.mjs');
     const original = readFileSync(configPath, 'utf8');
     const mutated = original.replace(
@@ -491,9 +522,8 @@ test('config mutation proof: audit-repository without RAW_SQL_ALL lets DELETE ra
       '        ...AUDIT_LOG_IP_NO_CREATE,',
     );
     writeFileSync(configPath, mutated);
-    const rel = 'src/server/audit/audit-repository.ts';
-    const body = lintTrapBody('  await db.$executeRawUnsafe("DELETE FROM AuditLog");\n');
-    const result = eslintSandboxProbeAt(sandbox, rel, body);
+    const leakyLinter = await createSandboxLinter(sandbox);
+    const result = await leakyLinter.lintText(body, rel);
     assert.equal(
       result.status,
       0,
@@ -521,9 +551,17 @@ function stripRawSqlSelectorObjects(
   );
 }
 
-test('config mutation proof: dropping bracket-literal raw call selectors leaks db[\'$executeRaw\']', () => {
+test('config mutation proof: dropping bracket-literal raw call selectors leaks db[\'$executeRaw\']', async () => {
   const sandbox = createStudioLintSandbox();
   try {
+    const rel = 'src/server/structured-log/__matrix-lint-probe.ts';
+    const body = lintTrapBody("  await db['$executeRaw']('DELETE FROM AuditLog');\n");
+    const strictLinter = await createSandboxLinter(sandbox);
+    const strictResult = await strictLinter.lintText(body, rel);
+    assert.notEqual(strictResult.status, 0, 'strict config must flag bracket raw call');
+    assert.match(strictResult.output, /no-restricted-syntax/i);
+    assert.match(strictResult.output, /Raw SQL/i);
+
     const configPath = join(sandbox.studioDir, 'eslint.config.mjs');
     const original = readFileSync(configPath, 'utf8');
     const leaky = stripRawSqlSelectorObjects(
@@ -537,9 +575,8 @@ test('config mutation proof: dropping bracket-literal raw call selectors leaks d
     );
     assert.notEqual(leaky, original, 'mutation replace must alter config');
     writeFileSync(configPath, leaky);
-    const rel = 'src/server/structured-log/__matrix-lint-probe.ts';
-    const body = lintTrapBody("  await db['$executeRaw']('DELETE FROM AuditLog');\n");
-    const result = eslintSandboxProbeAt(sandbox, rel, body);
+    const leakyLinter = await createSandboxLinter(sandbox);
+    const result = await leakyLinter.lintText(body, rel);
     assert.equal(result.status, 0, 'leaky config must allow forbidden bracket call');
   } finally {
     sandbox.cleanup();

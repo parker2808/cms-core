@@ -2,11 +2,12 @@
 
 ## Unreleased
 
+- 11 Dec 2026 (S2f2b A): Studio eslint-policy matrix tests lint through one ESLint Node API instance per sandbox with parity and non-vacuity guards.
 - 11 Dec 2026 (S2f2b A0): `check-deps` allows the bare `eslint` import only under `apps/studio/test/**`.
 - 11 Dec 2026 (S2f2a r6 closeout): `defineRoute` rejects non-`z.object` top-level input schemas at definition time (F1).
 - 11 Dec 2026 (S2f2a r5): Action `projectId` membership gate skips workspace owners via
-  `isWorkspaceOwner` (same rule as `can()`); CSRF cookie clear on 401 session bootstrap and
-  `/api/auth/signout`; mutation grid rows 22 to 24.
+  `isWorkspaceOwner` (same rule as `can()`); the CSRF cookie clear helpers exist, route wiring is
+  not proven.
 - 11 Dec 2026 (S2f2a r4): Structured `defineRoute` input `{ query, params, body }` with
   `resolveResource({ query, params })` only; compile-time traps (`studio-route-resolve-traps.ts`);
   `defineAction` project membership before `can()`, FormData `_csrf` stripped before parse; CSRF

@@ -97,37 +97,96 @@ function eslintCliBin(): string {
   return join(studioRoot, 'node_modules', 'eslint', 'bin', 'eslint.js');
 }
 
-function runSandboxEslintStdin(
+function cliEnv() {
+  return {
+    ...process.env,
+    NODE_PATH: [join(studioRoot, 'node_modules'), join(monorepoRoot, 'node_modules')].join(
+      process.platform === 'win32' ? ';' : ':',
+    ),
+  };
+}
+
+export function runSandboxEslintStdin(
   sandbox: StudioSandbox,
   stdinFilename: string,
   source: string,
+  extraArgs: string[] = [],
 ): { status: number; output: string } {
   const config = join(sandbox.studioDir, 'eslint.config.mjs');
   let status = 0;
-  let output = '';
+  let output: string;
   try {
-    execFileSync(
+    const stdout = execFileSync(
       process.execPath,
-      [eslintCliBin(), '--config', config, '--stdin', '--stdin-filename', stdinFilename],
+      [
+        eslintCliBin(),
+        '--config',
+        config,
+        '--stdin',
+        '--stdin-filename',
+        stdinFilename,
+        ...extraArgs,
+      ],
       {
         cwd: sandbox.studioDir,
         input: source,
         stdio: ['pipe', 'pipe', 'pipe'],
         encoding: 'utf8',
-        env: {
-          ...process.env,
-          NODE_PATH: [join(studioRoot, 'node_modules'), join(monorepoRoot, 'node_modules')].join(
-            process.platform === 'win32' ? ';' : ':',
-          ),
-        },
+        env: cliEnv(),
       },
     );
+    output = typeof stdout === 'string' ? stdout : '';
   } catch (error) {
     const err = error as { status?: number; stdout?: string; stderr?: string };
     status = err.status ?? 1;
     output = `${err.stdout ?? ''}${err.stderr ?? ''}`;
   }
   return { status, output };
+}
+
+export type SandboxLinter = {
+  lintText: (source: string, relativeFile: string) => Promise<{ status: number; output: string }>;
+};
+
+export async function createSandboxLinter(sandbox: StudioSandbox): Promise<SandboxLinter> {
+  const { ESLint } = await import('eslint');
+  const overrideConfigFile = join(sandbox.studioDir, 'eslint.config.mjs');
+  const eslint = new ESLint({
+    cwd: sandbox.studioDir,
+    overrideConfigFile,
+  });
+
+  async function lintText(
+    source: string,
+    relativeFile: string,
+  ): Promise<{ status: number; output: string }> {
+    const ignored = await eslint.isPathIgnored(relativeFile);
+    if (ignored) {
+      throw new Error(`lint vacuity: path is ignored by ESLint: ${relativeFile}`);
+    }
+    const calculated = await eslint.calculateConfigForFile(relativeFile);
+    if (calculated === undefined) {
+      throw new Error(`lint vacuity: no ESLint config for ${relativeFile}`);
+    }
+    const results = await eslint.lintText(source, { filePath: relativeFile });
+    if (results.length !== 1) {
+      throw new Error(
+        `lint vacuity: expected exactly one LintResult, got ${results.length} for ${relativeFile}`,
+      );
+    }
+    const sole = results[0]!;
+    if (sole.messages.some((m) => /ignored|no matching configuration/i.test(m.message))) {
+      throw new Error(
+        `lint vacuity: ESLint reported ignored or unconfigured file for ${relativeFile}`,
+      );
+    }
+    const formatter = await eslint.loadFormatter('stylish');
+    const output = await formatter.format(results);
+    const status = sole.errorCount > 0 ? 1 : 0;
+    return { status, output };
+  }
+
+  return { lintText };
 }
 
 export function eslintSandboxProbe(
