@@ -391,6 +391,55 @@ test('studio policy blocks Prisma generated client outside server/db', () => {
   );
 });
 
+test('studio allows bare eslint import only under test/', () => {
+  const studioRoot = '/tmp/studio-eslint-tripwire';
+  const testFile = join(studioRoot, 'test', 'x.ts');
+  const scan = (source, file) => scanSource(source, file, studioRoot, checkStudioSpecifier);
+  for (const source of [
+    "import { ESLint } from 'eslint';",
+    "import type { Linter } from 'eslint';",
+    "const dyn = import('eslint');",
+  ]) {
+    assert.deepEqual(scan(source, testFile), [], source);
+  }
+  const fixtureFile = join(studioRoot, 'test', 'fixtures', 'eslint-ok.ts');
+  assert.deepEqual(scan("import { ESLint } from 'eslint';", fixtureFile), []);
+  const negatives = [
+    [join(studioRoot, 'src', 'x.ts'), "import { ESLint } from 'eslint';"],
+    [join(studioRoot, 'app', 'x.ts'), "import { ESLint } from 'eslint';"],
+    [join(studioRoot, 'src', 'server', 'auth', 'x.ts'), "import { ESLint } from 'eslint';"],
+    [join(studioRoot, 'src', 'test', 'x.ts'), "import { ESLint } from 'eslint';"],
+    [join(studioRoot, 'src', 'server', 'auth', 'test', 'x.ts'), "import { ESLint } from 'eslint';"],
+    [join(studioRoot, 'testing', 'x.ts'), "import { ESLint } from 'eslint';"],
+    [join(studioRoot, 'test-evil', 'x.ts'), "import { ESLint } from 'eslint';"],
+    [`${studioRoot}/test/../src/x.ts`, "import { ESLint } from 'eslint';"],
+    [testFile, "import x from 'eslint/config';"],
+    [testFile, "import x from 'eslint/use-at-your-own-risk';"],
+    [testFile, "import x from 'eslint-plugin-foo';"],
+    [testFile, "import x from 'typescript-eslint';"],
+    [testFile, "import x from '@eslint/js';"],
+    [join(studioRoot, 'src', 'x.ts'), "import type { Linter } from 'eslint';"],
+    [join(studioRoot, 'src', 'x.ts'), "export * from 'eslint';"],
+    [join(studioRoot, 'src', 'x.ts'), "const dyn = import('eslint');"],
+    [join(studioRoot, 'src', 'x.ts'), "const req = require('eslint');"],
+    [join(studioRoot, 'src', 'x.ts'), "import x = require('eslint');"],
+    [join(studioRoot, 'src', 'x.ts'), "type T = typeof import('eslint');"],
+  ];
+  for (const [file, source] of negatives) {
+    assert.equal(scan(source, file).length, 1, `${file} ${source}`);
+  }
+  const trapRoot = '/tmp/test/studio';
+  assert.equal(
+    scanSource(
+      "import { ESLint } from 'eslint';",
+      join(trapRoot, 'src', 'x.ts'),
+      trapRoot,
+      checkStudioSpecifier,
+    ).length,
+    1,
+  );
+});
+
 test('studio policy scans fixtures for forbidden host imports', () => {
   const studioRoot = mkdtempSync(join(tmpdir(), 'cms-studio-fixtures-'));
   const fixturesDir = join(studioRoot, 'test', 'fixtures', 'bad');
