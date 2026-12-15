@@ -94,6 +94,9 @@ pnpm studio:prisma:validate
 pnpm check:migrations
 ```
 
+Studio `pnpm studio:test` starts with `check-test-wiring`, which also checks that the three root
+studio scripts and the `studio-gate.yml` gate job steps list the expected `pnpm studio:*` lines.
+
 Generated Prisma client files live under `apps/studio/src/generated/` (gitignored). Run
 `pnpm studio:prisma:generate` after a clean checkout before Studio typecheck, test or build.
 TiDB integration tests run only when `STUDIO_TIDB_TEST_URL` points at a throwaway container.
