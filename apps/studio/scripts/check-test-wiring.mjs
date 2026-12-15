@@ -30,7 +30,8 @@ const WORKFLOW_RUN_LINES = [
   WORKFLOW_RUN_STUDIO_TEST,
   WORKFLOW_RUN_STUDIO_TEST_INTEGRATION,
 ];
-const FORBIDDEN_STEP_PREFIXES = ['if:', 'continue-on-error:', 'shell:', 'working-directory:'];
+const FORBIDDEN_KEY_RE = /^(["']?)(if|continue-on-error|shell|working-directory)\1\s*:/;
+const STEPS_LINE_RE = /^steps\s*:\s*(#.*)?$/;
 
 function isSkippable(line) {
   const trimmed = line.trim();
@@ -57,11 +58,16 @@ function listLineBody(line) {
 }
 
 function forbiddenKeyOnText(text) {
-  const t = text.trim();
-  for (const prefix of FORBIDDEN_STEP_PREFIXES) {
-    if (t.startsWith(prefix)) return prefix;
+  const match = FORBIDDEN_KEY_RE.exec(text.trim());
+  return match ? match[2] : null;
+}
+
+function nearestAbove(lines, fromIndex, belowIndent) {
+  for (let i = fromIndex - 1; i >= 0; i--) {
+    if (isSkippable(lines[i])) continue;
+    if (lineIndent(lines[i]) < belowIndent) return i;
   }
-  return null;
+  return -1;
 }
 
 function stepEndIndex(lines, listIndex) {
@@ -162,7 +168,24 @@ function checkWorkflowRunLine(lines, jobIndent, expected, errors) {
     }
   }
   const jobHeader = jobHeaderAt(lines, matchIndex, jobIndent);
-  if (jobHeader !== 'gate:') errors.push(`workflow line not in job gate: ${expected}`);
+  if (jobHeader !== 'gate:') {
+    errors.push(`workflow line not in job gate: ${expected}`);
+    return;
+  }
+  const stepsIndex = nearestAbove(lines, listIndex, listIndent);
+  if (stepsIndex < 0 || !STEPS_LINE_RE.test(lines[stepsIndex].trim())) {
+    errors.push(`workflow line not a step of job gate: ${expected}`);
+    return;
+  }
+  const stepsIndent = lineIndent(lines[stepsIndex]);
+  const gateIndex = nearestAbove(lines, stepsIndex, stepsIndent);
+  if (
+    gateIndex < 0 ||
+    lineIndent(lines[gateIndex]) !== jobIndent ||
+    lines[gateIndex].trim() !== 'gate:'
+  ) {
+    errors.push(`workflow line not a step of job gate: ${expected}`);
+  }
 }
 
 function checkRootAndCi(repoRoot) {
