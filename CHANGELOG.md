@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- 15 Dec 2026 (S2f2b B1): Studio `check-test-wiring` statically lists every `test/*.test.*` file in exactly one of `test` or `test:integration` and runs first in `pnpm test`.
+- 15 Dec 2026 (S2f2b B1): Studio `check-test-wiring` checks that every `apps/studio/test/*.test.*` file is listed exactly once in studio `test` or `test:integration`, and is the first command of the studio `test` script.
 - 11 Dec 2026 (S2f2b A): Studio eslint-policy matrix tests lint through one ESLint Node API instance per sandbox with parity and non-vacuity guards.
 - 11 Dec 2026 (S2f2b A0): `check-deps` allows the bare `eslint` import only under `apps/studio/test/**`.
 - 11 Dec 2026 (S2f2a r6 closeout): `defineRoute` rejects non-`z.object` top-level input schemas at definition time (F1).

@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { fileURLToPath, URL } from 'node:url';
 
 import {
@@ -15,6 +22,7 @@ import {
 const studioRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const unitDefault = ['test/alpha.test.ts', 'test/beta.test.mjs'];
 const intDefault = ['test/gamma-integration.test.ts'];
+const fixtureBases = [];
 
 function scripts(unit, integration) {
   return {
@@ -25,7 +33,9 @@ function scripts(unit, integration) {
 }
 
 function fixture(spec) {
-  const root = mkdtempSync(join(tmpdir(), 'studio-wiring-'));
+  const base = mkdtempSync(join(tmpdir(), 'studio-wiring-'));
+  fixtureBases.push(base);
+  const root = join(base, 'apps', 'studio');
   const unit = spec.unit ?? unitDefault;
   const integration = spec.integration ?? intDefault;
   const disk =
@@ -53,11 +63,17 @@ function fixture(spec) {
   return root;
 }
 
+after(() => {
+  for (const base of fixtureBases) rmSync(base, { recursive: true, force: true });
+});
+
 function failContains(root, needle) {
   const result = checkTestWiring({ studioRoot: root });
   assert.equal(result.ok, false);
   assert.ok(result.errors.some((line) => line.includes(needle)), result.errors.join('; '));
 }
+
+const defaultTestScript = scripts(unitDefault, intDefault).test;
 
 test('positive control passes', () => {
   const root = fixture({ diskTracksLists: true });
@@ -74,6 +90,14 @@ test('real package.json lists check first', () => {
 const mutantRows = [
   ['M1', { unit: ['test/beta.test.mjs'] }, 'on-disk test not listed: test/alpha.test.ts'],
   ['M2', { unit: [...unitDefault, 'test/missing.test.ts'] }, 'listed test missing on disk: test/missing.test.ts'],
+  [
+    'M2-int-missing',
+    {
+      integration: [...intDefault, 'test/missing-integration.test.ts'],
+      disk: [...unitDefault, ...intDefault],
+    },
+    'scripts.test:integration: listed test missing on disk: test/missing-integration.test.ts',
+  ],
   ['M3', { unit: ['test/alpha.test.ts'] }, 'on-disk test not listed: test/beta.test.mjs'],
   [
     'M4',
@@ -84,15 +108,43 @@ const mutantRows = [
     'on-disk test not listed: test/gamma-integration.test.ts',
   ],
   ['M5', { unit: ['test/alpha.test.ts', 'test/alpha.test.ts', 'test/beta.test.mjs'] }, 'duplicate listed test: test/alpha.test.ts'],
+  [
+    'M5-int-dup',
+    {
+      integration: ['test/gamma-integration.test.ts', 'test/gamma-integration.test.ts'],
+      diskTracksLists: true,
+    },
+    'scripts.test:integration: duplicate listed test: test/gamma-integration.test.ts',
+  ],
   ['M6', { integration: ['test/alpha.test.ts', ...intDefault] }, 'test listed in both test and test:integration: test/alpha.test.ts'],
   ['M7', { unit: [...unitDefault, 'test/fixtures/helper.ts'] }, 'invalid runner token test/fixtures/helper.ts'],
+  [
+    'M7-token-dot-slash',
+    { unit: ['./test/alpha.test.ts', 'test/beta.test.mjs'], diskTracksLists: true },
+    'invalid runner token ./test/alpha.test.ts',
+  ],
+  [
+    'M7-token-tsx',
+    { unit: ['test/alpha.test.tsx', 'test/beta.test.mjs'], diskTracksLists: true },
+    'invalid runner token test/alpha.test.tsx',
+  ],
+  [
+    'M7-empty-token',
+    {
+      testScript:
+        'node scripts/check-test-wiring.mjs && node --experimental-strip-types --test test/alpha.test.ts  test/beta.test.mjs',
+      diskTracksLists: true,
+    },
+    'empty token in runner list',
+  ],
   ['M8', { disk: [...unitDefault, ...intDefault, 'test/nested/deep.test.ts'], diskTracksLists: true }, 'nested test file not allowed: test/nested/deep.test.ts'],
   ['M9-absent', { testScript: `node --experimental-strip-types --test ${unitDefault.join(' ')}` }, 'check-test-wiring must be listed'],
   ['M9-not-first', { testScript: `node --experimental-strip-types --test ${unitDefault.join(' ')} && node scripts/check-test-wiring.mjs` }, 'must be the first command'],
-  ['M9-hash', { testScript: `# ${scripts(unitDefault, intDefault).test}` }, 'must not be commented out'],
-  ['M9-echo', { testScript: `echo ${scripts(unitDefault, intDefault).test}` }, 'must not be prefixed with echo'],
-  ['M9-true-or', { testScript: `true || ${scripts(unitDefault, intDefault).test}` }, 'must not be prefixed with true ||'],
-  ['M9-or-true', { testScript: `${scripts(unitDefault, intDefault).test} || true` }, 'must not be suffixed with || true'],
+  ['M9-hash', { testScript: `# ${defaultTestScript}` }, 'must not be commented out'],
+  ['M9-echo', { testScript: `echo ${defaultTestScript}` }, 'must not be prefixed with echo'],
+  ['M9-true-or', { testScript: `true || ${defaultTestScript}` }, 'must not be prefixed with true ||'],
+  ['M9-or-true', { testScript: `${defaultTestScript} || true` }, 'must not be suffixed with || true'],
+  ['M9-extra-cmd', { testScript: `${defaultTestScript} && true || exit 0` }, 'exactly two commands joined by &&'],
   ['M12-traps', { traps: 'node scripts/studio-traps-typecheck-guard.mjs' }, 'typecheck:traps must match'],
   ['M12-guard-missing', { skipGuard: true }, 'studio-traps-typecheck-guard.mjs must exist'],
   ['M13-empty-discovery', { disk: [] }, 'no test/*.test.* files discovered'],
@@ -100,7 +152,27 @@ const mutantRows = [
   ['M14-unit-no-strip', { testScript: `node scripts/check-test-wiring.mjs && node --test ${unitDefault.join(' ')}` }, 'missing --experimental-strip-types flag'],
   ['M14-int-concurrency', { integrationScript: `node --experimental-strip-types --test --test-timeout=180000 ${intDefault.join(' ')}` }, 'missing --test-concurrency=1'],
   ['M14-int-timeout', { integrationScript: `node --experimental-strip-types --test --test-concurrency=1 ${intDefault.join(' ')}` }, 'missing --test-timeout=180000'],
-  ['M16', { disk: [...unitDefault, ...intDefault, 'test/legacy.test.js'], diskTracksLists: true }, 'unsupported test extension: test/legacy.test.js'],
+  ['M16-js', { disk: [...unitDefault, ...intDefault, 'test/legacy.test.js'], diskTracksLists: true }, 'unsupported test extension: test/legacy.test.js'],
+  [
+    'M16-tsx',
+    { disk: [...unitDefault, ...intDefault, 'test/legacy.test.tsx'], diskTracksLists: true },
+    'unsupported test extension: test/legacy.test.tsx',
+  ],
+  [
+    'M16-mts',
+    { disk: [...unitDefault, ...intDefault, 'test/legacy.test.mts'], diskTracksLists: true },
+    'unsupported test extension: test/legacy.test.mts',
+  ],
+  [
+    'M16-cjs',
+    { disk: [...unitDefault, ...intDefault, 'test/legacy.test.cjs'], diskTracksLists: true },
+    'unsupported test extension: test/legacy.test.cjs',
+  ],
+  [
+    'M16-dts',
+    { disk: [...unitDefault, ...intDefault, 'test/legacy.test.d.ts'], diskTracksLists: true },
+    'unsupported test extension: test/legacy.test.d.ts',
+  ],
 ];
 
 for (const [name, spec, needle] of mutantRows) {
