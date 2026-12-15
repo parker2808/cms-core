@@ -30,6 +30,29 @@ const rows = [
   ['pass rel no ext', { 'app/b/route.ts': "import { defineRoute } from '../../src/server/http/define-route';\nconst r=defineRoute({}); export const POST=r.POST;" }, null],
   ['pass inline', { 'app/c/route.ts': "import { defineRoute } from '@/server/http/define-route.ts';\nexport const GET=defineRoute<1>({}).GET; export const runtime='nodejs';" }, null],
   ['pass types', { 'app/e/route.ts': `${I}type T=1; export type { T }; export interface I{x:number}; export const GET=r.GET;` }, null],
+  ['pass zod ns', { 'app/pz/route.ts': `${I}import * as z from 'zod'; export const GET=r.GET;` }, null],
+  ['ternary export', { 'app/e4/route.ts': `${I}const c=1; export const GET=c?r.GET:r.POST;` }, e('app/e4/route.ts', 'unwrapped method export', 'GET')],
+  ['typeof audit', { 'app/e5/route.ts': `${I}type X=typeof r; export const GET=r.GET;` }, e('app/e5/route.ts', 'route object used outside export bindings', 'r')],
+  ['paren wrap', { 'app/e6/route.ts': `${I}export const GET=(r.GET);` }, e('app/e6/route.ts', 'parenthesized export not allowed', 'GET')],
+  ['raw const', { 'app/h/route.ts': 'const h=1; export const GET=h;' }, e('app/h/route.ts', 'unwrapped method export', 'GET')],
+  ['export as GET', { 'app/l/route.ts': 'const h=1; export { h as GET };' }, e('app/l/route.ts', 'disallowed export', 'GET')],
+  ['empty file', { 'app/n/route.ts': '' }, e('app/n/route.ts', 'no method export', '*'), [e('app/n/route.ts', 'no method export', '*')]],
+  ['local defineRoute', { 'app/p/route.ts': 'function defineRoute(){return{GET:1}} const r=defineRoute({}); export const GET=r.GET;' }, e('app/p/route.ts', 'defineRoute not imported from real module', 'r')],
+  ['dup import fn', { 'app/q/route.ts': `${I}function defineRoute(){} export const GET=r.GET;` }, e('app/q/route.ts', 'duplicate local defineRoute', 'defineRoute')],
+  ['iife param', { 'app/r/route.ts': 'const r=(function(defineRoute){return defineRoute({});})(function(){return{GET:()=>{}}}); export const GET=r.GET;' }, e('app/r/route.ts', 'defineRoute not imported from real module', 'r')],
+  ['import type', { 'app/s/route.ts': "import type { defineRoute } from '@/server/http/define-route.ts';\nconst r=defineRoute({} as never); export const GET=(r as any).GET;" }, e('app/s/route.ts', 'type-only defineRoute import', 'defineRoute')],
+  ['import type inline', { 'app/t/route.ts': "import { type defineRoute } from '@/server/http/define-route.ts';\nconst r=(null as any); export const GET=r;" }, e('app/t/route.ts', 'type-only defineRoute import', 'defineRoute')],
+  ['method mismatch', { 'app/v/route.ts': `${I}export const GET=r.POST;` }, e('app/v/route.ts', 'method mismatch', 'GET')],
+  ['let r', { 'app/w/route.ts': "import { defineRoute } from '@/server/http/define-route.ts';\nlet r=defineRoute({}); export const GET=r.GET;" }, e('app/w/route.ts', 'route object not const', 'r')],
+  ['assign prop', { 'app/x/route.ts': `${I}r.GET=1; export const GET=r.GET;` }, e('app/x/route.ts', 'route object used outside export bindings', 'r')],
+  ['object assign', { 'app/y/route.ts': `${I}Object.assign(r,{GET:1}); export const GET=r.GET;` }, e('app/y/route.ts', 'route object used outside export bindings', 'r')],
+  ['satisfies wrap', { 'app/z4/route.ts': `${I}export const GET=r.GET satisfies unknown;` }, e('app/z4/route.ts', 'satisfies wrapper not allowed', 'GET')],
+  ['bracket access', { 'app/z5/route.ts': `${I}export const GET=r['GET'];` }, e('app/z5/route.ts', 'element access export not allowed', 'GET')],
+  ['new Function', { 'app/z8/route.ts': `${I}new Function(''); export const GET=r.GET;` }, e('app/z8/route.ts', 'eval is not allowed in route files', 'Function')],
+  ['disallowed export fn', { 'app/za/route.ts': `${I}export function foo(){} export const GET=r.GET;` }, e('app/za/route.ts', 'disallowed export', 'foo')],
+  ['export enum', { 'app/zb/route.ts': `${I}export enum E{A}; export const GET=r.GET;` }, e('app/zb/route.ts', 'export enum not allowed', 'E')],
+  ['type reexport', { 'app/zc/route.ts': `${I}export type { T } from 'zod'; export const GET=r.GET;` }, e('app/zc/route.ts', 'export type re-export not allowed', '*')],
+  ['comment fake dr', { 'app/zd/route.ts': '// defineRoute\n export const GET=routes.GET;' }, e('app/zd/route.ts', 'unwrapped method export', 'GET')],
   ['export let GET', { 'app/p1a/route.ts': `${I}export let GET=r.GET;` }, e('app/p1a/route.ts', 'method export not const', 'GET'), [e('app/p1a/route.ts', 'method export not const', 'GET')]],
   ['export var GET', { 'app/p1b/route.ts': `${I}export var GET=r.GET;` }, e('app/p1b/route.ts', 'method export not const', 'GET'), [e('app/p1b/route.ts', 'method export not const', 'GET')]],
   ['GET reassigned', { 'app/p1c/route.ts': `${I}export const GET=r.GET; GET=async()=>new Response('x');` }, e('app/p1c/route.ts', 'route object used outside export bindings', 'GET')],
@@ -72,8 +95,7 @@ test('check-routes rows', () => {
       assert.deepEqual(r.errors, exact ?? [needle], name);
     } else {
       assert.equal(r.ok, false, name);
-      const hit = r.errors.some((x) => x === needle || x.includes(needle.split(': ').slice(1).join(': ')));
-      assert.ok(r.errors.includes(needle) || hit, `${name} missing ${needle} in ${JSON.stringify(r.errors)}`);
+      assert.ok(r.errors.includes(needle), `${name} missing ${needle} in ${JSON.stringify(r.errors)}`);
       if (exact) assert.deepEqual(r.errors, exact, name);
     }
   }
@@ -83,7 +105,7 @@ test('discovery eight extensions and skip', () => {
   const dr = "import { defineRoute } from '@/server/http/define-route.ts';\nconst r=defineRoute({}); export const GET=r.GET;";
   const files = {
     'app/(g)/a/[id]/route.ts': dr,
-    'app/b/route.js': "import { defineRoute } from '@/server/http/define-route.ts';\nconst r=defineRoute({}); export const POST=r.POST;",
+    'app/_private/b/[...slug]/route.js': "import { defineRoute } from '@/server/http/define-route.ts';\nconst r=defineRoute({}); export const POST=r.POST;",
     'app/c/route.tsx': `${dr}export const PUT=r.PUT;`,
     'app/d/route.mts': `${dr}export const PATCH=r.PATCH;`,
     'app/e/route.cts': `${dr}export const DELETE=r.DELETE;`,
@@ -98,7 +120,7 @@ test('discovery eight extensions and skip', () => {
   const r = studio(files);
   assert.equal(r.discovered.length, 8);
   assert.deepEqual(r.discovered, [
-    'app/(g)/a/[id]/route.ts', 'app/b/route.js', 'app/c/route.tsx', 'app/d/route.mts',
+    'app/(g)/a/[id]/route.ts', 'app/_private/b/[...slug]/route.js', 'app/c/route.tsx', 'app/d/route.mts',
     'app/e/route.cts', 'app/f/route.mjs', 'app/g/route.cjs', 'app/h/route.jsx',
   ]);
   assert.equal(r.ok, true);
