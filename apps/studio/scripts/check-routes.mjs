@@ -43,7 +43,7 @@ function unwrap(n) {
 }
 
 function lit(n) {
-  n = unwrap(n);
+  if (ts.isAsExpression(n) || ts.isTypeAssertionExpression(n) || ts.isParenthesizedExpression(n)) return false;
   return ts.isStringLiteral(n) || ts.isNumericLiteral(n) || n.kind === ts.SyntaxKind.TrueKeyword || n.kind === ts.SyntaxKind.FalseKeyword || n.kind === ts.SyntaxKind.NullKeyword
     || (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(n.operand));
 }
@@ -81,6 +81,10 @@ function constInfo(sf, name, bind, valDr) {
   return { isC, dr };
 }
 
+function isExported(st) {
+  return st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
+}
+
 function checkFile(rel, src, abs, root) {
   const sf = ts.createSourceFile(abs, src, ts.ScriptTarget.Latest, true, rel.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const err = (exp, msg) => `${rel}: ${msg} ${exp}`;
@@ -90,11 +94,12 @@ function checkFile(rel, src, abs, root) {
   let valDr = false, typeDr = false, nsDr = false, localDr = false;
   const bind = new Set();
   let wrap = null, wrapOk = false, wrapConst = false;
+  const exportedMethods = new Set();
 
   for (const s of sf.statements) {
     if (ts.isImportDeclaration(s) && ts.isStringLiteral(s.moduleSpecifier)) {
       const ok = realTarget(abs, s.moduleSpecifier.text, root);
-      if (s.importClause?.namedBindings && ts.isNamespaceImport(s.importClause.namedBindings)) nsDr = true;
+      if (s.importClause?.namedBindings && ts.isNamespaceImport(s.importClause.namedBindings) && ok) nsDr = true;
       if (s.importClause?.namedBindings && ts.isNamedImports(s.importClause.namedBindings)) {
         const clauseType = s.importClause.isTypeOnly;
         for (const el of s.importClause.namedBindings.elements) {
@@ -121,8 +126,16 @@ function checkFile(rel, src, abs, root) {
 
   let methods = 0;
   for (const s of sf.statements) {
-    if (ts.isExportAssignment(s)) { add('default', 'export default not allowed'); continue; }
+    if (ts.isExportAssignment(s)) {
+      if (ts.isClassExpression(s.expression)) add('default', 'export default not allowed');
+      else add('default', 'export default not allowed');
+      continue;
+    }
     if (ts.isExportDeclaration(s)) {
+      if (s.moduleSpecifier && s.exportClause && ts.isNamespaceExport(s.exportClause)) {
+        add('*', 'export star not allowed'); continue;
+      }
+      if (s.moduleSpecifier && !s.exportClause) { add('*', 'export star not allowed'); continue; }
       if (s.moduleSpecifier) {
         const ty = s.isTypeOnly || (s.exportClause && ts.isNamedExports(s.exportClause) && s.exportClause.elements.every((e) => e.isTypeOnly));
         add('*', ty ? 'export type re-export not allowed' : 're-export from module not allowed');
@@ -132,10 +145,18 @@ function checkFile(rel, src, abs, root) {
         for (const el of s.exportClause.elements) if (!el.isTypeOnly) add(el.name.text, 'disallowed export');
       }
     }
-    if (ts.isEnumDeclaration(s) && s.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) add(s.name.text, 'export enum not allowed');
-    if (ts.isModuleDeclaration(s) && s.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) add(s.name.text, 'export namespace not allowed');
-    if (s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword) && s.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) add('declare', 'export declare not allowed');
-    if (s.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) && ts.isVariableStatement(s)) {
+    if (ts.isImportEqualsDeclaration(s) && isExported(s)) add(s.name.text, 'export import not allowed');
+    if (ts.isClassDeclaration(s) && isExported(s)) {
+      if (s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword)) add('default', 'export default not allowed');
+      else add(s.name?.text ?? '?', 'disallowed export');
+    }
+    if (ts.isEnumDeclaration(s) && isExported(s)) add(s.name.text, 'export enum not allowed');
+    if (ts.isModuleDeclaration(s) && isExported(s)) add(s.name.text, 'export namespace not allowed');
+    if (isExported(s) && s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) add('declare', 'export declare not allowed');
+    if (isExported(s) && ts.isTypeAliasDeclaration(s)) continue;
+    if (isExported(s) && ts.isInterfaceDeclaration(s)) continue;
+    if (isExported(s) && ts.isVariableStatement(s)) {
+      const isConst = (s.declarationList.flags & ts.NodeFlags.Const) !== 0;
       for (const d of s.declarationList.declarations) {
         if (ts.isObjectBindingPattern(d.name)) {
           add(`{ ${d.name.elements.map((e) => (e.propertyName ?? e.name).text).join(', ')} }`, 'destructured export not allowed');
@@ -146,6 +167,7 @@ function checkFile(rel, src, abs, root) {
         if (d.initializer && drCall(d.initializer, bind)) { add(n, 'route object exported'); continue; }
         if (METHODS.has(n)) {
           methods++;
+          if (!isConst) { add(n, 'method export not const'); continue; }
           if (n === 'HEAD' || n === 'OPTIONS') { add(n, 'method not returned by defineRoute'); continue; }
           if (d.initializer) {
             const u = unwrap(d.initializer);
@@ -158,20 +180,24 @@ function checkFile(rel, src, abs, root) {
           if (d.initializer && (ts.isAsExpression(d.initializer) || ts.isTypeAssertionExpression(d.initializer))) { add(n, 'as wrapper not allowed'); continue; }
           if (d.initializer && ts.isSatisfiesExpression(d.initializer)) { add(n, 'satisfies wrapper not allowed'); continue; }
           const m = d.initializer ? memberOf(d.initializer, wrap ?? '') : null;
-          if (m === n && wrap && wrapOk && wrapConst) continue;
+          if (m === n && wrap && wrapOk && wrapConst) { exportedMethods.add(n); continue; }
           if (m === n && wrap && !wrapOk) continue;
-          if (d.initializer && drInline(d.initializer, bind)) continue;
+          if (d.initializer && drInline(d.initializer, bind)) { exportedMethods.add(n); continue; }
           if (m === '') { add(n, 'element access export not allowed'); continue; }
           if (m && m !== n) { add(n, 'method mismatch'); continue; }
           add(n, 'unwrapped method export');
         } else if (CFG.has(n)) {
-          if (!(s.declarationList.flags & ts.NodeFlags.Const) || !d.initializer || !lit(d.initializer)) add(n, 'non-literal config export');
+          if (!isConst || !d.initializer || !lit(d.initializer)) add(n, 'non-literal config export');
         } else add(n, 'disallowed export');
       }
     }
-    if (ts.isFunctionDeclaration(s) && s.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) {
+    if (isExported(s) && ts.isFunctionDeclaration(s)) {
       if (METHODS.has(s.name?.text ?? '')) { methods++; add(s.name?.text ?? '?', 'unwrapped method export'); }
       else add(s.name?.text ?? '?', 'disallowed export');
+    }
+    if (isExported(s) && !ts.isVariableStatement(s) && !ts.isFunctionDeclaration(s) && !ts.isTypeAliasDeclaration(s) && !ts.isInterfaceDeclaration(s)
+      && !ts.isEnumDeclaration(s) && !ts.isModuleDeclaration(s) && !ts.isClassDeclaration(s) && !ts.isImportEqualsDeclaration(s) && !ts.isExportDeclaration(s)) {
+      if (!ts.isExportAssignment(s)) add('*', 'disallowed export');
     }
   }
 
@@ -195,6 +221,13 @@ function checkFile(rel, src, abs, root) {
       if (ts.isPropertyAssignment(p) && p.name === node) ok = true;
       if (ts.isImportSpecifier(p) || ts.isExportSpecifier(p)) ok = true;
       if (!ok) add(wrap, 'route object used outside export bindings');
+    }
+    if (exportedMethods.size && ts.isIdentifier(node) && exportedMethods.has(node.text)) {
+      const p = node.parent;
+      if (ts.isVariableDeclaration(p) && p.name === node) { /* ok */ }
+      else if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.EqualsToken && p.left === node) {
+        add(node.text, 'route object used outside export bindings');
+      }
     }
     if (wrap && ts.isTypeQueryNode(node) && ts.isIdentifier(node.exprName) && node.exprName.text === wrap) add(wrap, 'route object used outside export bindings');
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'eval') add('eval', 'eval is not allowed in route files');
