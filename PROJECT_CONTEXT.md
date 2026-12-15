@@ -36,7 +36,9 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   (P2-R63 structured route input, FormData `_csrf` strip, CSRF cookie/audit/503 tests); r5 (`a094f42`)
   owner bypass aligned with `can()` and CSRF-clear helper proofs; r6 closeout: F1 route input
   strictness. S2f2b A0 merged (#50, d8166ed): `check-deps` allows bare `eslint` only under
-  `apps/studio/test/**`. S2f2b PR-A (draft) converts studio eslint-policy matrix tests to one ESLint
+  `apps/studio/test/**`. S2f2b B1 (draft): `check-test-wiring` checks that every
+  `apps/studio/test/*.test.*` file is listed exactly once in studio `test` or
+  `test:integration`, and is the first command of the studio `test` script. S2f2b PR-A (draft) converts studio eslint-policy matrix tests to one ESLint
   API instance per sandbox config. S2f2b (`check-routes`, contract tests for 14 actions,
   `CsrfProvider`/`useAction`) and S2f3 (cron, `/api/health`, housekeeping) follow.
   S2h
