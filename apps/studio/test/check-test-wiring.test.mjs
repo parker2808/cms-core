@@ -15,14 +15,65 @@ import { fileURLToPath, URL } from 'node:url';
 
 import {
   checkTestWiring,
+  ROOT_SCRIPT_STUDIO_TEST,
+  ROOT_SCRIPT_STUDIO_TEST_INTEGRATION,
+  ROOT_SCRIPT_STUDIO_TYPECHECK_TRAPS,
   studioRootFromImportMeta,
   TYPECHECK_TRAPS_EXPECTED,
+  WORKFLOW_RUN_STUDIO_TEST,
+  WORKFLOW_RUN_STUDIO_TEST_INTEGRATION,
+  WORKFLOW_RUN_STUDIO_TYPECHECK_TRAPS,
 } from '../scripts/check-test-wiring.mjs';
 
 const studioRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const unitDefault = ['test/alpha.test.ts', 'test/beta.test.mjs'];
 const intDefault = ['test/gamma-integration.test.ts'];
 const fixtureBases = [];
+
+const DETECT_STEP = '      - name: Detect studio-relevant paths\n        run: echo detect';
+const GATE_TRAP_STEP = `      - name: Studio typecheck traps\n        ${WORKFLOW_RUN_STUDIO_TYPECHECK_TRAPS}`;
+const GATE_UNIT_STEP = `      - name: Studio unit tests\n        ${WORKFLOW_RUN_STUDIO_TEST}`;
+const GATE_INT_STEP = `      - name: Studio integration\n        ${WORKFLOW_RUN_STUDIO_TEST_INTEGRATION}`;
+
+function baseWorkflow() {
+  return `name: fixture-studio-gate
+on:
+  pull_request:
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    steps:
+${DETECT_STEP}
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+${GATE_TRAP_STEP}
+${GATE_UNIT_STEP}
+${GATE_INT_STEP}
+`;
+}
+
+const REINDENT_MAP = new Map([
+  [2, 4],
+  [4, 6],
+  [6, 12],
+  [8, 14],
+]);
+
+function reindentWorkflow(workflow) {
+  return workflow.replace(/^( *)(.*)$/gm, (_, spaces, rest) => {
+    const mapped = REINDENT_MAP.get(spaces.length);
+    return `${' '.repeat(mapped ?? spaces.length)}${rest}`;
+  });
+}
+
+function defaultRootScripts() {
+  return {
+    'studio:typecheck:traps': ROOT_SCRIPT_STUDIO_TYPECHECK_TRAPS,
+    'studio:test': ROOT_SCRIPT_STUDIO_TEST,
+    'studio:test:integration': ROOT_SCRIPT_STUDIO_TEST_INTEGRATION,
+  };
+}
 
 function scripts(unit, integration) {
   return {
@@ -60,7 +111,110 @@ function fixture(spec) {
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, 'export {};\n');
   }
+  if (!spec.skipRootPackage) {
+    const rootScripts = { ...defaultRootScripts(), ...spec.rootScripts };
+    for (const key of spec.omitRootScript ?? []) delete rootScripts[key];
+    writeFileSync(join(base, 'package.json'), JSON.stringify({ name: 'fixture-root', scripts: rootScripts }));
+  }
+  if (!spec.skipWorkflow) {
+    const wfDir = join(base, '.github', 'workflows');
+    mkdirSync(wfDir, { recursive: true });
+    writeFileSync(join(wfDir, 'studio-gate.yml'), spec.workflow ?? baseWorkflow());
+  }
   return root;
+}
+
+function workflowMutant(id) {
+  const w = baseWorkflow();
+  switch (id) {
+    case 'M21':
+      return w.replace(`${GATE_UNIT_STEP}\n`, '');
+    case 'M22':
+      return w.replace(`${GATE_INT_STEP}\n`, '');
+    case 'M23':
+      return w.replace(`${GATE_TRAP_STEP}\n`, '');
+    case 'M24':
+      return w.replace(WORKFLOW_RUN_STUDIO_TEST, `${WORKFLOW_RUN_STUDIO_TEST} --silent`);
+    case 'M25':
+      return w.replace(WORKFLOW_RUN_STUDIO_TEST, `${WORKFLOW_RUN_STUDIO_TEST} || true`);
+    case 'M26':
+      return w.replace(`${GATE_UNIT_STEP}\n`, `        # ${WORKFLOW_RUN_STUDIO_TEST}\n`);
+    case 'M27':
+      return `${w}      - name: dup\n        ${WORKFLOW_RUN_STUDIO_TEST}\n`;
+    case 'M30':
+      return w.replace(
+        GATE_TRAP_STEP,
+        `      - name: Studio typecheck traps\n        if: false\n        ${WORKFLOW_RUN_STUDIO_TYPECHECK_TRAPS}`,
+      );
+    case 'M30b':
+      return w.replace(
+        GATE_UNIT_STEP,
+        `      - if: false\n        name: Studio unit tests\n        ${WORKFLOW_RUN_STUDIO_TEST}`,
+      );
+    case 'M30q':
+      return w.replace(
+        GATE_UNIT_STEP,
+        `      - name: Studio unit tests\n        "if": false\n        ${WORKFLOW_RUN_STUDIO_TEST}`,
+      );
+    case 'M31':
+      return w.replace(GATE_UNIT_STEP, `${GATE_UNIT_STEP}\n        continue-on-error: true`);
+    case 'M31q':
+      return w.replace(
+        GATE_UNIT_STEP,
+        `      - name: Studio unit tests\n        'continue-on-error': true\n        ${WORKFLOW_RUN_STUDIO_TEST}`,
+      );
+    case 'M32':
+      return w
+        .replace(`${GATE_UNIT_STEP}\n`, '')
+        .replace(DETECT_STEP, `${DETECT_STEP}\n      - name: moved test\n        ${WORKFLOW_RUN_STUDIO_TEST}`);
+    case 'M33':
+      return w.replace(
+        GATE_UNIT_STEP,
+        `      - name: Studio unit tests\n        run: |\n          ${WORKFLOW_RUN_STUDIO_TEST}`,
+      );
+    case 'M34':
+      return w.replace(GATE_UNIT_STEP, `${GATE_UNIT_STEP}\n        shell: 'true {0}'`);
+    case 'M35':
+      return w.replace(GATE_UNIT_STEP, `${GATE_UNIT_STEP}\n        working-directory: apps/studio`);
+    case 'M-matrix':
+      return w
+        .replace(`${GATE_UNIT_STEP}\n`, '')
+        .replace(
+          '  gate:\n    runs-on: ubuntu-latest\n    steps:',
+          `  gate:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - name: matrix test\n            ${WORKFLOW_RUN_STUDIO_TEST}\n    steps:`,
+        );
+    case 'M-with-nested':
+      return w
+        .replace(`${GATE_UNIT_STEP}\n`, '')
+        .replace(
+          GATE_TRAP_STEP,
+          `${GATE_TRAP_STEP}\n      - uses: example/action@v1\n        with:\n          nested:\n            - name: nested\n              ${WORKFLOW_RUN_STUDIO_TEST}`,
+        );
+    case 'M-jobs':
+      return w.replace('jobs:\n', '');
+    default:
+      throw new Error(id);
+  }
+}
+
+function compactGateWorkflow() {
+  return `name: compact
+on:
+  pull_request:
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    steps:
+${DETECT_STEP}
+  gate:
+    runs-on: ubuntu-latest
+    - name: Studio typecheck traps
+      ${WORKFLOW_RUN_STUDIO_TYPECHECK_TRAPS}
+    - name: Studio unit tests
+      ${WORKFLOW_RUN_STUDIO_TEST}
+    - name: Studio integration
+      ${WORKFLOW_RUN_STUDIO_TEST_INTEGRATION}
+`;
 }
 
 after(() => {
@@ -73,6 +227,14 @@ function failContains(root, needle) {
   assert.ok(result.errors.some((line) => line.includes(needle)), result.errors.join('; '));
 }
 
+function failExactWorkflow(workflow, expectedErrors) {
+  assert.notEqual(workflow, baseWorkflow());
+  const root = fixture({ diskTracksLists: true, workflow });
+  const result = checkTestWiring({ studioRoot: root });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.errors, expectedErrors);
+}
+
 const defaultTestScript = scripts(unitDefault, intDefault).test;
 
 test('positive control passes', () => {
@@ -80,6 +242,19 @@ test('positive control passes', () => {
   const result = checkTestWiring({ studioRoot: root });
   assert.equal(result.ok, true);
   assert.deepEqual(result.counts, { test: 2, 'test:integration': 1 });
+});
+
+test('real repo wiring passes', () => {
+  assert.equal(checkTestWiring({ studioRoot }).ok, true);
+});
+
+test('equality unit: both expected lines and no errors', () => {
+  const workflow = baseWorkflow();
+  assert.ok(workflow.includes(WORKFLOW_RUN_STUDIO_TEST));
+  assert.ok(workflow.includes(WORKFLOW_RUN_STUDIO_TEST_INTEGRATION));
+  const result = checkTestWiring({ studioRoot: fixture({ diskTracksLists: true, workflow }) });
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.ok, true);
 });
 
 test('real package.json lists check first', () => {
@@ -173,11 +348,137 @@ const mutantRows = [
     { disk: [...unitDefault, ...intDefault, 'test/legacy.test.d.ts'], diskTracksLists: true },
     'unsupported test extension: test/legacy.test.d.ts',
   ],
+  ['M18', { rootScripts: { 'studio:test': 'broken' } }, 'root script mismatch: studio:test'],
+  ['M18b', { omitRootScript: ['studio:test'] }, 'root script missing: studio:test'],
+  ['M19', { rootScripts: { 'studio:test:integration': 'broken' } }, 'root script mismatch: studio:test:integration'],
+  ['M20', { rootScripts: { 'studio:typecheck:traps': 'broken' } }, 'root script mismatch: studio:typecheck:traps'],
+  ['M20b-missing-file', { skipRootPackage: true }, 'root package.json unreadable'],
+  ['M29', { skipWorkflow: true }, 'workflow file missing'],
 ];
 
 for (const [name, spec, needle] of mutantRows) {
   test(`mutant ${name}`, () => failContains(fixture(spec), needle));
 }
+
+test('mutant M21 exact', () => {
+  failExactWorkflow(workflowMutant('M21'), [`workflow line missing: ${WORKFLOW_RUN_STUDIO_TEST}`]);
+});
+
+test('mutant M24 exact', () => {
+  failExactWorkflow(workflowMutant('M24'), [
+    `workflow line near miss: ${WORKFLOW_RUN_STUDIO_TEST} --silent`,
+  ]);
+});
+
+test('mutant M25 exact', () => {
+  failExactWorkflow(workflowMutant('M25'), [
+    `workflow line near miss: ${WORKFLOW_RUN_STUDIO_TEST} || true`,
+  ]);
+});
+
+test('mutant M26 exact', () => {
+  failExactWorkflow(workflowMutant('M26'), [`workflow line missing: ${WORKFLOW_RUN_STUDIO_TEST}`]);
+});
+
+test('mutant M33 exact', () => {
+  failExactWorkflow(workflowMutant('M33'), [`workflow line wrong indent: ${WORKFLOW_RUN_STUDIO_TEST}`]);
+});
+
+test('mutant M32 exact', () => {
+  failExactWorkflow(workflowMutant('M32'), [`workflow line not in job gate: ${WORKFLOW_RUN_STUDIO_TEST}`]);
+});
+
+test('mutant M-matrix exact', () => {
+  failExactWorkflow(workflowMutant('M-matrix'), [
+    `workflow line not a step of job gate: ${WORKFLOW_RUN_STUDIO_TEST}`,
+  ]);
+});
+
+test('mutant M-with-nested exact', () => {
+  failExactWorkflow(workflowMutant('M-with-nested'), [
+    `workflow line not a step of job gate: ${WORKFLOW_RUN_STUDIO_TEST}`,
+  ]);
+});
+
+test('mutant compact gate job', () => {
+  const workflow = compactGateWorkflow();
+  assert.notEqual(workflow, baseWorkflow());
+  const root = fixture({ diskTracksLists: true, workflow });
+  const result = checkTestWiring({ studioRoot: root });
+  assert.deepEqual(result.errors, [
+    `workflow line not a step of job gate: ${WORKFLOW_RUN_STUDIO_TYPECHECK_TRAPS}`,
+    `workflow line not a step of job gate: ${WORKFLOW_RUN_STUDIO_TEST}`,
+    `workflow line not a step of job gate: ${WORKFLOW_RUN_STUDIO_TEST_INTEGRATION}`,
+  ]);
+});
+
+const wfMutants = [
+  ['M22', 'M22', `workflow line missing: ${WORKFLOW_RUN_STUDIO_TEST_INTEGRATION}`],
+  ['M23', 'M23', `workflow line missing: ${WORKFLOW_RUN_STUDIO_TYPECHECK_TRAPS}`],
+  ['M27', 'M27', `workflow line duplicated: ${WORKFLOW_RUN_STUDIO_TEST}`],
+  ['M30', 'M30', `workflow step has forbidden key if: ${WORKFLOW_RUN_STUDIO_TYPECHECK_TRAPS}`],
+  ['M30b', 'M30b', `workflow step has forbidden key if: ${WORKFLOW_RUN_STUDIO_TEST}`],
+  ['M30q', 'M30q', `workflow step has forbidden key if: ${WORKFLOW_RUN_STUDIO_TEST}`],
+  ['M31', 'M31', `workflow step has forbidden key continue-on-error: ${WORKFLOW_RUN_STUDIO_TEST}`],
+  ['M31q', 'M31q', `workflow step has forbidden key continue-on-error: ${WORKFLOW_RUN_STUDIO_TEST}`],
+  ['M34', 'M34', `workflow step has forbidden key shell: ${WORKFLOW_RUN_STUDIO_TEST}`],
+  ['M35', 'M35', `workflow step has forbidden key working-directory: ${WORKFLOW_RUN_STUDIO_TEST}`],
+  ['M-jobs-missing', 'M-jobs', 'workflow jobs section missing'],
+];
+for (const [name, id, needle] of wfMutants) {
+  test(`mutant ${name}`, () => {
+    const workflow = workflowMutant(id);
+    assert.notEqual(workflow, baseWorkflow());
+    failContains(fixture({ diskTracksLists: true, workflow }), needle);
+  });
+}
+
+test('M20b bad json', () => {
+  const root = fixture({ diskTracksLists: true });
+  writeFileSync(join(dirname(dirname(root)), 'package.json'), '{');
+  failContains(root, 'root package.json unreadable');
+});
+
+test('tolerance reindent passes', () => {
+  const workflow = reindentWorkflow(baseWorkflow());
+  assert.notEqual(workflow, baseWorkflow());
+  assert.equal(checkTestWiring({ studioRoot: fixture({ diskTracksLists: true, workflow }) }).ok, true);
+});
+
+test('tolerance reordered steps passes', () => {
+  const workflow = baseWorkflow().replace(
+    `${GATE_TRAP_STEP}\n${GATE_UNIT_STEP}\n${GATE_INT_STEP}`,
+    `${GATE_INT_STEP}\n${GATE_TRAP_STEP}\n${GATE_UNIT_STEP}`,
+  );
+  assert.notEqual(workflow, baseWorkflow());
+  assert.equal(checkTestWiring({ studioRoot: fixture({ diskTracksLists: true, workflow }) }).ok, true);
+});
+
+test('tolerance extra step keys passes', () => {
+  const workflow = baseWorkflow().replace(
+    GATE_UNIT_STEP,
+    `      - name: Studio unit tests\n        timeout-minutes: 5\n        env:\n          NODE_ENV: test\n        ${WORKFLOW_RUN_STUDIO_TEST}`,
+  );
+  assert.notEqual(workflow, baseWorkflow());
+  assert.equal(checkTestWiring({ studioRoot: fixture({ diskTracksLists: true, workflow }) }).ok, true);
+});
+
+test('tolerance steps comment passes', () => {
+  const workflow = baseWorkflow().replace(
+    '  gate:\n    runs-on: ubuntu-latest\n    steps:',
+    '  gate:\n    runs-on: ubuntu-latest\n    steps:   # comment',
+  );
+  assert.notEqual(workflow, baseWorkflow());
+  assert.equal(checkTestWiring({ studioRoot: fixture({ diskTracksLists: true, workflow }) }).ok, true);
+});
+
+test('tolerance renamed step and trailing spaces', () => {
+  const workflow = baseWorkflow()
+    .replace('Studio unit tests', 'Renamed')
+    .replace(WORKFLOW_RUN_STUDIO_TEST, `${WORKFLOW_RUN_STUDIO_TEST}   `);
+  assert.notEqual(workflow, baseWorkflow());
+  assert.equal(checkTestWiring({ studioRoot: fixture({ diskTracksLists: true, workflow }) }).ok, true);
+});
 
 test('M15 CLI uses import.meta.url not cwd', () => {
   const root = fixture({ diskTracksLists: true });

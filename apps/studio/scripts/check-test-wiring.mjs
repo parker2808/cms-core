@@ -5,11 +5,231 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const TYPECHECK_TRAPS_EXPECTED =
   'node scripts/studio-traps-typecheck-guard.mjs && tsc --noEmit -p test/types/tsconfig.json';
+export const ROOT_SCRIPT_STUDIO_TYPECHECK_TRAPS =
+  'pnpm studio:prisma:generate && pnpm --filter @parker2808/cms-studio typecheck:traps';
+export const ROOT_SCRIPT_STUDIO_TEST =
+  'pnpm studio:prisma:generate && pnpm build && pnpm --filter @parker2808/cms-studio test';
+export const ROOT_SCRIPT_STUDIO_TEST_INTEGRATION =
+  'pnpm studio:prisma:generate && pnpm --filter @parker2808/cms-studio test:integration';
+export const WORKFLOW_RUN_STUDIO_TYPECHECK_TRAPS = 'run: pnpm studio:typecheck:traps';
+export const WORKFLOW_RUN_STUDIO_TEST = 'run: pnpm studio:test';
+export const WORKFLOW_RUN_STUDIO_TEST_INTEGRATION = 'run: pnpm studio:test:integration';
+
 const CHECK_CMD = 'node scripts/check-test-wiring.mjs';
 const TEST_RUNNER = 'node --experimental-strip-types --test';
 const INTEGRATION_RUNNER =
   'node --experimental-strip-types --test --test-concurrency=1 --test-timeout=180000';
 const TOKEN_RE = /^test\/[A-Za-z0-9._-]+\.test\.(ts|mjs)$/;
+const ROOT_SCRIPT_PAIRS = [
+  ['studio:typecheck:traps', ROOT_SCRIPT_STUDIO_TYPECHECK_TRAPS],
+  ['studio:test', ROOT_SCRIPT_STUDIO_TEST],
+  ['studio:test:integration', ROOT_SCRIPT_STUDIO_TEST_INTEGRATION],
+];
+const WORKFLOW_RUN_LINES = [
+  WORKFLOW_RUN_STUDIO_TYPECHECK_TRAPS,
+  WORKFLOW_RUN_STUDIO_TEST,
+  WORKFLOW_RUN_STUDIO_TEST_INTEGRATION,
+];
+const FORBIDDEN_KEY_RE = /^(["']?)(if|continue-on-error|shell|working-directory)\1\s*:/;
+const STEPS_LINE_RE = /^steps\s*:\s*(#.*)?$/;
+
+function isSkippable(line) {
+  const trimmed = line.trim();
+  return trimmed === '' || trimmed.startsWith('#');
+}
+
+function lineIndent(line) {
+  const match = line.match(/^ */);
+  return match ? match[0].length : 0;
+}
+
+function isNearMiss(trimmed, expected) {
+  if (trimmed === expected) return false;
+  if (!trimmed.startsWith(expected)) return false;
+  const rest = trimmed.slice(expected.length);
+  if (!rest) return false;
+  const ch = rest[0];
+  return ch === ' ' || ch === '\t' || ch === '|' || ch === ';' || ch === '&' || ch === '#';
+}
+
+function listLineBody(line) {
+  const trimmed = line.trim();
+  return trimmed.startsWith('- ') ? trimmed.slice(2) : trimmed;
+}
+
+function forbiddenKeyOnText(text) {
+  const match = FORBIDDEN_KEY_RE.exec(text.trim());
+  return match ? match[2] : null;
+}
+
+function nearestAbove(lines, fromIndex, belowIndent) {
+  for (let i = fromIndex - 1; i >= 0; i--) {
+    if (isSkippable(lines[i])) continue;
+    if (lineIndent(lines[i]) < belowIndent) return i;
+  }
+  return -1;
+}
+
+function stepEndIndex(lines, listIndex) {
+  const listIndent = lineIndent(lines[listIndex]);
+  for (let i = listIndex + 1; i < lines.length; i++) {
+    if (isSkippable(lines[i])) continue;
+    if (lineIndent(lines[i]) <= listIndent) return i;
+  }
+  return lines.length;
+}
+
+function findListLine(lines, matchIndex) {
+  const matchIndent = lineIndent(lines[matchIndex]);
+  for (let i = matchIndex - 1; i >= 0; i--) {
+    if (isSkippable(lines[i])) continue;
+    const indent = lineIndent(lines[i]);
+    if (indent < matchIndent && lines[i].trimStart().startsWith('- ')) return i;
+  }
+  return -1;
+}
+
+function jobHeaderAt(lines, index, jobIndent) {
+  for (let i = index; i >= 0; i--) {
+    if (isSkippable(lines[i])) continue;
+    const indent = lineIndent(lines[i]);
+    if (indent === jobIndent) return lines[i].trim();
+    if (indent < jobIndent) break;
+  }
+  return null;
+}
+
+function checkRootScripts(repoRoot, errors) {
+  const pkgPath = join(repoRoot, 'package.json');
+  if (!existsSync(pkgPath)) {
+    errors.push('root package.json unreadable');
+    return;
+  }
+  let scripts;
+  try {
+    scripts = JSON.parse(readFileSync(pkgPath, 'utf8')).scripts;
+  } catch {
+    errors.push('root package.json unreadable');
+    return;
+  }
+  for (const [key, expected] of ROOT_SCRIPT_PAIRS) {
+    if (!scripts || scripts[key] === undefined) errors.push(`root script missing: ${key}`);
+    else if (scripts[key] !== expected) errors.push(`root script mismatch: ${key}`);
+  }
+}
+
+function checkWorkflowRunLine(lines, jobIndent, expected, errors) {
+  const matches = [];
+  const nearMisses = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (isSkippable(lines[i])) continue;
+    const trimmed = lines[i].trim();
+    if (trimmed === expected) matches.push(i);
+    else if (isNearMiss(trimmed, expected)) nearMisses.push(trimmed);
+  }
+  if (matches.length > 1) {
+    errors.push(`workflow line duplicated: ${expected}`);
+    return;
+  }
+  if (matches.length === 0) {
+    if (nearMisses.length > 0) {
+      for (const line of nearMisses) errors.push(`workflow line near miss: ${line}`);
+    } else {
+      errors.push(`workflow line missing: ${expected}`);
+    }
+    return;
+  }
+  const matchIndex = matches[0];
+  const matchIndent = lineIndent(lines[matchIndex]);
+  const listIndex = findListLine(lines, matchIndex);
+  if (listIndex < 0) {
+    errors.push(`workflow step list line not found: ${expected}`);
+    return;
+  }
+  const listIndent = lineIndent(lines[listIndex]);
+  const keyIndent = listIndent + 2;
+  if (matchIndent !== keyIndent) {
+    errors.push(`workflow line wrong indent: ${expected}`);
+    return;
+  }
+  const listForbidden = forbiddenKeyOnText(listLineBody(lines[listIndex]));
+  if (listForbidden) {
+    errors.push(`workflow step has forbidden key ${listForbidden}: ${expected}`);
+    return;
+  }
+  const stepEnd = stepEndIndex(lines, listIndex);
+  for (let i = listIndex + 1; i < stepEnd; i++) {
+    if (isSkippable(lines[i])) continue;
+    if (lineIndent(lines[i]) !== keyIndent) continue;
+    const key = forbiddenKeyOnText(lines[i]);
+    if (key) {
+      errors.push(`workflow step has forbidden key ${key}: ${expected}`);
+      return;
+    }
+  }
+  const jobHeader = jobHeaderAt(lines, matchIndex, jobIndent);
+  if (jobHeader !== 'gate:') {
+    errors.push(`workflow line not in job gate: ${expected}`);
+    return;
+  }
+  const stepsIndex = nearestAbove(lines, listIndex, listIndent);
+  if (stepsIndex < 0 || !STEPS_LINE_RE.test(lines[stepsIndex].trim())) {
+    errors.push(`workflow line not a step of job gate: ${expected}`);
+    return;
+  }
+  const stepsIndent = lineIndent(lines[stepsIndex]);
+  const gateIndex = nearestAbove(lines, stepsIndex, stepsIndent);
+  if (
+    gateIndex < 0 ||
+    lineIndent(lines[gateIndex]) !== jobIndent ||
+    lines[gateIndex].trim() !== 'gate:'
+  ) {
+    errors.push(`workflow line not a step of job gate: ${expected}`);
+  }
+}
+
+function checkRootAndCi(repoRoot) {
+  const errors = [];
+  checkRootScripts(repoRoot, errors);
+  const workflowPath = join(repoRoot, '.github/workflows/studio-gate.yml');
+  if (!existsSync(workflowPath)) {
+    errors.push('workflow file missing');
+    return errors;
+  }
+  const lines = readFileSync(workflowPath, 'utf8').split('\n');
+  let jobsIdx = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (lineIndent(lines[i]) === 0 && lines[i].trim() === 'jobs:') {
+      jobsIdx = i;
+      break;
+    }
+  }
+  if (jobsIdx < 0) {
+    errors.push('workflow jobs section missing');
+    return errors;
+  }
+  let jobIndent = null;
+  for (let i = jobsIdx + 1; i < lines.length; i++) {
+    if (isSkippable(lines[i])) continue;
+    jobIndent = lineIndent(lines[i]);
+    break;
+  }
+  if (jobIndent === null || !gateJobExists(lines, jobIndent)) {
+    errors.push('workflow job gate not found');
+  }
+  for (const expected of WORKFLOW_RUN_LINES) {
+    checkWorkflowRunLine(lines, jobIndent ?? 2, expected, errors);
+  }
+  return errors;
+}
+
+function gateJobExists(lines, jobIndent) {
+  for (let i = 0; i < lines.length; i++) {
+    if (isSkippable(lines[i])) continue;
+    if (lineIndent(lines[i]) === jobIndent && lines[i].trim() === 'gate:') return true;
+  }
+  return false;
+}
 
 function tokensFrom(rest, key) {
   if (!rest) return { errors: [`scripts.${key}: missing test file tokens`], tokens: [] };
@@ -98,7 +318,7 @@ function dupes(tokens, key, errors) {
   for (const [file, n] of seen) if (n > 1) errors.push(`scripts.${key}: duplicate listed test: ${file}`);
 }
 
-export function checkTestWiring({ studioRoot }) {
+export function checkTestWiring({ studioRoot, repoRoot = resolve(studioRoot, '../..') }) {
   const errors = [];
   const pkgPath = join(studioRoot, 'package.json');
   if (!existsSync(pkgPath)) return { ok: false, errors: ['package.json missing'] };
@@ -128,6 +348,7 @@ export function checkTestWiring({ studioRoot }) {
   }
   const union = new Set([...unitSet, ...intSet]);
   for (const file of disk) if (!union.has(file)) errors.push(`on-disk test not listed: ${file}`);
+  errors.push(...checkRootAndCi(repoRoot));
   return { ok: errors.length === 0, errors, counts: { test: unitSet.size, 'test:integration': intSet.size } };
 }
 
