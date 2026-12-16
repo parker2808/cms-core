@@ -1,7 +1,23 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import ts from 'typescript';
+
+export const ROUTE_ALLOWLIST = Object.freeze([
+  Object.freeze({
+    path: 'app/api/auth/[...nextauth]/route.ts',
+    methods: Object.freeze(['GET', 'POST']),
+    reason:
+      'Auth.js has its own CSRF (P2-R44) and serves unauthenticated sign-in and callbacks while defineRoute returns 401 before the handler when there is no session',
+  }),
+  Object.freeze({
+    path: 'app/api/studio/session/csrf/route.ts',
+    methods: Object.freeze(['GET', 'POST']),
+    reason:
+      'defineRoute checks Origin and CSRF on writes before the handler so POST refresh after CSRF_INVALID would be blocked; buildCsrfIssueResponse calls checkStudioCsrfRouteOrigin; defineRoute returns its own 401 without a session so the route could not append or clear set-cookie',
+  }),
+]);
 
 const REXT = new Set(['ts', 'tsx', 'js', 'jsx', 'mts', 'cts', 'mjs', 'cjs']);
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
@@ -370,4 +386,31 @@ export function checkRoutes({ studioRoot, allowlist = [] }) {
     counts: { discovered: discovered.length, wrapped, failed, allowlisted },
     discovered,
   };
+}
+
+function studioRootFromImportMeta(importMetaUrl) {
+  return join(dirname(fileURLToPath(importMetaUrl)), '..');
+}
+
+function isCliMain(importMetaUrl) {
+  if (!process.argv[1]) return false;
+  const moduleHref = pathToFileURL(realpathSync(fileURLToPath(importMetaUrl))).href;
+  const invokedHref = pathToFileURL(realpathSync(resolve(process.argv[1]))).href;
+  return invokedHref === moduleHref;
+}
+
+if (isCliMain(import.meta.url)) {
+  const result = checkRoutes({
+    studioRoot: studioRootFromImportMeta(import.meta.url),
+    allowlist: ROUTE_ALLOWLIST,
+  });
+  if (!result.ok) {
+    for (const error of result.errors) console.error(error);
+    process.exitCode = 1;
+  } else {
+    const c = result.counts;
+    console.log(
+      `discovered: ${c.discovered} wrapped: ${c.wrapped} allowlisted: ${c.allowlisted} failed: ${c.failed}`,
+    );
+  }
 }

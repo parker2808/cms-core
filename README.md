@@ -97,12 +97,16 @@ pnpm check:migrations
 Studio `pnpm studio:test` starts with `check-test-wiring`, which also checks that the three root
 studio scripts and the `studio-gate.yml` gate job steps list the expected `pnpm studio:*` lines.
 
+`pnpm studio:test` also runs check-routes against apps/studio/app/**; run it alone with
+`pnpm --filter @parker2808/cms-studio check:routes`.
+
 Generated Prisma client files live under `apps/studio/src/generated/` (gitignored). Run
 `pnpm studio:prisma:generate` after a clean checkout before Studio typecheck, test or build.
 TiDB integration tests run only when `STUDIO_TIDB_TEST_URL` points at a throwaway container.
 Auth.js (next-auth v5) is confined to `apps/studio/src/server/auth`; the App Router route
 `app/api/auth/[...nextauth]/route.ts` re-exports handlers from that module only. Studio API
-routes under `app/api/studio/**` use `defineRoute` / `defineAction` in
+routes under `app/api/studio/**`, except session/csrf, which is allowlisted in check-routes, use
+`defineRoute` / `defineAction` in
 `apps/studio/src/server/http/` (session, Origin, CSRF, `can()`, strict zod). CSRF bootstrap
 and desync refresh: `GET` and `POST /api/studio/session/csrf`.
 
