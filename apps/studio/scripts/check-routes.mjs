@@ -86,6 +86,88 @@ function unwrap(n) {
   return n;
 }
 
+function unwrapAction(n) {
+  while (
+    ts.isAsExpression(n) || ts.isParenthesizedExpression(n) || ts.isTypeAssertionExpression(n)
+    || ts.isSatisfiesExpression(n) || ts.isNonNullExpression(n)
+  ) n = n.expression;
+  return n;
+}
+
+const CJS_MSG = 'commonjs export is not allowed in server action files';
+const MULTI_MSG = 'multi-declarator export is not allowed in server action files';
+
+const ASSIGN_KINDS = new Set([
+  ts.SyntaxKind.EqualsToken,
+  ts.SyntaxKind.PlusEqualsToken,
+  ts.SyntaxKind.MinusEqualsToken,
+  ts.SyntaxKind.AsteriskEqualsToken,
+  ts.SyntaxKind.AsteriskAsteriskEqualsToken,
+  ts.SyntaxKind.SlashEqualsToken,
+  ts.SyntaxKind.PercentEqualsToken,
+  ts.SyntaxKind.LessThanLessThanEqualsToken,
+  ts.SyntaxKind.GreaterThanGreaterThanEqualsToken,
+  ts.SyntaxKind.GreaterThanGreaterThanGreaterThanEqualsToken,
+  ts.SyntaxKind.AmpersandEqualsToken,
+  ts.SyntaxKind.BarEqualsToken,
+  ts.SyntaxKind.CaretEqualsToken,
+]);
+
+function isModuleExportsRoot(n) {
+  n = unwrapAction(n);
+  if (ts.isIdentifier(n)) return n.text === 'module' || n.text === 'exports';
+  if (ts.isPropertyAccessExpression(n) || ts.isElementAccessExpression(n)) return isModuleExportsRoot(n.expression);
+  return false;
+}
+
+function visitCjsTarget(node, onHit) {
+  node = unwrapAction(node);
+  if (isModuleExportsRoot(node)) { onHit(); return; }
+  if (ts.isObjectBindingPattern(node)) {
+    for (const el of node.elements) {
+      if (ts.isOmittedExpression(el)) continue;
+      if (ts.isObjectBindingPattern(el.name) || ts.isArrayBindingPattern(el.name)) visitCjsTarget(el.name, onHit);
+      else visitCjsTarget(el.propertyName ?? el.name, onHit);
+    }
+    return;
+  }
+  if (ts.isArrayBindingPattern(node)) {
+    for (const el of node.elements) {
+      if (ts.isOmittedExpression(el)) continue;
+      visitCjsTarget(el.name, onHit);
+    }
+  }
+}
+
+function walkCjsWrites(rootNode, addForNode) {
+  const seen = new Set();
+  const hit = (node) => {
+    if (seen.has(node)) return;
+    seen.add(node);
+    addForNode(node);
+  };
+  const walk = (node) => {
+    if (ts.isBinaryExpression(node) && ASSIGN_KINDS.has(node.operatorToken.kind)) {
+      visitCjsTarget(node.left, () => hit(node));
+    }
+    if (ts.isCallExpression(node)) {
+      const f = unwrapAction(node.expression);
+      if (ts.isPropertyAccessExpression(f) && ts.isIdentifier(f.expression) && f.expression.text === 'Object' && f.name.text === 'assign') {
+        const a0 = node.arguments[0];
+        if (a0 && isModuleExportsRoot(a0)) hit(node);
+      }
+    }
+    if (ts.isForInStatement(node) || ts.isForOfStatement(node)) {
+      const init = node.initializer;
+      if (ts.isVariableDeclarationList(init)) {
+        for (const d of init.declarations) visitCjsTarget(d.name, () => hit(node));
+      } else if (init) visitCjsTarget(init, () => hit(node));
+    }
+    ts.forEachChild(node, walk);
+  };
+  walk(rootNode);
+}
+
 function lit(n) {
   if (ts.isAsExpression(n) || ts.isTypeAssertionExpression(n) || ts.isParenthesizedExpression(n)) return false;
   return ts.isStringLiteral(n) || ts.isNumericLiteral(n) || n.kind === ts.SyntaxKind.TrueKeyword || n.kind === ts.SyntaxKind.FalseKeyword || n.kind === ts.SyntaxKind.NullKeyword
@@ -189,35 +271,25 @@ function checkActionFile(rel, src, abs, root) {
   if (nsDa) add('defineAction', 'defineAction must be imported from src/server/http/define-action.ts');
   if (localDa && valDa) add('defineAction', 'defineAction must be imported from src/server/http/define-action.ts');
 
-  const isCjsAssign = (n) => {
-    if (!ts.isBinaryExpression(n) || n.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
-    const l = n.left;
-    if (ts.isPropertyAccessExpression(l) && ts.isIdentifier(l.expression)) {
-      const id = l.expression.text;
-      if (id === 'module' && l.name.text === 'exports') return true;
-      if (id === 'exports') return true;
-    }
-    return false;
-  };
+  walkCjsWrites(sf, () => add('*', CJS_MSG));
+
+  const addUnwrapped = (name) => add(name ?? '*', 'unwrapped server action export');
 
   let actionCount = 0;
   for (const s of sf.statements) {
-    if (ts.isExpressionStatement(s) && isCjsAssign(s.expression)) {
-      add('*', 'commonjs export is not allowed in server action files');
-      continue;
-    }
     if (ts.isExportAssignment(s)) {
-      if (s.isExportEquals) add('*', 'commonjs export is not allowed in server action files');
-      else add('default', 'unwrapped server action export');
+      if (s.isExportEquals) add('*', CJS_MSG);
+      else addUnwrapped('default');
       continue;
     }
     if (ts.isExportDeclaration(s)) {
-      if (s.moduleSpecifier) { add('*', 'unwrapped server action export'); continue; }
+      if (s.moduleSpecifier) { addUnwrapped('*'); continue; }
       if (s.exportClause && ts.isNamedExports(s.exportClause)) {
+        if (!s.exportClause.elements.length) continue;
         const allType = s.isTypeOnly || s.exportClause.elements.every((el) => el.isTypeOnly);
         if (allType) continue;
         for (const el of s.exportClause.elements) {
-          if (!el.isTypeOnly) add(el.name.text, 'unwrapped server action export');
+          if (!el.isTypeOnly) addUnwrapped(el.name.text);
         }
       }
       continue;
@@ -227,22 +299,16 @@ function checkActionFile(rel, src, abs, root) {
     if (ts.isVariableStatement(s)) {
       const isConst = (s.declarationList.flags & ts.NodeFlags.Const) !== 0;
       if (s.declarationList.declarations.length > 1) {
-        for (const d of s.declarationList.declarations) {
-          if (!ts.isIdentifier(d.name)) { add('?', 'unwrapped server action export'); continue; }
-          if (d.initializer && drCall(d.initializer, bind, true)) {
-            if (d.initializer.arguments.length !== 1) add(d.name.text, 'defineAction takes exactly one argument');
-            else if (d.initializer.arguments.some((a) => a.kind === ts.SyntaxKind.SpreadElement)) add(d.name.text, 'defineAction takes exactly one argument');
-          } else add(d.name.text, 'unwrapped server action export');
-        }
+        add('*', MULTI_MSG);
         continue;
       }
       for (const d of s.declarationList.declarations) {
-        if (!ts.isIdentifier(d.name)) { add('?', 'unwrapped server action export'); continue; }
+        if (!ts.isIdentifier(d.name)) { addUnwrapped('?'); continue; }
         const init = d.initializer;
-        if (!isConst || !init) { add(d.name.text, 'unwrapped server action export'); continue; }
+        if (!isConst || !init) { addUnwrapped(d.name.text); continue; }
         if (ts.isParenthesizedExpression(init) || ts.isAsExpression(init) || ts.isSatisfiesExpression(init)
           || ts.isConditionalExpression(init) || ts.isElementAccessExpression(init)) {
-          add(d.name.text, 'unwrapped server action export');
+          addUnwrapped(d.name.text);
           continue;
         }
         if (ts.isCallExpression(init) && init.questionDotToken) {
@@ -267,22 +333,25 @@ function checkActionFile(rel, src, abs, root) {
           add(d.name.text, 'defineAction takes exactly one argument');
           continue;
         }
-        add(d.name.text, 'unwrapped server action export');
+        addUnwrapped(d.name.text);
       }
       continue;
     }
     if (ts.isFunctionDeclaration(s)) {
-      const nm = s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) ? 'default' : (s.name?.text ?? '?');
-      add(nm, 'unwrapped server action export');
+      addUnwrapped(s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) ? 'default' : (s.name?.text ?? '?'));
       continue;
     }
     if (ts.isClassDeclaration(s)) {
-      add(s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) ? 'default' : (s.name?.text ?? '?'), 'unwrapped server action export');
+      addUnwrapped(s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) ? 'default' : (s.name?.text ?? '?'));
       continue;
     }
-    if (ts.isEnumDeclaration(s) && isExported(s)) add(s.name.text, 'unwrapped server action export');
-    if (ts.isModuleDeclaration(s) && isExported(s)) add(s.name.text, 'unwrapped server action export');
-    if (isExported(s) && s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) add('declare', 'unwrapped server action export');
+    if (ts.isEnumDeclaration(s)) { addUnwrapped(s.name.text); continue; }
+    if (ts.isModuleDeclaration(s)) { addUnwrapped(s.name.text); continue; }
+    if (ts.isImportEqualsDeclaration(s)) {
+      addUnwrapped(s.name?.text ?? '?');
+      continue;
+    }
+    addUnwrapped(s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword) ? 'declare' : (s.name?.text ?? '*'));
   }
 
   if (!actionCount) add('*', 'no action export');
