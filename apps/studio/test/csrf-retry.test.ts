@@ -76,38 +76,47 @@ for (const [name, result] of [
     assert.equal(n, 0);
   });
 }
-test('refresh 401 session_revoked', async () => {
-  const e = env('c-old', 's0'); const p = e.run();
-  await e.pumpRefresh({ status: 401, body: {} });
-  const o = await p;
-  assert.equal(o.refreshFailure, 'session_revoked');
-  assert.equal(e.calls.length, 1);
-  assert.equal(e.onTokenLog.length, 0);
-});
-async function failRefresh(req: () => Rsp | Promise<Rsp>, reason: string) {
+async function assertFailedRefresh(req: () => Rsp | Promise<Rsp>, reason: string) {
+  const first = inv();
   const ot: string[] = [];
   const { refresh } = createCsrfRefresher({ requestRefresh: req, onToken: (t) => ot.push(t) });
-  const o = await runWithCsrfRetry({ call: async () => inv(), getToken: () => 'c-old', refresh });
-  assert.equal(o.refreshFailure, reason);
+  const o = await runWithCsrfRetry({ call: async () => first, getToken: () => 'c-old', refresh });
+  assert.deepEqual(o, { result: first, retried: false, refreshFailure: reason });
   assert.equal(ot.length, 0);
 }
+test('refresh 401 session_revoked', async () => {
+  const first = inv();
+  const ot: string[] = [];
+  let answer: ((v: Rsp) => void) | undefined;
+  const { refresh } = createCsrfRefresher({
+    requestRefresh: () => new Promise((resolve) => { answer = resolve; }),
+    onToken: (t) => ot.push(t),
+  });
+  const p = runWithCsrfRetry({ call: async () => first, getToken: () => 'c-old', refresh });
+  await flush();
+  answer!({ status: 401, body: {} });
+  assert.deepEqual(await p, { result: first, retried: false, refreshFailure: 'session_revoked' });
+  assert.equal(ot.length, 0);
+});
 for (const [label, fn, reason] of [
   ['503', () => ({ status: 503, body: {} }), 'unavailable'], ['201', () => ({ status: 201, body: { token: 'x' } }), 'unavailable'],
   ['no token', () => ({ status: 200, body: {} }), 'invalid_response'], ['empty token', () => ({ status: 200, body: { token: '' } }), 'invalid_response'],
   ['non-string token', () => ({ status: 200, body: { token: 1 } }), 'invalid_response'], ['array body', () => ({ status: 200, body: [] }), 'invalid_response'],
   ['null body', () => ({ status: 200, body: null }), 'invalid_response'],
 ] as const) {
-  test(`refresh failure ${label}`, async () => failRefresh(fn, reason));
+  test(`refresh failure ${label}`, async () => assertFailedRefresh(fn, reason));
 }
-test('refresh rejected requestRefresh', async () => failRefresh(() => Promise.reject(new Error('rej')), 'unavailable'));
-test('sync throw requestRefresh', async () => failRefresh(() => { throw new Error('sync'); }, 'unavailable'));
+test('refresh rejected requestRefresh', async () => assertFailedRefresh(() => Promise.reject(new Error('rej')), 'unavailable'));
+test('sync throw requestRefresh', async () => assertFailedRefresh(() => { throw new Error('sync'); }, 'unavailable'));
 test('onToken throws then later refresh again', async () => {
+  const first = inv();
   let c = 'c-old', n = 0;
   const { refresh } = createCsrfRefresher({
     requestRefresh: () => ({ status: 200, body: { token: n === 0 ? 'bad' : 'good' } }),
     onToken: (t) => { n += 1; if (t === 'bad') throw new Error('ot'); c = t; },
   });
-  assert.equal((await runWithCsrfRetry({ call: async () => inv(), getToken: () => c, refresh })).refreshFailure, 'unavailable');
+  assert.deepEqual(await runWithCsrfRetry({ call: async () => first, getToken: () => c, refresh }),
+    { result: first, retried: false, refreshFailure: 'unavailable' });
   await runWithCsrfRetry({ call: async () => inv(), getToken: () => c, refresh });
   assert.equal(n, 2);
 });
@@ -136,9 +145,11 @@ test('call during in-flight refresh old token', async () => {
   e.respond({ status: 200, body: { token: 'c1' } }); await Promise.all([a, b]); assert.equal(e.refreshes, 1);
 });
 test('failing refresh joiners then later refresh', async () => {
+  const first = inv();
   let c = 'c-old', rc = 0;
   const { refresh } = createCsrfRefresher({ requestRefresh: () => { rc += 1; return { status: 503, body: {} }; }, onToken: (t) => { c = t; } });
-  await Promise.all([0, 1, 2].map(() => runWithCsrfRetry({ call: async () => inv(), getToken: () => c, refresh })));
+  const outs = await Promise.all([0, 1, 2].map(() => runWithCsrfRetry({ call: async () => first, getToken: () => c, refresh })));
+  for (const o of outs) assert.deepEqual(o, { result: first, retried: false, refreshFailure: 'unavailable' });
   assert.equal(rc, 1); const e2 = env('c-old', 's0'); const p = e2.run();
   await e2.pumpRefresh({ status: 200, body: { token: 'c2' } }); assert.equal((await p).retried, true);
 });
