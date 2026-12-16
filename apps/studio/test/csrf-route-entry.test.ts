@@ -9,6 +9,7 @@ import { asStudioRequest, csrfCookie, HTTP_TEST_ORIGIN, seedSession, sessionCook
 
 const DB_URL = 'mysql://studio-csrf-route-entry';
 const PROD = 'https://studio.example';
+const PROD_HTTPS_LOCALHOST = 'https://localhost';
 const PATH = '/api/studio/session/csrf';
 const ENV_KEYS = ['DATABASE_URL', 'STUDIO_ORIGIN', 'NODE_ENV'] as const;
 type M = 'GET' | 'POST';
@@ -41,6 +42,11 @@ const flags200 = (line: string, row: string, secure: boolean, exp: string) => {
   if (secure) assert.match(line, /; Secure$/, row);
   else assert.doesNotMatch(line, /; Secure/, row);
 };
+const cookieTokenFromLine = (line: string) => decodeURIComponent(line.split('=')[1]!.split(';')[0]!);
+const assertErr = async (r: Response, code: string, row: string) => {
+  const j = (await r.json()) as { error?: { code?: string } };
+  assert.equal(j.error?.code, code, row);
+};
 
 async function withCase(nodeEnv: string, origin: string, delOrigin: boolean | undefined, fn: (db: ReturnType<typeof createAuthTestDb>) => Promise<void>) {
   const saved = saveEnv(); const db = createAuthTestDb(() => new Date());
@@ -70,7 +76,10 @@ test('csrf-route-entry: GET 200 matching cookie reuse without session.update', a
     };
     const before = srow.csrfHash; const t0 = Date.now();
     const r = await call('GET', HTTP_TEST_ORIGIN, { method: 'GET', headers: okH(HTTP_TEST_ORIGIN, sessionCookie(plain), csrfCookie(csrf)) });
-    assert.equal(r.status, 200, row); assert.equal(u, 0, row); assert.equal(srow.csrfHash, before, row); maxAgeOk(cookiesOf(r)[0]!, t0, srow.expires, row);
+    const body = (await r.json()) as { token: string }; const line = cookiesOf(r)[0]!;
+    assert.equal(r.status, 200, row); assert.equal(u, 0, row); assert.equal(srow.csrfHash, before, row);
+    assert.equal(r.headers.get('cache-control'), 'no-store', row); assert.equal(cookieTokenFromLine(line), body.token, row);
+    maxAgeOk(line, t0, srow.expires, row);
   });
 });
 test('csrf-route-entry: GET 403 CSRF_INVALID on mismatching cookie without Set-Cookie', async () => {
@@ -78,7 +87,7 @@ test('csrf-route-entry: GET 403 CSRF_INVALID on mismatching cookie without Set-C
     const row = 'csrf-route-entry: GET 403 CSRF_INVALID on mismatching cookie without Set-Cookie';
     const { plain, csrf } = await seedSession(db, new Date(), 'owner');
     const r = await call('GET', HTTP_TEST_ORIGIN, { method: 'GET', headers: okH(HTTP_TEST_ORIGIN, sessionCookie(plain), csrfCookie(`${csrf}x`)) });
-    assert.equal(r.status, 403, row); assert.equal(cookiesOf(r).length, 0, row);
+    assert.equal(r.status, 403, row); assert.equal(cookiesOf(r).length, 0, row); await assertErr(r, 'CSRF_INVALID', row);
   });
 });
 test('csrf-route-entry: POST 200 refresh rotates once with matching cookie', async () => {
@@ -110,8 +119,16 @@ for (const hashCase of ['null', 'empty'] as const) {
       const row = `csrf-route-entry: GET 200 rotates when session csrfHash is ${hashCase}`;
       const { plain, csrf } = await seedSession(db, new Date(), 'owner'); const srow = [...db.__sessions.values()][0]!;
       srow.csrfHash = hashCase === 'null' ? (null as unknown as string) : '';
+      let u = 0;
+      const bu = db.session.update.bind(db.session);
+      (db.session as unknown as { update: (args: unknown) => Promise<unknown> }).update = async (a) => {
+        u += 1;
+        return bu(a as never);
+      };
       const r = await call('GET', HTTP_TEST_ORIGIN, { method: 'GET', headers: okH(HTTP_TEST_ORIGIN, sessionCookie(plain), csrfCookie(csrf)) });
-      assert.equal(r.status, 200, row); assert.equal(cookiesOf(r).length, 1, row);
+      const body = (await r.json()) as { token: string }; const line = cookiesOf(r)[0]!;
+      assert.equal(r.status, 200, row); assert.equal(u, 1, row); assert.equal(srow.csrfHash, hashCsrfToken(body.token), row);
+      assert.equal(cookieTokenFromLine(line), body.token, row);
     });
   });
 }
@@ -125,7 +142,7 @@ for (const method of ['GET', 'POST'] as const) for (const auth of ['no_session',
         if (auth === 'expired') { const srow = [...db.__sessions.values()][0]!; srow.expires = new Date('2020-01-01T00:00:00.000Z'); }
         if (auth === 'disabled') { [...db.__members.values()][0]!.status = 'disabled'; } }
       const r = await call(method, mode.origin, { method, headers: okH(mode.origin, cookie) });
-      assert.equal(r.status, 401, row); assert.equal(cookiesOf(r)[0], clearLine(mode.prod), row);
+      assert.equal(r.status, 401, row); assert.equal(cookiesOf(r)[0], clearLine(mode.prod), row); await assertErr(r, 'UNAUTHORIZED', row);
       if (auth === 'expired') assert.equal([...db.__sessions.values()].some((x) => x.id === sid), false, `${row} (characterization expired row deleted)`);
     });
   });
@@ -139,7 +156,9 @@ test('csrf-route-entry: GET 503 session.findUnique throw has no Set-Cookie (char
       throw new Error('db');
     };
     const r = await call('GET', HTTP_TEST_ORIGIN, { method: 'GET', headers: okH(HTTP_TEST_ORIGIN, sessionCookie(plain)) });
-    db.session.findUnique = o; assert.equal(r.status, 503, row); assert.equal(cookiesOf(r).length, 0, row); assert.equal(r.headers.get('cache-control'), null, row);
+    db.session.findUnique = o;
+    assert.equal(r.status, 503, row); assert.equal(cookiesOf(r).length, 0, row); assert.equal(r.headers.get('cache-control'), null, row);
+    await assertErr(r, 'UNAVAILABLE', row);
   });
 });
 test('csrf-route-entry: POST 503 rotateCsrfForSession throw has no Set-Cookie with no-store', async () => {
@@ -151,7 +170,9 @@ test('csrf-route-entry: POST 503 rotateCsrfForSession throw has no Set-Cookie wi
       throw new Error('rot');
     };
     const r = await call('POST', HTTP_TEST_ORIGIN, { method: 'POST', headers: okH(HTTP_TEST_ORIGIN, sessionCookie(plain)) });
-    db.session.update = o; assert.equal(r.status, 503, row); assert.equal(cookiesOf(r).length, 0, row); assert.equal(r.headers.get('cache-control'), 'no-store', row);
+    db.session.update = o;
+    assert.equal(r.status, 503, row); assert.equal(cookiesOf(r).length, 0, row); assert.equal(r.headers.get('cache-control'), 'no-store', row);
+    await assertErr(r, 'UNAVAILABLE', row);
   });
 });
 const originSpecs = [
@@ -168,6 +189,7 @@ for (const method of ['GET', 'POST'] as const) for (const spec of originSpecs) {
       const { plain } = await seedSession(db, new Date(), 'owner');
       const r = await call(method, HTTP_TEST_ORIGIN, { method, headers: { ...spec.h(HTTP_TEST_ORIGIN), cookie: sessionCookie(plain) } });
       assert.equal(r.status, 403, row); assert.equal(cookiesOf(r).length, 0, row); assert.equal(r.headers.get('cache-control'), 'no-store', row);
+      await assertErr(r, 'FORBIDDEN', row);
     });
   });
 }
@@ -185,6 +207,14 @@ test('csrf-route-entry: GET 200 production local origin plain studio.csrf withou
     const { plain } = await seedSession(db, new Date(), 'owner');
     const line = cookiesOf(await call('GET', HTTP_TEST_ORIGIN, { method: 'GET', headers: okH(HTTP_TEST_ORIGIN, sessionCookie(plain)) }))[0]!;
     assert.match(line, /^studio\.csrf=/, row); assert.doesNotMatch(line, /; Secure/, row);
+  });
+});
+test('csrf-route-entry: GET 200 production https://localhost __Host-studio.csrf Secure', async () => {
+  await withCase('production', PROD_HTTPS_LOCALHOST, false, async (db) => {
+    const row = 'csrf-route-entry: GET 200 production https://localhost __Host-studio.csrf Secure';
+    const { plain } = await seedSession(db, new Date(), 'owner');
+    const line = cookiesOf(await call('GET', PROD_HTTPS_LOCALHOST, { method: 'GET', headers: okH(PROD_HTTPS_LOCALHOST, sessionCookie(plain)) }))[0]!;
+    assert.match(line, /^__Host-studio\.csrf=/, row); assert.match(line, /; Secure$/, row);
   });
 });
 for (const path of ['issue', 'matching-reuse'] as const) {
