@@ -97,7 +97,7 @@ pnpm check:migrations
 Studio `pnpm studio:test` starts with `check-test-wiring`, which also checks that the three root
 studio scripts and the `studio-gate.yml` gate job steps list the expected `pnpm studio:*` lines.
 
-`pnpm studio:test` also runs check-routes against apps/studio/app/**; run it alone with
+`pnpm studio:test` also runs check-routes (route scan under apps/studio/app/** plus studio-root server-action scan R6); run alone with
 `pnpm --filter @parker2808/cms-studio check:routes`.
 
 Generated Prisma client files live under `apps/studio/src/generated/` (gitignored). Run
