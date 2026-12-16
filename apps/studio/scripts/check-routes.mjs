@@ -120,21 +120,42 @@ function isModuleExportsRoot(n) {
   return false;
 }
 
+function visitCjsDestructLeaf(node, onHit) {
+  node = unwrapAction(node);
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) visitCjsTarget(node.left, onHit);
+  else visitCjsTarget(node, onHit);
+}
+
 function visitCjsTarget(node, onHit) {
   node = unwrapAction(node);
   if (isModuleExportsRoot(node)) { onHit(); return; }
-  if (ts.isObjectBindingPattern(node)) {
-    for (const el of node.elements) {
-      if (ts.isOmittedExpression(el)) continue;
-      if (ts.isObjectBindingPattern(el.name) || ts.isArrayBindingPattern(el.name)) visitCjsTarget(el.name, onHit);
-      else visitCjsTarget(el.propertyName ?? el.name, onHit);
+  if (ts.isObjectLiteralExpression(node)) {
+    for (const prop of node.properties) {
+      if (ts.isPropertyAssignment(prop)) visitCjsDestructLeaf(prop.initializer, onHit);
+      else if (ts.isShorthandPropertyAssignment(prop)) visitCjsTarget(prop.name, onHit);
+      else if (ts.isSpreadAssignment(prop)) visitCjsTarget(prop.expression, onHit);
     }
-    return;
-  }
-  if (ts.isArrayBindingPattern(node)) {
+  } else if (ts.isArrayLiteralExpression(node)) {
+    for (const el of node.elements) {
+      if (ts.isSpreadElement(el)) visitCjsTarget(el.expression, onHit);
+      else visitCjsDestructLeaf(el, onHit);
+    }
+  } else if (ts.isObjectBindingPattern(node)) {
     for (const el of node.elements) {
       if (ts.isOmittedExpression(el)) continue;
-      visitCjsTarget(el.name, onHit);
+      if (el.dotDotDotToken) visitCjsTarget(el.name, onHit);
+      else {
+        if (ts.isObjectBindingPattern(el.name) || ts.isArrayBindingPattern(el.name)) visitCjsTarget(el.name, onHit);
+        else visitCjsDestructLeaf(el.propertyName ?? el.name, onHit);
+        if (el.initializer) visitCjsDestructLeaf(el.initializer, onHit);
+      }
+    }
+  } else if (ts.isArrayBindingPattern(node)) {
+    for (const el of node.elements) {
+      if (ts.isOmittedExpression(el)) continue;
+      if (el.dotDotDotToken) visitCjsTarget(el.name, onHit);
+      else visitCjsDestructLeaf(el.name, onHit);
+      if (el.initializer) visitCjsDestructLeaf(el.initializer, onHit);
     }
   }
 }
