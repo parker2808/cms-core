@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 16 Dec 2026 (S2f2b C1a): Studio `checkRoutes` recognition function only, not wired, not a gate; allowlist and enforcement come in C1b.
 - 16 Dec 2026 (S2f2b B2): Studio `check-test-wiring` checks that the three root `studio:*` scripts match pinned strings and that `studio-gate.yml` job `gate` lists `pnpm studio:typecheck:traps`, `pnpm studio:test`, and `pnpm studio:test:integration` once each as step `run:` lines without step-level `if:`, `continue-on-error:`, `shell:`, or `working-directory:`.
 - 15 Dec 2026 (S2f2b B1): Studio `check-test-wiring` checks that every `apps/studio/test/*.test.*` file is listed exactly once in studio `test` or `test:integration`, and is the first command of the studio `test` script.
 - 11 Dec 2026 (S2f2b A): Studio eslint-policy matrix tests lint through one ESLint Node API instance per sandbox with parity and non-vacuity guards.

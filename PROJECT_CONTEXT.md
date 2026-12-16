@@ -38,10 +38,10 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   strictness. S2f2b A0 merged (#50, d8166ed): `check-deps` allows bare `eslint` only under
   `apps/studio/test/**`. S2f2b B1 merged (#52, 8f033c4): `check-test-wiring` checks that every
   `apps/studio/test/*.test.*` file is listed exactly once in studio `test` or
-  `test:integration`, and is the first command of the studio `test` script. S2f2b B2 (draft):
+  `test:integration`, and is the first command of the studio `test` script. S2f2b B2 merged (#53, 82453d6):
   the same check also pins the three root `studio:*` scripts and asserts the `studio-gate.yml`
   `gate` job lists the three `pnpm studio:*` step `run:` lines once each with no forbidden
-  step-local keys. S2f2b PR-A merged (#51, 4c6710f) converts studio eslint-policy matrix tests to one ESLint
+  step-local keys. S2f2b C1a (draft): Studio `checkRoutes` recognition function only, not wired, not a gate; allowlist and enforcement come in C1b. S2f2b PR-A merged (#51, 4c6710f) converts studio eslint-policy matrix tests to one ESLint
   API instance per sandbox config. S2f2b (`check-routes`, contract tests for 14 actions,
   `CsrfProvider`/`useAction`) and S2f3 (cron, `/api/health`, housekeeping) follow.
   S2h
