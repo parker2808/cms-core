@@ -14,6 +14,15 @@ const flush = () => new Promise<void>((r) => setImmediate(r));
 const inv = () => ({ ok: false as const, error: { code: 'CSRF_INVALID' as const } });
 const ok = () => ({ ok: true as const, v: 1 });
 type Rsp = { status: number; body: unknown };
+function tracked<T>(p: Promise<T>) {
+  const st = { d: false };
+  const w = p.then((o) => { st.d = true; return o; });
+  return { w, st };
+}
+async function assertTracked(st: { d: boolean }, name: string) {
+  await flush();
+  assert.ok(st.d, `${name}: call settled`);
+}
 
 /** Token at arrival; rotates on each refresh (csrf-issue-response.ts:82). forceInvalid: reject every token. */
 function env(client0 = 'c0', server0 = 's0') {
@@ -44,21 +53,25 @@ function env(client0 = 'c0', server0 = 's0') {
 
 test('success on first call', async () => {
   const e = env('s0', 's0');
-  assert.equal((await e.run()).retried, false);
+  const o = await e.run();
+  assert.deepEqual(o, { result: ok(), retried: false });
+  assert.equal(e.calls.length, 1);
   assert.equal(e.refreshes, 0);
 });
 test('CSRF_INVALID then success', async () => {
   const e = env('c-old', 's0');
-  const p = e.run();
+  const { w, st } = tracked(e.run());
   await e.pumpRefresh({ status: 200, body: { token: 'c-new' } });
-  assert.equal((await p).retried, true);
+  await assertTracked(st, 'CSRF_INVALID then success');
+  assert.equal((await w).retried, true);
   assert.deepEqual(e.calls, ['c-old', 'c-new']);
 });
 test('CSRF_INVALID then CSRF_INVALID', async () => {
   const e = env('c-old', 's0'); e.forceInvalid = true;
-  const p = e.run();
+  const { w, st } = tracked(e.run());
   await e.pumpRefresh({ status: 200, body: { token: 'c-new' } });
-  const o = await p;
+  await assertTracked(st, 'CSRF_INVALID then CSRF_INVALID');
+  const o = await w;
   assert.equal(o.retried, true);
   assert.equal(isCsrfInvalidResult(o.result), true);
   assert.equal(e.calls.length, 2);
@@ -71,9 +84,15 @@ for (const [name, result] of [
   ['ok true', { ok: true }], ['non-object', 'x'],
 ] as const) {
   test(`no retry on ${name}`, async () => {
-    let n = 0;
-    await runWithCsrfRetry({ call: async () => result, getToken: () => 't', refresh: async () => { n += 1; return { ok: true }; } });
+    let n = 0, calls = 0;
+    const o = await runWithCsrfRetry({
+      call: async () => { calls += 1; return result; },
+      getToken: () => 't',
+      refresh: async () => { n += 1; return { ok: true }; },
+    });
     assert.equal(n, 0);
+    assert.equal(calls, 1);
+    assert.deepEqual(o, { result, retried: false });
   });
 }
 async function assertFailedRefresh(req: () => Rsp | Promise<Rsp>, reason: string) {
@@ -122,9 +141,12 @@ test('onToken throws then later refresh again', async () => {
 });
 test('N concurrent CSRF_INVALID single-flight', async () => {
   const e = env('c-old', 's0');
-  const ps = [e.run(), e.run(), e.run()];
+  const runs = [0, 1, 2].map(() => tracked(e.run()));
   await e.pumpRefresh({ status: 200, body: { token: 'c-shared' } });
-  await Promise.all(ps);
+  for (const [i, r] of runs.entries()) await assertTracked(r.st, `N concurrent ${i}`);
+  const outs = await Promise.all(runs.map((r) => r.w));
+  outs.forEach((o) => assert.equal(o.retried, true));
+  assert.equal(e.calls.filter((t) => t === 'c-shared').length, 3);
   assert.equal(e.refreshes, 1);
 });
 test('late failure after settle', async () => {
@@ -141,8 +163,15 @@ test('A retry in flight when B late failure', async () => {
   e.releaseCall(); await flush(); assert.ok(st.b); assert.deepEqual((await b).result, ok()); assert.equal(e.refreshes, 1);
 });
 test('call during in-flight refresh old token', async () => {
-  const e = env('c-old', 's0'); const a = e.run(); await flush(); const b = e.run();
-  e.respond({ status: 200, body: { token: 'c1' } }); await Promise.all([a, b]); assert.equal(e.refreshes, 1);
+  const e = env('c-old', 's0');
+  const a = tracked(e.run());
+  await flush();
+  const b = tracked(e.run());
+  e.respond({ status: 200, body: { token: 'c1' } });
+  await assertTracked(a.st, 'in-flight a');
+  await assertTracked(b.st, 'in-flight b');
+  await Promise.all([a.w, b.w]);
+  assert.equal(e.refreshes, 1);
 });
 test('failing refresh joiners then later refresh', async () => {
   const first = inv();
