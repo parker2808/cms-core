@@ -97,7 +97,9 @@ const rows = [
   ['allow outside empty seg', { 'app/w/route.ts': W }, 'allowlist path outside app/ app//x/route.ts', ['allowlist path outside app/ app//x/route.ts'], al('app//x/route.ts', ['GET'])],
   ['allow outside dot prefix', { 'app/w/route.ts': W }, 'allowlist path outside app/ ./app/x/route.ts', ['allowlist path outside app/ ./app/x/route.ts'], al('./app/x/route.ts', ['GET'])],
   ['allow outside backslash', { 'app/w/route.ts': W }, 'allowlist path outside app/ app\\x\\route.ts', ['allowlist path outside app/ app\\x\\route.ts'], al('app\\x\\route.ts', ['GET'])],
-  ['allow bracket ok', { 'app/api/auth/[...x]/route.ts': RAW }, null, null, al('app/api/auth/[...x]/route.ts', ['GET'])],
+  ['allow outside backslash mid', { 'app/w/route.ts': W }, null, ['allowlist path outside app/ app/x\\route.ts'], al('app/x\\route.ts', ['GET'])],
+  ['allow outside dot seg', { 'app/w/route.ts': W }, null, ['allowlist path outside app/ app/./x/route.ts'], al('app/./x/route.ts', ['GET'])],
+  ['allow bracket ok', { 'app/api/auth/[...x]/route.ts': RAW }, null, null, al('app/api/auth/[...x]/route.ts', ['GET']), { allowlisted: 1 }],
   ['allow duplicate entry', { 'app/dup/route.ts': W }, 'duplicate allowlist entry app/dup/route.ts', ['duplicate allowlist entry app/dup/route.ts'], [...al('app/dup/route.ts', ['GET']), ...al('app/dup/route.ts', ['GET'])]],
   ['allow nonexistent', { 'app/w/route.ts': W }, 'allowlist file does not exist app/missing/route.ts', ['allowlist file does not exist app/missing/route.ts'], al('app/missing/route.ts', ['GET'])],
   ['allow not discovered', { 'app/w/route.ts': W, 'app/.hidden/route.ts': RAW }, 'allowlist path not discovered app/.hidden/route.ts', ['allowlist path not discovered app/.hidden/route.ts'], al('app/.hidden/route.ts', ['GET'])],
@@ -114,12 +116,14 @@ const rows = [
   ['allow no method', { 'app/w/route.ts': W, 'app/h/route.ts': "export const runtime='nodejs';" }, null, [e('app/h/route.ts', 'no method export', '*'), 'allowlist method set mismatch app/h/route.ts declared GET actual (none)'], al('app/h/route.ts', ['GET'])],
   ['allow let GET', { 'app/w/route.ts': W, 'app/i/route.ts': `${I}export let GET=r.GET;` }, e('app/i/route.ts', 'method export not const', 'GET'), [e('app/i/route.ts', 'method export not const', 'GET')], al('app/i/route.ts', ['GET'])],
   ['allow destructure rename', { 'app/w/route.ts': W, 'app/j/route.ts': 'export const { GET: x, POST } = { GET: 1, POST: 2 };' }, null, [e('app/j/route.ts', 'disallowed export', 'x'), 'allowlist method set mismatch app/j/route.ts declared GET,POST actual POST'], al('app/j/route.ts', ['GET', 'POST'])],
-  ['allow destructure ok', { 'app/w/route.ts': W, 'app/k/route.ts': `${I}export const { GET, POST } = r;` }, null, null, al('app/k/route.ts', ['GET', 'POST'])],
+  ['allow let destructure GET', { 'app/w/route.ts': W, 'app/ld/route.ts': 'const h={GET:1,POST:2}; export let { GET }=h;' }, null, [e('app/ld/route.ts', 'method export not const', 'GET')], al('app/ld/route.ts', ['GET'])],
+  ['allow var destructure GET', { 'app/w/route.ts': W, 'app/vd/route.ts': 'const h={GET:1}; export var { GET }=h;' }, null, [e('app/vd/route.ts', 'method export not const', 'GET')], al('app/vd/route.ts', ['GET'])],
+  ['allow destructure ok', { 'app/w/route.ts': W, 'app/k/route.ts': 'const handlers={GET:()=>{},POST:()=>{}}; export const { GET, POST }=handlers;' }, null, null, al('app/k/route.ts', ['GET', 'POST'])],
   ['allow fn exports ok', { 'app/w/route.ts': W, 'app/l/route.ts': 'export async function GET(){} export async function POST(){}' }, null, null, al('app/l/route.ts', ['GET', 'POST'])],
   ['allow config fn ok', { 'app/w/route.ts': W, 'app/m/route.ts': "export const runtime='nodejs';\nexport async function GET(){}" }, null, null, al('app/m/route.ts', ['GET'])],
   ['allow runtime template', { 'app/w/route.ts': W, 'app/n/route.ts': `${I}export const GET=r.GET; export const runtime=\`x\`;` }, e('app/n/route.ts', 'non-literal config export', 'runtime'), [e('app/n/route.ts', 'non-literal config export', 'runtime')], al('app/n/route.ts', ['GET'])],
   ['allow counts', { 'app/w/route.ts': W, 'app/a1/route.ts': RAW, 'app/a2/route.ts': 'export async function POST(){}' }, null, null, [...al('app/a1/route.ts', ['GET']), ...al('app/a2/route.ts', ['POST'])], { wrapped: 1, allowlisted: 2, failed: 0 }],
-  ['allow normal regression', { 'app/ok/route.ts': RAW, 'app/bad/route.ts': 'export async function GET(){}' }, e('app/bad/route.ts', 'unwrapped method export', 'GET'), null, al('app/ok/route.ts', ['GET']), { allowlisted: 1, failed: 1 }],
+  ['allow normal regression', { 'app/ok/route.ts': RAW, 'app/bad/route.ts': 'export async function GET(){}' }, null, [e('app/bad/route.ts', 'unwrapped method export', 'GET')], al('app/ok/route.ts', ['GET']), { allowlisted: 1, failed: 1 }],
   ['default fn named', { 'app/w/route.ts': W, 'app/df/route.ts': 'export default function GET(){}' }, null, [e('app/df/route.ts', 'export default not allowed', 'default')]],
   ['default fn anon', { 'app/w/route.ts': W, 'app/da/route.ts': 'export default async function(){}' }, null, [e('app/da/route.ts', 'export default not allowed', 'default')]],
 ];
@@ -180,30 +184,35 @@ test('parse error', () => {
   assert.deepEqual(r.errors, [e('app/bad/route.ts', 'parse error', '*')]);
 });
 
-test('symlink under app', () => {
-  const dr = `${I}export const GET=r.GET;`;
-  const files = { 'app/real/route.ts': dr, 'app/target/route.ts': dr };
+function symRoot(dr) {
   const root = mkdtempSync(join(tmpdir(), 'chk-sym-'));
   roots.push(root);
   w(root, 'src/server/http/define-route.ts', DR);
-  for (const [rel, body] of Object.entries(files)) w(root, rel, body);
-  try {
-    mkdirSync(join(root, 'app/link-file'), { recursive: true });
-    symlinkSync(join(root, 'app/real/route.ts'), join(root, 'app/link-file/route.ts'));
-    mkdirSync(join(root, 'app/link-dir'), { recursive: true });
-    symlinkSync(join(root, 'app/real'), join(root, 'app/link-dir/nested'));
-    mkdirSync(join(root, 'app/other'), { recursive: true });
-    symlinkSync(join(root, 'app/real/route.ts'), join(root, 'app/other/route.ts'));
-  } catch (err) {
-    if (err?.code === 'EPERM' || err?.code === 'EACCES') {
-      console.log('skip symlink rows: symlinkSync not permitted');
-      return;
-    }
+  w(root, 'app/real/route.ts', dr);
+  return root;
+}
+
+function symAssert(t, root, link, rel) {
+  try { link(root); } catch (err) {
+    if (err?.code === 'EPERM' || err?.code === 'EACCES') return t.skip('symlinkSync not permitted');
     throw err;
   }
-  const r = checkRoutes({ studioRoot: root, allowlist: [] });
-  assert.ok(r.errors.some((x) => x.startsWith('symlink not allowed under app/ ')));
-  assert.equal(r.discovered.includes('app/real/route.ts'), true);
-});
+  assert.deepEqual(checkRoutes({ studioRoot: root, allowlist: [] }).errors, [`symlink not allowed under app/ ${rel}`]);
+}
+
+test('symlink route file under app', (t) => symAssert(t, symRoot(`${I}export const GET=r.GET;`), (root) => {
+  mkdirSync(join(root, 'app/link-file'), { recursive: true });
+  symlinkSync(join(root, 'app/real/route.ts'), join(root, 'app/link-file/route.ts'));
+}, 'app/link-file/route.ts'));
+
+test('symlink directory under app', (t) => symAssert(t, symRoot(`${I}export const GET=r.GET;`), (root) => {
+  symlinkSync(join(root, 'app/real'), join(root, 'app/link-dir'));
+}, 'app/link-dir'));
+
+test('symlink non-route file under app', (t) => symAssert(t, symRoot(`${I}export const GET=r.GET;`), (root) => {
+  w(root, 'app/plain/readme.txt', 'x');
+  mkdirSync(join(root, 'app/other'), { recursive: true });
+  symlinkSync(join(root, 'app/plain/readme.txt'), join(root, 'app/other/readme.txt'));
+}, 'app/other/readme.txt'));
 
 after(() => { for (const d of roots) rmSync(d, { recursive: true, force: true }); });

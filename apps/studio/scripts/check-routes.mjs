@@ -112,14 +112,16 @@ function isExported(st) {
   return st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
 }
 
-function allowDestructure(pat, add, collected) {
+function allowDestructure(pat, add, collected, isConst) {
   for (const el of pat.elements) {
     if (el.dotDotDotToken) { add('...', 'disallowed export'); continue; }
     if (!ts.isBindingElement(el)) continue;
     const bn = bindName(el.name);
     if (!bn) { add('?', 'disallowed export'); continue; }
-    if (ALLOW.has(bn)) collected.add(bn);
-    else add(bn, 'disallowed export');
+    if (ALLOW.has(bn)) {
+      if (!isConst) { add(bn, 'method export not const'); collected.add(bn); }
+      else collected.add(bn);
+    } else add(bn, 'disallowed export');
   }
 }
 
@@ -198,7 +200,7 @@ function checkFile(rel, src, abs, root, allowlistMode = false) {
       const isConst = (s.declarationList.flags & ts.NodeFlags.Const) !== 0;
       for (const d of s.declarationList.declarations) {
         if (ts.isObjectBindingPattern(d.name)) {
-          if (allowlistMode) allowDestructure(d.name, add, collected);
+          if (allowlistMode) allowDestructure(d.name, add, collected, isConst);
           else add(`{ ${d.name.elements.map((e) => (e.propertyName ?? e.name).text).join(', ')} }`, 'destructured export not allowed');
           continue;
         }
