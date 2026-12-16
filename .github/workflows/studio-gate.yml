@@ -119,6 +119,8 @@ jobs:
         run: pnpm studio:typecheck:traps
       - name: Studio unit tests
         run: pnpm studio:test
+      - name: Studio check-routes
+        run: pnpm studio:check-routes
       - name: Prisma validate
         run: pnpm studio:prisma:validate
       - name: Prisma generate

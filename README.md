@@ -87,6 +87,7 @@ pnpm studio:lint
 pnpm studio:typecheck
 pnpm studio:typecheck:traps
 pnpm studio:test
+pnpm studio:check-routes
 pnpm studio:test:integration
 pnpm studio:build
 pnpm studio:vercel-build
@@ -94,11 +95,14 @@ pnpm studio:prisma:validate
 pnpm check:migrations
 ```
 
-Studio `pnpm studio:test` starts with `check-test-wiring`, which also checks that the three root
-studio scripts and the `studio-gate.yml` gate job steps list the expected `pnpm studio:*` lines.
+Studio `pnpm studio:test` starts with `check-test-wiring`, which checks that the three root
+studio scripts and the `studio-gate.yml` gate job steps list the expected `pnpm studio:*` lines
+(the new `pnpm studio:check-routes` root script and the `Studio check-routes` gate step are pinned
+by the root workflow test instead).
 
 `pnpm studio:test` also runs check-routes (route scan under apps/studio/app/** plus studio-root server-action scan R6); run alone with
-`pnpm --filter @parker2808/cms-studio check:routes`.
+`pnpm studio:check-routes` (same as `pnpm --filter @parker2808/cms-studio check:routes`).
+The studio gate runs `Studio check-routes` as an explicit step before Prisma validate; the real-tree test inside `pnpm studio:test` still runs the same check.
 
 Generated Prisma client files live under `apps/studio/src/generated/` (gitignored). Run
 `pnpm studio:prisma:generate` after a clean checkout before Studio typecheck, test or build.
