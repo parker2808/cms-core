@@ -1,32 +1,59 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
 import ts from 'typescript';
 
 const REXT = new Set(['ts', 'tsx', 'js', 'jsx', 'mts', 'cts', 'mjs', 'cjs']);
 const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']);
+const ALLOW = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const CFG = new Set(['runtime', 'dynamic', 'maxDuration', 'revalidate', 'preferredRegion', 'dynamicParams', 'fetchCache']);
 const REAL_PART = join('src', 'server', 'http', 'define-route.ts');
 
 function discover(root) {
-  const out = [];
+  const files = [];
+  const errors = [];
   const walk = (d) => {
     let es;
     try { es = readdirSync(d, { withFileTypes: true }); } catch { return; }
     for (const e of es) {
-      if (e.isSymbolicLink()) continue;
+      if (e.name === 'node_modules' || e.name.startsWith('.')) continue;
       const p = join(d, e.name);
-      if (e.isDirectory()) {
-        if (e.name === 'node_modules' || e.name.startsWith('.')) continue;
-        walk(p);
-      } else if (e.isFile()) {
+      const rel = relative(root, p).split(sep).join('/');
+      if (e.isSymbolicLink()) { errors.push(`symlink not allowed under app/ ${rel}`); continue; }
+      if (e.isDirectory()) walk(p);
+      else if (e.isFile()) {
         const i = e.name.indexOf('.');
-        if (i > 0 && e.name.slice(0, i) === 'route' && REXT.has(e.name.slice(i + 1))) out.push(relative(root, p).split(sep).join('/'));
+        if (i > 0 && e.name.slice(0, i) === 'route' && REXT.has(e.name.slice(i + 1))) files.push(rel);
       }
     }
   };
   walk(join(root, 'app'));
-  return out.sort();
+  return { files: files.sort(), errors };
+}
+
+function pathOutsideApp(path) {
+  if (typeof path !== 'string' || !path || path.includes('\\') || path.startsWith('/')) return true;
+  if (!path.startsWith('app/')) return true;
+  return path.split('/').some((s) => !s || s === '.' || s === '..');
+}
+
+function entryInvalid(entry) {
+  if (!entry || typeof entry !== 'object') return '(no path)';
+  const path = entry.path;
+  if (typeof path !== 'string' || !path) return '(no path)';
+  if (!Array.isArray(entry.methods) || !entry.methods.length) return path;
+  const m = new Set();
+  for (const x of entry.methods) {
+    if (typeof x !== 'string' || !ALLOW.has(x) || m.has(x)) return path;
+    m.add(x);
+  }
+  if (typeof entry.reason !== 'string' || !entry.reason) return path;
+  return null;
+}
+
+function bindName(n) {
+  if (ts.isIdentifier(n)) return n.text;
+  return null;
 }
 
 function realTarget(from, spec, root) {
@@ -85,16 +112,30 @@ function isExported(st) {
   return st.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
 }
 
-function checkFile(rel, src, abs, root) {
+function allowDestructure(pat, add, collected, isConst) {
+  for (const el of pat.elements) {
+    if (el.dotDotDotToken) { add('...', 'disallowed export'); continue; }
+    if (!ts.isBindingElement(el)) continue;
+    const bn = bindName(el.name);
+    if (!bn) { add('?', 'disallowed export'); continue; }
+    if (ALLOW.has(bn)) {
+      if (!isConst) { add(bn, 'method export not const'); collected.add(bn); }
+      else collected.add(bn);
+    } else add(bn, 'disallowed export');
+  }
+}
+
+function checkFile(rel, src, abs, root, allowlistMode = false) {
   const sf = ts.createSourceFile(abs, src, ts.ScriptTarget.Latest, true, rel.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const err = (exp, msg) => `${rel}: ${msg} ${exp}`;
-  if (sf.parseDiagnostics?.length) return [err('*', 'parse error')];
+  if (sf.parseDiagnostics?.length) return { errors: [err('*', 'parse error')], methods: new Set() };
   const E = [];
   const add = (a, b) => E.push(err(a, b));
   let valDr = false, typeDr = false, nsDr = false, localDr = false;
   const bind = new Set();
   let wrap = null, wrapOk = false, wrapConst = false;
   const exportedMethods = new Set();
+  const collected = new Set();
 
   for (const s of sf.statements) {
     if (ts.isImportDeclaration(s) && ts.isStringLiteral(s.moduleSpecifier)) {
@@ -159,16 +200,18 @@ function checkFile(rel, src, abs, root) {
       const isConst = (s.declarationList.flags & ts.NodeFlags.Const) !== 0;
       for (const d of s.declarationList.declarations) {
         if (ts.isObjectBindingPattern(d.name)) {
-          add(`{ ${d.name.elements.map((e) => (e.propertyName ?? e.name).text).join(', ')} }`, 'destructured export not allowed');
+          if (allowlistMode) allowDestructure(d.name, add, collected, isConst);
+          else add(`{ ${d.name.elements.map((e) => (e.propertyName ?? e.name).text).join(', ')} }`, 'destructured export not allowed');
           continue;
         }
         if (!ts.isIdentifier(d.name)) { add('?', 'disallowed export'); continue; }
         const n = d.name.text;
-        if (d.initializer && drCall(d.initializer, bind)) { add(n, 'route object exported'); continue; }
+        if (!allowlistMode && d.initializer && drCall(d.initializer, bind)) { add(n, 'route object exported'); continue; }
         if (METHODS.has(n)) {
           methods++;
-          if (!isConst) { add(n, 'method export not const'); continue; }
+          if (!isConst) { add(n, 'method export not const'); if (allowlistMode && ALLOW.has(n)) collected.add(n); continue; }
           if (n === 'HEAD' || n === 'OPTIONS') { add(n, 'method not returned by defineRoute'); continue; }
+          if (allowlistMode && ALLOW.has(n)) { collected.add(n); continue; }
           if (d.initializer) {
             const u = unwrap(d.initializer);
             if (ts.isPropertyAccessExpression(u) && ts.isIdentifier(u.expression) && !wrap) {
@@ -192,8 +235,15 @@ function checkFile(rel, src, abs, root) {
       }
     }
     if (isExported(s) && ts.isFunctionDeclaration(s)) {
-      if (METHODS.has(s.name?.text ?? '')) { methods++; add(s.name?.text ?? '?', 'unwrapped method export'); }
-      else add(s.name?.text ?? '?', 'disallowed export');
+      const isDef = s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
+      if (isDef) { add('default', 'export default not allowed'); continue; }
+      const fn = s.name?.text ?? '';
+      if (METHODS.has(fn)) {
+        methods++;
+        if (fn === 'HEAD' || fn === 'OPTIONS') { add(fn, 'method not returned by defineRoute'); continue; }
+        if (allowlistMode && ALLOW.has(fn)) collected.add(fn);
+        else add(fn, 'unwrapped method export');
+      } else add(fn || '?', 'disallowed export');
     }
     if (isExported(s) && !ts.isVariableStatement(s) && !ts.isFunctionDeclaration(s) && !ts.isTypeAliasDeclaration(s) && !ts.isInterfaceDeclaration(s)
       && !ts.isEnumDeclaration(s) && !ts.isModuleDeclaration(s) && !ts.isClassDeclaration(s) && !ts.isImportEqualsDeclaration(s) && !ts.isExportDeclaration(s)) {
@@ -201,57 +251,123 @@ function checkFile(rel, src, abs, root) {
     }
   }
 
-  if (typeDr && !valDr) add('defineRoute', 'type-only defineRoute import');
-  if (nsDr) add('defineRoute', 'namespace import of define-route');
-  if (localDr && valDr) add('defineRoute', 'duplicate local defineRoute');
-  if (wrap && !wrapOk) add(wrap, 'defineRoute not imported from real module');
-  if (wrap && !wrapConst) add(wrap, 'route object not const');
-  if (!methods && !E.length) add('*', 'no method export');
+  if (!allowlistMode) {
+    if (typeDr && !valDr) add('defineRoute', 'type-only defineRoute import');
+    if (nsDr) add('defineRoute', 'namespace import of define-route');
+    if (localDr && valDr) add('defineRoute', 'duplicate local defineRoute');
+    if (wrap && !wrapOk) add(wrap, 'defineRoute not imported from real module');
+    if (wrap && !wrapConst) add(wrap, 'route object not const');
+  }
+  if (!(allowlistMode ? collected.size : methods) && !E.length) add('*', 'no method export');
 
-  const walk = (node) => {
-    if (wrap && ts.isIdentifier(node) && node.text === wrap) {
-      const p = node.parent;
-      let ok = ts.isVariableDeclaration(p) && p.name === node;
-      if (ts.isPropertyAccessExpression(p) && p.expression === node) {
-        let cur = p.parent;
-        while (cur && (ts.isAsExpression(cur) || ts.isParenthesizedExpression(cur) || ts.isSatisfiesExpression(cur))) cur = cur.parent;
-        ok = ts.isVariableDeclaration(cur) && METHODS.has(p.name.text);
+  if (!allowlistMode) {
+    const walk = (node) => {
+      if (wrap && ts.isIdentifier(node) && node.text === wrap) {
+        const p = node.parent;
+        let ok = ts.isVariableDeclaration(p) && p.name === node;
+        if (ts.isPropertyAccessExpression(p) && p.expression === node) {
+          let cur = p.parent;
+          while (cur && (ts.isAsExpression(cur) || ts.isParenthesizedExpression(cur) || ts.isSatisfiesExpression(cur))) cur = cur.parent;
+          ok = ts.isVariableDeclaration(cur) && METHODS.has(p.name.text);
+        }
+        if (ts.isPropertyAccessExpression(p) && p.name === node) ok = true;
+        if (ts.isPropertyAssignment(p) && p.name === node) ok = true;
+        if (ts.isImportSpecifier(p) || ts.isExportSpecifier(p)) ok = true;
+        if (!ok) add(wrap, 'route object used outside export bindings');
       }
-      if (ts.isPropertyAccessExpression(p) && p.name === node) ok = true;
-      if (ts.isPropertyAssignment(p) && p.name === node) ok = true;
-      if (ts.isImportSpecifier(p) || ts.isExportSpecifier(p)) ok = true;
-      if (!ok) add(wrap, 'route object used outside export bindings');
-    }
-    if (exportedMethods.size && ts.isIdentifier(node) && exportedMethods.has(node.text)) {
-      const p = node.parent;
-      if (ts.isVariableDeclaration(p) && p.name === node) { /* ok */ }
-      else if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.EqualsToken && p.left === node) {
-        add(node.text, 'route object used outside export bindings');
+      if (exportedMethods.size && ts.isIdentifier(node) && exportedMethods.has(node.text)) {
+        const p = node.parent;
+        if (ts.isVariableDeclaration(p) && p.name === node) { /* ok */ }
+        else if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.EqualsToken && p.left === node) {
+          add(node.text, 'route object used outside export bindings');
+        }
       }
-    }
-    if (wrap && ts.isTypeQueryNode(node) && ts.isIdentifier(node.exprName) && node.exprName.text === wrap) add(wrap, 'route object used outside export bindings');
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'eval') add('eval', 'eval is not allowed in route files');
-    if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Function') add('Function', 'eval is not allowed in route files');
-    if (wrap && ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(node.left)
-      && ts.isIdentifier(node.left.expression) && node.left.expression.text === wrap) add(node.left.name.text, 'route object used outside export bindings');
-    if (wrap && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'assign'
-      && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'Object') {
-      for (const a of node.arguments) if (ts.isIdentifier(a) && a.text === wrap) add(wrap, 'route object used outside export bindings');
-    }
-    ts.forEachChild(node, walk);
-  };
-  walk(sf);
-  return E;
+      if (wrap && ts.isTypeQueryNode(node) && ts.isIdentifier(node.exprName) && node.exprName.text === wrap) add(wrap, 'route object used outside export bindings');
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'eval') add('eval', 'eval is not allowed in route files');
+      if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Function') add('Function', 'eval is not allowed in route files');
+      if (wrap && ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(node.left)
+        && ts.isIdentifier(node.left.expression) && node.left.expression.text === wrap) add(node.left.name.text, 'route object used outside export bindings');
+      if (wrap && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'assign'
+        && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'Object') {
+        for (const a of node.arguments) if (ts.isIdentifier(a) && a.text === wrap) add(wrap, 'route object used outside export bindings');
+      }
+      ts.forEachChild(node, walk);
+    };
+    walk(sf);
+  } else {
+    const walk = (node) => {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'eval') add('eval', 'eval is not allowed in route files');
+      if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Function') add('Function', 'eval is not allowed in route files');
+      ts.forEachChild(node, walk);
+    };
+    walk(sf);
+  }
+  return { errors: E, methods: allowlistMode ? collected : new Set() };
 }
 
-export function checkRoutes({ studioRoot }) {
+function fmtMethods(set) {
+  const a = [...set].filter((m) => ALLOW.has(m)).sort();
+  return a.length ? a.join(',') : '(none)';
+}
+
+export function checkRoutes({ studioRoot, allowlist = [] }) {
   const root = resolve(studioRoot);
-  const discovered = discover(root);
-  const errors = discovered.length ? [] : ['no route files discovered'];
-  let wrapped = 0, failed = 0;
-  for (const rel of discovered) {
-    const fe = checkFile(rel, readFileSync(join(root, rel), 'utf8'), join(root, rel), root);
-    if (!fe.length) wrapped++; else { failed++; errors.push(...fe); }
+  const { files: discovered, errors: discoverErrors } = discover(root);
+  const errors = [...discoverErrors];
+  const discSet = new Set(discovered);
+  const allowByPath = new Map();
+  const dupFirst = new Set();
+  for (const entry of allowlist) {
+    const inv = entryInvalid(entry);
+    if (inv) { errors.push(`allowlist entry invalid ${inv}`); continue; }
+    if (pathOutsideApp(entry.path)) { errors.push(`allowlist path outside app/ ${entry.path}`); continue; }
+    let dupN = 0;
+    for (const o of allowlist) {
+      if (entryInvalid(o) || pathOutsideApp(o.path)) continue;
+      if (o.path === entry.path) dupN++;
+    }
+    if (dupN > 1) {
+      if (dupFirst.has(entry.path)) errors.push(`duplicate allowlist entry ${entry.path}`);
+      else dupFirst.add(entry.path);
+      continue;
+    }
+    const abs = join(root, entry.path);
+    if (!existsSync(abs)) { errors.push(`allowlist file does not exist ${entry.path}`); continue; }
+    if (!discSet.has(entry.path)) { errors.push(`allowlist path not discovered ${entry.path}`); continue; }
+    allowByPath.set(entry.path, entry);
   }
-  return { ok: !errors.length, errors, counts: { discovered: discovered.length, wrapped, failed }, discovered };
+
+  if (!discovered.length && !discoverErrors.length) errors.push('no route files discovered');
+
+  let wrapped = 0, failed = 0, allowlisted = 0;
+  for (const rel of discovered) {
+    const src = readFileSync(join(root, rel), 'utf8');
+    const entry = allowByPath.get(rel);
+    const mode = !!entry;
+    const { errors: fe, methods } = checkFile(rel, src, join(root, rel), root, mode);
+    if (!mode) {
+      if (!fe.length) wrapped++;
+      else { failed++; errors.push(...fe); }
+      continue;
+    }
+    errors.push(...fe);
+    let mismatch = false;
+    const decl = [...entry.methods].sort().join(',');
+    const act = fmtMethods(methods);
+    if (decl !== act) {
+      errors.push(`allowlist method set mismatch ${rel} declared ${decl} actual ${act}`);
+      mismatch = true;
+    }
+    if (fe.length || mismatch) { failed++; continue; }
+    const norm = checkFile(rel, src, join(root, rel), root, false);
+    if (!norm.errors.length) { errors.push(`stale allowlist entry ${rel}`); failed++; }
+    else allowlisted++;
+  }
+
+  return {
+    ok: !errors.length,
+    errors,
+    counts: { discovered: discovered.length, wrapped, failed, allowlisted },
+    discovered,
+  };
 }
