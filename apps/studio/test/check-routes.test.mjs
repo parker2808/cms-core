@@ -7,7 +7,7 @@ import { basename, dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath, URL } from 'node:url';
 
-import { checkRoutes, ROUTE_ALLOWLIST } from '../scripts/check-routes.mjs';
+import { checkRoutes, checkServerActions, ROUTE_ALLOWLIST } from '../scripts/check-routes.mjs';
 
 const roots = [];
 const DR = 'export function defineRoute(){return{GET:()=>{},POST:()=>{},PUT:()=>{},PATCH:()=>{},DELETE:()=>{}};}\n';
@@ -15,6 +15,11 @@ const I = "import { defineRoute } from '@/server/http/define-route.ts';\nconst r
 const W = `${I}export const GET=r.GET;`;
 const RAW = 'export async function GET(){}';
 const e = (f, m, x) => `${f}: ${m} ${x}`;
+const A = "import { defineAction } from '@/server/http/define-action.ts';\nconst cfg = {};\n";
+const DA = `'use server';\n${A}`;
+const AF = (body) => `${DA}${body}`;
+const DASTUB = 'export function defineAction(cfg){return async function(){};}\n';
+const S = 'export const ok = defineAction(cfg);\n';
 const al = (path, methods, reason = 'fixture') => [{ path, methods, reason }];
 function w(root, rel, body) {
   const p = join(root, rel);
@@ -27,6 +32,14 @@ function studio(files, allowlist = []) {
   w(root, 'src/server/http/define-route.ts', DR);
   for (const [rel, body] of Object.entries(files)) w(root, rel, body);
   return checkRoutes({ studioRoot: root, allowlist });
+}
+function actionStudio(files) {
+  const root = mkdtempSync(join(tmpdir(), 'chk-actions-'));
+  roots.push(root);
+  w(root, 'src/server/http/define-action.ts', DASTUB);
+  w(root, 'src/server/http/define-route.ts', DR);
+  for (const [rel, body] of Object.entries(files)) w(root, rel, body);
+  return checkServerActions({ studioRoot: root });
 }
 
 /** @type {[string, Record<string,string>, string|null, string[]?, object[]?, {wrapped?:number,allowlisted?:number,failed?:number}?][]} */
@@ -135,6 +148,110 @@ const rows = [
   ['default fn anon', { 'app/w/route.ts': W, 'app/da/route.ts': 'export default async function(){}' }, null, [e('app/da/route.ts', 'export default not allowed', 'default')]],
 ];
 
+const actionRows = [
+  ['action pass ts', { 'src/p.ts': AF('export const a = defineAction(cfg);') }, null],
+  ['action pass dquote', { 'src/pd.ts': `"use server";\n${A}export const a = defineAction(cfg);` }, null],
+  ['action pass tsx', { 'src/p.tsx': AF('export const a = defineAction(cfg);') }, null],
+  ['action pass js', { 'src/p.js': AF('export const a = defineAction(cfg);') }, null],
+  ['action pass mjs', { 'src/p.mjs': AF('export const a = defineAction(cfg);') }, null],
+  ['action pass alias', { 'src/al.ts': "'use server';\nimport { defineAction as d } from '@/server/http/define-action.ts';\nconst cfg={};\nexport const a=d(cfg);" }, null],
+  ['action pass rel no ext', { 'src/rl.ts': "'use server';\nimport { defineAction } from './server/http/define-action';\nconst cfg={};\nexport const a=defineAction(cfg);" }, null],
+  ['action pass rel ts', { 'src/rt.ts': "'use server';\nimport { defineAction } from './server/http/define-action.ts';\nconst cfg={};\nexport const a=defineAction(cfg);" }, null],
+  ['action pass types', { 'src/ty.ts': AF('export type T=1; export interface I{x:number}; export const a = defineAction(cfg);') }, null],
+  ['action pass export type', { 'src/et.ts': AF('type T=1;\nexport { type T };\nexport const a = defineAction(cfg);') }, null],
+  ['action plain fns', { 'src/pl.ts': `${A}export function foo(){}` }, null],
+  ['action directive not top', { 'src/mt.ts': `${A}const x=1;\n'use server';\nexport const a = defineAction(cfg);` }, null],
+  ['action async fn', { 'src/n1.ts': AF(`${S}export async function x(){}`) }, e('src/n1.ts', 'unwrapped server action export', 'x'), [e('src/n1.ts', 'unwrapped server action export', 'x')]],
+  ['action sync fn', { 'src/n2.ts': AF(`${S}export function x(){}`) }, e('src/n2.ts', 'unwrapped server action export', 'x')],
+  ['action default', { 'src/n3.ts': AF(`${S}export default 1;`) }, e('src/n3.ts', 'unwrapped server action export', 'default')],
+  ['action export named', { 'src/n4.ts': AF(`${S}const x=1; export { x };`) }, e('src/n4.ts', 'unwrapped server action export', 'x')],
+  ['action reexport', { 'src/n5.ts': AF(`${S}export { x } from './y';`) }, e('src/n5.ts', 'unwrapped server action export', '*')],
+  ['action export star', { 'src/n6.ts': AF(`${S}export * from './y';`) }, e('src/n6.ts', 'unwrapped server action export', '*')],
+  ['action class', { 'src/n7.ts': AF(`${S}export class C{}`) }, e('src/n7.ts', 'unwrapped server action export', 'C')],
+  ['action enum', { 'src/n8.ts': AF(`${S}export enum E{A}`) }, e('src/n8.ts', 'unwrapped server action export', 'E')],
+  ['action namespace', { 'src/n9.ts': AF(`${S}export namespace N{}`) }, e('src/n9.ts', 'unwrapped server action export', 'N')],
+  ['action declare', { 'src/na.ts': AF(`${S}export declare const x:1;`) }, e('src/na.ts', 'unwrapped server action export', 'x')],
+  ['action destructure', { 'src/nb.ts': AF(`${S}export const {a}=cfg;`) }, e('src/nb.ts', 'unwrapped server action export', '?')],
+  ['action let export', { 'src/nc.ts': AF(`${S}export let a=defineAction(cfg);`) }, e('src/nc.ts', 'unwrapped server action export', 'a')],
+  ['action raw const', { 'src/nd.ts': AF(`${S}export const a=1;`) }, e('src/nd.ts', 'unwrapped server action export', 'a')],
+  ['action ternary', { 'src/ne.ts': AF(`${S}export const a=1?defineAction(cfg):defineAction(cfg);`) }, e('src/ne.ts', 'unwrapped server action export', 'a')],
+  ['action as wrap', { 'src/nf.ts': AF(`${S}export const a=defineAction(cfg) as any;`) }, e('src/nf.ts', 'unwrapped server action export', 'a')],
+  ['action satisfies', { 'src/ng.ts': AF(`${S}export const a=defineAction(cfg) satisfies unknown;`) }, e('src/ng.ts', 'unwrapped server action export', 'a')],
+  ['action paren', { 'src/nh.ts': AF(`${S}export const a=(defineAction(cfg));`) }, e('src/nh.ts', 'unwrapped server action export', 'a')],
+  ['action bracket', { 'src/ni.ts': AF(`${S}export const a=defineAction[cfg];`) }, e('src/ni.ts', 'unwrapped server action export', 'a')],
+  ['action multi decl', { 'src/nj.ts': AF(`${S}export const a=defineAction(cfg),b=1;`) }, e('src/nj.ts', 'unwrapped server action export', 'b')],
+  ['action no export', { 'src/nk.ts': AF('') }, e('src/nk.ts', 'no action export', '*'), [e('src/nk.ts', 'no action export', '*')]],
+  ['action type import', { 'src/nl.ts': "'use server';\nimport type { defineAction } from '@/server/http/define-action.ts';\nconst cfg={};\nexport const a=defineAction(cfg);" }, e('src/nl.ts', 'defineAction must be imported from src/server/http/define-action.ts', 'defineAction')],
+  ['action ns import', { 'src/nm.ts': "'use server';\nimport * as m from '@/server/http/define-action.ts';\nconst cfg={};\nexport const a=m.defineAction(cfg);" }, e('src/nm.ts', 'defineAction must be imported from src/server/http/define-action.ts', 'defineAction')],
+  ['action local dup', { 'src/nn.ts': "'use server';\nimport { defineAction } from '@/server/http/define-action.ts';\nconst cfg={};\nfunction defineAction(){};\nexport const ok=defineAction(cfg);\nexport const a=defineAction(cfg);" }, e('src/nn.ts', 'defineAction must be imported from src/server/http/define-action.ts', 'defineAction'), [e('src/nn.ts', 'defineAction must be imported from src/server/http/define-action.ts', 'defineAction')]],
+  ['action iife param', { 'src/no.ts': AF(`${S}export const a=((defineAction)=>defineAction(cfg))(defineAction);`) }, e('src/no.ts', 'unwrapped server action export', 'a')],
+  ['action wrong module', { 'src/np.ts': "'use server';\nimport { defineAction } from '@/server/http/fake.ts';\nimport { defineAction as d2 } from '@/server/http/define-action.ts';\nconst cfg={};\nexport const ok=d2(cfg);\nexport const a=defineAction(cfg);" }, e('src/np.ts', 'defineAction must be imported from src/server/http/define-action.ts', 'defineAction')],
+  ['action defineRoute', { 'src/nq.ts': "'use server';\nimport { defineRoute } from '@/server/http/define-route.ts';\nconst cfg={};\nexport const a=defineRoute({});" }, e('src/nq.ts', 'unwrapped server action export', 'a')],
+  ['action deps second', { 'src/nr.ts': AF(`${S}export const a=defineAction(cfg,{});`) }, e('src/nr.ts', 'defineAction takes exactly one argument', 'a')],
+  ['action spread arg', { 'src/ns.ts': AF(`${S}export const a=defineAction(...[cfg]);`) }, e('src/ns.ts', 'defineAction takes exactly one argument', 'a')],
+  ['action optional call', { 'src/nt.ts': AF(`${S}export const a=defineAction?.(cfg);`) }, e('src/nt.ts', 'defineAction takes exactly one argument', 'a')],
+  ['action call apply', { 'src/nu.ts': AF(`${S}export const a=defineAction.call(null,cfg);`) }, e('src/nu.ts', 'defineAction takes exactly one argument', 'a')],
+  ['action eval', { 'src/nv.ts': AF(`${S}eval(''); export const a=defineAction(cfg);`) }, e('src/nv.ts', 'eval is not allowed in server action files', 'eval')],
+  ['action new Function', { 'src/nw.ts': AF(`${S}new Function(''); export const a=defineAction(cfg);`) }, e('src/nw.ts', 'eval is not allowed in server action files', 'Function')],
+  ['action fn level arrow', { 'src/nx.ts': AF(`${S}const f=()=>{'use server';}; export const a=defineAction(cfg);`) }, e('src/nx.ts', 'function-level use server directive is not allowed', 'fn')],
+  ['action fn level method', { 'src/ny.ts': AF(`${S}const o={m(){'use server';}}; export const a=defineAction(cfg);`) }, e('src/ny.ts', 'function-level use server directive is not allowed', 'fn')],
+  ['action fn level nested', { 'src/nz.ts': AF(`${S}function f(){function g(){'use server';}} export const a=defineAction(cfg);`) }, e('src/nz.ts', 'function-level use server directive is not allowed', 'fn')],
+  ['action fn level route', { 'app/api/x/route.ts': `${I}export const GET=r.GET;\nconst f=()=>{'use server';};` }, e('app/api/x/route.ts', 'function-level use server directive is not allowed', 'fn')],
+  ['action cjs module exports', { 'src/c1.ts': AF(`${S}module.exports={};`) }, e('src/c1.ts', 'commonjs export is not allowed in server action files', '*')],
+  ['action cjs exports dot', { 'src/c2.ts': AF(`${S}exports.x=1;`) }, e('src/c2.ts', 'commonjs export is not allowed in server action files', '*')],
+  ['action export equals', { 'src/c3.ts': AF(`${S}export = 1;`) }, e('src/c3.ts', 'commonjs export is not allowed in server action files', '*')],
+  ['action zero ok', { 'src/z0.ts': `${A}export const x=1;` }, null],
+  ['action parse error', { 'src/bad.ts': AF(`${S}export const a = {{{`) }, e('src/bad.ts', 'parse error', '*'), [e('src/bad.ts', 'parse error', '*')]],
+];
+
+test('check-server-actions rows', () => {
+  for (const row of actionRows) {
+    const [name, files, needle, exact] = row;
+    const r = actionStudio(files);
+    if (needle === null && !exact) { assert.equal(r.ok, true, name); assert.equal(r.errors.length, 0, name); }
+    else if (exact) { assert.equal(r.ok, false, name); assert.deepEqual(r.errors, exact, name); }
+    else { assert.equal(r.ok, false, name); assert.ok(r.errors.includes(needle), name); }
+  }
+});
+
+test('check-server-actions discovery', () => {
+  const r = actionStudio({
+    'src/only.ts': AF('export const a = defineAction(cfg);'),
+    'lib/only.ts': AF('export const a = defineAction(cfg);'),
+    'src/generated/skip.ts': AF('export const a = defineAction(cfg);'),
+    'other/generated/scan.ts': AF('export const a = defineAction(cfg);'),
+    'test/skip.ts': AF('export const a = defineAction(cfg);'),
+    'scripts/skip.ts': AF('export const a = defineAction(cfg);'),
+    'src/test/scan.ts': AF('export const a = defineAction(cfg);'),
+    'src/nested/test/deep.ts': AF('export const a = defineAction(cfg);'),
+    'src/x.mts': AF(`${S}export const a=defineAction(cfg);`),
+  });
+  assert.ok(r.scanned.includes('src/only.ts'));
+  assert.ok(r.scanned.includes('lib/only.ts'));
+  assert.ok(!r.scanned.includes('src/generated/skip.ts'));
+  assert.ok(r.scanned.includes('other/generated/scan.ts'));
+  assert.ok(!r.scanned.some((p) => p === 'test/skip.ts' || p === 'scripts/skip.ts'));
+  assert.ok(r.scanned.includes('src/test/scan.ts'));
+  assert.ok(r.scanned.includes('src/nested/test/deep.ts'));
+  assert.equal(r.counts.actions, 7);
+});
+
+test('check-server-actions symlink src', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'chk-sa-sym-'));
+  roots.push(root);
+  w(root, 'src/server/http/define-action.ts', DASTUB);
+  w(root, 'src/real.ts', AF('export const a = defineAction(cfg);'));
+  try {
+    symlinkSync(join(root, 'src/real.ts'), join(root, 'src/link.ts'));
+  } catch (err) {
+    if (err?.code === 'EPERM' || err?.code === 'EACCES') return t.skip('symlinkSync not permitted');
+    throw err;
+  }
+  const r = checkServerActions({ studioRoot: root });
+  assert.equal(r.ok, false);
+  assert.ok(r.errors.some((x) => x === 'src/link.ts: symlink not allowed in server action scan src/link.ts'));
+});
+
 test('check-routes rows', () => {
   for (const row of rows) {
     const [name, files, needle, exact, allowlist, counts] = row;
@@ -230,6 +347,13 @@ const countsStdoutLine = 'discovered: 4 wrapped: 2 allowlisted: 2 failed: 0';
 
 test('check-routes real app tree', () => {
   const r = checkRoutes({ studioRoot, allowlist: ROUTE_ALLOWLIST });
+  const sa = checkServerActions({ studioRoot });
+  assert.equal(sa.ok, true, sa.errors.join('\n'));
+  assert.equal(sa.counts.actionFiles, 0);
+  assert.equal(sa.counts.actions, 0);
+  assert.ok(sa.scanned.length > 0);
+  assert.ok(sa.scanned.includes('app/layout.tsx'));
+  assert.ok(sa.scanned.includes('src/server/http/define-action.ts'));
   assert.equal(r.ok, true, r.errors.join('\n'));
   assert.deepEqual(r.discovered, [
     'app/api/auth/[...nextauth]/route.ts',
@@ -261,7 +385,9 @@ test('check-routes ROUTE_ALLOWLIST constant', () => {
 test('check-routes CLI exit 0 from tmp cwd', () => {
   const r = spawnSync(process.execPath, [checkRoutesScript], { cwd: tmpdir(), encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout.trim(), countsStdoutLine);
+  const lines = r.stdout.trim().split('\n');
+  assert.equal(lines[0], countsStdoutLine);
+  assert.match(lines[1], /^actions: \d+ files-scanned: \d+$/);
 });
 
 const cliFailRoots = [];
@@ -273,6 +399,9 @@ test('check-routes CLI exit 1 on tmp studio', () => {
   mkdirSync(join(tmpStudio, 'app', 'x'), { recursive: true });
   copyFileSync(checkRoutesScript, join(tmpStudio, 'scripts', 'check-routes.mjs'));
   writeFileSync(join(tmpStudio, 'app', 'x', 'route.ts'), 'export async function GET(){}');
+  mkdirSync(join(tmpStudio, 'src', 'server', 'http'), { recursive: true });
+  writeFileSync(join(tmpStudio, 'src', 'bad-action.ts'), "'use server';\nexport async function x(){}");
+  writeFileSync(join(tmpStudio, 'src', 'server', 'http', 'define-action.ts'), DASTUB);
   const req = createRequire(new URL('../scripts/check-routes.mjs', import.meta.url));
   let dir = dirname(req.resolve('typescript/package.json'));
   let nodeModulesDir;
@@ -295,6 +424,8 @@ test('check-routes CLI exit 1 on tmp studio', () => {
   assert.equal(r.status, 1);
   assert.ok(r.stderr.includes('allowlist file does not exist app/api/auth/[...nextauth]/route.ts'));
   assert.ok(r.stderr.includes('app/x/route.ts: unwrapped method export GET'));
+  assert.ok(r.stderr.includes('src/bad-action.ts: unwrapped server action export x'));
+  assert.equal(r.stdout.trim(), '');
 });
 
 after(() => {

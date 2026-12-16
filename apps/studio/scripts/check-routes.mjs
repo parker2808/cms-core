@@ -24,6 +24,7 @@ const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIO
 const ALLOW = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const CFG = new Set(['runtime', 'dynamic', 'maxDuration', 'revalidate', 'preferredRegion', 'dynamicParams', 'fetchCache']);
 const REAL_PART = join('src', 'server', 'http', 'define-route.ts');
+const ACTION_PART = join('src', 'server', 'http', 'define-action.ts');
 
 function discover(root) {
   const files = [];
@@ -72,12 +73,12 @@ function bindName(n) {
   return null;
 }
 
-function realTarget(from, spec, root) {
+function realTarget(from, spec, root, targetPart = REAL_PART) {
   if (typeof spec !== 'string' || /\.m?js$/.test(spec)) return false;
   let t = spec.startsWith('@/') ? join(root, 'src', spec.slice(2)) : spec.startsWith('.') ? resolve(dirname(from), spec) : null;
   if (!t) return false;
   if (!t.endsWith('.ts')) t += '.ts';
-  return resolve(t) === resolve(root, REAL_PART);
+  return resolve(t) === resolve(root, targetPart);
 }
 
 function unwrap(n) {
@@ -91,12 +92,201 @@ function lit(n) {
     || (ts.isPrefixUnaryExpression(n) && n.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(n.operand));
 }
 
-function drCall(n, b) {
+function drCall(n, b, strict = false) {
   n = unwrap(n);
-  if (!ts.isCallExpression(n)) return false;
+  if (!ts.isCallExpression(n) || (strict && n.questionDotToken)) return false;
   const f = unwrap(n.expression);
   if (ts.isPropertyAccessExpression(f) && (f.name.text === 'call' || f.name.text === 'apply')) return false;
   return ts.isIdentifier(f) && b.has(f.text);
+}
+
+function prologueStrings(stmts) {
+  const out = [];
+  for (const s of stmts) {
+    if (ts.isExpressionStatement(s) && ts.isStringLiteral(s.expression)) out.push(s.expression.text);
+    else break;
+  }
+  return out;
+}
+
+function discoverActionFiles(studioRoot) {
+  const root = resolve(studioRoot);
+  const files = [];
+  const errors = [];
+  const walk = (dir) => {
+    let es;
+    try { es = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const ent of es) {
+      if (ent.name === 'node_modules' || ent.name.startsWith('.')) continue;
+      const abs = join(dir, ent.name);
+      const rel = relative(root, abs).split(sep).join('/');
+      if (rel === 'src/generated') continue;
+      if (ent.isSymbolicLink()) {
+        if (!rel.startsWith('app/')) errors.push(`${rel}: symlink not allowed in server action scan ${rel}`);
+        continue;
+      }
+      if (ent.isDirectory()) {
+        if (dir === root && (ent.name === 'test' || ent.name === 'scripts')) continue;
+        walk(abs);
+      } else if (ent.isFile()) {
+        const i = ent.name.lastIndexOf('.');
+        if (i > 0 && REXT.has(ent.name.slice(i + 1))) files.push(rel);
+      }
+    }
+  };
+  walk(root);
+  return { files: files.sort(), errors };
+}
+
+function checkActionFile(rel, src, abs, root) {
+  const sk = rel.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(abs, src, ts.ScriptTarget.Latest, true, sk);
+  const err = (tag, msg) => `${rel}: ${msg} ${tag}`;
+  if (sf.parseDiagnostics?.length) return { errors: [err('*', 'parse error')], actionFile: false, actionCount: 0 };
+  const E = [];
+  const add = (tag, msg) => E.push(err(tag, msg));
+  const walkFnLevel = (node) => {
+    if (ts.isFunctionLike(node) && node.body) {
+      const body = ts.isBlock(node.body) ? node.body.statements : null;
+      if (body && prologueStrings(body).includes('use server')) add('fn', 'function-level use server directive is not allowed');
+    }
+    ts.forEachChild(node, walkFnLevel);
+  };
+  walkFnLevel(sf);
+  const fileLevel = prologueStrings(sf.statements).includes('use server');
+  if (!fileLevel) return { errors: E, actionFile: false, actionCount: 0 };
+  const walkEval = (node) => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'eval') add('eval', 'eval is not allowed in server action files');
+    if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Function') add('Function', 'eval is not allowed in server action files');
+    ts.forEachChild(node, walkEval);
+  };
+  walkEval(sf);
+
+  let valDa = false, typeDa = false, nsDa = false, localDa = false;
+  const bind = new Set();
+  for (const s of sf.statements) {
+    if (ts.isImportDeclaration(s) && ts.isStringLiteral(s.moduleSpecifier)) {
+      const ok = realTarget(abs, s.moduleSpecifier.text, root, ACTION_PART);
+      if (s.importClause?.namedBindings && ts.isNamespaceImport(s.importClause.namedBindings) && ok) nsDa = true;
+      if (s.importClause?.namedBindings && ts.isNamedImports(s.importClause.namedBindings)) {
+        const clauseType = s.importClause.isTypeOnly;
+        for (const el of s.importClause.namedBindings.elements) {
+          if ((el.propertyName ?? el.name).text !== 'defineAction') continue;
+          if (el.isTypeOnly || clauseType) typeDa = true;
+          else if (ok) { valDa = true; bind.add(el.name.text); }
+          else add(el.name.text, 'defineAction must be imported from src/server/http/define-action.ts');
+        }
+      }
+    }
+    if (ts.isFunctionDeclaration(s) && s.name?.text === 'defineAction') localDa = true;
+    if (ts.isVariableStatement(s)) {
+      for (const d of s.declarationList.declarations) {
+        if (ts.isIdentifier(d.name) && d.name.text === 'defineAction') localDa = true;
+      }
+    }
+  }
+  if (typeDa && !valDa) add('defineAction', 'defineAction must be imported from src/server/http/define-action.ts');
+  if (nsDa) add('defineAction', 'defineAction must be imported from src/server/http/define-action.ts');
+  if (localDa && valDa) add('defineAction', 'defineAction must be imported from src/server/http/define-action.ts');
+
+  const isCjsAssign = (n) => {
+    if (!ts.isBinaryExpression(n) || n.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
+    const l = n.left;
+    if (ts.isPropertyAccessExpression(l) && ts.isIdentifier(l.expression)) {
+      const id = l.expression.text;
+      if (id === 'module' && l.name.text === 'exports') return true;
+      if (id === 'exports') return true;
+    }
+    return false;
+  };
+
+  let actionCount = 0;
+  for (const s of sf.statements) {
+    if (ts.isExpressionStatement(s) && isCjsAssign(s.expression)) {
+      add('*', 'commonjs export is not allowed in server action files');
+      continue;
+    }
+    if (ts.isExportAssignment(s)) {
+      if (s.isExportEquals) add('*', 'commonjs export is not allowed in server action files');
+      else add('default', 'unwrapped server action export');
+      continue;
+    }
+    if (ts.isExportDeclaration(s)) {
+      if (s.moduleSpecifier) { add('*', 'unwrapped server action export'); continue; }
+      if (s.exportClause && ts.isNamedExports(s.exportClause)) {
+        const allType = s.isTypeOnly || s.exportClause.elements.every((el) => el.isTypeOnly);
+        if (allType) continue;
+        for (const el of s.exportClause.elements) {
+          if (!el.isTypeOnly) add(el.name.text, 'unwrapped server action export');
+        }
+      }
+      continue;
+    }
+    if (!isExported(s)) continue;
+    if (ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s)) continue;
+    if (ts.isVariableStatement(s)) {
+      const isConst = (s.declarationList.flags & ts.NodeFlags.Const) !== 0;
+      if (s.declarationList.declarations.length > 1) {
+        for (const d of s.declarationList.declarations) {
+          if (!ts.isIdentifier(d.name)) { add('?', 'unwrapped server action export'); continue; }
+          if (d.initializer && drCall(d.initializer, bind, true)) {
+            if (d.initializer.arguments.length !== 1) add(d.name.text, 'defineAction takes exactly one argument');
+            else if (d.initializer.arguments.some((a) => a.kind === ts.SyntaxKind.SpreadElement)) add(d.name.text, 'defineAction takes exactly one argument');
+          } else add(d.name.text, 'unwrapped server action export');
+        }
+        continue;
+      }
+      for (const d of s.declarationList.declarations) {
+        if (!ts.isIdentifier(d.name)) { add('?', 'unwrapped server action export'); continue; }
+        const init = d.initializer;
+        if (!isConst || !init) { add(d.name.text, 'unwrapped server action export'); continue; }
+        if (ts.isParenthesizedExpression(init) || ts.isAsExpression(init) || ts.isSatisfiesExpression(init)
+          || ts.isConditionalExpression(init) || ts.isElementAccessExpression(init)) {
+          add(d.name.text, 'unwrapped server action export');
+          continue;
+        }
+        if (ts.isCallExpression(init) && init.questionDotToken) {
+          add(d.name.text, 'defineAction takes exactly one argument');
+          continue;
+        }
+        const callExpr = ts.isCallExpression(init) ? init : null;
+        if (callExpr) {
+          const f = unwrap(callExpr.expression);
+          if (ts.isPropertyAccessExpression(f) && (f.name.text === 'call' || f.name.text === 'apply') && ts.isIdentifier(f.expression) && bind.has(f.expression.text)) {
+            add(d.name.text, 'defineAction takes exactly one argument');
+            continue;
+          }
+        }
+        if (drCall(init, bind, true)) {
+          const args = init.arguments ?? [];
+          if (args.length !== 1 || args.some((a) => a.kind === ts.SyntaxKind.SpreadElement)) add(d.name.text, 'defineAction takes exactly one argument');
+          else actionCount++;
+          continue;
+        }
+        if (callExpr && ts.isIdentifier(unwrap(callExpr.expression)) && bind.has(unwrap(callExpr.expression).text)) {
+          add(d.name.text, 'defineAction takes exactly one argument');
+          continue;
+        }
+        add(d.name.text, 'unwrapped server action export');
+      }
+      continue;
+    }
+    if (ts.isFunctionDeclaration(s)) {
+      const nm = s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) ? 'default' : (s.name?.text ?? '?');
+      add(nm, 'unwrapped server action export');
+      continue;
+    }
+    if (ts.isClassDeclaration(s)) {
+      add(s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) ? 'default' : (s.name?.text ?? '?'), 'unwrapped server action export');
+      continue;
+    }
+    if (ts.isEnumDeclaration(s) && isExported(s)) add(s.name.text, 'unwrapped server action export');
+    if (ts.isModuleDeclaration(s) && isExported(s)) add(s.name.text, 'unwrapped server action export');
+    if (isExported(s) && s.modifiers?.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) add('declare', 'unwrapped server action export');
+  }
+
+  if (!actionCount) add('*', 'no action export');
+  return { errors: E, actionFile: true, actionCount };
 }
 
 function drInline(n, b) {
@@ -388,6 +578,30 @@ export function checkRoutes({ studioRoot, allowlist = [] }) {
   };
 }
 
+export function checkServerActions({ studioRoot }) {
+  const root = resolve(studioRoot);
+  const { files, errors: discoverErrors } = discoverActionFiles(root);
+  const errors = [...discoverErrors];
+  let actionFiles = 0;
+  let actions = 0;
+  const actionPaths = [];
+  for (const rel of files) {
+    const abs = join(root, rel);
+    const src = readFileSync(abs, 'utf8');
+    const { errors: fe, actionFile, actionCount } = checkActionFile(rel, src, abs, root);
+    if (actionFile) { actionFiles++; actionPaths.push(rel); }
+    actions += actionCount;
+    errors.push(...fe);
+  }
+  return {
+    ok: !errors.length,
+    errors,
+    counts: { actionFiles, actions },
+    files: actionPaths.length ? actionPaths : undefined,
+    scanned: files,
+  };
+}
+
 function studioRootFromImportMeta(importMetaUrl) {
   return join(dirname(fileURLToPath(importMetaUrl)), '..');
 }
@@ -400,17 +614,19 @@ function isCliMain(importMetaUrl) {
 }
 
 if (isCliMain(import.meta.url)) {
-  const result = checkRoutes({
-    studioRoot: studioRootFromImportMeta(import.meta.url),
-    allowlist: ROUTE_ALLOWLIST,
-  });
-  if (!result.ok) {
-    for (const error of result.errors) console.error(error);
+  const studioRoot = studioRootFromImportMeta(import.meta.url);
+  const routes = checkRoutes({ studioRoot, allowlist: ROUTE_ALLOWLIST });
+  const actions = checkServerActions({ studioRoot });
+  const errors = [...routes.errors, ...actions.errors];
+  if (errors.length) {
+    for (const error of errors) console.error(error);
     process.exitCode = 1;
   } else {
-    const c = result.counts;
+    const c = routes.counts;
     console.log(
       `discovered: ${c.discovered} wrapped: ${c.wrapped} allowlisted: ${c.allowlisted} failed: ${c.failed}`,
     );
+    const a = actions.counts;
+    console.log(`actions: ${a.actions} files-scanned: ${actions.scanned.length}`);
   }
 }
