@@ -78,32 +78,51 @@ ROUTES.push({
   mode: 'shared',
 });
 
-function expectedStatus(route: MatrixRoute, actor: ActorKey): number {
-  if (actor === 'anonymous') {
-    return 401;
+const MATRIX_ACTORS = [
+  'anonymous',
+  'owner assigned',
+  'owner unassigned',
+  'editor',
+  'viewer',
+  'unassigned member',
+  'member elsewhere',
+] as const satisfies readonly ActorKey[];
+
+type ResolvedResource = { projectId?: string; scope?: 'project' | 'shared' };
+
+/** Pinned to docs/plans/studio-v2/02-auth-va-quyen.md section 4 (~lines 81-96): per route, statuses for MATRIX_ACTORS order. */
+const EXPECTED_HTTP_STATUSES: Record<
+  string,
+  readonly [number, number, number, number, number, number, number]
+> = {
+  'project.read': [401, 200, 200, 200, 200, 404, 404],
+  'project.read@shared': [401, 200, 200, 200, 200, 404, 200],
+  'project.manage': [401, 200, 200, 403, 403, 404, 404],
+  'channel.manage': [401, 200, 200, 403, 403, 404, 404],
+  'channel.move': [401, 200, 200, 403, 403, 404, 404],
+  'draft.edit': [401, 200, 200, 200, 403, 404, 404],
+  'draft.edit.shared': [401, 200, 200, 403, 403, 403, 403],
+  'release.publish': [401, 200, 200, 403, 403, 404, 404],
+  'release.rollback': [401, 200, 200, 403, 403, 404, 404],
+  'members.manage': [401, 200, 200, 403, 403, 404, 404],
+  'delivery.manage': [401, 200, 200, 403, 403, 404, 404],
+  'settings.manage': [401, 200, 200, 403, 403, 404, 404],
+  'audit.read': [401, 200, 200, 403, 403, 404, 404],
+  'ops.read': [401, 200, 200, 403, 403, 404, 404],
+  'ops.export': [401, 200, 200, 403, 403, 404, 404],
+};
+
+function expectedResourceForRoute(route: MatrixRoute): ResolvedResource {
+  if (route.mode === 'shared') {
+    return { scope: 'shared' };
   }
-  const { rowLabel, action, mode } = route;
-  if (rowLabel === 'project.read@shared') {
-    return actor === 'unassigned member' ? 404 : 200;
-  }
-  if (action === 'project.read' && mode === 'project') {
-    return actor === 'unassigned member' || actor === 'member elsewhere' ? 404 : 200;
-  }
-  if (action === 'draft.edit') {
-    if (actor === 'viewer') return 403;
-    if (actor === 'unassigned member' || actor === 'member elsewhere') return 404;
-    return 200;
-  }
-  if (action === 'draft.edit.shared') {
-    return actor === 'owner assigned' || actor === 'owner unassigned' ? 200 : 403;
-  }
-  if (actor === 'owner assigned' || actor === 'owner unassigned') {
-    return 200;
-  }
-  if (actor === 'editor' || actor === 'viewer') {
-    return 403;
-  }
-  return 404;
+  return { projectId: PROJ_A, scope: 'project' };
+}
+
+function expectedHttpStatus(rowLabel: string, actor: ActorKey): number {
+  const statuses = EXPECTED_HTTP_STATUSES[rowLabel]!;
+  const index = MATRIX_ACTORS.indexOf(actor);
+  return statuses[index]!;
 }
 
 const ROUTE_DEPS = {
@@ -137,13 +156,11 @@ test.before(async () => {
 
 function matrixRoute(
   route: MatrixRoute,
-  onHandler: (memberId: string) => void,
-  resolve?: (queryProjectId: string | undefined) => {
-    projectId?: string;
-    scope?: 'project' | 'shared';
-  },
+  onHandler: (memberId: string, resource: ResolvedResource) => void,
+  resolve?: (queryProjectId: string | undefined) => ResolvedResource,
 ) {
   const input = route.mode === 'shared' ? sharedQueryInput : projectQueryInput;
+  let resourceAtAuth: ResolvedResource = {};
   return defineRoute(
     {
       action: route.action,
@@ -151,18 +168,20 @@ function matrixRoute(
       input,
       resolveResource: ({ query }) => {
         if (resolve) {
-          const resolved = resolve(
+          resourceAtAuth = resolve(
             'projectId' in query ? (query.projectId as string | undefined) : undefined,
           );
-          return resolved;
+          return resourceAtAuth;
         }
         if (route.mode === 'shared') {
-          return { scope: 'shared' };
+          resourceAtAuth = { scope: 'shared' };
+        } else {
+          resourceAtAuth = { projectId: query.projectId as string, scope: 'project' };
         }
-        return { projectId: query.projectId as string, scope: 'project' };
+        return resourceAtAuth;
       },
       handler: async ({ actor }) => {
-        onHandler(actor.memberId);
+        onHandler(actor.memberId, resourceAtAuth);
         return { ok: true };
       },
     },
@@ -178,23 +197,17 @@ function requestUrl(mode: RouteMode, projectId?: string): string {
 }
 
 for (const route of ROUTES) {
-  for (const actor of [
-    'anonymous',
-    'owner assigned',
-    'owner unassigned',
-    'editor',
-    'viewer',
-    'unassigned member',
-    'member elsewhere',
-  ] as const) {
+  for (const actor of MATRIX_ACTORS) {
     const rowName = `${route.rowLabel} / ${actor}`;
-    const expected = expectedStatus(route, actor);
+    const expected = expectedHttpStatus(route.rowLabel, actor);
     test(rowName, async () => {
       let calls = 0;
       let lastMemberId = '';
-      const handler = matrixRoute(route, (memberId) => {
+      let lastResource: ResolvedResource = {};
+      const handler = matrixRoute(route, (memberId, resource) => {
         calls += 1;
         lastMemberId = memberId;
+        lastResource = resource;
       });
       const url = requestUrl(route.mode);
       const init =
@@ -214,6 +227,7 @@ for (const route of ROUTES) {
       assert.equal(calls, expected === 200 ? 1 : 0, `${rowName} handler calls`);
       if (expected === 200 && actor !== 'anonymous') {
         assert.equal(lastMemberId, actorSessions[actor as Exclude<ActorKey, 'anonymous'>].memberId);
+        assert.deepEqual(lastResource, expectedResourceForRoute(route));
       }
     });
   }
