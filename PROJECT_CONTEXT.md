@@ -42,9 +42,9 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   the same check also pins the three root `studio:*` scripts and asserts the `studio-gate.yml`
   `gate` job lists the three `pnpm studio:*` step `run:` lines once each with no forbidden
   step-local keys.   S2f2b C1a merged (#54, f78fbe3); C1b-i merged (#55, cb41955); C1b-ii merged (#56, db77ca3);
-  C2a (draft): checkServerActions R6 recogniser. S2f2b PR-A merged (#51, 4c6710f) converts studio eslint-policy matrix tests to one ESLint
+  C2a merged (#57, ce64771); C2b (draft): explicit `Studio check-routes` gate step and root `pnpm studio:check-routes`. S2f2b PR-A merged (#51, 4c6710f) converts studio eslint-policy matrix tests to one ESLint
   API instance per sandbox config. S2f2b (contract tests for 14 actions,
-  `CsrfProvider`/`useAction`, check-routes C2 (explicit CI step and root script)) and S2f3 (cron, `/api/health`, housekeeping) follow.
+  `CsrfProvider`/`useAction`) and S2f3 (cron, `/api/health`, housekeeping) follow.
   S2h
   (Auth.js adapter spike and serverless TiDB adapter) follow. S3 through
   S11 are not dispatched. First auth migration uses `relationMode = "prisma"` until the S2 TiDB

@@ -9,6 +9,12 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const workflowPath = join(root, '.github/workflows/studio-gate.yml');
 const workflowSource = readFileSync(workflowPath, 'utf8');
+const packageSource = readFileSync(join(root, 'package.json'), 'utf8');
+
+const CHECK_ROUTES_STEP = '      - name: Studio check-routes\n        run: pnpm studio:check-routes\n';
+const CHECK_ROUTES_HEAD = '      - name: Studio check-routes\n        run: pnpm studio:check-routes';
+const PRISMA_VALIDATE_STEP = '      - name: Prisma validate\n        run: pnpm studio:prisma:validate\n';
+const STUDIO_CHECK_ROUTES_PKG = '"studio:check-routes": "pnpm --filter @parker2808/cms-studio check:routes"';
 
 function extractMarkedBlock(marker, source = workflowSource) {
   const begin = `# studio-gate-${marker}-begin`;
@@ -145,6 +151,9 @@ function assertStudioGateTidbStructure(source) {
   assert.doesNotMatch(gateSection, /\$\{\{\s*secrets\./);
 
   const positions = [
+    'name: Studio unit tests',
+    'name: Studio check-routes',
+    'name: Prisma validate',
     'name: Start TiDB container',
     'name: Apply migrations from empty database',
     'name: Apply migrations from previous main schema',
@@ -157,7 +166,26 @@ function assertStudioGateTidbStructure(source) {
   }
 }
 
-function assertStudioGateWorkflowStructure(source) {
+function assertStudioGateCheckRoutesPins(source, pkgText) {
+  const pkg = JSON.parse(pkgText);
+  assert.equal(pkg.scripts['studio:check-routes'], 'pnpm --filter @parker2808/cms-studio check:routes', 'check-routes: root studio:check-routes script pin');
+  const gateSection = source.match(/^\s{2}gate:\n([\s\S]*?)^\s{2}studio-gate-result:/m)?.[1] ?? '';
+  assert.equal((source.match(/- name: Studio check-routes\n/g) ?? []).length, 1, 'check-routes: exactly one Studio check-routes step');
+  assert.match(gateSection, /- name: Studio check-routes/, 'check-routes: Studio check-routes step must be in gate job');
+  const body = gateSection.match(/- name: Studio check-routes\n([\s\S]*?)(?=\n {6}- name:)/)?.[1];
+  assert.ok(body, 'check-routes: Studio check-routes step body present');
+  assert.doesNotMatch(body, /\bif:/, 'check-routes: step must not use if');
+  assert.doesNotMatch(body, /continue-on-error/, 'check-routes: step must not use continue-on-error');
+  assert.equal(body.trim(), 'run: pnpm studio:check-routes', 'check-routes: step run line exact');
+  const unitIdx = gateSection.indexOf('name: Studio unit tests');
+  const checkIdx = gateSection.indexOf('name: Studio check-routes');
+  const prismaIdx = gateSection.indexOf('name: Prisma validate');
+  assert.ok(unitIdx > -1 && checkIdx > unitIdx, 'check-routes: Studio check-routes follows Studio unit tests');
+  assert.ok(prismaIdx > checkIdx, 'check-routes: Prisma validate follows Studio check-routes');
+}
+
+function assertStudioGateWorkflowStructure(source, pkgText = packageSource) {
+  assertStudioGateCheckRoutesPins(source, pkgText);
   assertStudioGateTidbStructure(source);
   assert.match(source, /^permissions:\s*\n\s*contents:\s*read/m);
   const jobsSection = source.slice(source.indexOf('jobs:'));
@@ -206,6 +234,12 @@ function assertStructureMutationThrows(mutator, label) {
   const mutant = mutator(workflowSource);
   assert.throws(() => assertStudioGateWorkflowStructure(mutant), label);
 }
+
+function assertCheckRoutesMutationThrows(workflowMutator, pkgMutator, pattern) {
+  assert.throws(() => assertStudioGateWorkflowStructure(workflowMutator(workflowSource), pkgMutator(packageSource)), pattern);
+}
+
+const sameText = (text) => text;
 
 test('studio path detection: docs-only diff yields studio=false', () => {
   const dir = mkdtempSync(join(tmpdir(), 'studio-gate-'));
@@ -492,6 +526,19 @@ const structureMutations = [
   ],
 ];
 
+const checkRoutesMutations = [
+  ['check-routes step missing', (s) => s.replace(CHECK_ROUTES_STEP, ''), sameText, /exactly one Studio check-routes step/],
+  ['check-routes step renamed', (s) => s.replace('Studio check-routes', 'Studio routes check'), sameText, /exactly one Studio check-routes step/],
+  ['check-routes step in wrong job', (s) => s.replace(CHECK_ROUTES_STEP, '').replace('\n  gate:\n', `${CHECK_ROUTES_STEP}  gate:\n`), sameText, /must be in gate job/],
+  ['check-routes step after Prisma validate', (s) => s.replace(CHECK_ROUTES_STEP, '').replace(PRISMA_VALIDATE_STEP, `${PRISMA_VALIDATE_STEP}${CHECK_ROUTES_STEP}`), sameText, /Prisma validate follows Studio check-routes/],
+  ['check-routes step if added', (s) => s.replace(CHECK_ROUTES_HEAD, '      - name: Studio check-routes\n        if: false()\n        run: pnpm studio:check-routes'), sameText, /must not use if/],
+  ['check-routes step continue-on-error added', (s) => s.replace(CHECK_ROUTES_HEAD, '      - name: Studio check-routes\n        continue-on-error: true\n        run: pnpm studio:check-routes'), sameText, /must not use continue-on-error/],
+  ['check-routes duplicate step', (s) => s.replace(CHECK_ROUTES_STEP, CHECK_ROUTES_STEP + CHECK_ROUTES_STEP), sameText, /exactly one Studio check-routes step/],
+  ['check-routes run suffixed || true', (s) => s.replace('run: pnpm studio:check-routes', 'run: pnpm studio:check-routes || true'), sameText, /step run line exact/],
+  ['check-routes root script missing', sameText, (text) => { const pkg = JSON.parse(text); const scripts = { ...pkg.scripts }; delete scripts['studio:check-routes']; return `${JSON.stringify({ ...pkg, scripts }, null, 2)}\n`; }, /root studio:check-routes script pin/],
+  ['check-routes root script repointed to check:test-wiring', sameText, (text) => text.replace(STUDIO_CHECK_ROUTES_PKG, '"studio:check-routes": "pnpm --filter @parker2808/cms-studio check:test-wiring"'), /root studio:check-routes script pin/],
+];
+
 test('migrate-from-previous-main fails closed when DIFF_BASE is missing', () => {
   try {
     execFileSync('node', [join(root, 'apps/studio/scripts/migrate-from-previous-main.mjs')], {
@@ -512,6 +559,12 @@ test('migrate-from-previous-main fails closed when DIFF_BASE is missing', () => 
 for (const [label, mutator] of structureMutations) {
   test(`structural rule detects mutation: ${label}`, () => {
     assertStructureMutationThrows(mutator, label);
+  });
+}
+
+for (const [label, workflowMutator, pkgMutator, pattern] of checkRoutesMutations) {
+  test(`check-routes structural rule detects mutation: ${label}`, () => {
+    assertCheckRoutesMutationThrows(workflowMutator, pkgMutator, pattern);
   });
 }
 

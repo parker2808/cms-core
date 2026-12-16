@@ -49,6 +49,7 @@ tarball). Auth.js (`next-auth` v5) imports are allowed only under `apps/studio/s
 (enforced by `check:deps` and ESLint `no-restricted-imports`). Run `pnpm studio:prisma:generate` after a clean checkout (output under
 `apps/studio/src/generated/`, gitignored). Then `pnpm studio:lint`, `pnpm studio:typecheck`,
 `pnpm studio:test` (unit cases including `http-wrapper-matrix` and eslint matrix suites),
+`pnpm studio:check-routes`,
 `pnpm studio:test:integration` (TiDB container, serial), `pnpm studio:build`,
 `pnpm studio:vercel-build`, and `pnpm studio:prisma:validate` (`studio:*` scripts invoke generate
 and `pnpm build` first where applicable). `apps/studio` `vercel-build` runs `prisma generate` and

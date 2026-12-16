@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 16 Dec 2026 (S2f2b C2b): Studio gate runs check-routes as an explicit step (root script pnpm studio:check-routes); the real-tree test in pnpm studio:test still runs the same check.
 - 16 Dec 2026 (S2f2b C2a): Studio check-routes R6: server-action recogniser (checkServerActions) scanning the studio root; enforced by the studio test run only; no explicit CI step or root script yet.
 - 16 Dec 2026 (S2f2b C1b-ii): Studio check-routes enforcement: frozen allowlist of two routes, CLI and check:routes script, and a real-tree test run by pnpm studio:test; root pnpm test does not run it; no explicit CI step yet.
 - 16 Dec 2026 (S2f2b C1b-i): Studio checkRoutes accepts an allowlist parameter (default empty) with integrity checks and a symlink rule; mechanics only, not wired, not a gate.
