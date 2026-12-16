@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { after, test } from 'node:test';
+import { fileURLToPath, URL } from 'node:url';
 
-import { checkRoutes } from '../scripts/check-routes.mjs';
+import { checkRoutes, ROUTE_ALLOWLIST } from '../scripts/check-routes.mjs';
 
 const roots = [];
 const DR = 'export function defineRoute(){return{GET:()=>{},POST:()=>{},PUT:()=>{},PATCH:()=>{},DELETE:()=>{}};}\n';
@@ -113,6 +116,7 @@ const rows = [
   ['allow struct reexport', { 'app/w/route.ts': W, 'app/d/route.ts': "export { GET } from './h';" }, e('app/d/route.ts', 're-export from module not allowed', '*'), [e('app/d/route.ts', 're-export from module not allowed', '*'), 'allowlist method set mismatch app/d/route.ts declared GET actual (none)'], al('app/d/route.ts', ['GET'])],
   ['allow struct class', { 'app/w/route.ts': W, 'app/e/route.ts': 'export class C{}' }, e('app/e/route.ts', 'disallowed export', 'C'), [e('app/e/route.ts', 'disallowed export', 'C'), 'allowlist method set mismatch app/e/route.ts declared GET actual (none)'], al('app/e/route.ts', ['GET'])],
   ['allow struct eval', { 'app/w/route.ts': W, 'app/f/route.ts': "eval('1'); export async function GET(){}" }, e('app/f/route.ts', 'eval is not allowed in route files', 'eval'), [e('app/f/route.ts', 'eval is not allowed in route files', 'eval')], al('app/f/route.ts', ['GET'])],
+  ['allow struct new Function', { 'app/w/route.ts': W, 'app/nf/route.ts': "new Function(''); export async function GET(){}" }, e('app/nf/route.ts', 'eval is not allowed in route files', 'Function'), [e('app/nf/route.ts', 'eval is not allowed in route files', 'Function')], al('app/nf/route.ts', ['GET'])],
   ['allow HEAD extra', { 'app/w/route.ts': W, 'app/g/route.ts': 'export async function GET(){} export async function HEAD(){}' }, e('app/g/route.ts', 'method not returned by defineRoute', 'HEAD'), [e('app/g/route.ts', 'method not returned by defineRoute', 'HEAD')], al('app/g/route.ts', ['GET'])],
   ['allow no method', { 'app/w/route.ts': W, 'app/h/route.ts': "export const runtime='nodejs';" }, null, [e('app/h/route.ts', 'no method export', '*'), 'allowlist method set mismatch app/h/route.ts declared GET actual (none)'], al('app/h/route.ts', ['GET'])],
   ['allow let GET', { 'app/w/route.ts': W, 'app/i/route.ts': `${I}export let GET=r.GET;` }, e('app/i/route.ts', 'method export not const', 'GET'), [e('app/i/route.ts', 'method export not const', 'GET')], al('app/i/route.ts', ['GET'])],
@@ -220,4 +224,80 @@ test('symlink non-route file under app', (t) => symAssert(t, 'symlink non-route 
   symlinkSync(join(root, 'app/plain/readme.txt'), join(root, 'app/other/readme.txt'));
 }, 'app/other/readme.txt'));
 
-after(() => { for (const d of roots) rmSync(d, { recursive: true, force: true }); });
+const studioRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
+const checkRoutesScript = join(studioRoot, 'scripts', 'check-routes.mjs');
+const countsStdoutLine = 'discovered: 4 wrapped: 2 allowlisted: 2 failed: 0';
+
+test('check-routes real app tree', () => {
+  const r = checkRoutes({ studioRoot, allowlist: ROUTE_ALLOWLIST });
+  assert.equal(r.ok, true, r.errors.join('\n'));
+  assert.deepEqual(r.discovered, [
+    'app/api/auth/[...nextauth]/route.ts',
+    'app/api/studio/_test/project-read/route.ts',
+    'app/api/studio/_test/wrapper/route.ts',
+    'app/api/studio/session/csrf/route.ts',
+  ]);
+  assert.equal(r.counts.wrapped, 2);
+  assert.equal(r.counts.allowlisted, 2);
+  assert.equal(r.counts.failed, 0);
+});
+
+test('check-routes ROUTE_ALLOWLIST constant', () => {
+  assert.deepEqual(
+    ROUTE_ALLOWLIST.map(({ path, methods }) => ({ path, methods: [...methods] })),
+    [
+      { path: 'app/api/auth/[...nextauth]/route.ts', methods: ['GET', 'POST'] },
+      { path: 'app/api/studio/session/csrf/route.ts', methods: ['GET', 'POST'] },
+    ],
+  );
+  for (const entry of ROUTE_ALLOWLIST) {
+    assert.ok(entry.reason);
+    assert.equal(Object.isFrozen(entry), true);
+    assert.equal(Object.isFrozen(entry.methods), true);
+  }
+  assert.equal(Object.isFrozen(ROUTE_ALLOWLIST), true);
+});
+
+test('check-routes CLI exit 0 from tmp cwd', () => {
+  const r = spawnSync(process.execPath, [checkRoutesScript], { cwd: tmpdir(), encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim(), countsStdoutLine);
+});
+
+const cliFailRoots = [];
+
+test('check-routes CLI exit 1 on tmp studio', () => {
+  const tmpStudio = mkdtempSync(join(tmpdir(), 'chk-routes-cli-'));
+  cliFailRoots.push(tmpStudio);
+  mkdirSync(join(tmpStudio, 'scripts'), { recursive: true });
+  mkdirSync(join(tmpStudio, 'app', 'x'), { recursive: true });
+  copyFileSync(checkRoutesScript, join(tmpStudio, 'scripts', 'check-routes.mjs'));
+  writeFileSync(join(tmpStudio, 'app', 'x', 'route.ts'), 'export async function GET(){}');
+  const req = createRequire(new URL('../scripts/check-routes.mjs', import.meta.url));
+  let dir = dirname(req.resolve('typescript/package.json'));
+  let nodeModulesDir;
+  for (;;) {
+    if (basename(dir) === 'node_modules' && existsSync(join(dir, 'typescript', 'package.json'))) {
+      nodeModulesDir = dir;
+      break;
+    }
+    const parent = dirname(dir);
+    if (parent === dir) {
+      throw new Error('could not find node_modules with typescript for CLI exit 1 test');
+    }
+    dir = parent;
+  }
+  symlinkSync(nodeModulesDir, join(tmpStudio, 'node_modules'));
+  const r = spawnSync(process.execPath, [join(tmpStudio, 'scripts', 'check-routes.mjs')], {
+    cwd: tmpdir(),
+    encoding: 'utf8',
+  });
+  assert.equal(r.status, 1);
+  assert.ok(r.stderr.includes('allowlist file does not exist app/api/auth/[...nextauth]/route.ts'));
+  assert.ok(r.stderr.includes('app/x/route.ts: unwrapped method export GET'));
+});
+
+after(() => {
+  for (const d of roots) rmSync(d, { recursive: true, force: true });
+  for (const d of cliFailRoots) rmSync(d, { recursive: true, force: true });
+});
