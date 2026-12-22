@@ -36,6 +36,9 @@ const AUDIT_LOG_IP_MODEL = /^(auditLog|auditIp)$/;
 const RATE_LIMIT_MODEL = /^rateLimitBucket$/;
 const DB_HANDLE_NAMES = /^(db|tx|client)$/;
 
+// Dynamic import() of stdio modules. esquery regex literals cannot contain "/", so escape it.
+const STDIO_DYNAMIC_SRC = '^((node:)?(console|fs(/promises)?|util|module|process))$';
+
 const STDIO_SYNTAX_SELECTORS = [
   {
     selector: 'VariableDeclarator > MemberExpression[object.name="console"]',
@@ -83,6 +86,10 @@ const STDIO_SYNTAX_SELECTORS = [
   {
     selector:
       'CallExpression[callee.property.name=/^(log|info|warn|error|debug)$/][callee.object.property.name="console"]',
+    message: NO_STDIO_OR_CONSOLE_MESSAGE,
+  },
+  {
+    selector: `ImportExpression[source.value=/${STDIO_DYNAMIC_SRC.replaceAll('/', '\\u002F')}/i]`,
     message: NO_STDIO_OR_CONSOLE_MESSAGE,
   },
 ];
@@ -392,6 +399,9 @@ const AUDIT_RETENTION_GUARDS = [
   ...RAW_SQL_ALL,
 ];
 
+/** capability-handles.ts (J2a): all auditLog/auditIp/rateLimitBucket mutations banned except auditIp.deleteMany. */
+const CAPABILITY_HANDLE_GUARDS = [...AUDIT_RETENTION_GUARDS, ...STDIO_SYNTAX_SELECTORS, ...TYPE_SAFETY_GUARDS];
+
 const SCOPED_NO_RESTRICTED_SYNTAX = [
   ...STDIO_SYNTAX_SELECTORS,
   ...AUDIT_LOG_IP_GUARDS,
@@ -448,6 +458,32 @@ const INTERNALS_MESSAGE =
   'Import Studio db capability and internal modules only from src/server/db/index.ts.';
 const PRISMA_MESSAGE =
   'Import the narrowed StudioDb from src/server/db only; PrismaClient stays inside server/db factories.';
+
+const PRIVILEGED_IMPORT_SRC = `(${PRIVILEGED_DB_SRC})|(${PRISMA_GENERATED_SRC})`;
+const BOUNDARY_MESSAGE =
+  'Dynamic import() needs a literal specifier; Reflect and $parent access is forbidden in Studio source.';
+const DYNAMIC_PRIVILEGED_MESSAGE =
+  'Privileged Studio db internals and generated Prisma must not be imported dynamically.';
+
+/** Syntax that bypasses import bans: non-literal import(), Reflect and $parent (dot, bracket, destructure). */
+const BOUNDARY_GUARDS = [
+  { selector: 'ImportExpression:not([source.type="Literal"])', message: BOUNDARY_MESSAGE },
+  { selector: 'Identifier[name="Reflect"]', message: BOUNDARY_MESSAGE },
+  { selector: 'MemberExpression > Literal.property[value="Reflect"]', message: BOUNDARY_MESSAGE },
+  { selector: 'ObjectPattern > Property[key.value="Reflect"]', message: BOUNDARY_MESSAGE },
+  { selector: 'MemberExpression[property.name="$parent"]', message: BOUNDARY_MESSAGE },
+  { selector: 'MemberExpression > Literal.property[value="$parent"]', message: BOUNDARY_MESSAGE },
+  { selector: 'ObjectPattern > Property[key.name="$parent"]', message: BOUNDARY_MESSAGE },
+  { selector: 'ObjectPattern > Property[key.value="$parent"]', message: BOUNDARY_MESSAGE },
+];
+
+// Literal import() of privileged db internals or generated Prisma, case-insensitive.
+const DYNAMIC_PRIVILEGED_GUARDS = [
+  {
+    selector: `ImportExpression[source.value=/${PRIVILEGED_IMPORT_SRC.replaceAll('/', '\\u002F')}/i]`,
+    message: DYNAMIC_PRIVILEGED_MESSAGE,
+  },
+];
 
 const STDIO_PATHS = [
   'node:console',
@@ -533,7 +569,12 @@ export default tseslint.config(
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
-      'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX],
+      'no-restricted-syntax': [
+        'error',
+        ...SCOPED_NO_RESTRICTED_SYNTAX,
+        ...BOUNDARY_GUARDS,
+        ...DYNAMIC_PRIVILEGED_GUARDS,
+      ],
     },
   },
   {
@@ -541,16 +582,29 @@ export default tseslint.config(
     ignores: AUDIT_WIDE_IGNORES,
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
-      'no-restricted-syntax': ['error', ...AUDIT_WIDE_APP_SRC_GUARDS],
+      'no-restricted-syntax': [
+        'error',
+        ...AUDIT_WIDE_APP_SRC_GUARDS,
+        ...BOUNDARY_GUARDS,
+        ...DYNAMIC_PRIVILEGED_GUARDS,
+      ],
     },
   },
   {
     files: ['src/server/db/**/*.{ts,tsx}'],
-    ignores: [OWNER_LOCK_FILE],
+    ignores: [OWNER_LOCK_FILE, 'src/server/db/capability-handles.ts'],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
-      'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX],
+      'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX, ...BOUNDARY_GUARDS],
+    },
+  },
+  {
+    files: ['src/server/db/capability-handles.ts'],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...CAPABILITY_HANDLE_GUARDS, ...BOUNDARY_GUARDS],
     },
   },
   {
@@ -558,7 +612,12 @@ export default tseslint.config(
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
-      'no-restricted-syntax': ['error', ...STDIO_SYNTAX_SELECTORS, ...STUDIO_DB_MUTATION_GUARDS],
+      'no-restricted-syntax': [
+        'error',
+        ...STDIO_SYNTAX_SELECTORS,
+        ...STUDIO_DB_MUTATION_GUARDS,
+        ...BOUNDARY_GUARDS,
+      ],
     },
   },
   {
@@ -571,6 +630,8 @@ export default tseslint.config(
         ...STDIO_SYNTAX_SELECTORS,
         ...AUDIT_LOG_IP_NO_CREATE,
         ...RAW_SQL_ALL,
+        ...BOUNDARY_GUARDS,
+        ...DYNAMIC_PRIVILEGED_GUARDS,
       ],
     },
   },
@@ -583,6 +644,8 @@ export default tseslint.config(
         'error',
         ...STDIO_SYNTAX_SELECTORS,
         ...AUDIT_RETENTION_GUARDS,
+        ...BOUNDARY_GUARDS,
+        ...DYNAMIC_PRIVILEGED_GUARDS,
       ],
     },
   },
@@ -591,7 +654,12 @@ export default tseslint.config(
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
-      'no-restricted-syntax': ['error', ...RATE_LIMIT_SERVICE_GUARDS],
+      'no-restricted-syntax': [
+        'error',
+        ...RATE_LIMIT_SERVICE_GUARDS,
+        ...BOUNDARY_GUARDS,
+        ...DYNAMIC_PRIVILEGED_GUARDS,
+      ],
     },
   },
   // Import bans: five blocks with disjoint file sets (see importBans).

@@ -1,3 +1,4 @@
+import { AUDIT_IP_DELETE_BATCH_MAX, auditIpCutoff } from './retention-policy.ts';
 import type {
   AuditIpRetentionDb,
   RateLimitMaintenanceDb,
@@ -10,8 +11,24 @@ export function getAuditIpRetentionDb(studio: StudioDb): AuditIpRetentionDb {
   const client = readPrismaClientInStudioDbModule(studio);
   return {
     auditIp: {
-      findMany: client.auditIp.findMany.bind(client.auditIp),
-      deleteMany: client.auditIp.deleteMany.bind(client.auditIp),
+      async findExpired(now, take) {
+        if (!Number.isInteger(take)) throw new Error('take must be an integer');
+        const rows = await client.auditIp.findMany({
+          where: { at: { lt: auditIpCutoff(now) } },
+          select: { auditId: true },
+          take: Math.min(Math.max(take, 1), AUDIT_IP_DELETE_BATCH_MAX),
+          orderBy: { at: 'asc' },
+        });
+        return rows.map((row) => row.auditId);
+      },
+      async deleteExpired(ids, now) {
+        if (ids.length === 0) return 0;
+        if (ids.length > AUDIT_IP_DELETE_BATCH_MAX) throw new Error('too many ids');
+        const result = await client.auditIp.deleteMany({
+          where: { auditId: { in: ids }, at: { lt: auditIpCutoff(now) } },
+        });
+        return result.count;
+      },
     },
   };
 }
