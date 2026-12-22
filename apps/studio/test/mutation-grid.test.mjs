@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 import { applyMutation, classify } from '../scripts/mutation-grid-core.mjs';
@@ -148,16 +149,48 @@ test('spawn: a true kill is KILLED, with git status run at killer import', async
   }
 });
 
-test('spawn: a hanging killer is ERROR at an injected short timeout', async () => {
-  const hang = "import { test } from 'node:test';\ntest('kills', () => new Promise(() => setInterval(() => {}, 1000)));\n";
+async function assertGone(pid) {
+  for (let i = 0; i < 50; i++) {
+    try { process.kill(pid, 0); } catch (err) { if (err.code === 'ESRCH') return; throw err; }
+    await sleep(100);
+  }
+  assert.fail(`process ${pid} survived the timeout`);
+}
+
+test('spawn: a hanging killer is ERROR at an injected timeout and its process group is gone', async () => {
+  const pidFile = join(tempRoot, 'hang.pid');
+  const hang = [
+    "import { writeFileSync } from 'node:fs';",
+    "import { test } from 'node:test';",
+    `writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
+    "test('kills', () => new Promise(() => setInterval(() => {}, 1000)));",
+    '',
+  ].join('\n');
   const sandbox = createSandbox({ source: fixture(hang) });
+  let pid = 0;
   try {
-    const result = await runMutant(sandbox, { ...MUTANT, killers: [SB_KILLER], timeoutMs: 500 });
+    const result = await runMutant(sandbox, { ...MUTANT, killers: [SB_KILLER], timeoutMs: 5000 });
+    pid = Number(readFileSync(pidFile, 'utf8'));
     assert.equal(result.verdict, 'ERROR');
     assert.equal(result.reason, 'timeout, signal or load failure');
+    await assertGone(pid);
   } finally {
     sandbox.cleanup();
+    if (pid) { try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } }
   }
+});
+
+test('createSandbox removes its partial root when setup fails', () => {
+  const setupTmp = mkdtempSync(join(tempRoot, 'setup-tmp-'));
+  const saved = process.env.TMPDIR;
+  process.env.TMPDIR = setupTmp;
+  try {
+    assert.throws(() => createSandbox({ source: join(tempRoot, 'no-such-source') }));
+  } finally {
+    if (saved === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = saved;
+  }
+  assert.deepEqual(readdirSync(setupTmp), []);
 });
 
 test('spawn: a red baseline stops the run; .env is absent from the copy and the sandbox is removed', async () => {
@@ -180,4 +213,15 @@ test('writeGuarded refuses a symlink and never writes through it', () => {
   symlinkSync(outside, join(root, 'apps', 'linked.txt'));
   assert.throws(() => writeGuarded(sandbox, 'apps/linked.txt', 'x'), /non-regular/);
   assert.equal(readFileSync(outside, 'utf8'), 'keep');
+});
+
+test('writeGuarded refuses a regular file reached through a symlinked directory', () => {
+  const root = mkdtempSync(join(tempRoot, 'guard-dir-'));
+  const sandbox = { root, realRoot: realpathSync(root) };
+  const outsideDir = mkdtempSync(join(tempRoot, 'outside-dir-'));
+  mkdirSync(join(root, 'apps'));
+  symlinkSync(outsideDir, join(root, 'apps', 'linkdir'), 'dir');
+  writeFileSync(join(outsideDir, 'victim.txt'), 'keep');
+  assert.throws(() => writeGuarded(sandbox, 'apps/linkdir/victim.txt', 'x'), /outside sandbox/);
+  assert.equal(readFileSync(join(outsideDir, 'victim.txt'), 'utf8'), 'keep');
 });

@@ -19,9 +19,9 @@ function stopAll() {
   for (const child of children) {
     try { process.kill(-child.pid, 'SIGKILL'); } catch { /* group already exited */ }
   }
-  for (const sandbox of [...sandboxes]) sandbox.cleanup();
+  for (const sandbox of [...sandboxes]) { try { sandbox.cleanup(); } catch { /* keep cleaning the others */ } }
 }
-for (const sig of ['SIGINT', 'SIGTERM']) process.once(sig, () => { stopAll(); process.kill(process.pid, sig); });
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => { stopAll(); process.kill(process.pid, sig); });
 
 export function createSandbox({ source = studioRoot } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'mutation-grid-'));
@@ -37,10 +37,15 @@ export function createSandbox({ source = studioRoot } = {}) {
     },
   };
   sandboxes.add(sandbox);
-  mkdirSync(studioDir, { recursive: true });
-  cpSync(source, studioDir, { recursive: true, filter: (p) => !/^(node_modules|\.next)$/.test(basename(p)) && !basename(p).startsWith('.env') });
-  for (const [link, target] of links) symlinkSync(target, link, 'dir');
-  execFileSync('git', ['init', '-q'], { cwd: root, env, stdio: 'ignore' });
+  try {
+    mkdirSync(studioDir, { recursive: true });
+    cpSync(source, studioDir, { recursive: true, filter: (p) => !/^(node_modules|\.next)$/.test(basename(p)) && !basename(p).startsWith('.env') });
+    for (const [link, target] of links) symlinkSync(target, link, 'dir');
+    execFileSync('git', ['init', '-q'], { cwd: root, env, stdio: 'ignore' });
+  } catch (err) {
+    sandbox.cleanup();
+    throw err;
+  }
   return sandbox;
 }
 
@@ -62,6 +67,7 @@ export function runChild(sandbox, files, timeoutMs) {
       timedOut = true;
       try { process.kill(-child.pid, 'SIGKILL'); } catch { /* group already exited */ }
     }, timeoutMs);
+    child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => { out += chunk; });
     child.on('error', () => resolve({ events: [], loadFailed: true }));
     child.on('close', (_code, signal) => {
