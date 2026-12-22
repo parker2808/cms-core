@@ -33,21 +33,37 @@ async function within<T>(p: Promise<T>, label: string, ms = 500): Promise<T> {
 }
 
 const SHORT = 20;
+const TOKEN_BODY = { token: 'tok-1' };
 
-test('prop token: getToken returns it and construction sends no request', () => {
+test('prop token: getToken returns it and ensureToken sends no request', async () => {
   const f = fakeFetch([{ status: 500 }]);
   const t = createStudioCsrfTransport({ initialToken: 'prop', fetch: f.fetch });
   assert.equal(t.getToken(), 'prop');
+  assert.deepEqual(await within(t.ensureToken(), 'prop ensure'), { ok: true });
   assert.equal(f.calls.length, 0);
 });
 
-test('empty or null prop token: getToken is null', () => {
+test('empty or null prop token: getToken is null before bootstrap', () => {
   assert.equal(createStudioCsrfTransport({ initialToken: null, fetch: fakeFetch([]).fetch }).getToken(), null);
   assert.equal(createStudioCsrfTransport({ initialToken: '', fetch: fakeFetch([]).fetch }).getToken(), null);
 });
 
+test('bootstrap GET request init: path, method, credentials, cache, redirect, no CSRF header', async () => {
+  const f = fakeFetch([{ status: 200, body: TOKEN_BODY }]);
+  await within(createStudioCsrfTransport({ initialToken: null, fetch: f.fetch }).ensureToken(), 'init');
+  assert.equal(f.calls.length, 1);
+  const [call] = f.calls;
+  assert.ok(call);
+  assert.equal(call.url, '/api/studio/session/csrf');
+  assert.equal(call.init.method, 'GET');
+  assert.equal(call.init.credentials, 'same-origin');
+  assert.equal(call.init.cache, 'no-store');
+  assert.equal(call.init.redirect, 'error');
+  assert.equal(new Headers(call.init.headers).has('x-studio-csrf'), false);
+});
+
 test('refresh POST request init: method, credentials, cache, redirect, no CSRF header', async () => {
-  const f = fakeFetch([{ status: 200, body: { token: 'tok-1' } }]);
+  const f = fakeFetch([{ status: 200, body: TOKEN_BODY }]);
   const t = createStudioCsrfTransport({ initialToken: null, fetch: f.fetch });
   await within(t.refresh(), 'refresh init');
   const [call] = f.calls;
@@ -58,6 +74,64 @@ test('refresh POST request init: method, credentials, cache, redirect, no CSRF h
   assert.equal(call.init.cache, 'no-store');
   assert.equal(call.init.redirect, 'error');
   assert.equal(new Headers(call.init.headers).has('x-studio-csrf'), false);
+});
+
+test('bootstrap 200 stores the token in memory; a second ensureToken sends nothing', async () => {
+  const f = fakeFetch([{ status: 200, body: TOKEN_BODY }]);
+  const t = createStudioCsrfTransport({ initialToken: null, fetch: f.fetch });
+  assert.deepEqual(await within(t.ensureToken(), 'first'), { ok: true });
+  assert.equal(t.getToken(), 'tok-1');
+  assert.deepEqual(await within(t.ensureToken(), 'second'), { ok: true });
+  assert.equal(f.calls.length, 1);
+});
+
+test('bootstrap is single-flight: concurrent ensureToken calls share one GET', async () => {
+  const f = fakeFetch([{ status: 200, body: TOKEN_BODY }]);
+  const t = createStudioCsrfTransport({ initialToken: null, fetch: f.fetch });
+  const results = await within(Promise.all([t.ensureToken(), t.ensureToken(), t.ensureToken()]), 'concurrent');
+  assert.deepEqual(results, [{ ok: true }, { ok: true }, { ok: true }]);
+  assert.equal(f.calls.length, 1);
+});
+
+test('bootstrap 401 gives session_revoked and stores nothing', async () => {
+  const t = createStudioCsrfTransport({ initialToken: null, fetch: fakeFetch([{ status: 401 }]).fetch });
+  assert.deepEqual(await within(t.ensureToken(), '401'), { ok: false, reason: 'session_revoked' });
+  assert.equal(t.getToken(), null);
+});
+
+test('bootstrap 500 gives unavailable', async () => {
+  const t = createStudioCsrfTransport({ initialToken: null, fetch: fakeFetch([{ status: 500 }]).fetch });
+  assert.deepEqual(await within(t.ensureToken(), '500'), { ok: false, reason: 'unavailable' });
+});
+
+test('bootstrap 200 without a usable token gives invalid_response', async () => {
+  const bodies: unknown[] = [{}, { token: '' }, { token: 7 }, null];
+  for (const body of bodies) {
+    const t = createStudioCsrfTransport({ initialToken: null, fetch: fakeFetch([{ status: 200, body }]).fetch });
+    assert.deepEqual(await within(t.ensureToken(), 'bad body'), { ok: false, reason: 'invalid_response' });
+    assert.equal(t.getToken(), null);
+  }
+});
+
+test('bootstrap 403 CSRF_INVALID falls back to refresh POST and stores its token', async () => {
+  const f = fakeFetch([{ status: 403, body: { error: { code: 'CSRF_INVALID' } } }, { status: 200, body: { token: 'tok-r' } }]);
+  const t = createStudioCsrfTransport({ initialToken: null, fetch: f.fetch });
+  assert.deepEqual(await within(t.ensureToken(), '403 then refresh'), { ok: true });
+  assert.equal(t.getToken(), 'tok-r');
+  assert.deepEqual(f.calls.map((c) => c.init.method), ['GET', 'POST']);
+});
+
+test('bootstrap 403 CSRF_INVALID then refresh 401 gives session_revoked', async () => {
+  const f = fakeFetch([{ status: 403, body: { error: { code: 'CSRF_INVALID' } } }, { status: 401 }]);
+  const t = createStudioCsrfTransport({ initialToken: null, fetch: f.fetch });
+  assert.deepEqual(await within(t.ensureToken(), '403 then 401'), { ok: false, reason: 'session_revoked' });
+});
+
+test('bootstrap 403 with another error code gives unavailable and no refresh', async () => {
+  const f = fakeFetch([{ status: 403, body: { error: { code: 'FORBIDDEN' } } }]);
+  const t = createStudioCsrfTransport({ initialToken: null, fetch: f.fetch });
+  assert.deepEqual(await within(t.ensureToken(), '403 other'), { ok: false, reason: 'unavailable' });
+  assert.equal(f.calls.length, 1);
 });
 
 test('refresh 200 stores the new token; refresh 401 is session_revoked', async () => {
@@ -80,17 +154,37 @@ test('refresh 500 gives unavailable and keeps the old token', async () => {
   assert.equal(t.getToken(), 'old');
 });
 
+test('network rejection during refresh gives unavailable and is not retried', async () => {
+  const f = fakeFetch(['reject']);
+  const t = createStudioCsrfTransport({ initialToken: 'old', fetch: f.fetch });
+  assert.deepEqual(await within(t.refresh(), 'reject'), { ok: false, reason: 'unavailable' });
+  assert.equal(f.calls.length, 1);
+});
+
 test('refresh 200 with a malformed body gives invalid_response and keeps the old token', async () => {
   const t = createStudioCsrfTransport({ initialToken: 'old', fetch: fakeFetch([{ status: 200, body: { token: '' } }]).fetch });
   assert.deepEqual(await within(t.refresh(), 'bad refresh'), { ok: false, reason: 'invalid_response' });
   assert.equal(t.getToken(), 'old');
 });
 
-test('network rejection during refresh gives unavailable and is not retried', async () => {
+test('network rejection during bootstrap gives unavailable and is not retried', async () => {
   const f = fakeFetch(['reject']);
-  const t = createStudioCsrfTransport({ initialToken: 'old', fetch: f.fetch });
-  assert.deepEqual(await within(t.refresh(), 'reject'), { ok: false, reason: 'unavailable' });
+  const t = createStudioCsrfTransport({ initialToken: null, fetch: f.fetch });
+  assert.deepEqual(await within(t.ensureToken(), 'reject'), { ok: false, reason: 'unavailable' });
   assert.equal(f.calls.length, 1);
+});
+
+test('hung bootstrap headers time out to unavailable', async () => {
+  const f = fakeFetch(['hang-headers']);
+  const t = createStudioCsrfTransport({ initialToken: null, fetch: f.fetch, timeoutMs: SHORT });
+  assert.deepEqual(await within(t.ensureToken(), 'hung bootstrap'), { ok: false, reason: 'unavailable' });
+  assert.equal(t.getToken(), null);
+});
+
+test('hung bootstrap body read times out to unavailable and stores nothing', async () => {
+  const t = createStudioCsrfTransport({ initialToken: null, fetch: fakeFetch(['hang-body']).fetch, timeoutMs: SHORT });
+  assert.deepEqual(await within(t.ensureToken(), 'hung bootstrap body'), { ok: false, reason: 'unavailable' });
+  assert.equal(t.getToken(), null);
 });
 
 test('hung refresh headers time out, concurrent waiters settle, and a later refresh recovers', async () => {

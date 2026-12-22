@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 22 Dec 2026 (S2f2b F2a-1b): `ensureToken` in the Studio client CSRF transport (`src/client/studio-csrf-transport.ts`): one shared bootstrap GET with the same credentials and 10 s deadline; 200 stores the token, 403 `CSRF_INVALID` falls back to refresh, 401 is `session_revoked`, other statuses give `unavailable`, and a 200 without a usable token gives `invalid_response`; it never rejects. No `apiFetch`, `runAction` or provider yet (F2a-2, F2b), and no real-browser test.
 - 22 Dec 2026 (S2f2b F2a-1): Studio client CSRF token transport (`src/client/studio-csrf-transport.ts`): memory-only token store and single-flight refresh POST with a 10 s default deadline covering headers and body; no bootstrap GET (F2a-1b), `apiFetch` (F2a-2), `runAction` or provider yet (F2b), and no real-browser test.
 - 22 Dec 2026 (S2f2b H1): CSRF bootstrap GET (`/api/studio/session/csrf`) accepts a request with no Origin header only when `Sec-Fetch-Site` is exactly `same-origin`; POST still requires Origin. Branch not merged; real browser behaviour not tested.
 - 17 Dec 2026 (S2f2b F1 redo): Rewrite F1 node test contract (`settle` helper, 48 rows, design-owned 97-mutant harness); runtime unchanged vs ecc62c4.
