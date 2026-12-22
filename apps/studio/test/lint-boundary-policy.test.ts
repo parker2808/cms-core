@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { after, test } from 'node:test';
+
+import {
+  createSandboxLinter,
+  createStudioLintSandbox,
+  studioRoot,
+} from './auth-temp-sandbox.ts';
+
+const imp = (s: string) => `import { x } from '${s}';\nx();\n`;
+
+const PROBES = {
+  wide: 'src/server/structured-log/p.ts',
+  app: 'app/api/studio/p/route.ts',
+  http: 'src/server/http/p.ts',
+  auth: 'src/server/auth/p.ts',
+  appAuth: 'app/api/auth/p/route.ts',
+  audit: 'src/server/audit/p.ts',
+  ratelimit: 'src/server/ratelimit/p.ts',
+  db: 'src/server/db/p.ts',
+  test: 'test/p.ts',
+  auditRetention: 'src/server/audit/audit-ip-retention.ts',
+  rateLimitBucket: 'src/server/ratelimit/rate-limit-bucket.ts',
+} as const;
+
+type Probe = keyof typeof PROBES;
+
+const NON_DB_SCOPES: Probe[] = ['wide', 'app', 'http', 'auth', 'appAuth', 'audit', 'ratelimit'];
+const STDIO_SCOPES: Probe[] = ['http', 'auth', 'appAuth', 'audit', 'ratelimit', 'db', 'auditRetention', 'rateLimitBucket'];
+const AUTHJS_SCOPES: Probe[] = ['wide', 'app', 'http', 'appAuth', 'audit', 'ratelimit'];
+
+const PRISMA_MSG = /PrismaClient stays inside server\/db factories/;
+const INTERNALS_MSG = /Import Studio db capability and internal modules only/;
+const STDIO_MSG = /must not use console or direct process stdio/;
+const AUTHJS_MSG = /Import Auth\.js only via src\/server\/auth/;
+
+type Case = { id: string; probes: Probe[]; source: string; rule: RegExp };
+
+const red: Case[] = [];
+const green: Case[] = [];
+
+// F3/F5: privileged db internals via static import or re-export, every non-db scope.
+for (const spec of [
+  '../db/capability-handles.ts',
+  '../db/wrap-studio-db',
+  './db/studio-db-internal.ts',
+  '../db/remove-member-rows.ts',
+  '../db/testing/integration-handles.ts',
+  '../db/wrap-studio-db.js',
+  '@/server/db/capability-handles',
+]) {
+  red.push({ id: `internals ${spec}`, probes: NON_DB_SCOPES, source: imp(spec), rule: INTERNALS_MSG });
+}
+red.push({ id: 're-export internals', probes: NON_DB_SCOPES, source: "export * from '../db/wrap-studio-db.js';\n", rule: INTERNALS_MSG });
+
+// F1/F2: generated Prisma in every scope that should ban it.
+red.push({ id: 'generated prisma', probes: NON_DB_SCOPES, source: imp('../../generated/prisma/client.ts'), rule: PRISMA_MSG });
+red.push({ id: 'import type generated prisma', probes: NON_DB_SCOPES, source: "import type { X } from '../../generated/prisma/client.ts';\nexport type Y = X;\n", rule: PRISMA_MSG });
+red.push({ id: 'test generated prisma', probes: ['test'], source: imp('../src/generated/prisma/client.ts'), rule: PRISMA_MSG });
+red.push({ id: 'test import of test helper from src', probes: NON_DB_SCOPES, source: imp('../../test/x.ts'), rule: /Production source must not import from test/ });
+
+// F1/P3: stdio path bans, including node:fs/promises, node:module and bare process.
+for (const probe of STDIO_SCOPES) {
+  for (const name of ['node:fs', 'node:fs/promises', 'node:module', 'process', 'util']) {
+    red.push({ id: `stdio ${name}`, probes: [probe], source: imp(name), rule: STDIO_MSG });
+  }
+}
+
+// F1/F2: Auth.js outside src/server/auth.
+red.push({ id: 'next-auth', probes: AUTHJS_SCOPES, source: imp('next-auth'), rule: AUTHJS_MSG });
+
+// Green: legitimate imports must lint clean.
+green.push({ id: 'http db singleton', probes: ['http'], source: imp('../db/studio-db-singleton.ts'), rule: /./ });
+green.push({ id: 'http db index', probes: ['http'], source: imp('../db/index.ts'), rule: /./ });
+green.push({ id: 'http ratelimit bucket', probes: ['http'], source: imp('../ratelimit/rate-limit-bucket.ts'), rule: /./ });
+green.push({ id: 'http auth policy', probes: ['http'], source: imp('../auth/policy.ts'), rule: /./ });
+green.push({ id: 'auth next-auth', probes: ['auth'], source: imp('next-auth'), rule: /./ });
+green.push({ id: 'auth next-auth/providers/github', probes: ['auth'], source: imp('next-auth/providers/github'), rule: /./ });
+green.push({ id: 'auth @auth/core', probes: ['auth'], source: imp('@auth/core'), rule: /./ });
+green.push({ id: 'auth db index', probes: ['auth'], source: imp('../db/index.ts'), rule: /./ });
+green.push({ id: 'auth node:crypto', probes: ['auth'], source: imp('node:crypto'), rule: /./ });
+green.push({ id: 'app db singleton', probes: ['app'], source: imp('../../../../../src/server/db/studio-db-singleton.ts'), rule: /./ });
+green.push({ id: 'wide blocks subpath', probes: ['wide'], source: imp('@parker2808/cms-core/blocks'), rule: /./ });
+green.push({ id: 'db generated client', probes: ['db'], source: imp('../../generated/prisma/client.ts'), rule: /./ });
+green.push({ id: 'db adapter', probes: ['db'], source: imp('@prisma/adapter-mariadb'), rule: /./ });
+green.push({ id: 'test may import internals', probes: ['test'], source: imp('../src/server/db/capability-handles.ts'), rule: /./ });
+
+const sandbox = createStudioLintSandbox();
+after(() => sandbox.cleanup());
+const linter = await createSandboxLinter(sandbox);
+
+for (const c of red) {
+  for (const probe of c.probes) {
+    test(`red: ${c.id} @ ${probe}`, async () => {
+      const result = await linter.lintText(c.source, PROBES[probe]);
+      assert.notEqual(result.status, 0, `expected lint error\n${result.output}`);
+      assert.match(result.output, /no-restricted-imports/);
+      assert.match(result.output, c.rule);
+    });
+  }
+}
+
+for (const c of green) {
+  for (const probe of c.probes) {
+    test(`green: ${c.id} @ ${probe}`, async () => {
+      const result = await linter.lintText(c.source, PROBES[probe]);
+      assert.equal(result.status, 0, `expected clean lint\n${result.output}`);
+    });
+  }
+}
+
+function listSources(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const abs = join(dir, entry.name);
+    if (entry.isDirectory()) listSources(abs, out);
+    else if (/\.tsx?$/.test(entry.name)) out.push(abs);
+  }
+  return out;
+}
+
+test('real app and src sources lint clean in the sandbox', async () => {
+  const files = [...listSources(join(studioRoot, 'app')), ...listSources(join(studioRoot, 'src'))];
+  assert.ok(files.length > 0, 'expected real source files');
+  for (const abs of files) {
+    const rel = relative(studioRoot, abs);
+    if (rel.startsWith('src/generated/')) continue;
+    const result = await linter.lintText(readFileSync(abs, 'utf8'), rel);
+    assert.equal(result.status, 0, `${rel}\n${result.output}`);
+  }
+});
+
+// Load-bearing proof: each mutant weakens one import ban in a fresh sandbox config.
+// The probe is red on the real config (above) and must lint clean on the mutant.
+type Mutant = { id: string; from: string; to: string; probe: Probe; source: string };
+
+const MUTANTS: Mutant[] = [
+  { id: 'http stdio off (F1)', from: 'rules: importBans({ stdio: true, authjs: true, prisma: true, internals: true }),', to: 'rules: importBans({ authjs: true, prisma: true, internals: true }),', probe: 'http', source: imp('node:fs') },
+  { id: 'wide prisma off (F2)', from: 'rules: importBans({ authjs: true, prisma: true, internals: true }),', to: 'rules: importBans({ authjs: true, internals: true }),', probe: 'app', source: imp('../../generated/prisma/client.ts') },
+  { id: 'test prisma off', from: 'rules: importBans({ prisma: true }),', to: 'rules: importBans({}),', probe: 'test', source: imp('../src/generated/prisma/client.ts') },
+  { id: 'wide internals off', from: 'rules: importBans({ authjs: true, prisma: true, internals: true }),', to: 'rules: importBans({ authjs: true, prisma: true }),', probe: 'app', source: imp('../db/capability-handles.ts') },
+  { id: 'wide authjs off (F2 auth)', from: 'rules: importBans({ authjs: true, prisma: true, internals: true }),', to: 'rules: importBans({ prisma: true, internals: true }),', probe: 'app', source: imp('next-auth') },
+  { id: 'authsession authjs off (F4)', from: 'rules: importBans({ stdio: true, authjs: true, prisma: true, internals: true }),', to: 'rules: importBans({ stdio: true, prisma: true, internals: true }),', probe: 'http', source: imp('next-auth') },
+  { id: 'auth internals off (F4)', from: 'rules: importBans({ stdio: true, prisma: true, internals: true }),', to: 'rules: importBans({ stdio: true, prisma: true }),', probe: 'auth', source: imp('../db/capability-handles.ts') },
+  { id: 'node:fs/promises path (P3)', from: "  'node:fs/promises',\n  'fs/promises',\n", to: '', probe: 'http', source: imp('node:fs/promises') },
+  { id: 'static privileged DB regex (F3/F5)', from: "const PRIVILEGED_DB_SRC =\n  '(^|/)db/((capability-handles|wrap-studio-db|studio-db-internal|remove-member-rows)([.](ts|tsx|js|mjs))?$|testing(/|$))';", to: "const PRIVILEGED_DB_SRC =\n  '(?!)';", probe: 'http', source: imp('../db/capability-handles.ts') },
+  { id: 'prisma generated regex (F1)', from: "const PRISMA_GENERATED_SRC = '(^|/)generated/prisma(/|$)';", to: "const PRISMA_GENERATED_SRC = '(?!)';", probe: 'app', source: imp('../../generated/prisma/client.ts') },
+];
+
+for (const m of MUTANTS) {
+  test(`mutant: ${m.id} turns probe ${m.probe} green`, async () => {
+    const mutSandbox = createStudioLintSandbox();
+    try {
+      const cfg = join(mutSandbox.studioDir, 'eslint.config.mjs');
+      const orig = readFileSync(cfg, 'utf8');
+      assert.equal(orig.split(m.from).length, 2, `mutation text must occur exactly once: ${m.id}`);
+      writeFileSync(cfg, orig.replace(m.from, m.to));
+      const mutLinter = await createSandboxLinter(mutSandbox);
+      const result = await mutLinter.lintText(m.source, PROBES[m.probe]);
+      assert.equal(result.status, 0, `mutant should lint clean\n${result.output}`);
+    } finally {
+      mutSandbox.cleanup();
+    }
+  });
+}

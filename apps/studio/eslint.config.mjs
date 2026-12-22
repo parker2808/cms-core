@@ -437,21 +437,57 @@ const SCOPED_STDIO_RULES = {
       message: NO_STDIO_OR_CONSOLE_MESSAGE,
     },
   ],
-  'no-restricted-imports': [
-    'error',
-    {
-      paths: [
-        { name: 'node:console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-        { name: 'console', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-        { name: 'node:process', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-        { name: 'node:fs', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-        { name: 'fs', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-        { name: 'node:util', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-        { name: 'util', message: NO_STDIO_OR_CONSOLE_MESSAGE },
-      ],
-    },
-  ],
 };
+
+const PRIVILEGED_DB_SRC =
+  '(^|/)db/((capability-handles|wrap-studio-db|studio-db-internal|remove-member-rows)([.](ts|tsx|js|mjs))?$|testing(/|$))';
+const PRISMA_GENERATED_SRC = '(^|/)generated/prisma(/|$)';
+
+const AUTHJS_MESSAGE = 'Import Auth.js only via src/server/auth (ADR-13).';
+const INTERNALS_MESSAGE =
+  'Import Studio db capability and internal modules only from src/server/db/index.ts.';
+const PRISMA_MESSAGE =
+  'Import the narrowed StudioDb from src/server/db only; PrismaClient stays inside server/db factories.';
+
+const STDIO_PATHS = [
+  'node:console',
+  'console',
+  'node:process',
+  'process',
+  'node:fs',
+  'fs',
+  'node:fs/promises',
+  'fs/promises',
+  'node:util',
+  'util',
+  'node:module',
+  'module',
+].map((name) => ({ name, message: NO_STDIO_OR_CONSOLE_MESSAGE }));
+
+const AUTHJS_PATHS = [
+  { name: 'next-auth', message: AUTHJS_MESSAGE },
+  { name: '@auth/core', message: AUTHJS_MESSAGE },
+];
+
+/** Sole producer of no-restricted-imports: each flag adds one ban family. */
+function importBans({ stdio = false, authjs = false, prisma = false, internals = false }) {
+  const paths = [];
+  const patterns = [];
+  if (stdio) paths.push(...STDIO_PATHS);
+  if (authjs) {
+    paths.push(...AUTHJS_PATHS);
+    patterns.push({ group: ['next-auth/*', '@auth/*'], message: AUTHJS_MESSAGE });
+  }
+  if (prisma) patterns.push({ regex: PRISMA_GENERATED_SRC, message: PRISMA_MESSAGE });
+  if (internals) {
+    patterns.push({ regex: PRIVILEGED_DB_SRC, message: INTERNALS_MESSAGE });
+    patterns.push({
+      group: ['**/test/**', '../test/**', '../../test/**'],
+      message: 'Production source must not import from test.',
+    });
+  }
+  return { 'no-restricted-imports': ['error', { paths, patterns }] };
+}
 
 /** Rate limit service may upsert/deleteMany RateLimitBucket only. */
 const RATE_LIMIT_SERVICE_GUARDS = [
@@ -464,21 +500,6 @@ const RATE_LIMIT_SERVICE_GUARDS = [
   ...RAW_SQL_ALL,
   ...STDIO_SYNTAX_SELECTORS,
 ];
-
-const PRISMA_GENERATED_IMPORT_RULE = {
-  'no-restricted-imports': [
-    'error',
-    {
-      patterns: [
-        {
-          group: ['**/generated/prisma/**', '**/generated/prisma/*'],
-          message:
-            'Import the narrowed StudioDb from src/server/db only; PrismaClient stays inside server/db factories.',
-        },
-      ],
-    },
-  ],
-};
 
 export default tseslint.config(
   {
@@ -512,6 +533,7 @@ export default tseslint.config(
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
+      ...importBans({ stdio: true }),
       'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX],
     },
   },
@@ -529,6 +551,7 @@ export default tseslint.config(
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
+      ...importBans({ stdio: true }),
       'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX],
     },
   },
@@ -537,6 +560,7 @@ export default tseslint.config(
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
+      ...importBans({ stdio: true }),
       'no-restricted-syntax': ['error', ...STDIO_SYNTAX_SELECTORS, ...STUDIO_DB_MUTATION_GUARDS],
     },
   },
@@ -545,6 +569,7 @@ export default tseslint.config(
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
+      ...importBans({ stdio: true }),
       'no-restricted-syntax': [
         'error',
         ...STDIO_SYNTAX_SELECTORS,
@@ -558,6 +583,7 @@ export default tseslint.config(
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
+      ...importBans({ stdio: true }),
       'no-restricted-syntax': [
         'error',
         ...STDIO_SYNTAX_SELECTORS,
@@ -570,63 +596,32 @@ export default tseslint.config(
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
+      ...importBans({ stdio: true }),
       'no-restricted-syntax': ['error', ...RATE_LIMIT_SERVICE_GUARDS],
     },
   },
+  // Import bans: five blocks with disjoint file sets (see importBans).
   {
-    files: ['app/**/*.{ts,tsx}', 'src/**/*.{ts,tsx}', 'test/**/*.{ts,tsx}'],
-    ignores: [
-      'src/server/db/**',
-      'src/generated/**',
-      'src/server/auth/**',
-      'app/api/auth/**',
-      'src/server/audit/**',
-      'src/server/ratelimit/**',
-    ],
-    rules: PRISMA_GENERATED_IMPORT_RULE,
+    files: ['test/**/*.{ts,tsx}'],
+    rules: importBans({ prisma: true }),
   },
   {
     files: ['app/**/*.{ts,tsx}', 'src/**/*.{ts,tsx}'],
-    ignores: [
-      'src/server/auth/**',
-      'app/api/auth/**',
-      ...AUTH_SESSION_SCOPE,
-      'src/server/db/**',
+    ignores: [...AUTH_SESSION_SCOPE, 'src/generated/**', 'src/server/db/**'],
+    rules: importBans({ authjs: true, prisma: true, internals: true }),
+  },
+  {
+    files: [
+      'app/api/auth/**/*.{ts,tsx}',
+      'src/server/http/**/*.{ts,tsx}',
+      'src/server/audit/**/*.{ts,tsx}',
+      'src/server/ratelimit/**/*.{ts,tsx}',
     ],
-    rules: {
-      'no-restricted-imports': [
-        'error',
-        {
-          paths: [
-            { name: 'next-auth', message: 'Import Auth.js only via src/server/auth (ADR-13).' },
-            { name: '@auth/core', message: 'Import Auth.js only via src/server/auth (ADR-13).' },
-          ],
-          patterns: [
-            {
-              group: ['next-auth/*', '@auth/*'],
-              message: 'Import Auth.js only via src/server/auth (ADR-13).',
-            },
-            {
-              group: [
-                '**/server/db/capability-handles',
-                '**/server/db/capability-handles.ts',
-                '**/server/db/wrap-studio-db',
-                '**/server/db/wrap-studio-db.ts',
-                '**/server/db/studio-db-internal',
-                '**/server/db/studio-db-internal.ts',
-                '**/server/db/testing/**',
-              ],
-              message:
-                'Import Studio db capability and internal modules only from src/server/db/index.ts.',
-            },
-            {
-              group: ['**/test/**', '../test/**', '../../test/**'],
-              message: 'Production source must not import from test.',
-            },
-          ],
-        },
-      ],
-    },
+    rules: importBans({ stdio: true, authjs: true, prisma: true, internals: true }),
+  },
+  {
+    files: ['src/server/auth/**/*.{ts,tsx}'],
+    rules: importBans({ stdio: true, prisma: true, internals: true }),
   },
   {
     files: ['scripts/**/*.mjs'],
