@@ -13,6 +13,7 @@ import {
   formatCsrfSetCookie,
   readCsrfCookieFromRequest,
 } from './csrf-cookie.ts';
+import { consumeCsrfRefreshSlot } from './csrf-rate-limit.ts';
 import { checkStudioCsrfRouteOrigin } from './origin-check.ts';
 import { loadStudioSessionForRequest } from './studio-api-session.ts';
 import type { StudioIncomingRequest } from './studio-request.ts';
@@ -76,6 +77,10 @@ export async function buildCsrfIssueResponse(
       return studioErrorResponse('CSRF_INVALID', 403, { authenticated: true });
     }
   }
+
+  const allowed = await consumeCsrfRefreshSlot(deps.db, session.actor.memberId, deps.now).catch(() => null);
+  if (allowed === null) return studioErrorResponse('UNAVAILABLE', 503, { authenticated: true });
+  if (!allowed) return studioErrorResponse('RATE_LIMITED', 429, { authenticated: true });
 
   let issued;
   try {
