@@ -77,7 +77,10 @@ export type AuditIpRetentionDb = {
 };
 
 export type RateLimitMaintenanceDb = {
-  rateLimitBucket: PickOps<'rateLimitBucket', 'findMany' | 'deleteMany'>;
+  rateLimitBucket: {
+    findExpired: (now: Date, take: number) => Promise<string[]>;
+    deleteExpired: (keys: string[], now: Date) => Promise<number>;
+  };
 };
 
 export type RateLimitServiceDb = {
