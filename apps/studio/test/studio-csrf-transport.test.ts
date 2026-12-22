@@ -104,6 +104,21 @@ test('bootstrap 500 gives unavailable', async () => {
   assert.deepEqual(await within(t.ensureToken(), '500'), { ok: false, reason: 'unavailable' });
 });
 
+test('bootstrap 500 with a CSRF_INVALID body gives unavailable and no refresh POST', async () => {
+  const f = fakeFetch([{ status: 500, body: { error: { code: 'CSRF_INVALID' } } }]);
+  const t = createStudioCsrfTransport({ initialToken: null, fetch: f.fetch });
+  assert.deepEqual(await within(t.ensureToken(), '500 csrf body'), { ok: false, reason: 'unavailable' });
+  assert.deepEqual(f.calls.map((c) => c.init.method), ['GET']);
+});
+
+test('a failed bootstrap is cleared: the next ensureToken sends a new GET', async () => {
+  const f = fakeFetch([{ status: 500 }, { status: 200, body: TOKEN_BODY }]);
+  const t = createStudioCsrfTransport({ initialToken: null, fetch: f.fetch });
+  assert.deepEqual(await within(t.ensureToken(), 'fail'), { ok: false, reason: 'unavailable' });
+  assert.deepEqual(await within(t.ensureToken(), 'retry'), { ok: true });
+  assert.equal(f.calls.length, 2);
+});
+
 test('bootstrap 200 without a usable token gives invalid_response', async () => {
   const bodies: unknown[] = [{}, { token: '' }, { token: 7 }, null];
   for (const body of bodies) {
@@ -178,6 +193,7 @@ test('hung bootstrap headers time out to unavailable', async () => {
   const f = fakeFetch(['hang-headers']);
   const t = createStudioCsrfTransport({ initialToken: null, fetch: f.fetch, timeoutMs: SHORT });
   assert.deepEqual(await within(t.ensureToken(), 'hung bootstrap'), { ok: false, reason: 'unavailable' });
+  assert.equal(f.calls[0]?.init.signal?.aborted, true);
   assert.equal(t.getToken(), null);
 });
 
