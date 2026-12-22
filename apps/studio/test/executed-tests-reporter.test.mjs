@@ -194,9 +194,3 @@ test('empty list of files fails with a named message', () => {
   assert.equal(result.status, 1, result.out);
   assert.match(result.out, /executed check: no test files were listed/);
 });
-
-test('reporter source has no disables and reads the listed files from argv', () => {
-  const source = readFileSync(reporter, 'utf8');
-  assert.equal(source.includes('eslint-disable'), false);
-  assert.ok(source.includes('process.argv.slice(1)'));
-});

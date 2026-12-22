@@ -65,13 +65,40 @@ red.push({ id: 'test import of test helper from src', probes: NON_DB_SCOPES, sou
 
 // F1/P3: stdio path bans, including node:fs/promises, node:module and bare process.
 for (const probe of STDIO_SCOPES) {
-  for (const name of ['node:fs', 'node:fs/promises', 'node:module', 'process', 'util']) {
+  for (const name of ['node:fs', 'node:fs/promises', 'fs/promises', 'node:module', 'module', 'process', 'util']) {
     red.push({ id: `stdio ${name}`, probes: [probe], source: imp(name), rule: STDIO_MSG });
   }
 }
 
 // F1/F2: Auth.js outside src/server/auth.
 red.push({ id: 'next-auth', probes: AUTHJS_SCOPES, source: imp('next-auth'), rule: AUTHJS_MSG });
+
+// I-b (F6-F8): syntax guards, asserted as no-restricted-syntax. Every src scope and special file.
+const dyn = (s: string) => `export const f = () => import(${s});\n`;
+const SRC_SCOPES: Probe[] = [...NON_DB_SCOPES, 'db', 'auditRetention', 'rateLimitBucket', 'auditRepository', 'ownerLock'];
+const DYN_PRIV_SCOPES: Probe[] = [...NON_DB_SCOPES, 'auditRetention', 'rateLimitBucket', 'auditRepository'];
+const BOUNDARY_MSG = /Dynamic import\(\) needs a literal specifier; Reflect and \$parent access/;
+const DYN_PRIV_MSG = /must not be imported dynamically/;
+const syntaxRed: Case[] = [
+  { id: 'template import()', probes: SRC_SCOPES, source: dyn('`../db/${n}.ts`'), rule: BOUNDARY_MSG },
+  { id: 'template import() no substitution', probes: SRC_SCOPES, source: dyn('`x`'), rule: BOUNDARY_MSG },
+  { id: 'Reflect bracket get', probes: SRC_SCOPES, source: "export const g = Reflect['get'];\n", rule: BOUNDARY_MSG },
+  { id: 'Reflect destructure', probes: SRC_SCOPES, source: 'export const { get } = Reflect;\n', rule: BOUNDARY_MSG },
+  { id: 'globalThis Reflect string key', probes: SRC_SCOPES, source: "export const r = globalThis['Reflect'];\n", rule: BOUNDARY_MSG },
+  { id: 'Reflect quoted destructure key', probes: SRC_SCOPES, source: "export const { 'Reflect': r } = globalThis;\n", rule: BOUNDARY_MSG },
+  { id: '$parent member', probes: SRC_SCOPES, source: 'export const f = (t: { $parent: unknown }) => t.$parent;\n', rule: BOUNDARY_MSG },
+  { id: '$parent bracket', probes: SRC_SCOPES, source: "export const f = (t: { $parent: unknown }) => t['$parent'];\n", rule: BOUNDARY_MSG },
+  { id: '$parent destructure', probes: SRC_SCOPES, source: 'export const f = ({ $parent: p }: { $parent: unknown }) => p;\n', rule: BOUNDARY_MSG },
+  { id: '$parent quoted destructure key', probes: SRC_SCOPES, source: "export const f = ({ '$parent': p }: { $parent: unknown }) => p;\n", rule: BOUNDARY_MSG },
+  { id: 'dynamic privileged db', probes: DYN_PRIV_SCOPES, source: dyn("'../db/capability-handles.ts'"), rule: DYN_PRIV_MSG },
+  { id: 'dynamic privileged db uppercase', probes: DYN_PRIV_SCOPES, source: dyn("'../DB/Capability-Handles.TS'"), rule: DYN_PRIV_MSG },
+  { id: 'dynamic generated prisma', probes: DYN_PRIV_SCOPES, source: dyn("'../../generated/prisma/client.ts'"), rule: DYN_PRIV_MSG },
+  { id: 'dynamic stdio node:fs', probes: STDIO_SCOPES, source: dyn("'node:fs'"), rule: STDIO_MSG },
+  { id: 'dynamic stdio node:fs/promises', probes: STDIO_SCOPES, source: dyn("'node:fs/promises'"), rule: STDIO_MSG },
+  { id: 'dynamic stdio node:module', probes: STDIO_SCOPES, source: dyn("'node:module'"), rule: STDIO_MSG },
+  { id: 'dynamic stdio process', probes: STDIO_SCOPES, source: dyn("'process'"), rule: STDIO_MSG },
+  { id: 'dynamic stdio uppercase', probes: STDIO_SCOPES, source: dyn("'NODE:FS'"), rule: STDIO_MSG },
+];
 
 // Green: legitimate imports must lint clean.
 green.push({ id: 'http db singleton', probes: ['http'], source: imp('../db/studio-db-singleton.ts'), rule: /./ });
@@ -88,6 +115,20 @@ green.push({ id: 'wide blocks subpath', probes: ['wide'], source: imp('@parker28
 green.push({ id: 'db generated client', probes: ['db'], source: imp('../../generated/prisma/client.ts'), rule: /./ });
 green.push({ id: 'db adapter', probes: ['db'], source: imp('@prisma/adapter-mariadb'), rule: /./ });
 green.push({ id: 'test may import internals', probes: ['test'], source: imp('../src/server/db/capability-handles.ts'), rule: /./ });
+// I-b pins: literal and type-level import() and Reflect-free code stay clean where legitimate.
+green.push({ id: 'http next/headers dynamic', probes: ['http'], source: dyn("'next/headers'"), rule: /./ });
+for (const spec of ['next-auth/adapters', 'next-auth/providers/github', '@auth/core/types', '../db/index.ts', '../audit/audit-repository.ts', '../http/csrf-cookie.ts', '../structured-log.ts', 'node:crypto']) {
+  green.push({ id: `auth ${spec}`, probes: ['auth'], source: imp(spec), rule: /./ });
+}
+green.push({ id: 'auth type-level import()', probes: ['auth'], source: "export type A = import('../db/index.ts').StudioDb;\n", rule: /./ });
+green.push({ id: 'app db singleton relative', probes: ['app'], source: imp('../../../../../src/server/db/studio-db-singleton.ts'), rule: /./ });
+green.push({ id: 'app auth index', probes: ['app'], source: imp('../../../../src/server/auth/index.ts'), rule: /./ });
+for (const spec of ['./capability-handles.ts', './remove-member-rows.ts', '../wrap-studio-db.ts']) {
+  green.push({ id: `db ${spec}`, probes: ['db'], source: imp(spec), rule: /./ });
+}
+green.push({ id: 'wide blocks/tree subpaths', probes: ['wide'], source: imp('@parker2808/cms-core/tree'), rule: /./ });
+green.push({ id: 'test Reflect.ownKeys', probes: ['test'], source: 'export const g = Reflect.ownKeys({});\n', rule: /./ });
+green.push({ id: 'test template import()', probes: ['test'], source: dyn('`x`'), rule: /./ });
 
 const sandbox = createStudioLintSandbox();
 after(() => sandbox.cleanup());
@@ -99,6 +140,17 @@ for (const c of red) {
       const result = await linter.lintText(c.source, PROBES[probe]);
       assert.notEqual(result.status, 0, `expected lint error\n${result.output}`);
       assert.match(result.output, /no-restricted-imports/);
+      assert.match(result.output, c.rule);
+    });
+  }
+}
+
+for (const c of syntaxRed) {
+  for (const probe of c.probes) {
+    test(`red syntax: ${c.id} @ ${probe}`, async () => {
+      const result = await linter.lintText(c.source, PROBES[probe]);
+      assert.notEqual(result.status, 0, `expected lint error\n${result.output}`);
+      assert.match(result.output, /no-restricted-syntax/);
       assert.match(result.output, c.rule);
     });
   }
@@ -148,6 +200,25 @@ const MUTANTS: Mutant[] = [
   { id: 'node:fs/promises path (P3)', from: "  'node:fs/promises',\n  'fs/promises',\n", to: '', probe: 'http', source: imp('node:fs/promises') },
   { id: 'static privileged DB regex (F3/F5)', from: "const PRIVILEGED_DB_SRC =\n  '(^|/)db/((capability-handles|wrap-studio-db|studio-db-internal|remove-member-rows)([.](ts|tsx|js|mjs))?$|testing(/|$))';", to: "const PRIVILEGED_DB_SRC =\n  '(?!)';", probe: 'http', source: imp('../db/capability-handles.ts') },
   { id: 'prisma generated regex (F1)', from: "const PRISMA_GENERATED_SRC = '(^|/)generated/prisma(/|$)';", to: "const PRISMA_GENERATED_SRC = '(?!)';", probe: 'app', source: imp('../../generated/prisma/client.ts') },
+  // I-b: remove each BOUNDARY_GUARDS entry (one line each); its probe is caught only by that entry.
+  ...[
+    ["import() non-literal guard", `  { selector: 'ImportExpression:not([source.type="Literal"])', message: BOUNDARY_MESSAGE },`, 'wide', dyn('`x`')],
+    ['Reflect identifier guard', `  { selector: 'Identifier[name="Reflect"]', message: BOUNDARY_MESSAGE },`, 'wide', 'export const { get } = Reflect;\n'],
+    ['Reflect string-key guard', `  { selector: 'MemberExpression > Literal.property[value="Reflect"]', message: BOUNDARY_MESSAGE },`, 'wide', "export const r = globalThis['Reflect'];\n"],
+    ['Reflect quoted destructure-key guard', `  { selector: 'ObjectPattern > Property[key.value="Reflect"]', message: BOUNDARY_MESSAGE },`, 'wide', "export const { 'Reflect': r } = globalThis;\n"],
+    ['$parent member guard', `  { selector: 'MemberExpression[property.name="$parent"]', message: BOUNDARY_MESSAGE },`, 'wide', 'export const f = (t: { $parent: unknown }) => t.$parent;\n'],
+    ['$parent bracket guard', `  { selector: 'MemberExpression > Literal.property[value="$parent"]', message: BOUNDARY_MESSAGE },`, 'wide', "export const f = (t: { $parent: unknown }) => t['$parent'];\n"],
+    ['$parent destructure guard', `  { selector: 'ObjectPattern > Property[key.name="$parent"]', message: BOUNDARY_MESSAGE },`, 'wide', 'export const f = ({ $parent: p }: { $parent: unknown }) => p;\n'],
+    ['$parent quoted key guard (Rev1)', `  { selector: 'ObjectPattern > Property[key.value="$parent"]', message: BOUNDARY_MESSAGE },`, 'wide', "export const f = ({ '$parent': p }: { $parent: unknown }) => p;\n"],
+  ].map(([id, line, probe, source]) => ({ id: `drop ${id}`, from: `${line}\n`, to: '', probe, source }) as Mutant),
+  // I-b: dynamic guards and their regexes (each replaced with (?!)).
+  { id: 'dynamic privileged regex (?!) @ wide db', from: "const PRIVILEGED_IMPORT_SRC = `(${PRIVILEGED_DB_SRC})|(${PRISMA_GENERATED_SRC})`;", to: "const PRIVILEGED_IMPORT_SRC = '(?!)';", probe: 'wide', source: dyn("'../db/capability-handles.ts'") },
+  { id: 'dynamic privileged regex (?!) @ app prisma', from: "const PRIVILEGED_IMPORT_SRC = `(${PRIVILEGED_DB_SRC})|(${PRISMA_GENERATED_SRC})`;", to: "const PRIVILEGED_IMPORT_SRC = '(?!)';", probe: 'app', source: dyn("'../../generated/prisma/client.ts'") },
+  { id: 'dynamic stdio regex (?!) (P3 path)', from: "const STDIO_DYNAMIC_SRC = '^((node:)?(console|fs(/promises)?|util|module|process))$';", to: "const STDIO_DYNAMIC_SRC = '(?!)';", probe: 'http', source: dyn("'node:fs/promises'") },
+  { id: 'db block drops BOUNDARY', from: "      'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX, ...BOUNDARY_GUARDS],", to: "      'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX],", probe: 'db', source: 'export const f = (t: { $parent: unknown }) => t.$parent;\n' },
+  { id: 'audit-repository drops dynamic guard', from: '        ...RAW_SQL_ALL,\n        ...BOUNDARY_GUARDS,\n        ...DYNAMIC_PRIVILEGED_GUARDS,\n', to: '        ...RAW_SQL_ALL,\n        ...BOUNDARY_GUARDS,\n', probe: 'auditRepository', source: dyn("'../db/capability-handles.ts'") },
+  { id: 'dynamic stdio selector drops /i (uppercase)', from: `STDIO_DYNAMIC_SRC.replaceAll('/', '\\\\u002F')}/i]\``, to: `STDIO_DYNAMIC_SRC.replaceAll('/', '\\\\u002F')}/]\``, probe: 'http', source: dyn("'NODE:FS'") },
+  { id: 'dynamic privileged selector drops /i (uppercase)', from: `PRIVILEGED_IMPORT_SRC.replaceAll('/', '\\\\u002F')}/i]\``, to: `PRIVILEGED_IMPORT_SRC.replaceAll('/', '\\\\u002F')}/]\``, probe: 'wide', source: dyn("'../DB/Capability-Handles.TS'") },
 ];
 
 for (const m of MUTANTS) {
