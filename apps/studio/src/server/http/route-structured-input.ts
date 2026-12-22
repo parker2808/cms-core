@@ -51,6 +51,16 @@ export function assertRouteStructuredInputSchema(schema: ZodType, label: string)
       throw new Error(`${label}: studio.route_input_required "${key}" must be z.object().strict()`);
     }
     assertStrictRouteInputSchema(part, `${label}.${key}`);
+    // The strict probe only samples inputs, so catchall or loose parts can pass it and keep undeclared keys (P2-R63).
+    if (!(part.def.catchall instanceof z.ZodNever)) {
+      throw new Error(`${label}: studio.route_input_required "${key}" must be z.object().strict()`);
+    }
+  }
+  const body = shape.body;
+  if (body instanceof z.ZodObject && Object.hasOwn(body.shape, 'projectId')) {
+    throw new Error(
+      `${label}: studio.route_input_required body must not declare "projectId" (P2-R63); take it from path or query`,
+    );
   }
   const extraProbe = schema.safeParse({
     query: {},
