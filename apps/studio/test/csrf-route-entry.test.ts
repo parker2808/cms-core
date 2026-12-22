@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 
 import { GET, POST } from '../app/api/studio/session/csrf/route.ts';
 import { hashCsrfToken } from '../src/server/auth/csrf-token.ts';
 import { setSharedStudioDbForTests } from '../src/server/db/studio-db-singleton.ts';
+import { resetRateLimitMemoryForTests } from '../src/server/ratelimit/rate-limit-bucket.ts';
 import { createAuthTestDb } from './auth-fixtures.ts';
 import { asStudioRequest, csrfCookie, HTTP_TEST_ORIGIN, seedSession, sessionCookie } from './http-test-helpers.ts';
+
+beforeEach(() => resetRateLimitMemoryForTests());
 
 const DB_URL = 'mysql://studio-csrf-route-entry';
 const PROD = 'https://studio.example';

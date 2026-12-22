@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 22 Dec 2026 (S2f2b H2a): CSRF token rotation (POST refresh and GET issue) spends a per-member budget of 5 per 15-minute window; over the limit returns 429 `RATE_LIMITED` with no rotation or cookie; limiter errors return 503 `UNAVAILABLE` (fail closed); the `csrf.refresh` audit row and a cross-instance global limit are not included.
 - 22 Dec 2026 (S2f2b K1): `defineRoute` rejects a body that declares `projectId` (required or optional) and any route part (query, params, body) that is not `.strict()` (catchall or loose), so a route cannot declare a body `projectId` (P2-R63); `defineAction` is unchanged; aliasing through `.overwrite()` and handler reads of `request` are not covered.
 - 22 Dec 2026 (S2f2b G2): Studio `removeMember` refuses an actor who is not an active owner (checked under the owner lock, also on the plain roster test path) with `RemoveMemberError` code `forbidden`; no delete or audit row. `setMemberStatus` has the same gap and is not changed here.
 - 22 Dec 2026 (S2f2b H1): CSRF bootstrap GET (`/api/studio/session/csrf`) accepts a request with no Origin header only when `Sec-Fetch-Site` is exactly `same-origin`; POST still requires Origin. Branch not merged; real browser behaviour not tested.
