@@ -16,9 +16,9 @@ export const WORKFLOW_RUN_STUDIO_TEST = 'run: pnpm studio:test';
 export const WORKFLOW_RUN_STUDIO_TEST_INTEGRATION = 'run: pnpm studio:test:integration';
 
 const CHECK_CMD = 'node scripts/check-test-wiring.mjs';
-const TEST_RUNNER = 'node --experimental-strip-types --test';
-const INTEGRATION_RUNNER =
-  'node --experimental-strip-types --test --test-concurrency=1 --test-timeout=180000';
+const TEST_RUNNER =
+  'node --experimental-strip-types --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/executed-tests-reporter.mjs --test-reporter-destination=stdout';
+const INTEGRATION_RUNNER = `${TEST_RUNNER} --test-concurrency=1 --test-timeout=180000`;
 const TOKEN_RE = /^test\/[A-Za-z0-9._-]+\.test\.(ts|mjs)$/;
 const ROOT_SCRIPT_PAIRS = [
   ['studio:typecheck:traps', ROOT_SCRIPT_STUDIO_TYPECHECK_TRAPS],
@@ -263,7 +263,7 @@ function parseUnit(script) {
   if (!runner.startsWith(`${TEST_RUNNER} `)) {
     if (!runner.includes('--experimental-strip-types')) errors.push('scripts.test: missing --experimental-strip-types flag');
     else if (!runner.includes('--test')) errors.push('scripts.test: missing --test flag');
-    else errors.push('scripts.test: runner prefix must match node --experimental-strip-types --test');
+    else errors.push(`scripts.test: runner prefix must match ${TEST_RUNNER}`);
     return { errors, tokens: [] };
   }
   const tok = tokensFrom(runner.slice(TEST_RUNNER.length + 1), 'test');
@@ -278,7 +278,7 @@ function parseIntegration(script) {
     else if (!script.includes('--test')) errors.push(`scripts.${key}: missing --test flag`);
     else if (!script.includes('--test-concurrency=1')) errors.push(`scripts.${key}: missing --test-concurrency=1`);
     else if (!script.includes('--test-timeout=180000')) errors.push(`scripts.${key}: missing --test-timeout=180000`);
-    else errors.push(`scripts.${key}: runner prefix must match node --experimental-strip-types --test --test-concurrency=1 --test-timeout=180000`);
+    else errors.push(`scripts.${key}: runner prefix must match ${INTEGRATION_RUNNER}`);
     return { errors, tokens: [] };
   }
   const tok = tokensFrom(script.slice(INTEGRATION_RUNNER.length + 1), key);
@@ -325,6 +325,9 @@ export function checkTestWiring({ studioRoot, repoRoot = resolve(studioRoot, '..
   const scripts = JSON.parse(readFileSync(pkgPath, 'utf8')).scripts ?? {};
   if (!existsSync(join(studioRoot, 'scripts/studio-traps-typecheck-guard.mjs'))) {
     errors.push('scripts/studio-traps-typecheck-guard.mjs must exist');
+  }
+  if (!existsSync(join(studioRoot, 'scripts/executed-tests-reporter.mjs'))) {
+    errors.push('scripts/executed-tests-reporter.mjs must exist');
   }
   if (scripts['typecheck:traps'] !== TYPECHECK_TRAPS_EXPECTED) {
     errors.push('scripts.typecheck:traps must match the expected command string');
