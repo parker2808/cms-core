@@ -5,6 +5,7 @@
 import type { StudioDb, StudioTx } from '../../src/server/db/index.ts';
 import {
   getAuditIpRetentionDb,
+  getHealthProbeDb,
   getRateLimitMaintenanceDb,
   getRateLimitServiceDb,
   getSessionMaintenanceDb,
@@ -49,6 +50,9 @@ async function studioDbAuditSurfaceTraps() {
   // @ts-expect-error rateLimitBucket.findMany is not on RateLimitMaintenanceDb (findExpired only)
   void getRateLimitMaintenanceDb(db).rateLimitBucket.findMany;
   void getRateLimitServiceDb(db).rateLimitBucket.upsert;
+  const probe = getHealthProbeDb(db);
+  // @ts-expect-error health probe exposes ping and appliedMigrationNames only
+  void probe.auditLog;
 }
 
 void studioDbAuditSurfaceTraps;
