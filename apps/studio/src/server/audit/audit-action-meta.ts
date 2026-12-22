@@ -8,6 +8,7 @@ export const AUDIT_ACTIONS = [
   'session.revoke',
   'session.revoke_all',
   'csrf.reject',
+  'csrf.refresh',
   'member.add',
   'member.role.change',
   'member.disable',
@@ -163,6 +164,7 @@ export function validateAuditMeta(action: string, meta: unknown): Record<string,
     case 'session.revoke':
     case 'session.revoke_all':
     case 'csrf.reject':
+    case 'csrf.refresh':
     case 'auth.login.ok':
     case 'auth.logout':
       rejectUnknownKeys(obj, []);
