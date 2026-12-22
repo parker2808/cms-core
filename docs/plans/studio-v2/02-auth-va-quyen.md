@@ -164,7 +164,7 @@ Figure (proposed). Every request to `/api/studio/*` passes one wrapper `defineRo
 | P2-R36 (S2f2b E, partial) | Synthetic-route matrix exists (14 actions plus a shared-scope project.read route x anonymous, owner assigned and unassigned, editor, viewer, unassigned member, member assigned elsewhere; handler runs only on allow). NOT proven: real route action declarations (no real routes exist), swaps among owner-only actions (equivalent by construction), the two-project release test (P8-R24) and the P2-R63 token, component, fragment and token-import scope routes (pending until those routes exist), defineAction actions, which resource shape a real workspace route resolves | real test run by pnpm studio:test (CI step Studio unit tests) |
 | P2-R37 | Delivery API does not use this wrapper and **ignores cookies**; conversely a delivery token cannot call `/api/studio/*` | Two surfaces, two credential types (Part 9) |
 | P2-R63 | Scope or project in the path or query is resolved to a project id, then `can()`, then 404 if that project is not visible. Scope and project are never taken from the body | Shared rule for Parts 4, 5 and 6. `shared` is not a project id. It is the shared scope and uses `draft.edit.shared` or `project.read` as the route says |
-| P2-R63 (S2f2a r4, structural) | `defineRoute` input is `{ query, params, body }`. `resolveResource` receives only `{ query, params }` so body keys cannot influence authz. Compile-time traps in `apps/studio/test/types/studio-route-resolve-traps.ts` plus `pnpm studio:typecheck:traps` enforce the split | Replaces the string contract test; same security intent as the row above |
+| P2-R63 (S2f2a r4, structural) | `defineRoute` input is `{ query, params, body }`. `resolveResource` receives only `{ query, params }` so body keys cannot influence authz. Compile-time traps in `apps/studio/test/types/studio-route-resolve-traps.ts` plus `pnpm studio:typecheck:traps` enforce the split | Replaces the string contract test; same security intent as the row above. S2f2b K1: `defineRoute` rejects a body that declares `projectId` and any non-strict route part at definition time; query and params may declare it |
 | P2-R43 (actions, r4) | `defineAction` may accept `projectId` inside parsed input for handler convenience, but membership is checked against that id **before** `can()`. `resolveResource` must not treat body `projectId` as the authz project unless the route already put it in query/path | Prevents smuggling a visible project id in JSON/FormData while `resolveResource` reads a hidden id from query |
 | P2-R64 | `GET /api/cron/housekeeping` is the daily Vercel Hobby cron. It is not behind `defineRoute`. It accepts only `Authorization: Bearer <CRON_SECRET>`, compared with `timingSafeEqual`, otherwise 401. Deletes are bounded and idempotent: expired `Session`, old `RateLimitBucket`, `AuditIp` past retention, and `OpsError` beyond N. `check-routes` allowlists this route. A test rejects a missing or wrong secret. The route is excluded from the P2-R30 proxy matcher | Gate test. Correctness does not depend on the cron running (P2-R25, P2-R57) |
 
@@ -529,6 +529,9 @@ Numbering continues after ADR-09 of Part 1.
 - **S2f2a / env owner (P2-R12):** `removeMember` may remove the env-owner member only when another
   active owner remains; sign-in with `STUDIO_OWNER_GITHUB_ID` recreates active owner via existing
   sign-in policy.
+- **S2f2b G2 / removeMember actor (Q8):** `removeMember` requires the actor to be an active owner, checked
+  inside the transaction under the owner lock; otherwise `RemoveMemberError` code `forbidden` and no
+  delete or audit row. The caller-side `members.manage` check (`defineAction`) comes with the Members screen.
 
 ## 16. Open questions
 
