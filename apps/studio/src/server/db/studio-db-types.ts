@@ -76,6 +76,13 @@ export type AuditIpRetentionDb = {
   };
 };
 
+export type SessionMaintenanceDb = {
+  session: {
+    findExpired: (now: Date, take: number) => Promise<string[]>;
+    deleteExpired: (ids: string[], now: Date) => Promise<number>;
+  };
+};
+
 export type RateLimitMaintenanceDb = {
   rateLimitBucket: {
     findExpired: (now: Date, take: number) => Promise<string[]>;
