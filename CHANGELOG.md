@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 22 Dec 2026 (S2f2b G1b): The strict input check for `defineRoute` parts and `defineAction` input walks every nested schema and fails closed on kinds it cannot prove strict (any, unknown, record, map, custom, catch, and a transform reached directly such as `z.preprocess`); nesting deeper than 32 levels is rejected; the K1 top-level catchall probe is removed. Not covered: `.default(value)` returns its value without validating it, and `.overwrite()` reshapes values inside checks.
 - 22 Dec 2026 (S2f2b K1): `defineRoute` rejects a body that declares `projectId` (required or optional) and any route part (query, params, body) that is not `.strict()` (catchall or loose), so a route cannot declare a body `projectId` (P2-R63); `defineAction` is unchanged; aliasing through `.overwrite()` and handler reads of `request` are not covered.
 - 22 Dec 2026 (S2f2b G2): Studio `removeMember` refuses an actor who is not an active owner (checked under the owner lock, also on the plain roster test path) with `RemoveMemberError` code `forbidden`; no delete or audit row. `setMemberStatus` has the same gap and is not changed here.
 - 22 Dec 2026 (S2f2b H1): CSRF bootstrap GET (`/api/studio/session/csrf`) accepts a request with no Origin header only when `Sec-Fetch-Site` is exactly `same-origin`; POST still requires Origin. Branch not merged; real browser behaviour not tested.
