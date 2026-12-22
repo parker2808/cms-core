@@ -165,6 +165,7 @@ test(
 
       await cleanupExpiredSessions(db, now, 100);
       assert.equal(await cleanupExpiredSessions(db, now, 100), 0);
+      assert.ok(await db.session.findUnique({ where: { id: live.id } }));
 
       await db.session.deleteMany({ where: { id: live.id } });
     } finally {

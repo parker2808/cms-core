@@ -80,18 +80,25 @@ test('row 4: deleteExpired deletes where id in ids AND expires lt now, and retur
   ]);
 });
 
-test('row 5: empty ids return 0 with no query; more than 100 ids throws with no query', async () => {
+test('row 5: empty ids return 0 with no query; exactly 100 ids resolve with one deleteMany; more than 100 ids throws with no query', async () => {
   const { db, calls } = fakeDb();
   const handle = getSessionMaintenanceDb(db).session;
   assert.equal(await handle.deleteExpired([], NOW), 0);
+  const exact = fakeDb([], 100);
+  const exactIds = Array.from({ length: 100 }, (_, i) => `id${i}`);
+  assert.equal(await getSessionMaintenanceDb(exact.db).session.deleteExpired(exactIds, NOW), 100);
+  assert.deepEqual(
+    exact.calls.map((c) => c.op),
+    ['deleteMany'],
+  );
   const tooMany = Array.from({ length: 101 }, (_, i) => `id${i}`);
   await assert.rejects(handle.deleteExpired(tooMany, NOW));
   assert.equal(calls.length, 0);
 });
 
 test('row 6: cleanupExpiredSessions finds then deletes with the same now; none found means no delete', async () => {
-  const found = fakeDb([{ id: 'a' }, { id: 'b' }], 2);
-  assert.equal(await cleanupExpiredSessions(found.db, NOW, 100), 2);
+  const found = fakeDb([{ id: 'a' }, { id: 'b' }], 1);
+  assert.equal(await cleanupExpiredSessions(found.db, NOW, 100), 1);
   assert.deepEqual(
     found.calls.map((c) => c.op),
     ['findMany', 'deleteMany'],
