@@ -260,6 +260,13 @@ test('defineRoute rejects catchall or loose route parts that the strict probe pa
       z.looseObject({ q: z.string().min(1) }).refine((value) => value.q !== 'x'),
     ),
   );
+  rejectInput(
+    studioRouteInputSchema(
+      z.object({ ping: z.string().min(1) }).strict(),
+      z.object({ q: z.string().min(1) }).strict(),
+      z.looseObject({ p: z.string().min(1) }).refine((value) => value.p !== 'x'),
+    ),
+  );
 });
 
 test('defineRoute accepts strict body variants that keep catchall never (P2-R63)', () => {
