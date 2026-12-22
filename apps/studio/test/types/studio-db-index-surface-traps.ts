@@ -44,7 +44,10 @@ async function studioDbAuditSurfaceTraps() {
   await sessions.session.deleteMany({ where: { id: 'a' } });
   // @ts-expect-error session.findMany is not on SessionMaintenanceDb (findExpired only)
   await sessions.session.findMany();
+  // @ts-expect-error rateLimitBucket.deleteMany is not on RateLimitMaintenanceDb (deleteExpired only)
   void getRateLimitMaintenanceDb(db).rateLimitBucket.deleteMany;
+  // @ts-expect-error rateLimitBucket.findMany is not on RateLimitMaintenanceDb (findExpired only)
+  void getRateLimitMaintenanceDb(db).rateLimitBucket.findMany;
   void getRateLimitServiceDb(db).rateLimitBucket.upsert;
 }
 
