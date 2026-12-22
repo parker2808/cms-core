@@ -1,4 +1,4 @@
-import type { StudioDb, StudioTx } from '../db/index.ts';
+import { getSessionMaintenanceDb, type StudioDb, type StudioTx } from '../db/index.ts';
 
 type SessionMemberTx = Pick<StudioTx, 'member' | 'session'>;
 
@@ -33,21 +33,14 @@ export async function signOutOtherDevices(
   return result.count;
 }
 
-/** Delete at most `limit` expired session rows (P2-R25). */
+/** Delete at most `limit` expired session rows (P2-R25). Same `now` for find and delete. */
 export async function cleanupExpiredSessions(
   db: StudioDb,
   now: Date = new Date(),
   limit = 100,
 ): Promise<number> {
-  const rows = await db.session.findMany({
-    where: { expires: { lt: now } },
-    select: { id: true },
-    take: limit,
-    orderBy: { expires: 'asc' },
-  });
-  if (rows.length === 0) return 0;
-  const result = await db.session.deleteMany({
-    where: { id: { in: rows.map((row: { id: string }) => row.id) } },
-  });
-  return result.count;
+  const sessions = getSessionMaintenanceDb(db).session;
+  const ids = await sessions.findExpired(now, limit);
+  if (ids.length === 0) return 0;
+  return sessions.deleteExpired(ids, now);
 }

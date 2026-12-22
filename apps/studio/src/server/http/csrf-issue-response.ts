@@ -1,3 +1,4 @@
+import { appendAuditLog } from '../audit/audit-repository.ts';
 import { readStudioAuthEnv } from '../auth/auth-env.ts';
 import { rotateCsrfForSession } from '../auth/csrf-session-service.ts';
 import { verifyCsrfTokenAgainstHash } from '../auth/csrf-token.ts';
@@ -84,7 +85,18 @@ export async function buildCsrfIssueResponse(
 
   let issued;
   try {
-    issued = await rotateCsrfForSession(deps.db, session.sessionId);
+    issued = await deps.db.$transaction(async (tx) => {
+      const rotated = await rotateCsrfForSession(tx, session.sessionId);
+      await appendAuditLog(tx, {
+        action: 'csrf.refresh',
+        outcome: 'ok',
+        actorId: session.actor.memberId,
+        actorLogin: session.login,
+        targetType: 'session',
+        targetId: session.sessionId,
+      });
+      return rotated;
+    });
   } catch {
     return studioErrorResponse('UNAVAILABLE', 503, { authenticated: true });
   }

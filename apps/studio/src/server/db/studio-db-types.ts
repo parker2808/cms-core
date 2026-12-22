@@ -70,11 +70,24 @@ export type StudioDb = {
 };
 
 export type AuditIpRetentionDb = {
-  auditIp: PickOps<'auditIp', 'findMany' | 'deleteMany'>;
+  auditIp: {
+    findExpired: (now: Date, take: number) => Promise<string[]>;
+    deleteExpired: (ids: string[], now: Date) => Promise<number>;
+  };
+};
+
+export type SessionMaintenanceDb = {
+  session: {
+    findExpired: (now: Date, take: number) => Promise<string[]>;
+    deleteExpired: (ids: string[], now: Date) => Promise<number>;
+  };
 };
 
 export type RateLimitMaintenanceDb = {
-  rateLimitBucket: PickOps<'rateLimitBucket', 'findMany' | 'deleteMany'>;
+  rateLimitBucket: {
+    findExpired: (now: Date, take: number) => Promise<string[]>;
+    deleteExpired: (keys: string[], now: Date) => Promise<number>;
+  };
 };
 
 export type RateLimitServiceDb = {

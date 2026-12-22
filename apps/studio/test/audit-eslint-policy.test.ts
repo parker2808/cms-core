@@ -393,6 +393,9 @@ function mutationAllowed(relPath: string, form: MutationForm): boolean {
   if (relPath === 'src/server/audit/audit-ip-retention.ts') {
     return form.id === 'auditIp.deleteMany';
   }
+  if (relPath === 'src/server/db/capability-handles.ts') {
+    return form.id === 'auditIp.deleteMany' || form.id === 'rateLimitBucket.deleteMany';
+  }
   if (relPath === 'src/server/ratelimit/rate-limit-bucket.ts') {
     if (form.id === 'rateLimitBucket.upsert' || form.id === 'rateLimitBucket.deleteMany') {
       return true;
@@ -422,7 +425,7 @@ test('matrix metadata: lint targets discovered from eslint.config.mjs', () => {
 test('matrix exact pin counts and lint targets', () => {
   assert.equal(RAW_FORMS.length, 131);
   assert.equal(MUTATION_FORMS.length, 29);
-  assert.equal(LINT_TARGETS.length, 12);
+  assert.equal(LINT_TARGETS.length, 13);
   const relPaths = LINT_TARGETS.map((t) => t.relPath).sort();
   assert.deepEqual(relPaths, [
     'app/__matrix-lint-probe/route.ts',
@@ -434,6 +437,7 @@ test('matrix exact pin counts and lint targets', () => {
     'src/server/auth/owner-active-lock.ts',
     'src/server/auth/sign-in-policy.ts',
     'src/server/auth/studio-adapter.ts',
+    'src/server/db/capability-handles.ts',
     'src/server/db/create-db.ts',
     'src/server/ratelimit/rate-limit-bucket.ts',
     'src/server/structured-log/__matrix-lint-probe.ts',
