@@ -42,7 +42,7 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   the same check also pins the three root `studio:*` scripts and asserts the `studio-gate.yml`
   `gate` job lists the three `pnpm studio:*` step `run:` lines once each with no forbidden
   step-local keys.   S2f2b C1a merged (#54, f78fbe3); C1b-i merged (#55, cb41955); C1b-ii merged (#56, db77ca3);
-  C2a merged (#57, ce64771); C2b merged (#58, 8817b57); D1 merged (#59, 066bbfb); E (draft): synthetic-route action matrix. S2f2b PR-A merged (#51, 4c6710f) converts studio eslint-policy matrix tests to one ESLint
+  C2a merged (#57, ce64771); C2b merged (#58, 8817b57); D1 merged (#59, 066bbfb); E (draft): synthetic-route action matrix. S2f2b K1 (draft): `defineRoute` rejects a body that declares `projectId` and any catchall or loose route part (P2-R63). S2f2b PR-A merged (#51, 4c6710f) converts studio eslint-policy matrix tests to one ESLint
   API instance per sandbox config. S2f2b (real-route contract tests (P8-R24, P2-R63),
   `CsrfProvider`/`useAction`) and S2f3 (cron, `/api/health`, housekeeping) follow.
   S2h

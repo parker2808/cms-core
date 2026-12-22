@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 22 Dec 2026 (S2f2b K1): `defineRoute` rejects a body that declares `projectId` (required or optional) and any route part (query, params, body) that is not `.strict()` (catchall or loose), so body keys cannot reach `resolveResource` through a route definition (P2-R63); `defineAction` is unchanged; aliasing through `.overwrite()` and handler reads of `request` are not covered.
 - 16 Dec 2026 (S2f2b E): Studio 14-action contract test over synthetic routes (wrapper plus can() matrix for anonymous, viewer, editor, owner and unassigned members); real-route action binding, the two-project release test (P8-R24) and the P2-R63 token, component and fragment scope routes remain pending.
 - 16 Dec 2026 (S2f2b D1): Studio entry-point tests for the csrf route export (GET and POST statuses, cookie flags, clear cookie, origin cases) and wrapper no-cookie rows; sign-out wiring, F3 and the real next/headers branch stay not proven.
 - 16 Dec 2026 (S2f2b C2b): Studio gate runs check-routes as an explicit step (root script pnpm studio:check-routes); the real-tree test in pnpm studio:test still runs the same check.
