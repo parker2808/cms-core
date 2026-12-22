@@ -526,6 +526,7 @@ Numbering continues after ADR-09 of Part 1.
   sign-out. First plain token after sign-in: adapter stores only the hash; browser receives the
   cookie via GET bootstrap (or POST refresh). `POST .../csrf` rotates once on desync (section 7).
   S2f2b ships `CsrfProvider` auto-retry once.
+- **S2f2b H2a / CSRF rotation limit (deviation, section 7):** rotation (`POST` refresh and `GET` first issue) is limited to 5 per member per instance per fixed 15-minute window (key: HMAC of `csrf.refresh:` + memberId). Over the limit: 429 `RATE_LIMITED`, no rotation, cookie or audit row. Limiter error: 503. This is not a global limit. The `csrf.refresh` audit row (section 8) follows in H2b.
 - **S2f2a / env owner (P2-R12):** `removeMember` may remove the env-owner member only when another
   active owner remains; sign-in with `STUDIO_OWNER_GITHUB_ID` recreates active owner via existing
   sign-in policy.
