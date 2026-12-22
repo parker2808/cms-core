@@ -25,12 +25,13 @@ const PROBES = {
   rateLimitBucket: 'src/server/ratelimit/rate-limit-bucket.ts',
   auditRepository: 'src/server/audit/audit-repository.ts',
   ownerLock: 'src/server/db/owner-lock.ts',
+  capabilityHandles: 'src/server/db/capability-handles.ts',
 } as const;
 
 type Probe = keyof typeof PROBES;
 
 const NON_DB_SCOPES: Probe[] = ['wide', 'app', 'http', 'auth', 'appAuth', 'audit', 'ratelimit'];
-const STDIO_SCOPES: Probe[] = ['http', 'auth', 'appAuth', 'audit', 'ratelimit', 'db', 'auditRetention', 'rateLimitBucket', 'auditRepository', 'ownerLock'];
+const STDIO_SCOPES: Probe[] = ['http', 'auth', 'appAuth', 'audit', 'ratelimit', 'db', 'auditRetention', 'rateLimitBucket', 'auditRepository', 'ownerLock', 'capabilityHandles'];
 const AUTHJS_SCOPES: Probe[] = ['wide', 'app', 'http', 'appAuth', 'audit', 'ratelimit'];
 
 const PRISMA_MSG = /PrismaClient stays inside server\/db factories/;
@@ -93,6 +94,14 @@ const syntaxRed: Case[] = [
   { id: 'dynamic privileged db', probes: DYN_PRIV_SCOPES, source: dyn("'../db/capability-handles.ts'"), rule: DYN_PRIV_MSG },
   { id: 'dynamic privileged db uppercase', probes: DYN_PRIV_SCOPES, source: dyn("'../DB/Capability-Handles.TS'"), rule: DYN_PRIV_MSG },
   { id: 'dynamic generated prisma', probes: DYN_PRIV_SCOPES, source: dyn("'../../generated/prisma/client.ts'"), rule: DYN_PRIV_MSG },
+  // J2a: capability-handles.ts has its own no-restricted-syntax block; BOUNDARY_GUARDS must stay in it.
+  { id: 'capability-handles Reflect identifier call', probes: ['capabilityHandles'], source: 'export const g = Reflect.get({}, "a");\n', rule: BOUNDARY_MSG },
+  { id: 'capability-handles Reflect bracket get', probes: ['capabilityHandles'], source: "export const g = Reflect['get'];\n", rule: BOUNDARY_MSG },
+  { id: 'capability-handles Reflect destructure', probes: ['capabilityHandles'], source: 'export const { get } = Reflect;\n', rule: BOUNDARY_MSG },
+  { id: 'capability-handles $parent member', probes: ['capabilityHandles'], source: 'export const f = (t: { $parent: unknown }) => t.$parent;\n', rule: BOUNDARY_MSG },
+  { id: 'capability-handles $parent quoted destructure key', probes: ['capabilityHandles'], source: "export const f = ({ '$parent': p }: { $parent: unknown }) => p;\n", rule: BOUNDARY_MSG },
+  { id: 'capability-handles non-literal import()', probes: ['capabilityHandles'], source: dyn('`../db/${n}.ts`'), rule: BOUNDARY_MSG },
+  { id: 'capability-handles non-literal import() variable', probes: ['capabilityHandles'], source: dyn('spec'), rule: BOUNDARY_MSG },
   { id: 'dynamic stdio node:fs', probes: STDIO_SCOPES, source: dyn("'node:fs'"), rule: STDIO_MSG },
   { id: 'dynamic stdio node:fs/promises', probes: STDIO_SCOPES, source: dyn("'node:fs/promises'"), rule: STDIO_MSG },
   { id: 'dynamic stdio node:module', probes: STDIO_SCOPES, source: dyn("'node:module'"), rule: STDIO_MSG },
@@ -216,6 +225,7 @@ const MUTANTS: Mutant[] = [
   { id: 'dynamic privileged regex (?!) @ app prisma', from: "const PRIVILEGED_IMPORT_SRC = `(${PRIVILEGED_DB_SRC})|(${PRISMA_GENERATED_SRC})`;", to: "const PRIVILEGED_IMPORT_SRC = '(?!)';", probe: 'app', source: dyn("'../../generated/prisma/client.ts'") },
   { id: 'dynamic stdio regex (?!) (P3 path)', from: "const STDIO_DYNAMIC_SRC = '^((node:)?(console|fs(/promises)?|util|module|process))$';", to: "const STDIO_DYNAMIC_SRC = '(?!)';", probe: 'http', source: dyn("'node:fs/promises'") },
   { id: 'db block drops BOUNDARY', from: "      'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX, ...BOUNDARY_GUARDS],", to: "      'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX],", probe: 'db', source: 'export const f = (t: { $parent: unknown }) => t.$parent;\n' },
+  { id: 'capability-handles block drops BOUNDARY', from: "      'no-restricted-syntax': ['error', ...CAPABILITY_HANDLE_GUARDS, ...BOUNDARY_GUARDS],", to: "      'no-restricted-syntax': ['error', ...CAPABILITY_HANDLE_GUARDS],", probe: 'capabilityHandles', source: 'export const f = (t: { $parent: unknown }) => t.$parent;\n' },
   { id: 'audit-repository drops dynamic guard', from: '        ...RAW_SQL_ALL,\n        ...BOUNDARY_GUARDS,\n        ...DYNAMIC_PRIVILEGED_GUARDS,\n', to: '        ...RAW_SQL_ALL,\n        ...BOUNDARY_GUARDS,\n', probe: 'auditRepository', source: dyn("'../db/capability-handles.ts'") },
   { id: 'dynamic stdio selector drops /i (uppercase)', from: `STDIO_DYNAMIC_SRC.replaceAll('/', '\\\\u002F')}/i]\``, to: `STDIO_DYNAMIC_SRC.replaceAll('/', '\\\\u002F')}/]\``, probe: 'http', source: dyn("'NODE:FS'") },
   { id: 'dynamic privileged selector drops /i (uppercase)', from: `PRIVILEGED_IMPORT_SRC.replaceAll('/', '\\\\u002F')}/i]\``, to: `PRIVILEGED_IMPORT_SRC.replaceAll('/', '\\\\u002F')}/]\``, probe: 'wide', source: dyn("'../DB/Capability-Handles.TS'") },
