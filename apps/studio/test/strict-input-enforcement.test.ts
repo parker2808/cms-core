@@ -242,7 +242,7 @@ test('defineRoute rejects catchall or loose route parts that the strict probe pa
   const rejectInput = (input: unknown) => {
     assert.throws(
       () => defineRoute({ ...routeSkeleton, input: input as never }, opts),
-      /must be z\.object\(\)\.strict\(\)/,
+      /studio\.strict_input_required.*must be z\.object\(\)\.strict\(\)/,
     );
   };
   rejectInput(
@@ -292,4 +292,94 @@ test('defineAction still accepts projectId in its input (P2-R63 is route-only)',
     },
     { db, studioOrigin: HTTP_TEST_ORIGIN, now: () => BASE },
   );
+});
+
+const walkRoot = (field: z.ZodType) => z.object({ value: field }).strict();
+const walkRejects = (field: z.ZodType) =>
+  assert.throws(
+    () => assertStrictRouteInputSchema(walkRoot(field), 'walk'),
+    /studio\.strict_input_required/,
+  );
+const walkAccepts = (field: z.ZodType) =>
+  assert.doesNotThrow(() => assertStrictRouteInputSchema(walkRoot(field), 'walk'));
+
+test('strict walk rejects a loose, strip or catchall object at every nesting position (G1b)', () => {
+  const bads: z.ZodType<{ b: string }>[] = [
+    z.object({ b: z.string() }),
+    z.looseObject({ b: z.string() }),
+    z.object({ b: z.string() }).strict().catchall(z.string()),
+  ];
+  const strict = z.object({ b: z.string() }).strict();
+  for (const bad of bads) {
+    walkRejects(bad);
+    walkRejects(z.array(bad));
+    walkRejects(z.tuple([bad]));
+    walkRejects(z.tuple([z.string()], bad));
+    walkRejects(z.union([bad, z.string()]));
+    walkRejects(z.intersection(bad, strict));
+    walkRejects(z.intersection(strict, bad));
+    walkRejects(bad.optional());
+    walkRejects(bad.nullable());
+    walkRejects(bad.default({ b: 'x' }));
+    walkRejects(z.lazy(() => bad));
+  }
+  walkRejects(strict.pipe(z.object({ b: z.string() })));
+  walkRejects(strict.pipe(z.looseObject({ b: z.string() })));
+});
+
+test('strict walk rejects any, unknown, record, map and custom fields (G1b)', () => {
+  walkRejects(z.any());
+  walkRejects(z.unknown());
+  walkRejects(z.record(z.string(), z.string()));
+  walkRejects(z.map(z.string(), z.string()));
+  walkRejects(z.custom<string>(() => true));
+});
+
+test('strict walk rejects catch, z.preprocess and a loose pipe input (G1b)', () => {
+  walkRejects(z.string().catch('x'));
+  walkRejects(z.preprocess((value) => value, z.object({ a: z.string() }).strict()));
+  walkRejects(z.object({ a: z.string() }).pipe(z.object({ a: z.string() }).strict()));
+});
+
+test('strict walk stops a lazy that builds a new schema on every call (depth cap, G1b)', () => {
+  const fresh = (): z.ZodType => z.lazy(() => z.object({ next: fresh() }).strict());
+  walkRejects(fresh());
+});
+
+test('strict walk names the offending field path in the error (G1b)', () => {
+  assert.throws(
+    () =>
+      assertStrictRouteInputSchema(
+        walkRoot(z.array(z.object({ meta: z.looseObject({}) }).strict())),
+        'walk',
+      ),
+    /studio\.strict_input_required at value\[\]\.meta/,
+  );
+});
+
+test('strict walk accepts strict nesting, wrappers, coercion, transforms and refinements (G1b)', () => {
+  const strict = z.object({ a: z.string() }).strict();
+  walkAccepts(strict);
+  walkAccepts(z.strictObject({ a: z.string() }));
+  walkAccepts(z.array(strict));
+  walkAccepts(z.union([strict, z.string()]));
+  walkAccepts(z.tuple([strict], strict));
+  walkAccepts(z.intersection(strict, z.object({ b: z.string() }).strict()));
+  walkAccepts(z.string().optional());
+  walkAccepts(z.string().nullable());
+  walkAccepts(z.string().default('x'));
+  walkAccepts(z.string().readonly());
+  walkAccepts(strict.readonly());
+  walkAccepts(z.coerce.number());
+  walkAccepts(z.string().transform((value) => value.length));
+  walkAccepts(z.string().refine((value) => value !== 'x'));
+  walkAccepts(z.object({}).strict());
+  walkAccepts(strict.pipe(z.object({ a: z.string() }).strict()));
+});
+
+test('strict walk accepts a recursive strict tree through z.lazy (G1b)', () => {
+  const tree: z.ZodType = z.lazy(() =>
+    z.object({ name: z.string(), children: z.array(tree) }).strict(),
+  );
+  walkAccepts(tree);
 });
