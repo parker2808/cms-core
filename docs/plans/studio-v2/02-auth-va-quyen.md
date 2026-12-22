@@ -529,6 +529,9 @@ Numbering continues after ADR-09 of Part 1.
 - **S2f2a / env owner (P2-R12):** `removeMember` may remove the env-owner member only when another
   active owner remains; sign-in with `STUDIO_OWNER_GITHUB_ID` recreates active owner via existing
   sign-in policy.
+- **S2f2b G2 / removeMember actor (Q8):** `removeMember` requires the actor to be an active owner, checked
+  inside the transaction under the owner lock; otherwise `RemoveMemberError` code `forbidden` and no
+  delete or audit row. The caller-side `members.manage` check (`defineAction`) comes with the Members screen.
 
 ## 16. Open questions
 
