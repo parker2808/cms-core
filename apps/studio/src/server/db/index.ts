@@ -3,6 +3,7 @@ export {
   getAuditIpRetentionDb,
   getRateLimitMaintenanceDb,
   getRateLimitServiceDb,
+  getSessionMaintenanceDb,
 } from './capability-handles.ts';
 export { createDb, type CreateDbDeps, type StudioDbConfig } from './create-db.ts';
 export type {
@@ -11,6 +12,7 @@ export type {
   OwnerLockReadOptions,
   RateLimitMaintenanceDb,
   RateLimitServiceDb,
+  SessionMaintenanceDb,
   StudioAuditIp,
   StudioAuditLog,
   StudioDb,
