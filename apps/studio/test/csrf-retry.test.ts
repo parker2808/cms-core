@@ -44,7 +44,10 @@ async function rejectedWith(p: Promise<unknown>, label: string) {
   assert.equal(r.rejected, true, `${label}: expected rejection`);
   assert.equal((r as { error: unknown }).error, SENT);
 }
-
+function assertExactRefreshFailure(outcome: unknown, reason: string) {
+  assert.deepEqual(outcome, { ok: false, reason });
+  assert.ok(!JSON.stringify(outcome).includes('token'));
+}
 test('helper: pending throws SettleTimeoutError', async () => {
   await assert.rejects(settle(new Promise(() => {}), 'lbl'), (e) => e instanceof SettleTimeoutError && e.code === 'SETTLE_PENDING' && e.label === 'lbl');
 });
@@ -90,11 +93,17 @@ test('success on first call', async () => {
 });
 test('CSRF_INVALID then success', async () => {
   const e = env('c-old', 's0');
-  const p = e.run();
+  const first = inv();
+  const good = ok();
+  const p = runWithCsrfRetry({
+    call: async (t) => { e.calls.push(t); return t === 'c-new' ? good : first; },
+    getToken: () => e.client,
+    refresh: e.refresh,
+  });
   await e.pumpRefresh({ status: 200, body: { token: 'c-new' } });
   const o = await val(p, 'CSRF_INVALID then success');
   assert.equal(o.retried, true);
-  assert.deepEqual(o.result, { ok: true, v: 1 });
+  assert.equal(o.result, good);
   assert.deepEqual(e.calls, ['c-old', 'c-new']);
 });
 test('CSRF_INVALID then CSRF_INVALID', async () => {
@@ -129,44 +138,66 @@ async function assertFailedRefresh(req: () => Rsp | Promise<Rsp>, reason: string
   const first = inv();
   const ot: string[] = []; let n = 0;
   const { refresh } = createCsrfRefresher({ requestRefresh: req, onToken: (t) => ot.push(t) });
+  assertExactRefreshFailure(await val(refresh(), `${label} refresh outcome`), reason);
   const o = await val(runWithCsrfRetry({ call: async () => { n += 1; return first; }, getToken: () => 'c-old', refresh }), label);
-  assert.deepEqual(o, { result: first, retried: false, refreshFailure: reason }); assert.equal(n, 1);
+  assert.equal(o.result, first);
+  assert.deepEqual(o, { result: first, retried: false, refreshFailure: reason });
+  assert.equal(n, 1);
   assert.equal(ot.length, 0);
 }
 test('refresh 401 session_revoked', async () => {
   const first = inv();
   const ot: string[] = [];
   let answer: ((v: Rsp) => void) | undefined;
+  let calls = 0;
   const { refresh } = createCsrfRefresher({
     requestRefresh: () => new Promise((resolve) => { answer = resolve; }),
     onToken: (t) => ot.push(t),
   });
-  const p = runWithCsrfRetry({ call: async () => first, getToken: () => 'c-old', refresh });
+  const rp = refresh();
   await flush();
   answer!({ status: 401, body: {} });
-  assert.deepEqual(await val(p, 'refresh 401 session_revoked'), { result: first, retried: false, refreshFailure: 'session_revoked' });
+  assertExactRefreshFailure(await val(rp, 'refresh 401 direct outcome'), 'session_revoked');
+  const p = runWithCsrfRetry({ call: async () => { calls += 1; return first; }, getToken: () => 'c-old', refresh });
+  await flush();
+  answer!({ status: 401, body: {} });
+  const o = await val(p, 'refresh 401 session_revoked');
+  assert.equal(o.result, first);
+  assert.deepEqual(o, { result: first, retried: false, refreshFailure: 'session_revoked' });
+  assert.equal(calls, 1);
   assert.equal(ot.length, 0);
 });
 for (const [label, fn, reason] of [
   ['503', () => ({ status: 503, body: {} }), 'unavailable'], ['201', () => ({ status: 201, body: { token: 'x' } }), 'unavailable'],
   ['no token', () => ({ status: 200, body: {} }), 'invalid_response'], ['empty token', () => ({ status: 200, body: { token: '' } }), 'invalid_response'],
-  ['non-string token', () => ({ status: 200, body: { token: 1 } }), 'invalid_response'], ['array body', () => ({ status: 200, body: [] }), 'invalid_response'],
+  ['array body', () => ({ status: 200, body: [] }), 'invalid_response'],
   ['null body', () => ({ status: 200, body: null }), 'invalid_response'], ['undefined body', () => ({ status: 200, body: undefined }), 'invalid_response'],
   ['array with own token', () => ({ status: 200, body: Object.assign([], { token: 'x' }) }), 'invalid_response'],
 ] as const) {
   test(`refresh failure ${label}`, async () => assertFailedRefresh(fn, reason, `refresh failure ${label}`));
 }
+test('refresh failure non-string token', async () => {
+  for (const body of [{ token: 1 }, { token: {} }, { token: true }, { token: ['a'] }]) {
+    await assertFailedRefresh(() => ({ status: 200, body }), 'invalid_response', 'refresh failure non-string token');
+  }
+});
 test('refresh rejected requestRefresh', async () => assertFailedRefresh(() => Promise.reject(new Error('rej')), 'unavailable', 'refresh rejected requestRefresh'));
 test('sync throw requestRefresh', async () => assertFailedRefresh(() => { throw new Error('sync'); }, 'unavailable', 'sync throw requestRefresh'));
 test('onToken throws then later refresh again', async () => {
   const first = inv();
-  let c = 'c-old', n = 0;
-  const { refresh } = createCsrfRefresher({
+  let c = 'c-old', n = 0, calls = 0;
+  const spec = {
     requestRefresh: () => ({ status: 200, body: { token: n === 0 ? 'bad' : 'good' } }),
-    onToken: (t) => { n += 1; if (t === 'bad') throw new Error('ot'); c = t; },
-  });
-  assert.deepEqual(await val(runWithCsrfRetry({ call: async () => first, getToken: () => c, refresh }), 'onToken throws first'),
-    { result: first, retried: false, refreshFailure: 'unavailable' });
+    onToken: (t: string) => { n += 1; if (t === 'bad') throw new Error('ot'); c = t; },
+  };
+  const { refresh: refreshProbe } = createCsrfRefresher(spec);
+  assertExactRefreshFailure(await val(refreshProbe(), 'onToken throws refresh outcome'), 'unavailable');
+  n = 0; c = 'c-old';
+  const { refresh } = createCsrfRefresher(spec);
+  const o1 = await val(runWithCsrfRetry({ call: async () => { calls += 1; return first; }, getToken: () => c, refresh }), 'onToken throws first');
+  assert.equal(o1.result, first);
+  assert.deepEqual(o1, { result: first, retried: false, refreshFailure: 'unavailable' });
+  assert.equal(calls, 1);
   await val(runWithCsrfRetry({ call: async () => inv(), getToken: () => c, refresh }), 'onToken throws second');
   assert.equal(n, 2);
 });
@@ -189,8 +220,10 @@ test('late failure after settle', async () => {
   assert.equal(e.refreshes, 1);
 });
 test('A retry in flight when B late failure', async () => {
-  const e = env('c-old', 's0'); e.holdNextCall = true;
-  const pb = e.run(), pa = e.run();
+  const e = env('c-old', 's0');
+  e.holdNextCall = true;
+  const pb = e.run();
+  const pa = e.run();
   await e.pumpRefresh({ status: 200, body: { token: 'c1' } });
   assert.deepEqual((await val(pa, 'A retry a')).result, ok());
   e.releaseCall();
@@ -208,22 +241,33 @@ test('call during in-flight refresh old token', async () => {
 });
 test('failing refresh joiners then later refresh', async () => {
   const first = inv();
-  let c = 'c-old', rc = 0;
-  const { refresh } = createCsrfRefresher({ requestRefresh: () => { rc += 1; return { status: 503, body: {} }; }, onToken: (t) => { c = t; } });
-  const ps = [0, 1, 2].map(() => runWithCsrfRetry({ call: async () => first, getToken: () => c, refresh }));
-  const outs = await valAll(ps, 'failing refresh joiners');
-  for (const o of outs) assert.deepEqual(o, { result: first, retried: false, refreshFailure: 'unavailable' });
-  assert.equal(rc, 1);
-  const e2 = env('c-old', 's0');
-  const p = e2.run();
-  await e2.pumpRefresh({ status: 200, body: { token: 'c2' } });
-  assert.equal((await val(p, 'failing refresh later')).retried, true);
+  const kinds = [
+    ['unavailable', () => ({ status: 503, body: {} }), 'unavailable'],
+    ['session_revoked', () => ({ status: 401, body: {} }), 'session_revoked'],
+    ['invalid_response', () => ({ status: 200, body: {} }), 'invalid_response'],
+    ['rejected', () => Promise.reject(new Error('rej')), 'unavailable'],
+  ] as const;
+  for (const [kind, failure, reason] of kinds) {
+    let c = 'c-old', rc = 0;
+    const { refresh } = createCsrfRefresher({
+      requestRefresh: () => { rc += 1; return rc === 1 ? failure() : { status: 200, body: { token: 'c2' } }; },
+      onToken: (t: string) => { c = t; },
+    });
+    const ps = [0, 1, 2].map(() => runWithCsrfRetry({ call: async () => first, getToken: () => c, refresh }));
+    const outs = await valAll(ps, `failing refresh joiners ${kind}`);
+    for (const o of outs) assert.deepEqual(o, { result: first, retried: false, refreshFailure: reason });
+    assert.equal(rc, 1);
+    const later = await val(runWithCsrfRetry({ call: async () => inv(), getToken: () => c, refresh }), `failing refresh later ${kind}`);
+    assert.deepEqual(later, { result: inv(), retried: true });
+    assert.equal(rc, 2);
+    assert.equal(c, 'c2');
+  }
 });
 test('sequential fail refresh ok then fail again', async () => {
   const e = env('c-old', 's0');
   const p1 = e.run();
   await e.pumpRefresh({ status: 200, body: { token: 'c1' } });
-  await val(p1, 'sequential p1');
+  assert.equal((await val(p1, 'sequential p1')).retried, true);
   e.client = 'c-old';
   const p2 = e.run();
   await e.pumpRefresh({ status: 200, body: { token: 'c2' } });
@@ -286,7 +330,10 @@ for (const [name, value, exp] of [
   ['code CSRF_INVALID_X', { ok: false, error: { code: 'CSRF_INVALID_X' } }, false], ['code lowercase', { ok: false, error: { code: 'csrf_invalid' } }, false],
   ['ok zero', { ok: 0, error: { code: 'CSRF_INVALID' } }, false], ['ok empty string', { ok: '', error: { code: 'CSRF_INVALID' } }, false],
 ] as const) {
-  test(`predicate ${name}`, () => assert.equal(isCsrfInvalidResult(value), exp));
+  test(`predicate ${name}`, () => {
+    assert.equal(isCsrfInvalidResult(value), exp);
+    if (name === 'shape') assert.equal(isCsrfInvalidResult({ ok: false, error: 'CSRF_INVALID' }), false);
+  });
 }
 test('token marker absent on failed outcome', async () => {
   const mark = 'MARKER_NO_LEAK';
@@ -295,6 +342,8 @@ test('token marker absent on failed outcome', async () => {
     onToken: () => {},
   });
   const o = await val(refresh(), 'token marker absent');
+  assert.equal((o as { ok: boolean }).ok, false);
+  assert.ok(!JSON.stringify(o).includes('token'));
   assert.ok(!JSON.stringify(o).includes(mark));
 });
 test('characterization', () => {
