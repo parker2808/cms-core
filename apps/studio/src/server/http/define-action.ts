@@ -71,15 +71,28 @@ function parseActionJsonInput(raw: string): unknown {
   }
 }
 
-function formDataFieldsWithoutCsrf(form: FormData): Record<string, string> {
+// Returns the string fields without `_csrf`, or null when the form cannot map to one action input.
+// Next's own `$ACTION_*` keys are skipped after the type check, so a File under that prefix still fails.
+function formDataFieldsWithoutCsrf(form: FormData): Record<string, string> | null {
   const out: Record<string, string> = {};
+  const seen = new Set<string>();
   for (const [key, value] of form.entries()) {
-    if (key === '_csrf') {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    if (key.startsWith('$ACTION_')) {
       continue;
     }
-    if (typeof value === 'string') {
+    if (key === '__proto__' || seen.has(key)) {
+      return null;
+    }
+    seen.add(key);
+    if (key !== '_csrf') {
       out[key] = value;
     }
+  }
+  if (Object.hasOwn(out, 'input') && Object.keys(out).length > 1) {
+    return null;
   }
   return out;
 }
@@ -121,21 +134,21 @@ export function defineAction<TInput>(
 
     let rawInput: unknown = maybeInput;
     let csrfToken: string | null;
+    let formFieldsValid = true;
     if (csrfOrForm instanceof FormData) {
       const fromField = csrfOrForm.get('_csrf');
       csrfToken = typeof fromField === 'string' ? fromField : null;
-      const inputField = csrfOrForm.get('input');
-      if (typeof inputField === 'string') {
+      const fields = formDataFieldsWithoutCsrf(csrfOrForm);
+      if (fields === null) {
+        formFieldsValid = false;
+      } else if (Object.hasOwn(fields, 'input')) {
         try {
-          rawInput = parseActionJsonInput(inputField);
-        } catch (error) {
-          if (error instanceof Error && error.message === 'payload_too_large') {
-            return actionFailure('VALIDATION_ERROR', requestId);
-          }
+          rawInput = parseActionJsonInput(fields.input ?? '');
+        } catch {
           return actionFailure('VALIDATION_ERROR', requestId);
         }
       } else {
-        rawInput = formDataFieldsWithoutCsrf(csrfOrForm);
+        rawInput = fields;
       }
     } else {
       csrfToken = csrfOrForm;
@@ -156,6 +169,10 @@ export function defineAction<TInput>(
         // ignore
       }
       return actionFailure('CSRF_INVALID', requestId);
+    }
+
+    if (!formFieldsValid) {
+      return actionFailure('VALIDATION_ERROR', requestId);
     }
 
     const parsed = config.input.safeParse(rawInput ?? {});
