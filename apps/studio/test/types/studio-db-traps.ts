@@ -67,6 +67,10 @@ async function forbiddenOnStudioDb() {
   await db.member.count();
   // @ts-expect-error member.findMany is not on StudioDb (tx-only via lockOwnerRows path)
   await db.member.findMany();
+  // @ts-expect-error db.member.$parent is not on StudioDb (no raw delegate parent)
+  void db.member.$parent;
+  // @ts-expect-error db.session.$parent is not on StudioDb (no raw delegate parent)
+  void db.session.$parent;
 
   // @ts-expect-error rateLimitBucket.deleteMany is not on StudioDb (use maintenance handle)
   await db.rateLimitBucket.deleteMany({ where: { key: 'k' } });
@@ -86,6 +90,12 @@ async function forbiddenOnStudioDb() {
     await tx.rateLimitBucket.deleteMany({ where: { key: 'k' } });
     // @ts-expect-error member.delete is not on StudioTx
     await tx.member.delete({ where: { id: 'm' } });
+    // @ts-expect-error tx.session.$parent is not on StudioTx (no raw delegate parent)
+    void tx.session.$parent;
+    // @ts-expect-error tx.auditLog.$parent is not on StudioTx (no raw delegate parent)
+    void tx.auditLog.$parent;
+    // @ts-expect-error tx.session.count is not on StudioTx (count not allow-listed)
+    await tx.session.count();
     void tx.lockOwnerRows;
     void tx.removeMemberRows;
   });
