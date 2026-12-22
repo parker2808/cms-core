@@ -497,10 +497,16 @@ const DYNAMIC_PRIVILEGED_GUARDS = [
   },
 ];
 
-// Health probe: RAW_SQL_ALL minus only the tagged $queryRaw form; interpolated tags are banned below.
+// Health probe: RAW_SQL_ALL with the plain tagged $queryRaw selector narrowed to computed tags only;
+// the non-computed form stays allowed and interpolated tags are banned below.
 const HEALTH_PROBE_FILE = 'src/server/db/health-probe.ts';
-const HEALTH_PROBE_RAW_SQL = RAW_SQL_ALL.filter(
-  (guard) => guard.selector !== 'TaggedTemplateExpression[tag.property.name="$queryRaw"]',
+const HEALTH_PROBE_RAW_SQL = RAW_SQL_ALL.map((guard) =>
+  guard.selector === 'TaggedTemplateExpression[tag.property.name="$queryRaw"]'
+    ? {
+        ...guard,
+        selector: 'TaggedTemplateExpression[tag.computed=true][tag.property.name="$queryRaw"]',
+      }
+    : guard,
 );
 const HEALTH_PROBE_GUARDS = [
   ...STDIO_SYNTAX_SELECTORS,

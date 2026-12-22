@@ -22,6 +22,10 @@ const RED_MUTANTS: Array<[string, string]> = [
   ['$queryRawUnsafe call', 'export const m = (c: { $queryRawUnsafe: (q: string) => unknown }, x: string) => c.$queryRawUnsafe(x);'],
   ['$queryRaw with interpolation', 'export const m = (c: { $queryRaw: (s: TemplateStringsArray, ...v: unknown[]) => unknown }, x: string) => c.$queryRaw`SELECT ${x}`;'],
   ['tagged $executeRaw', 'export const m = (c: { $executeRaw: (s: TemplateStringsArray) => unknown }) => c.$executeRaw`DELETE FROM Member`;'],
+  ['computed-variable $queryRaw tag', "export const m = (c: Record<string, (s: TemplateStringsArray) => unknown>) => { const $queryRaw = '$executeRaw' as const; return c[$queryRaw]`DELETE FROM Member`; };"],
+  ['db.auditLog.deleteMany()', 'export const m = (db: { auditLog: { deleteMany: () => unknown } }) => db.auditLog.deleteMany();'],
+  ['Reflect.ownKeys(o)', 'export const m = (o: object) => Reflect.ownKeys(o);'],
+  ['Prisma.sql without interpolation', 'export const m = () => Prisma.sql`SELECT 1`;'],
 ];
 
 test('row 3: the real health-probe.ts lints clean under the narrow block', async () => {
