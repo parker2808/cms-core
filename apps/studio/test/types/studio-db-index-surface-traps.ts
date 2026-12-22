@@ -34,7 +34,10 @@ async function studioDbAuditSurfaceTraps() {
   });
 
   const retention = getAuditIpRetentionDb(db);
+  // @ts-expect-error auditIp.deleteMany is not on AuditIpRetentionDb (deleteExpired only)
   await retention.auditIp.deleteMany({ where: { auditId: 'a' } });
+  // @ts-expect-error auditIp.findMany is not on AuditIpRetentionDb (findExpired only)
+  await retention.auditIp.findMany();
   void getRateLimitMaintenanceDb(db).rateLimitBucket.deleteMany;
   void getRateLimitServiceDb(db).rateLimitBucket.upsert;
 }

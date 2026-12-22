@@ -25,12 +25,13 @@ const PROBES = {
   rateLimitBucket: 'src/server/ratelimit/rate-limit-bucket.ts',
   auditRepository: 'src/server/audit/audit-repository.ts',
   ownerLock: 'src/server/db/owner-lock.ts',
+  capabilityHandles: 'src/server/db/capability-handles.ts',
 } as const;
 
 type Probe = keyof typeof PROBES;
 
 const NON_DB_SCOPES: Probe[] = ['wide', 'app', 'http', 'auth', 'appAuth', 'audit', 'ratelimit'];
-const STDIO_SCOPES: Probe[] = ['http', 'auth', 'appAuth', 'audit', 'ratelimit', 'db', 'auditRetention', 'rateLimitBucket', 'auditRepository', 'ownerLock'];
+const STDIO_SCOPES: Probe[] = ['http', 'auth', 'appAuth', 'audit', 'ratelimit', 'db', 'auditRetention', 'rateLimitBucket', 'auditRepository', 'ownerLock', 'capabilityHandles'];
 const AUTHJS_SCOPES: Probe[] = ['wide', 'app', 'http', 'appAuth', 'audit', 'ratelimit'];
 
 const PRISMA_MSG = /PrismaClient stays inside server\/db factories/;
