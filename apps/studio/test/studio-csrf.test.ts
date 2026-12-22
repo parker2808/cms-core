@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { createStudioCsrfSession } from '../src/client/studio-csrf.ts';
+import { createStudioCsrfSession, type StudioMethod } from '../src/client/studio-csrf.ts';
 
 type Call = { url: string; init: RequestInit };
 type Reply = { status: number; body?: unknown } | 'reject' | 'hang';
@@ -50,6 +50,24 @@ test('write methods send the token header; GET never does, even with a token', a
   assert.deepEqual(f.calls.slice(0, 4).map(csrfHeader), ['tok', 'tok', 'tok', 'tok']);
   assert.equal(csrfHeader(f.calls[4]), null);
   assert.equal(f.calls[4]?.init.method, 'GET');
+});
+
+test('method is case-folded: lowercase post sends the token as POST, lowercase get sends none', async () => {
+  const f = scripted([{ status: 200, body: { ok: true } }]);
+  const s = createStudioCsrfSession({ initialToken: 'tok', fetch: f.fetch });
+  await within(s.apiFetch(PATH, { method: 'post' as unknown as StudioMethod }), 'post');
+  await within(s.apiFetch(PATH, { method: 'get' as unknown as StudioMethod }), 'get');
+  assert.equal(f.calls[0]?.init.method, 'POST');
+  assert.equal(csrfHeader(f.calls[0]), 'tok');
+  assert.equal(f.calls[1]?.init.method, 'GET');
+  assert.equal(csrfHeader(f.calls[1]), null);
+});
+
+test('method allowlist: TRACE throws TypeError with zero fetches', async () => {
+  const f = scripted([{ status: 200 }]);
+  const s = createStudioCsrfSession({ initialToken: 'tok', fetch: f.fetch });
+  await assert.rejects(s.apiFetch(PATH, { method: 'TRACE' as unknown as StudioMethod }), TypeError);
+  assert.equal(f.calls.length, 0);
 });
 
 test('init flags: same-origin credentials, redirect error, caller signal, JSON body with content-type', async () => {
@@ -121,6 +139,29 @@ test('adapter: non-2xx without an error code is UNAVAILABLE with status', async 
   const f = scripted([{ status: 500 }]);
   const s = createStudioCsrfSession({ initialToken: null, fetch: f.fetch });
   assert.deepEqual(await within(s.apiFetch(PATH), '500'), { ok: false, error: { code: 'UNAVAILABLE', status: 500 } });
+});
+
+test('adapter: a non-string error code is not passed through; non-2xx gives UNAVAILABLE', async () => {
+  const f = scripted([{ status: 400, body: { error: { code: 5 } } }]);
+  const s = createStudioCsrfSession({ initialToken: null, fetch: f.fetch });
+  assert.deepEqual(await within(s.apiFetch(PATH), 'code 5'), { ok: false, error: { code: 'UNAVAILABLE', status: 400 } });
+});
+
+test('adapter: any 2xx status with JSON is ok, not only 200', async () => {
+  const f = scripted([{ status: 201, body: { id: 7 } }]);
+  const s = createStudioCsrfSession({ initialToken: 'tok', fetch: f.fetch });
+  assert.deepEqual(await within(s.apiFetch(PATH, { method: 'POST' }), '201'), { ok: true, data: { id: 7 } });
+});
+
+test('body read: a non-SyntaxError rejection from json() rejects apiFetch after exactly one write', async () => {
+  const calls: Call[] = [];
+  const fetch = (url: string, init: RequestInit): Promise<Response> => {
+    calls.push({ url, init });
+    return Promise.resolve(Object.assign(new Response(null, { status: 200 }), { json: () => Promise.reject(new TypeError('body read failed')) }));
+  };
+  const s = createStudioCsrfSession({ initialToken: 'tok', fetch });
+  await assert.rejects(within(s.apiFetch(PATH, { method: 'POST' }), 'body read'), TypeError);
+  assert.equal(calls.length, 1);
 });
 
 test('adapter: CSRF_INVALID on a non-403 status is UNAVAILABLE and the write is not replayed', async () => {
