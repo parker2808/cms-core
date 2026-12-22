@@ -203,6 +203,7 @@ const OPS_BASE_MS = Date.parse('2026-06-01T12:00:00.000Z');
 
 test('OpsError row 8: handle key set is exactly trimToNewest', () => {
   const { db } = recordingOps();
+  assert.deepEqual(Object.keys(getOpsErrorMaintenanceDb(db)), ['opsError']);
   assert.deepEqual(Object.keys(getOpsErrorMaintenanceDb(db).opsError).sort(), ['trimToNewest']);
 });
 
@@ -221,8 +222,8 @@ test('OpsError row 9: findMany orders at desc then id desc, skips 200, takes the
 });
 
 test('OpsError row 10: delete targets exactly the found ids and returns the count; none found means no delete', async () => {
-  const found = recordingOps([{ id: 'a' }, { id: 'b' }], 2);
-  assert.equal(await getOpsErrorMaintenanceDb(found.db).opsError.trimToNewest(500), 2);
+  const found = recordingOps([{ id: 'a' }, { id: 'b' }], 1);
+  assert.equal(await getOpsErrorMaintenanceDb(found.db).opsError.trimToNewest(500), 1);
   assert.deepEqual(found.calls[1], {
     op: 'deleteMany',
     args: { where: { id: { in: ['a', 'b'] } } },
