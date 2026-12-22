@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { applyMutation, classify } from '../scripts/mutation-grid-core.mjs';
+import { createSandbox, runBaseline, runMutant, writeGuarded } from '../scripts/mutation-grid-sandbox.mjs';
 
 const scriptsDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts');
 const reporterPath = join(scriptsDir, 'mutation-grid-reporter.mjs');
@@ -110,4 +111,73 @@ test('real node run: reporter event shape feeds classify', () => {
   assert.equal(verdictOf('todo-empty'), 'ERROR');
   assert.equal(verdictOf('skip-empty'), 'ERROR');
   assert.equal(verdictOf('hooked'), 'ERROR');
+});
+
+// Sandbox tests. Fixtures and killers are generated under tempRoot, never committed.
+const TARGET = 'apps/studio/src/target.mjs';
+const SB_KILLER = { file: 'apps/studio/test/killer.test.mjs', name: 'kills' };
+const MUTANT = { file: TARGET, find: 'value = 1', replace: 'value = 2' };
+const killerBody = (expected, setup = '') => [
+  "import assert from 'node:assert/strict';",
+  "import { test } from 'node:test';",
+  "import { value } from '../src/target.mjs';",
+  setup,
+  `test('kills', () => assert.equal(value, ${expected}));`,
+  '',
+].join('\n');
+function fixture(killerSource) {
+  const dir = mkdtempSync(join(tempRoot, 'fixture-'));
+  mkdirSync(join(dir, 'src'));
+  mkdirSync(join(dir, 'test'));
+  writeFileSync(join(dir, 'src', 'target.mjs'), 'export const value = 1;\n');
+  writeFileSync(join(dir, 'test', 'killer.test.mjs'), killerSource);
+  writeFileSync(join(dir, '.env'), 'SECRET=1\n');
+  return dir;
+}
+
+test('spawn: a true kill is KILLED, with git status run at killer import', async () => {
+  const setup = "import { execFileSync } from 'node:child_process';\nexecFileSync('git', ['status'], { stdio: 'ignore' });";
+  const sandbox = createSandbox({ source: fixture(killerBody(1, setup)) });
+  try {
+    await runBaseline(sandbox, [SB_KILLER], 60000);
+    const result = await runMutant(sandbox, { ...MUTANT, killers: [SB_KILLER], timeoutMs: 60000 });
+    assert.equal(result.verdict, 'KILLED');
+    assert.equal(readFileSync(join(sandbox.root, TARGET), 'utf8'), 'export const value = 1;\n');
+  } finally {
+    sandbox.cleanup();
+  }
+});
+
+test('spawn: a hanging killer is ERROR at an injected short timeout', async () => {
+  const hang = "import { test } from 'node:test';\ntest('kills', () => new Promise(() => setInterval(() => {}, 1000)));\n";
+  const sandbox = createSandbox({ source: fixture(hang) });
+  try {
+    const result = await runMutant(sandbox, { ...MUTANT, killers: [SB_KILLER], timeoutMs: 500 });
+    assert.equal(result.verdict, 'ERROR');
+    assert.equal(result.reason, 'timeout, signal or load failure');
+  } finally {
+    sandbox.cleanup();
+  }
+});
+
+test('spawn: a red baseline stops the run; .env is absent from the copy and the sandbox is removed', async () => {
+  const sandbox = createSandbox({ source: fixture(killerBody(2)) });
+  try {
+    assert.equal(existsSync(join(sandbox.studioDir, '.env')), false);
+    await assert.rejects(runBaseline(sandbox, [SB_KILLER], 60000), /baseline is not green/);
+  } finally {
+    sandbox.cleanup();
+  }
+  assert.equal(existsSync(sandbox.root), false);
+});
+
+test('writeGuarded refuses a symlink and never writes through it', () => {
+  const root = mkdtempSync(join(tempRoot, 'guard-'));
+  const sandbox = { root, realRoot: realpathSync(root) };
+  mkdirSync(join(root, 'apps'));
+  const outside = join(tempRoot, 'outside.txt');
+  writeFileSync(outside, 'keep');
+  symlinkSync(outside, join(root, 'apps', 'linked.txt'));
+  assert.throws(() => writeGuarded(sandbox, 'apps/linked.txt', 'x'), /non-regular/);
+  assert.equal(readFileSync(outside, 'utf8'), 'keep');
 });

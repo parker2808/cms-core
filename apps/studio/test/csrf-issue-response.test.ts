@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
+import { validateAuditMeta } from '../src/server/audit/audit-action-meta.ts';
 import { hashCsrfToken } from '../src/server/auth/csrf-token.ts';
 import { buildCsrfIssueResponse } from '../src/server/http/csrf-issue-response.ts';
 import {
@@ -280,4 +281,128 @@ test('H2a R14: missing AUTH_SECRET fails closed with 503 and no rotation', async
     process.env.AUTH_SECRET = saved;
   }
   assert.equal(hashOf(db), before);
+});
+
+type TxHook = (tx: Record<string, unknown>) => Record<string, unknown>;
+
+/** Wraps db.$transaction so its callback receives a tx altered by hook (H2b A4, A6). */
+function hookTransaction(db: Db, hook: TxHook): void {
+  const original = db.$transaction.bind(db) as unknown as (
+    fn: (tx: unknown) => unknown,
+    options?: unknown,
+  ) => Promise<unknown>;
+  (db as unknown as Record<string, unknown>).$transaction = (
+    fn: (tx: unknown) => unknown,
+    options?: unknown,
+  ) => original((tx) => fn(hook(tx as Record<string, unknown>)), options);
+}
+
+const csrfAudits = (db: Db) => db.__audits.filter((row) => row.action === 'csrf.refresh');
+
+test('H2b A1: each successful POST refresh writes one csrf.refresh row without token or hash', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const s = await seedSession(db, BASE, 'owner');
+  const r = await refresh(db, s);
+  assert.equal(r.status, 200);
+  const { token } = (await r.json()) as { token: string };
+  const hash = hashOf(db);
+  const rows = csrfAudits(db);
+  assert.equal(rows.length, 1);
+  const row = rows[0]!;
+  assert.deepEqual(
+    {
+      outcome: row.outcome,
+      actorId: row.actorId,
+      actorLogin: row.actorLogin,
+      targetType: row.targetType,
+      targetId: row.targetId,
+      meta: row.meta ?? null,
+    },
+    {
+      outcome: 'ok',
+      actorId: s.memberId,
+      actorLogin: 'mem',
+      targetType: 'session',
+      targetId: [...db.__sessions.values()][0]!.id,
+      meta: null,
+    },
+  );
+  const serialized = JSON.stringify(row);
+  assert.ok(!serialized.includes(token));
+  assert.ok(!serialized.includes(hash));
+});
+
+test('H2b A2: GET issue without a cookie writes one row; a matching GET writes none', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const s = await seedSession(db, BASE, 'owner');
+  const issued = await bootstrap(db, sessionCookie(s.plain));
+  assert.equal(issued.status, 200);
+  assert.equal(csrfAudits(db).length, 1);
+  const { token } = (await issued.json()) as { token: string };
+  const matching = await bootstrap(db, `${sessionCookie(s.plain)}; ${csrfCookie(token)}`);
+  assert.equal(matching.status, 200);
+  assert.equal(csrfAudits(db).length, 1);
+});
+
+test('H2b A3: a 429 refresh writes no csrf.refresh row', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const s = await seedSession(db, BASE, 'owner');
+  await spend(db, s, LIMIT);
+  const before = csrfAudits(db).length;
+  assert.equal(before, LIMIT);
+  assert.equal((await refresh(db, s)).status, 429);
+  assert.equal(csrfAudits(db).length, before);
+});
+
+test('H2b A4: audit create throws inside the transaction -> 503, no cookie, session re-read unchanged', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const s = await seedSession(db, BASE, 'owner');
+  const sessionId = [...db.__sessions.values()][0]!.id;
+  const before = hashOf(db);
+  hookTransaction(db, (tx) => ({
+    ...tx,
+    auditLog: {
+      ...(tx.auditLog as object),
+      create: async () => {
+        throw new Error('audit down');
+      },
+    },
+  }));
+  const r = await refresh(db, s);
+  assert.equal(r.status, 503);
+  assert.deepEqual(await r.json(), { error: { code: 'UNAVAILABLE' } });
+  assert.equal(r.headers.get('cache-control'), 'no-store');
+  assert.equal(r.headers.get('set-cookie'), null);
+  const reread = await db.session.findUnique({ where: { id: sessionId } });
+  assert.equal(reread?.csrfHash, before);
+  assert.equal(csrfAudits(db).length, 0);
+});
+
+test('H2b A5: csrf.refresh takes no meta; any non-empty meta is rejected', () => {
+  assert.equal(validateAuditMeta('csrf.refresh', undefined), null);
+  assert.throws(() => validateAuditMeta('csrf.refresh', { ip: '203.0.113.7' }), /unknown field/);
+});
+
+test('H2b A6: rotation runs on the transaction handle, not on db.session', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const s = await seedSession(db, BASE, 'owner');
+  const realUpdate = db.session.update.bind(db.session) as (args: unknown) => Promise<unknown>;
+  let dbCalls = 0;
+  let txCalls = 0;
+  (db.session as unknown as Record<string, unknown>).update = async (args: unknown) => {
+    dbCalls += 1;
+    return realUpdate(args);
+  };
+  hookTransaction(db, (tx) => ({
+    ...tx,
+    session: {
+      update: async (args: unknown) => {
+        txCalls += 1;
+        return realUpdate(args);
+      },
+    },
+  }));
+  assert.equal((await refresh(db, s)).status, 200);
+  assert.equal(txCalls, 1);
+  assert.equal(dbCalls, 0);
 });
