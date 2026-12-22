@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 22 Dec 2026 (S2f2b G2): Studio `removeMember` refuses an actor who is not an active owner (checked under the owner lock, also on the plain roster test path) with `RemoveMemberError` code `forbidden`; no delete or audit row. `setMemberStatus` has the same gap and is not changed here.
 - 16 Dec 2026 (S2f2b E): Studio 14-action contract test over synthetic routes (wrapper plus can() matrix for anonymous, viewer, editor, owner and unassigned members); real-route action binding, the two-project release test (P8-R24) and the P2-R63 token, component and fragment scope routes remain pending.
 - 16 Dec 2026 (S2f2b D1): Studio entry-point tests for the csrf route export (GET and POST statuses, cookie flags, clear cookie, origin cases) and wrapper no-cookie rows; sign-out wiring, F3 and the real next/headers branch stay not proven.
 - 16 Dec 2026 (S2f2b C2b): Studio gate runs check-routes as an explicit step (root script pnpm studio:check-routes); the real-tree test in pnpm studio:test still runs the same check.

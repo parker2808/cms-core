@@ -65,14 +65,15 @@ test(
         where: { role: 'owner', status: 'active' },
       });
       assert.equal(activeOwners, 1);
-      for (const result of results) {
-        if (result.status === 'rejected') {
-          assert.ok(
-            result.reason instanceof RemoveMemberError ||
-              /last active owner|member not found/i.test(String(result.reason)),
-          );
-        }
-      }
+      // The loser's actor is the winner's target, which the winner deleted under the lock.
+      const rejected = results.filter(
+        (result): result is PromiseRejectedResult => result.status === 'rejected',
+      );
+      assert.equal(rejected.length, 1);
+      assert.ok(
+        rejected[0]!.reason instanceof RemoveMemberError &&
+          rejected[0]!.reason.code === 'forbidden',
+      );
     } finally {
       await integrationPrisma(db).member
         .deleteMany({ where: { githubId: { in: [ownerA, ownerB] } } })

@@ -56,6 +56,7 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   [docs/plans/studio-v2/README.md](docs/plans/studio-v2/README.md), defaults in
   [11-cau-hoi-can-chot.md](docs/plans/studio-v2/11-cau-hoi-can-chot.md).
 - Archived Goal B plans and runbooks: [docs/archive/](docs/archive/). They are historical; do not treat them as live tree paths.
+- **Studio removeMember actor authz (S2f2b G2, out of scope follow-ups):** `setMemberStatus` in `member-status-service.ts` has the same actor gap and accepts a null actor (system path); it needs a lead ruling before change. The early `not_found` check runs before authorization by design. The future `defineAction` caller must enforce `members.manage` and take `actorMemberId` from the session.
 - **Studio Vercel (out of scope for agents):** Studio deploys from a new Vercel project whose Root Directory is `apps/studio` (Parker, 9 Dec 2026). `lil-p-admin` is not reused. Agents still do not change Vercel settings.
 
 ## 9. Verification and handoff
