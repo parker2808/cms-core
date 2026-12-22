@@ -120,6 +120,12 @@ const RED = [
   ['literal name only in a .test() regex call', (m) => ((killer(m).name = 'regex call'), m), (put) => put('test/k.test.ts', KTEST + "/x/.test('regex call');\n"), /unknown test name in test\/k\.test\.ts: regex call/],
   ['template only in a line comment', (m) => ((killer(m, 1).template = 'fx: ${m} 401 commented ${k}'), m), (put) => put('test/k.test.ts', KTEST + "// const row = `fx: ${m} 401 commented ${k}`;\n"), /template not found in test\/k\.test\.ts/],
   ['template only in a .test() regex call', (m) => ((killer(m, 1).template = 'fx: ${m} 402 regex ${k}'), m), (put) => put('test/k.test.ts', KTEST + "/x/.test(`fx: ${m} 402 regex ${k}`);\n"), /template not found in test\/k\.test\.ts/],
+  ['literal name only in a block comment', (m) => ((killer(m).name = 'block only'), m), (put) => put('test/k.test.ts', KTEST + "/*\ntest('block only', () => {});\n*/\n"), /unknown test name in test\/k\.test\.ts: block only/],
+  ['template only in a block comment', (m) => ((killer(m, 1).template = 'fx: ${m} 403 block ${k}'), m), (put) => put('test/k.test.ts', KTEST + "/*\nconst row = `fx: ${m} 403 block ${k}`;\n*/\n"), /template not found in test\/k\.test\.ts/],
+  ['killer file wired only after a || segment', (m) => m, wire('node --experimental-strip-types --test test/o.test.ts || echo test/k.test.ts'), /killer file not wired in test script: test\/k\.test\.ts/],
+  ['killer file wired only after a ; segment', (m) => m, wire('node --experimental-strip-types --test test/o.test.ts; echo test/k.test.ts'), /killer file not wired in test script: test\/k\.test\.ts/],
+  ['non-string template array with placeholder', (m) => ((killer(m, 1).template = ['fx: ${m} 401 clear ${k}']), m), undefined, /template must be a string/],
+  ['non-string template number', (m) => ((killer(m, 1).template = 5), m), undefined, /template must be a string/],
 ];
 
 for (const [name, fn, extra, re] of RED) {

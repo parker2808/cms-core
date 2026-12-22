@@ -17,6 +17,8 @@ const errors = [];
 const err = (msg) => errors.push(msg);
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const readText = (rel) => readFileSync(join(root, rel), 'utf8');
+// Block comments opening at line start are blanked (newlines kept) so commented-out tests never count.
+const stripBlockComments = (t) => t.replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, (m) => m.replace(/[^\n]/g, ''));
 
 function checkKeys(obj, allowed, required, where) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
@@ -67,9 +69,10 @@ function checkKiller(k, wired, where) {
   if (!existsSync(join(root, k.file))) return err(`${where}: killer file missing: ${k.file}`);
   if (typeof k.name !== 'string' || k.name === '') return err(`${where}: killer name must be a string`);
   if (k.name.startsWith('mutation:')) return err(`${where}: mutation: killer is not allowed: ${k.name}`);
-  const text = readText(k.file);
+  const text = stripBlockComments(readText(k.file));
   if ('template' in k) {
-    const parts = String(k.template).split(/\$\{[^}]*\}/);
+    if (typeof k.template !== 'string') return err(`${where}: template must be a string`);
+    const parts = k.template.split(/\$\{[^}]*\}/);
     if (parts.length < 2) return err(`${where}: template has no \${...} placeholder`);
     if (parts.join('').length < 10) return err(`${where}: template has under 10 literal characters`);
     const at = new RegExp('^[ \\t]*(?:const \\w+ = |test\\(\\s*)`' + escapeRe(k.template) + '`', 'm');
@@ -92,7 +95,7 @@ function main() {
     return err(`matrix unreadable: ${e.message}`);
   }
   if (!checkKeys(m, TOP_KEYS, TOP_KEYS, 'matrix')) return;
-  const segs = String(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts?.test ?? '').split('&&');
+  const segs = String(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts?.test ?? '').split(/&&|\|\||;/);
   const wired = (segs.find((s) => s.split(/\s+/).includes('--test')) ?? '').split(/\s+/);
   if (!Array.isArray(m.rows) || m.rows.length === 0) return err('rows must be a non-empty array');
   const rowIds = new Set();
