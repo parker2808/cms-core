@@ -146,23 +146,37 @@ test('row 7: the one allowed auditIp.deleteMany lints clean in capability-handle
   assert.equal(result.status, 0, result.output);
 });
 
-const RED_IN_HANDLE_FILE: Array<[string, string]> = [
-  ['auditLog.deleteMany', "await client.auditLog.deleteMany({ where: { id: 'x' } });"],
-  ['auditIp.update', "await client.auditIp.update({ where: { auditId: 'x' }, data: {} });"],
+const RED_IN_HANDLE_FILE: Array<[string, string, RegExp]> = [
+  [
+    'auditLog.deleteMany',
+    "await client.auditLog.deleteMany({ where: { id: 'x' } });",
+    /no-restricted-syntax/,
+  ],
+  [
+    'auditIp.update',
+    "await client.auditIp.update({ where: { auditId: 'x' }, data: {} });",
+    /no-restricted-syntax/,
+  ],
   [
     'rateLimitBucket.upsert',
     "await client.rateLimitBucket.upsert({ where: { key: 'k' }, create: {}, update: {} });",
+    /no-restricted-syntax/,
   ],
-  ['bracket call', "await client['auditIp']['deleteMany']({ where: { auditId: 'x' } });"],
-  ['$queryRaw', 'await client.$queryRaw`select 1`;'],
-  ['console', "console.log('x');"],
-  ['Reflect', "Reflect.get(client, 'auditIp');"],
+  [
+    'bracket call',
+    "await client['auditIp']['deleteMany']({ where: { auditId: 'x' } });",
+    /no-restricted-syntax/,
+  ],
+  ['$queryRaw', 'await client.$queryRaw`select 1`;', /no-restricted-syntax/],
+  ['console', 'console.log(client);', /no-console/],
+  ['Reflect', "Reflect.get(client, 'auditIp');", /no-restricted-syntax/],
 ];
 
-for (const [id, body] of RED_IN_HANDLE_FILE) {
+for (const [id, body, ruleId] of RED_IN_HANDLE_FILE) {
   test(`row 8: lint is red in capability-handles.ts for ${id}`, async () => {
     const result = await linter.lintText(probe(body), HANDLE_FILE);
     assert.notEqual(result.status, 0, `${id} must fail lint\n${result.output}`);
+    assert.match(result.output, ruleId);
   });
 }
 
