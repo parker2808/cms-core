@@ -20,45 +20,90 @@ export function readPrismaClientInStudioDbModule(studio: StudioDb): PrismaClient
   return client;
 }
 
+function isScalarValue(value: unknown): boolean {
+  return (
+    value === null ||
+    value === undefined ||
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean' ||
+    typeof value === 'bigint' ||
+    value instanceof Date
+  );
+}
+
+/** Shallow copy read once; any non-scalar field not in `exempt` throws. */
+function scalarOnlyCopy(value: unknown, exempt: readonly string[]): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new Error('write data must be a plain object');
+  }
+  const copy: Record<string, unknown> = { ...value };
+  for (const [key, field] of Object.entries(copy)) {
+    if (!isScalarValue(field) && !exempt.includes(key)) {
+      throw new Error(`nested write not allowed: ${key}`);
+    }
+  }
+  return copy;
+}
+
+/** Checks each named field (default `data`) and passes the checked copy to the bound op. */
+function guard<F>(fn: F, fields: readonly string[] = ['data'], exempt: readonly string[] = []): F {
+  const raw = fn as (args: unknown) => unknown;
+  const guarded = (args: unknown): unknown => {
+    if (typeof args !== 'object' || args === null) {
+      return raw(args);
+    }
+    const next: Record<string, unknown> = { ...args };
+    for (const field of fields) {
+      if (next[field] !== undefined) {
+        next[field] = scalarOnlyCopy(next[field], exempt);
+      }
+    }
+    return raw(next);
+  };
+  return guarded as F;
+}
+
 /**
  * Plain literal of bound allowed ops. Literals (not a string list) so tsc rejects
- * both a missing and an extra op. Raw delegates are never returned.
+ * both a missing and an extra op. Raw delegates are never returned. Write ops
+ * accept scalar fields only (no nested relation writes); auditLog.meta is Json.
  */
 function narrowDelegates(c: PrismaTx) {
   return {
     member: {
       findUnique: c.member.findUnique.bind(c.member),
-      create: c.member.create.bind(c.member),
-      update: c.member.update.bind(c.member),
-      updateMany: c.member.updateMany.bind(c.member),
+      create: guard(c.member.create.bind(c.member)),
+      update: guard(c.member.update.bind(c.member)),
+      updateMany: guard(c.member.updateMany.bind(c.member)),
     },
     user: {
-      create: c.user.create.bind(c.user),
+      create: guard(c.user.create.bind(c.user)),
       findUnique: c.user.findUnique.bind(c.user),
-      update: c.user.update.bind(c.user),
+      update: guard(c.user.update.bind(c.user)),
     },
     account: {
-      create: c.account.create.bind(c.account),
+      create: guard(c.account.create.bind(c.account)),
       findFirst: c.account.findFirst.bind(c.account),
     },
     session: {
-      create: c.session.create.bind(c.session),
+      create: guard(c.session.create.bind(c.session)),
       findUnique: c.session.findUnique.bind(c.session),
       findMany: c.session.findMany.bind(c.session),
-      update: c.session.update.bind(c.session),
+      update: guard(c.session.update.bind(c.session)),
       delete: c.session.delete.bind(c.session),
       deleteMany: c.session.deleteMany.bind(c.session),
     },
     auditLog: {
-      create: c.auditLog.create.bind(c.auditLog),
+      create: guard(c.auditLog.create.bind(c.auditLog), ['data'], ['meta']),
       findMany: c.auditLog.findMany.bind(c.auditLog),
     },
     auditIp: {
-      create: c.auditIp.create.bind(c.auditIp),
+      create: guard(c.auditIp.create.bind(c.auditIp)),
     },
     rateLimitBucket: {
       findUnique: c.rateLimitBucket.findUnique.bind(c.rateLimitBucket),
-      upsert: c.rateLimitBucket.upsert.bind(c.rateLimitBucket),
+      upsert: guard(c.rateLimitBucket.upsert.bind(c.rateLimitBucket), ['create', 'update']),
     },
   } satisfies Omit<StudioDb, '$transaction' | '$disconnect'>;
 }
