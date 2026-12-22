@@ -33,7 +33,8 @@ export function checkStudioWriteOrigin(
 /**
  * CSRF bootstrap/refresh routes (ADR-14). POST always requires Origin.
  * GET may omit Origin only when Sec-Fetch-Site is exactly `same-origin` (browsers omit Origin on
- * same-origin GET; a GET writes nothing). Any present Origin must equal the configured origin, and
+ * same-origin GET; page script cannot set Sec-Fetch-Site). This GET can still issue a token and
+ * write Session.csrfHash when the cookie is absent. Any present Origin must equal the configured origin, and
  * Sec-Fetch-Site, if present, must be `same-origin`.
  */
 export function checkStudioCsrfRouteOrigin(
