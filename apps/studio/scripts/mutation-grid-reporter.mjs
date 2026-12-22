@@ -17,9 +17,10 @@ export default async function* mutationGridReporter(source) {
       type,
       file: realpathOrNull(data.file),
       name: data.name,
-      skip: Boolean(data.skip),
-      todo: Boolean(data.todo),
+      skip: data.skip !== undefined && data.skip !== false,
+      todo: data.todo !== undefined && data.todo !== false,
       code: data.details?.error?.cause?.code ?? null,
+      failureType: data.details?.error?.failureType ?? null,
     })}\n`;
   }
 }

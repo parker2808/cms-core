@@ -36,6 +36,7 @@ const CLASSIFY_CASES = [
   ['skipped killer is ERROR', { events: [event({ skip: true })] }, 'ERROR'],
   ['todo killer is ERROR', { events: [event({ todo: true })] }, 'ERROR'],
   ['non-assertion failure is ERROR', { events: [event({ type: 'test:fail', code: null })] }, 'ERROR'],
+  ['hook failure beats an assertion', { events: [event({ type: 'test:fail', code: 'ERR_ASSERTION', failureType: 'hookFailed' })] }, 'ERROR'],
   ['no named killers is ERROR', { killers: [], events: [] }, 'ERROR'],
   ['timeout beats an assertion', { events: [assertionFail], timedOut: true }, 'ERROR'],
   ['signal beats an assertion', { events: [assertionFail], signal: 'SIGKILL' }, 'ERROR'],
@@ -68,6 +69,7 @@ test('applyMutation refuses a missing, doubled or empty anchor', () => {
   assert.throws(() => applyMutation('abc', { find: 'x', replace: 'y' }), /found 0 times/);
   assert.throws(() => applyMutation('aa', { find: 'a', replace: 'b' }), /found 2 times/);
   assert.throws(() => applyMutation('abc', { find: '', replace: 'y' }), /non-empty/);
+  assert.throws(() => applyMutation('aaa', { find: 'aa', replace: 'b' }), /overlaps itself/);
 });
 
 test('real node run: reporter event shape feeds classify', () => {
@@ -77,12 +79,15 @@ test('real node run: reporter event shape feeds classify', () => {
     file,
     [
       "import assert from 'node:assert/strict';",
-      "import { test } from 'node:test';",
+      "import { describe, before, test } from 'node:test';",
       "test('passes', () => {});",
       "test('kills', () => assert.equal(1, 2));",
       "test('throws', () => { throw new TypeError('boom'); });",
       "test.skip('skipped', () => {});",
       "test.todo('todo', () => {});",
+      "test('todo-empty', { todo: '' }, () => assert.equal(1, 2));",
+      "test('skip-empty', (t) => t.skip(''));",
+      "describe('hooked', () => { before(() => assert.equal(1, 2)); test('under-hook', () => {}); });",
       '',
     ].join('\n'),
   );
@@ -102,4 +107,7 @@ test('real node run: reporter event shape feeds classify', () => {
   assert.equal(verdictOf('throws'), 'ERROR');
   assert.equal(verdictOf('skipped'), 'ERROR');
   assert.equal(verdictOf('todo'), 'ERROR');
+  assert.equal(verdictOf('todo-empty'), 'ERROR');
+  assert.equal(verdictOf('skip-empty'), 'ERROR');
+  assert.equal(verdictOf('hooked'), 'ERROR');
 });
