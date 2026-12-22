@@ -72,13 +72,14 @@ function checkKiller(k, wired, where) {
     const parts = String(k.template).split(/\$\{[^}]*\}/);
     if (parts.length < 2) return err(`${where}: template has no \${...} placeholder`);
     if (parts.join('').length < 10) return err(`${where}: template has under 10 literal characters`);
-    if (!text.includes('`' + k.template + '`')) return err(`${where}: template not found in ${k.file}`);
+    const at = new RegExp('^[ \\t]*(?:const \\w+ = |test\\(\\s*)`' + escapeRe(k.template) + '`', 'm');
+    if (!at.test(text)) return err(`${where}: template not found in ${k.file}`);
     if (!new RegExp('^' + parts.map(escapeRe).join('.+') + '$').test(k.name)) {
       err(`${where}: name does not match template: ${k.name}`);
     }
     return;
   }
-  const n = (text.match(new RegExp(`test\\(\\s*'${escapeRe(k.name)}'`, 'g')) || []).length;
+  const n = (text.match(new RegExp(`^[ \\t]*test\\(\\s*'${escapeRe(k.name)}'`, 'gm')) || []).length;
   if (n === 0) err(`${where}: unknown test name in ${k.file}: ${k.name}`);
   else if (n > 1) err(`${where}: test name occurs ${n} times in ${k.file}: ${k.name}`);
 }
@@ -91,13 +92,15 @@ function main() {
     return err(`matrix unreadable: ${e.message}`);
   }
   if (!checkKeys(m, TOP_KEYS, TOP_KEYS, 'matrix')) return;
-  const wired = String(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts?.test ?? '').split(/\s+/);
+  const segs = String(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts?.test ?? '').split('&&');
+  const wired = (segs.find((s) => s.split(/\s+/).includes('--test')) ?? '').split(/\s+/);
   if (!Array.isArray(m.rows) || m.rows.length === 0) return err('rows must be a non-empty array');
   const rowIds = new Set();
   const mutIds = new Set();
   for (const row of m.rows) {
     const where = `row ${row?.id}`;
     if (!checkKeys(row, ROW_KEYS, ROW_KEYS, where)) continue;
+    if (typeof row.id !== 'string') err(`${where}: id must be a string`);
     if (rowIds.has(row.id)) err(`${where}: duplicate row id`);
     rowIds.add(row.id);
     if (!LANES.includes(row.lane)) err(`${where}: unknown lane ${row.lane}`);
@@ -106,6 +109,7 @@ function main() {
     for (const mut of Array.isArray(row.mutants) ? row.mutants : []) {
       const w = `${where} mutant ${mut?.id}`;
       if (!checkKeys(mut, MUTANT_KEYS, MUTANT_KEYS, w)) continue;
+      if (typeof mut.id !== 'string') err(`${w}: id must be a string`);
       if (mutIds.has(mut.id)) err(`${w}: duplicate mutant id`);
       mutIds.add(mut.id);
       if (checkMutantFile(mut.file, w)) checkAnchor(mut, w);

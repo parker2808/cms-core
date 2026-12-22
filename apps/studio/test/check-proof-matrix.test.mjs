@@ -107,6 +107,19 @@ const RED = [
   ['not_proven unknown key', (m) => ((m.not_proven = [{ reason: 'r', extra: 1 }]), m), undefined, /not_proven: unknown key extra/],
   ['not_proven missing reason', (m) => ((m.not_proven = [{ row: 'R03' }]), m), undefined, /not_proven: missing key reason/],
   ['not_proven unknown row', (m) => ((m.not_proven = [{ reason: 'r', row: 'R99' }]), m), undefined, /not_proven: unknown row R99/],
+  ['not_proven must be an array', (m) => ((m.not_proven = 'x'), m), undefined, /not_proven must be an array/],
+  ['matrix must be an object', () => '[]', undefined, /matrix: must be an object/],
+  ['row must be an object', (m) => ((m.rows[0] = 'nope'), m), undefined, /row undefined: must be an object/],
+  ['row id must be a string', (m) => ((m.rows[0].id = ['R01']), m), undefined, /row R01: id must be a string/],
+  ['mutant must be an object', (m) => ((m.rows[0].mutants[0] = 7), m), undefined, /row R01 mutant undefined: must be an object/],
+  ['mutant id must be a string', (m) => ((mut(m).id = ['R01a']), m), undefined, /row R01 mutant R01a: id must be a string/],
+  ['killer must be an object', (m) => ((mut(m).killers[0] = 'x'), m), undefined, /row R01 mutant R01a: must be an object/],
+  ['killer name must be a string', (m) => ((killer(m).name = 5), m), undefined, /killer name must be a string/],
+  ['killer file only wired outside the --test segment', (m) => m, wire(`node scripts/check-test-wiring.mjs test/k.test.ts && node --experimental-strip-types --test test/other.test.ts`), /killer file not wired in test script: test\/k\.test\.ts/],
+  ['literal name only in a line comment', (m) => ((killer(m).name = 'commented out'), m), (put) => put('test/k.test.ts', KTEST + "// test('commented out', () => {});\n"), /unknown test name in test\/k\.test\.ts: commented out/],
+  ['literal name only in a .test() regex call', (m) => ((killer(m).name = 'regex call'), m), (put) => put('test/k.test.ts', KTEST + "/x/.test('regex call');\n"), /unknown test name in test\/k\.test\.ts: regex call/],
+  ['template only in a line comment', (m) => ((killer(m, 1).template = 'fx: ${m} 401 commented ${k}'), m), (put) => put('test/k.test.ts', KTEST + "// const row = `fx: ${m} 401 commented ${k}`;\n"), /template not found in test\/k\.test\.ts/],
+  ['template only in a .test() regex call', (m) => ((killer(m, 1).template = 'fx: ${m} 402 regex ${k}'), m), (put) => put('test/k.test.ts', KTEST + "/x/.test(`fx: ${m} 402 regex ${k}`);\n"), /template not found in test\/k\.test\.ts/],
 ];
 
 for (const [name, fn, extra, re] of RED) {
