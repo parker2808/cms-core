@@ -533,7 +533,6 @@ export default tseslint.config(
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
-      ...importBans({ stdio: true }),
       'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX],
     },
   },
@@ -551,7 +550,6 @@ export default tseslint.config(
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
-      ...importBans({ stdio: true }),
       'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX],
     },
   },
@@ -560,7 +558,6 @@ export default tseslint.config(
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
-      ...importBans({ stdio: true }),
       'no-restricted-syntax': ['error', ...STDIO_SYNTAX_SELECTORS, ...STUDIO_DB_MUTATION_GUARDS],
     },
   },
@@ -569,7 +566,6 @@ export default tseslint.config(
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
-      ...importBans({ stdio: true }),
       'no-restricted-syntax': [
         'error',
         ...STDIO_SYNTAX_SELECTORS,
@@ -583,7 +579,6 @@ export default tseslint.config(
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
-      ...importBans({ stdio: true }),
       'no-restricted-syntax': [
         'error',
         ...STDIO_SYNTAX_SELECTORS,
@@ -596,7 +591,6 @@ export default tseslint.config(
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
-      ...importBans({ stdio: true }),
       'no-restricted-syntax': ['error', ...RATE_LIMIT_SERVICE_GUARDS],
     },
   },
@@ -618,6 +612,10 @@ export default tseslint.config(
       'src/server/ratelimit/**/*.{ts,tsx}',
     ],
     rules: importBans({ stdio: true, authjs: true, prisma: true, internals: true }),
+  },
+  {
+    files: ['src/server/db/**/*.{ts,tsx}'],
+    rules: importBans({ stdio: true }),
   },
   {
     files: ['src/server/auth/**/*.{ts,tsx}'],
