@@ -50,9 +50,8 @@ function scalarOnlyCopy(value: unknown, exempt: readonly string[]): Record<strin
 function guard<F>(fn: F, fields: readonly string[] = ['data'], exempt: readonly string[] = []): F {
   const raw = fn as (args: unknown) => unknown;
   const guarded = (args: unknown): unknown => {
-    if (typeof args !== 'object' || args === null) {
-      return raw(args);
-    }
+    if (args === undefined || args === null) return raw(args);
+    if (typeof args !== 'object') throw new Error('write data must be a plain object');
     const next: Record<string, unknown> = { ...args };
     for (const field of fields) {
       if (next[field] !== undefined) {

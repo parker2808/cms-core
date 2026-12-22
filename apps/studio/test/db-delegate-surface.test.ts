@@ -190,7 +190,7 @@ const WRITE_OPS: Array<[string, string]> = [
   ['auditIp', 'create'],
   ['rateLimitBucket', 'upsert'],
 ];
-const NESTED = { rel: { deleteMany: {} } };
+const NESTED = { a: 'x', rel: { deleteMany: {} } };
 
 function assertWritesReject(root: object) {
   for (const [model, op] of WRITE_OPS) {
@@ -218,12 +218,13 @@ test('tx write ops reject a nested relation write too', async () => {
   await db.$transaction(async (tx) => assertWritesReject(tx));
 });
 
-test('arrays, operator objects and non-object data are rejected', () => {
+test('arrays, operator objects, function values and non-object data are rejected', () => {
   const { fakeClient } = makeFakeClient();
   const db = wrapPrismaClientAsStudioDb(fakeClient as never);
   const cases: Array<[string, unknown]> = [
     ['nested write not allowed: name$', { name: ['x'] }],
     ['nested write not allowed: name$', { name: { set: 'x' } }],
+    ['nested write not allowed: name$', { name: () => 'x' }],
     ['write data must be a plain object$', []],
     ['write data must be a plain object$', null],
     ['write data must be a plain object$', 'x'],
@@ -256,7 +257,7 @@ test('auditLog.create accepts an object in meta only; other fields still reject'
   assert.deepStrictEqual((result as Call).args, { data: { action: 'x', meta } });
   calls.length = 0;
   assert.throws(
-    () => db.auditLog.create({ data: { other: {} } } as never),
+    () => db.auditLog.create({ data: { action: 'x', meta, other: {} } } as never),
     /nested write not allowed: other$/,
   );
   assert.equal(calls.length, 0);
@@ -269,6 +270,23 @@ test('meta is exempt only for auditLog.create', () => {
   assert.throws(
     () => db.member.update({ where: {}, data: { meta: {} } } as never),
     /nested write not allowed: meta$/,
+  );
+  assert.equal(calls.length, 0);
+  calls.length = 0;
+  assert.throws(
+    () => db.auditIp.create({ data: { meta: {} } } as never),
+    /nested write not allowed: meta$/,
+  );
+  assert.equal(calls.length, 0);
+});
+
+test('a function as write args is rejected before the raw op runs', () => {
+  const { fakeClient } = makeFakeClient();
+  const db = wrapPrismaClientAsStudioDb(fakeClient as never);
+  calls.length = 0;
+  assert.throws(
+    () => db.member.update((() => {}) as never),
+    /write data must be a plain object$/,
   );
   assert.equal(calls.length, 0);
 });
