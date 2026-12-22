@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, createElement, type ReactNode, useContext, useState } from 'react';
+import { createContext, createElement, type ReactNode, useCallback, useContext, useState } from 'react';
 
 import { createStudioCsrfSession, type StudioClientResult } from './studio-csrf.ts';
 
@@ -30,5 +30,5 @@ export function useApiFetch(): Session['apiFetch'] {
 /** Binds a Server Action to the session token: the action is called as action(token, input). */
 export function useAction<I, T>(action: (csrf: string, input: I) => Promise<unknown>): (input: I) => Promise<StudioClientResult<T>> {
   const session = useSession('useAction');
-  return (input) => session.runAction<I, T>(action, input);
+  return useCallback((input: I) => session.runAction<I, T>(action, input), [session, action]);
 }

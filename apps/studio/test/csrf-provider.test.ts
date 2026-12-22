@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
-import { createElement, Fragment, type ReactNode } from 'react';
+import { createElement, Fragment, type ReactElement, type ReactNode, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import { CsrfProvider, useAction, useApiFetch } from '../src/client/csrf-provider.ts';
@@ -99,4 +99,32 @@ test('source characterization: no console, storage or document use in the client
       assert.ok(!source.includes(banned), `${file} must not mention ${banned}`);
     }
   }
+});
+
+test('provider: the session object survives a render-phase rerender of its owner', () => {
+  const values: unknown[] = [];
+  function Rerender() {
+    const [phase, setPhase] = useState(0);
+    const element = CsrfProvider({ initialToken: 'tok' }) as ReactElement<{ value: unknown }>;
+    values.push(element.props.value);
+    if (phase === 0) setPhase(1);
+    return null;
+  }
+  renderToStaticMarkup(createElement(Rerender));
+  assert.equal(values.length, 2, 'the owner must render twice');
+  assert.ok(values[0] !== null && values[0] === values[1], 'context session must be the same object after a rerender');
+});
+
+test('useAction: returned function identity is stable across rerenders with the same action', () => {
+  const stable = async (_csrf: string, input: number) => ({ ok: true as const, data: input });
+  const identities: unknown[] = [];
+  function Probe2() {
+    const [phase, setPhase] = useState(0);
+    identities.push(useAction<number, number>(stable));
+    if (phase === 0) setPhase(1);
+    return null;
+  }
+  renderToStaticMarkup(createElement(CsrfProvider, { initialToken: 'tok' }, createElement(Probe2)));
+  assert.equal(identities.length, 2, 'the consumer must render twice');
+  assert.ok(identities[0] !== undefined && identities[0] === identities[1], 'useAction identity must be stable');
 });
