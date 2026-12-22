@@ -35,6 +35,16 @@ function adapt(status: number, body: unknown): Outcome {
   return { ok: false, error: { code, status } };
 }
 
+/** Server Action envelope: {ok:true,data} or {ok:false,error:{code}}; anything else is a client-only INVALID_RESPONSE. */
+function adaptAction(value: unknown): Outcome {
+  const record = value as { ok?: unknown; data?: unknown; error?: { code?: unknown; requestId?: unknown } } | null;
+  if (typeof record !== 'object' || record === null) return fail('INVALID_RESPONSE');
+  if (record.ok === true) return { ok: true, data: record.data };
+  const code = record.error?.code;
+  if (record.ok !== false || typeof code !== 'string') return fail('INVALID_RESPONSE');
+  return typeof record.error?.requestId === 'string' ? { ok: false, error: { code, requestId: record.error.requestId } } : fail(code);
+}
+
 /** Ensures a token, runs the write, retries once after refresh (F1), then maps the post-retry outcome. */
 async function runCsrfWrite(transport: StudioCsrfTransport, call: (csrf: string) => Promise<Outcome>): Promise<Outcome> {
   const ensured = await transport.ensureToken();
@@ -70,6 +80,10 @@ export function createStudioCsrfSession(options: StudioCsrfTransportOptions) {
       };
       const outcome = method === 'GET' ? await send(null) : await runCsrfWrite(transport, send);
       return outcome as StudioClientResult<T>;
+    },
+    /** The action gets the current token first; a CSRF_INVALID result is retried once after refresh, like apiFetch. */
+    async runAction<I, T>(action: (csrf: string, input: I) => Promise<unknown>, input: I): Promise<StudioClientResult<T>> {
+      return (await runCsrfWrite(transport, (csrf) => action(csrf, input).then(adaptAction))) as StudioClientResult<T>;
     },
   };
 }

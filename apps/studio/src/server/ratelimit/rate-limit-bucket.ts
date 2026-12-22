@@ -2,11 +2,12 @@ import type {
   RateLimitMaintenanceDb,
   RateLimitServiceDb,
 } from '../db/index.ts';
+import { RATE_LIMIT_DELETE_BATCH_MAX, RATE_LIMIT_WINDOW_MS } from '../db/retention-policy.ts';
+
+export { RATE_LIMIT_DELETE_BATCH_MAX, RATE_LIMIT_WINDOW_MS };
 
 /** Proposed constants (measure and tune in ops, P2-T15). */
 export const RATE_LIMIT_FAILURE_THRESHOLD = 5;
-export const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
-export const RATE_LIMIT_DELETE_BATCH_MAX = 500;
 /** HMAC-SHA256 hex key length for rate-limit buckets. */
 export const RATE_LIMIT_KEY_HEX_LEN = 64;
 export const RATE_LIMIT_MEMORY_KEY_CAP = 10_000;
@@ -165,18 +166,9 @@ export async function deleteStaleRateLimitBuckets(
   batchSize: number = RATE_LIMIT_DELETE_BATCH_MAX,
 ): Promise<number> {
   const bounded = Math.max(1, Math.min(batchSize, RATE_LIMIT_DELETE_BATCH_MAX));
-  const cutoff = new Date(now.getTime() - RATE_LIMIT_WINDOW_MS);
-  const rows = await db.rateLimitBucket.findMany({
-    where: { windowStart: { lt: cutoff } },
-    select: { key: true },
-    take: bounded,
-    orderBy: { windowStart: 'asc' },
-  });
-  if (rows.length === 0) return 0;
-  const result = await db.rateLimitBucket.deleteMany({
-    where: { key: { in: rows.map((row) => row.key) } },
-  });
-  return result.count;
+  const keys = await db.rateLimitBucket.findExpired(now, bounded);
+  if (keys.length === 0) return 0;
+  return db.rateLimitBucket.deleteExpired(keys, now);
 }
 
 /** Test-only: clear in-memory counters between isolated unit cases. */
