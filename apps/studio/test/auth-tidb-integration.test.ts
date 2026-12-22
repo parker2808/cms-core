@@ -6,7 +6,7 @@ import { cleanupExpiredSessions } from '../src/server/auth/session-service.ts';
 import { runOwnerRecoveryAndAllowlist } from '../src/server/auth/sign-in-policy.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
 import { hashSessionToken } from '../src/server/auth/token-hash.ts';
-import { createDb } from '../src/server/db/index.ts';
+import { createDb, getSessionMaintenanceDb } from '../src/server/db/index.ts';
 import { getAuditIntegrationCleanupDb } from './studio-db-test-handles.ts';
 import { integrationPrisma } from './studio-integration-prisma.ts';
 import { probeTiDbTransactionDiagnostics } from './tidb-integration-probes.ts';
@@ -123,6 +123,50 @@ test(
       assert.ok(cleaned >= 1);
 
       await integrationPrisma(db).member.delete({ where: { id: member.id } }).catch(() => undefined);
+    } finally {
+      await db.$disconnect();
+    }
+  },
+);
+
+test(
+  'session sweep keeps an unexpired row and a second sweep is empty on TiDB (P2-R25)',
+  { timeout: INTEGRATION_TEST_TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for auth integration tests');
+      return;
+    }
+
+    const db = createDb({ url: tidbUrl });
+    try {
+      const adapter = createStudioAdapter({ db });
+      const user = await adapter.createUser!({
+        id: 'pending',
+        name: 'Sweep Test',
+        email: '',
+        emailVerified: null,
+      });
+      const live = await db.session.create({
+        data: {
+          tokenHash: hashSessionToken(`live-${Date.now()}`),
+          csrfHash: '0'.repeat(64),
+          userId: user.id,
+          expires: new Date(Date.now() + 86_400_000),
+          createdAt: new Date(),
+          lastSeenAt: new Date(),
+        },
+      });
+
+      const now = new Date();
+      assert.equal(await getSessionMaintenanceDb(db).session.deleteExpired([live.id], now), 0);
+      assert.ok(await db.session.findUnique({ where: { id: live.id } }));
+
+      await cleanupExpiredSessions(db, now, 100);
+      assert.equal(await cleanupExpiredSessions(db, now, 100), 0);
+
+      await db.session.deleteMany({ where: { id: live.id } });
     } finally {
       await db.$disconnect();
     }

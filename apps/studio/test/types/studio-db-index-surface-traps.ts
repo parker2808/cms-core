@@ -7,6 +7,7 @@ import {
   getAuditIpRetentionDb,
   getRateLimitMaintenanceDb,
   getRateLimitServiceDb,
+  getSessionMaintenanceDb,
 } from '../../src/server/db/index.ts';
 
 declare const db: StudioDb;
@@ -38,6 +39,11 @@ async function studioDbAuditSurfaceTraps() {
   await retention.auditIp.deleteMany({ where: { auditId: 'a' } });
   // @ts-expect-error auditIp.findMany is not on AuditIpRetentionDb (findExpired only)
   await retention.auditIp.findMany();
+  const sessions = getSessionMaintenanceDb(db);
+  // @ts-expect-error session.deleteMany is not on SessionMaintenanceDb (deleteExpired only)
+  await sessions.session.deleteMany({ where: { id: 'a' } });
+  // @ts-expect-error session.findMany is not on SessionMaintenanceDb (findExpired only)
+  await sessions.session.findMany();
   void getRateLimitMaintenanceDb(db).rateLimitBucket.deleteMany;
   void getRateLimitServiceDb(db).rateLimitBucket.upsert;
 }
