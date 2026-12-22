@@ -42,7 +42,7 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   the same check also pins the three root `studio:*` scripts and asserts the `studio-gate.yml`
   `gate` job lists the three `pnpm studio:*` step `run:` lines once each with no forbidden
   step-local keys.   S2f2b C1a merged (#54, f78fbe3); C1b-i merged (#55, cb41955); C1b-ii merged (#56, db77ca3);
-  C2a merged (#57, ce64771); C2b merged (#58, 8817b57); D1 merged (#59, 066bbfb); E merged (#60, 3e7cc86); F1 merged (#61, 89ac21f); S2f2b K1 (draft): `defineRoute` rejects a body that declares `projectId` and any catchall or loose route part (P2-R63). S2f2b PR-A merged (#51, 4c6710f) converts studio eslint-policy matrix tests to one ESLint
+  C2a merged (#57, ce64771); C2b merged (#58, 8817b57); D1 merged (#59, 066bbfb); E merged (#60, 3e7cc86); F1 merged (#61, 89ac21f): client CSRF retry core with 48-row test contract and design-owned 97-mutant harness. S2f2b H1 (#62): CSRF bootstrap GET may omit Origin only when `Sec-Fetch-Site` is `same-origin`; real browser behaviour not tested. S2f2b K1: `defineRoute` rejects a body that declares `projectId` and any catchall or loose route part (P2-R63). S2f2b PR-A merged (#51, 4c6710f) converts studio eslint-policy matrix tests to one ESLint
   API instance per sandbox config. S2f2b (real-route contract tests (P8-R24, P2-R63),
   `CsrfProvider`/`useAction`) and S2f3 (cron, `/api/health`, housekeeping) follow.
   S2h
@@ -56,6 +56,7 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   [docs/plans/studio-v2/README.md](docs/plans/studio-v2/README.md), defaults in
   [11-cau-hoi-can-chot.md](docs/plans/studio-v2/11-cau-hoi-can-chot.md).
 - Archived Goal B plans and runbooks: [docs/archive/](docs/archive/). They are historical; do not treat them as live tree paths.
+- **Studio removeMember actor authz (S2f2b G2, out of scope follow-ups):** `setMemberStatus` in `member-status-service.ts` has the same actor gap and accepts a null actor (system path); it needs a lead ruling before change. The early `not_found` check runs before authorization by design. The future `defineAction` caller must enforce `members.manage` and take `actorMemberId` from the session.
 - **Studio Vercel (out of scope for agents):** Studio deploys from a new Vercel project whose Root Directory is `apps/studio` (Parker, 9 Dec 2026). `lil-p-admin` is not reused. Agents still do not change Vercel settings.
 
 ## 9. Verification and handoff

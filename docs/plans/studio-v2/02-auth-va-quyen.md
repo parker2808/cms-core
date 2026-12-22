@@ -519,14 +519,19 @@ Numbering continues after ADR-09 of Part 1.
   uses `member.remove` with empty meta (same transaction as `StudioTx.removeMemberRows`).
 - **S2f2a / CSRF routes (r2):** `GET /api/studio/session/csrf` is read-mostly bootstrap (P2-R45):
   matching `__Host-studio.csrf` cookie vs `Session.csrfHash` returns the same token without a DB
-  write; absent cookie issues once; mismatch returns 403 (client uses POST refresh). Origin and
-  Sec-Fetch-Site apply on GET and POST. Cookie Max-Age follows session `expires`; cleared on
+  write; absent cookie issues once; mismatch returns 403 (client uses POST refresh). On GET, Origin may be absent only
+  when Sec-Fetch-Site is exactly `same-origin` (browsers omit Origin on same-origin GET; page script cannot set
+  Sec-Fetch-Site, although this GET may write Session.csrfHash on first issue); POST always requires Origin. A present Origin must equal the configured origin, and
+  Sec-Fetch-Site, if present, must be `same-origin`. Cookie Max-Age follows session `expires`; cleared on
   sign-out. First plain token after sign-in: adapter stores only the hash; browser receives the
   cookie via GET bootstrap (or POST refresh). `POST .../csrf` rotates once on desync (section 7).
   S2f2b ships `CsrfProvider` auto-retry once.
 - **S2f2a / env owner (P2-R12):** `removeMember` may remove the env-owner member only when another
   active owner remains; sign-in with `STUDIO_OWNER_GITHUB_ID` recreates active owner via existing
   sign-in policy.
+- **S2f2b G2 / removeMember actor (Q8):** `removeMember` requires the actor to be an active owner, checked
+  inside the transaction under the owner lock; otherwise `RemoveMemberError` code `forbidden` and no
+  delete or audit row. The caller-side `members.manage` check (`defineAction`) comes with the Members screen.
 
 ## 16. Open questions
 
