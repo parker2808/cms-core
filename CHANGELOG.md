@@ -3,6 +3,9 @@
 ## Unreleased
 
 - 22 Dec 2026 (S2f2b G2): Studio `removeMember` refuses an actor who is not an active owner (checked under the owner lock, also on the plain roster test path) with `RemoveMemberError` code `forbidden`; no delete or audit row. `setMemberStatus` has the same gap and is not changed here.
+- 22 Dec 2026 (S2f2b H1): CSRF bootstrap GET (`/api/studio/session/csrf`) accepts a request with no Origin header only when `Sec-Fetch-Site` is exactly `same-origin`; POST still requires Origin. Branch not merged; real browser behaviour not tested.
+- 17 Dec 2026 (S2f2b F1 redo): Rewrite F1 node test contract (`settle` helper, 48 rows, design-owned 97-mutant harness); runtime unchanged vs ecc62c4.
+- 16 Dec 2026 (S2f2b F1): Studio client CSRF retry core (src/client/csrf-retry.ts): retries a Server Action once on CSRF_INVALID with a single-flight token refresh and a token-changed check; pure logic with node tests; provider, hook, apiFetch and layout wiring (F2, F3) are not included.
 - 16 Dec 2026 (S2f2b E): Studio 14-action contract test over synthetic routes (wrapper plus can() matrix for anonymous, viewer, editor, owner and unassigned members); real-route action binding, the two-project release test (P8-R24) and the P2-R63 token, component and fragment scope routes remain pending.
 - 16 Dec 2026 (S2f2b D1): Studio entry-point tests for the csrf route export (GET and POST statuses, cookie flags, clear cookie, origin cases) and wrapper no-cookie rows; sign-out wiring, F3 and the real next/headers branch stay not proven.
 - 16 Dec 2026 (S2f2b C2b): Studio gate runs check-routes as an explicit step (root script pnpm studio:check-routes); the real-tree test in pnpm studio:test still runs the same check.

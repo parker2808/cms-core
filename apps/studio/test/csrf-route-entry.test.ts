@@ -177,7 +177,6 @@ test('csrf-route-entry: POST 503 rotateCsrfForSession throw has no Set-Cookie wi
 });
 const originSpecs = [
   { n: 'missing configured origin', del: true, h: (o: string) => okH(o) },
-  { n: 'missing Origin header', del: false, h: () => ({ 'sec-fetch-site': 'same-origin' }) },
   { n: 'Origin https://evil.example', del: false, h: () => okH('https://evil.example') },
   { n: 'sec-fetch-site cross-site', del: false, h: (o: string) => okH(o, undefined, undefined, { 'sec-fetch-site': 'cross-site' }) },
   { n: 'sec-fetch-site same-site', del: false, h: (o: string) => okH(o, undefined, undefined, { 'sec-fetch-site': 'same-site' }) },
@@ -193,6 +192,81 @@ for (const method of ['GET', 'POST'] as const) for (const spec of originSpecs) {
     });
   });
 }
+test('csrf-route-entry: POST 403 missing Origin header same-origin no Set-Cookie and no rotation', async () => {
+  await withCase('test', HTTP_TEST_ORIGIN, false, async (db) => {
+    const row = 'csrf-route-entry: POST 403 missing Origin header same-origin no Set-Cookie and no rotation';
+    const { plain, csrf } = await seedSession(db, new Date(), 'owner');
+    const before = [...db.__sessions.values()][0]!.csrfHash;
+    const r = await call('POST', HTTP_TEST_ORIGIN, { method: 'POST', headers: { 'sec-fetch-site': 'same-origin', cookie: `${sessionCookie(plain)}; ${csrfCookie(csrf)}` } });
+    assert.equal(r.status, 403, row); assert.equal(cookiesOf(r).length, 0, row);
+    assert.equal([...db.__sessions.values()][0]!.csrfHash, before, row);
+    await assertErr(r, 'FORBIDDEN', row);
+  });
+});
+for (const path of ['issue', 'matching-reuse'] as const) {
+  test(`csrf-route-entry: GET 200 no Origin same-origin ${path} bootstrap`, async () => {
+    await withCase('test', HTTP_TEST_ORIGIN, false, async (db) => {
+      const row = `csrf-route-entry: GET 200 no Origin same-origin ${path} bootstrap`;
+      const { plain, csrf } = await seedSession(db, new Date(), 'owner'); const before = [...db.__sessions.values()][0]!.csrfHash;
+      const cookie = path === 'issue' ? sessionCookie(plain) : `${sessionCookie(plain)}; ${csrfCookie(csrf)}`;
+      const r = await call('GET', HTTP_TEST_ORIGIN, { method: 'GET', headers: { 'sec-fetch-site': 'same-origin', cookie } });
+      const body = (await r.json()) as { token: string }; const after = [...db.__sessions.values()][0]!.csrfHash;
+      assert.equal(r.status, 200, row); assert.equal(cookiesOf(r).length, 1, row); assert.equal(r.headers.get('cache-control'), 'no-store', row);
+      assert.equal(cookieTokenFromLine(cookiesOf(r)[0]!), body.token, row);
+      if (path === 'issue') assert.equal(after, hashCsrfToken(body.token), row);
+      else assert.equal(after, before, row);
+    });
+  });
+}
+const GET_NO_ORIGIN_NEG = [
+  { n: 'sec-fetch-site absent', h: {} },
+  { n: 'sec-fetch-site none', h: { 'sec-fetch-site': 'none' } },
+  { n: 'sec-fetch-site same-site', h: { 'sec-fetch-site': 'same-site' } },
+  { n: 'sec-fetch-site cross-site', h: { 'sec-fetch-site': 'cross-site' } },
+  { n: 'sec-fetch-site Same-Origin', h: { 'sec-fetch-site': 'Same-Origin' } },
+] as const;
+for (const spec of GET_NO_ORIGIN_NEG) {
+  const row = `csrf-route-entry: GET 403 no Origin ${spec.n} no Set-Cookie and no rotation`;
+  test(row, async () => {
+    await withCase('test', HTTP_TEST_ORIGIN, false, async (db) => {
+      const { plain, csrf } = await seedSession(db, new Date(), 'owner'); const before = [...db.__sessions.values()][0]!.csrfHash;
+      const r = await call('GET', HTTP_TEST_ORIGIN, { method: 'GET', headers: { ...spec.h, cookie: `${sessionCookie(plain)}; ${csrfCookie(csrf)}` } });
+      assert.equal(r.status, 403, row); assert.equal(cookiesOf(r).length, 0, row);
+      assert.equal([...db.__sessions.values()][0]!.csrfHash, before, row);
+      await assertErr(r, 'FORBIDDEN', row);
+    });
+  });
+}
+test('csrf-route-entry: GET 403 empty-string Origin with same-origin no Set-Cookie and no rotation', async () => {
+  await withCase('test', HTTP_TEST_ORIGIN, false, async (db) => {
+    const row = 'csrf-route-entry: GET 403 empty-string Origin with same-origin no Set-Cookie and no rotation';
+    const { plain, csrf } = await seedSession(db, new Date(), 'owner'); const before = [...db.__sessions.values()][0]!.csrfHash;
+    const r = await call('GET', HTTP_TEST_ORIGIN, { method: 'GET', headers: { origin: '', 'sec-fetch-site': 'same-origin', cookie: `${sessionCookie(plain)}; ${csrfCookie(csrf)}` } });
+    assert.equal(r.status, 403, row); assert.equal(cookiesOf(r).length, 0, row);
+    assert.equal([...db.__sessions.values()][0]!.csrfHash, before, row);
+    await assertErr(r, 'FORBIDDEN', row);
+  });
+});
+test('csrf-route-entry: GET 403 no Origin same-origin with configured origin null no Set-Cookie', async () => {
+  await withCase('test', HTTP_TEST_ORIGIN, true, async (db) => {
+    const row = 'csrf-route-entry: GET 403 no Origin same-origin with configured origin null no Set-Cookie';
+    const { plain, csrf } = await seedSession(db, new Date(), 'owner'); const before = [...db.__sessions.values()][0]!.csrfHash;
+    const r = await call('GET', HTTP_TEST_ORIGIN, { method: 'GET', headers: { 'sec-fetch-site': 'same-origin', cookie: `${sessionCookie(plain)}; ${csrfCookie(csrf)}` } });
+    assert.equal(r.status, 403, row); assert.equal(cookiesOf(r).length, 0, row);
+    assert.equal([...db.__sessions.values()][0]!.csrfHash, before, row);
+  });
+});
+test('csrf-route-entry: HEAD 403 no Origin same-origin no Set-Cookie and no rotation (GET-only condition)', async () => {
+  await withCase('test', HTTP_TEST_ORIGIN, false, async (db) => {
+    const row = 'csrf-route-entry: HEAD 403 no Origin same-origin no Set-Cookie and no rotation (GET-only condition)';
+    const { plain, csrf } = await seedSession(db, new Date(), 'owner'); const before = [...db.__sessions.values()][0]!.csrfHash;
+    const req = asStudioRequest(`${HTTP_TEST_ORIGIN}${PATH}`, { method: 'HEAD', headers: { 'sec-fetch-site': 'same-origin', cookie: `${sessionCookie(plain)}; ${csrfCookie(csrf)}` } });
+    const r = await GET(req as never);
+    assert.equal(r.status, 403, row); assert.equal(cookiesOf(r).length, 0, row);
+    assert.equal([...db.__sessions.values()][0]!.csrfHash, before, row);
+    await assertErr(r, 'FORBIDDEN', row);
+  });
+});
 test('csrf-route-entry: GET 200 production __Host-studio.csrf Secure', async () => {
   await withCase('production', PROD, false, async (db) => {
     const row = 'csrf-route-entry: GET 200 production __Host-studio.csrf Secure';
