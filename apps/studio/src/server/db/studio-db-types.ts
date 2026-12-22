@@ -90,6 +90,13 @@ export type RateLimitMaintenanceDb = {
   };
 };
 
+/** One op, no caller-supplied keep count: the newest OPS_ERROR_KEEP_NEWEST rows stay (P10-R28). */
+export type OpsErrorMaintenanceDb = {
+  opsError: {
+    trimToNewest: (take: number) => Promise<number>;
+  };
+};
+
 export type RateLimitServiceDb = {
   rateLimitBucket: PickOps<'rateLimitBucket', 'findUnique' | 'upsert'>;
 };

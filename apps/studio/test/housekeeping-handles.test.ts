@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { cleanupExpiredSessions } from '../src/server/auth/session-service.ts';
-import { getSessionMaintenanceDb } from '../src/server/db/capability-handles.ts';
+import { getOpsErrorMaintenanceDb, getSessionMaintenanceDb } from '../src/server/db/capability-handles.ts';
 import type { StudioDb } from '../src/server/db/studio-db-types.ts';
+import { wrapPrismaClientAsStudioDb } from '../src/server/db/wrap-studio-db.ts';
+import { trimOpsErrors } from '../src/server/housekeeping/ops-error-trim.ts';
 
 // Literal date: the sweep compares session.expires against NOW.
 const NOW = new Date('2026-06-01T12:00:00.000Z');
@@ -113,4 +115,162 @@ test('row 6: cleanupExpiredSessions finds then deletes with the same now; none f
     none.calls.map((c) => c.op),
     ['findMany'],
   );
+});
+
+type OpsCall = { op: string; args: unknown };
+type OrderBy = Array<{ at?: 'asc' | 'desc'; id?: 'asc' | 'desc' }>;
+type OpsFindArgs = { orderBy: OrderBy; skip?: number; take: number; select: { id: true } };
+type OpsDeleteArgs = { where: { id: { in: string[] } } };
+type OpsRow = { id: string; at: Date };
+
+// Every delegate narrowDelegates binds (wrapPrismaClientAsStudioDb), plus the opsError delegate under test.
+const CLIENT_OPS: Record<string, string[]> = {
+  account: ['create', 'findFirst'],
+  auditIp: ['create'],
+  auditLog: ['create', 'findMany'],
+  member: ['create', 'findUnique', 'update', 'updateMany'],
+  rateLimitBucket: ['findUnique', 'upsert'],
+  session: ['create', 'delete', 'deleteMany', 'findMany', 'findUnique', 'update'],
+  user: ['create', 'findUnique', 'update'],
+};
+
+function opsErrorDb(opsError: Record<string, (args: unknown) => unknown>): StudioDb {
+  const client: Record<string, unknown> = {
+    opsError,
+    $disconnect: async () => {},
+    $transaction: async () => {
+      throw new Error('unused');
+    },
+  };
+  for (const [model, ops] of Object.entries(CLIENT_OPS)) {
+    client[model] = Object.fromEntries(ops.map((op) => [op, async () => null]));
+  }
+  return wrapPrismaClientAsStudioDb(client as never);
+}
+
+/** Recording fake of the opsError delegate: findMany returns `found`, deleteMany returns `deleteCount`. */
+function recordingOps(found: Array<{ id: string }> = [], deleteCount = 0) {
+  const calls: OpsCall[] = [];
+  const opsError = {
+    findMany: async (args: unknown) => {
+      calls.push({ op: 'findMany', args });
+      return found;
+    },
+    deleteMany: async (args: unknown) => {
+      calls.push({ op: 'deleteMany', args });
+      return { count: deleteCount };
+    },
+  };
+  return { db: opsErrorDb(opsError), calls };
+}
+
+function compareRows(a: OpsRow, b: OpsRow, orderBy: OrderBy): number {
+  for (const clause of orderBy) {
+    const byAt = clause.at !== undefined;
+    const raw = byAt ? a.at.getTime() - b.at.getTime() : a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    const dir = byAt ? clause.at : clause.id;
+    if (raw !== 0) return dir === 'asc' ? raw : -raw;
+  }
+  return 0;
+}
+
+/** Stateful fake: findMany applies the args' orderBy, skip and take; deleteMany removes by id. */
+function statefulOps(rows: OpsRow[]) {
+  const store = [...rows];
+  const calls: OpsCall[] = [];
+  const opsError = {
+    findMany: async (args: unknown) => {
+      calls.push({ op: 'findMany', args });
+      const { orderBy, skip = 0, take } = args as OpsFindArgs;
+      const sorted = [...store].sort((a, b) => compareRows(a, b, orderBy));
+      return sorted.slice(skip, skip + take).map((row) => ({ id: row.id }));
+    },
+    deleteMany: async (args: unknown) => {
+      calls.push({ op: 'deleteMany', args });
+      const ids = new Set((args as OpsDeleteArgs).where.id.in);
+      const before = store.length;
+      for (let i = store.length - 1; i >= 0; i--) {
+        if (ids.has(store[i]!.id)) store.splice(i, 1);
+      }
+      return { count: before - store.length };
+    },
+  };
+  return { db: opsErrorDb(opsError), calls, ids: () => store.map((row) => row.id).sort() };
+}
+
+// Literal base: 205 rows, ten rows per second, so each tie group is 10 rows.
+const OPS_BASE_MS = Date.parse('2026-06-01T12:00:00.000Z');
+
+test('OpsError row 8: handle key set is exactly trimToNewest', () => {
+  const { db } = recordingOps();
+  assert.deepEqual(Object.keys(getOpsErrorMaintenanceDb(db).opsError).sort(), ['trimToNewest']);
+});
+
+test('OpsError row 9: findMany orders at desc then id desc, skips 200, takes the batch, selects id only', async () => {
+  const { db, calls } = recordingOps();
+  await getOpsErrorMaintenanceDb(db).opsError.trimToNewest(10);
+  assert.deepEqual(calls[0], {
+    op: 'findMany',
+    args: {
+      orderBy: [{ at: 'desc' }, { id: 'desc' }],
+      skip: 200,
+      take: 10,
+      select: { id: true },
+    },
+  });
+});
+
+test('OpsError row 10: delete targets exactly the found ids and returns the count; none found means no delete', async () => {
+  const found = recordingOps([{ id: 'a' }, { id: 'b' }], 2);
+  assert.equal(await getOpsErrorMaintenanceDb(found.db).opsError.trimToNewest(500), 2);
+  assert.deepEqual(found.calls[1], {
+    op: 'deleteMany',
+    args: { where: { id: { in: ['a', 'b'] } } },
+  });
+
+  const none = recordingOps([], 0);
+  assert.equal(await getOpsErrorMaintenanceDb(none.db).opsError.trimToNewest(500), 0);
+  assert.deepEqual(
+    none.calls.map((c) => c.op),
+    ['findMany'],
+  );
+});
+
+test('OpsError row 11: take clamps to 1..500; NaN and 1.5 throw with no query', async () => {
+  const cases: Array<[number, number]> = [
+    [0, 1],
+    [-1, 1],
+    [10, 10],
+    [501, 500],
+  ];
+  for (const [take, expected] of cases) {
+    const { db, calls } = recordingOps();
+    await getOpsErrorMaintenanceDb(db).opsError.trimToNewest(take);
+    assert.equal((calls[0]!.args as { take: number }).take, expected, `take ${take}`);
+  }
+  for (const bad of [Number.NaN, 1.5]) {
+    const { db, calls } = recordingOps();
+    await assert.rejects(getOpsErrorMaintenanceDb(db).opsError.trimToNewest(bad));
+    assert.equal(calls.length, 0, `take ${bad} must not query`);
+  }
+});
+
+test('OpsError row 12: 205 rows with tied timestamps leave the 200 newest by id; a rerun deletes nothing', async () => {
+  const rows: OpsRow[] = Array.from({ length: 205 }, (_, i) => ({
+    id: `op${String(i).padStart(3, '0')}`,
+    at: new Date(OPS_BASE_MS + Math.floor(i / 10) * 1000),
+  }));
+  const state = statefulOps(rows);
+  const handle = getOpsErrorMaintenanceDb(state.db).opsError;
+  assert.equal(await handle.trimToNewest(500), 5);
+  const expected = Array.from({ length: 200 }, (_, i) => `op${String(i + 5).padStart(3, '0')}`);
+  assert.deepEqual(state.ids(), expected);
+  assert.equal(await handle.trimToNewest(500), 0);
+  assert.deepEqual(state.ids(), expected);
+});
+
+test('OpsError row 13: trimOpsErrors passes the 500 batch by default', async () => {
+  const { db, calls } = recordingOps();
+  await trimOpsErrors(getOpsErrorMaintenanceDb(db));
+  assert.equal((calls[0]!.args as { take: number }).take, 500);
 });

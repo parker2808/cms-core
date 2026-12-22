@@ -5,6 +5,7 @@
 import type { StudioDb, StudioTx } from '../../src/server/db/index.ts';
 import {
   getAuditIpRetentionDb,
+  getOpsErrorMaintenanceDb,
   getRateLimitMaintenanceDb,
   getRateLimitServiceDb,
   getSessionMaintenanceDb,
@@ -49,6 +50,13 @@ async function studioDbAuditSurfaceTraps() {
   // @ts-expect-error rateLimitBucket.findMany is not on RateLimitMaintenanceDb (findExpired only)
   void getRateLimitMaintenanceDb(db).rateLimitBucket.findMany;
   void getRateLimitServiceDb(db).rateLimitBucket.upsert;
+  // @ts-expect-error opsError is not on StudioDb (maintenance handle only)
+  void db.opsError;
+  const opsErrors = getOpsErrorMaintenanceDb(db);
+  // @ts-expect-error opsError.deleteMany is not on OpsErrorMaintenanceDb (trimToNewest only)
+  void opsErrors.opsError.deleteMany;
+  // @ts-expect-error opsError.findMany is not on OpsErrorMaintenanceDb (trimToNewest only)
+  void opsErrors.opsError.findMany;
 }
 
 void studioDbAuditSurfaceTraps;
