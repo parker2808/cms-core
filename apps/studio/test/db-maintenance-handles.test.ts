@@ -187,8 +187,8 @@ test('J2b row 3: take clamps to 1..500 and non-integers (NaN, 1.5) throw with no
 });
 
 test('J2b row 4: deleteExpired deletes where key in keys AND windowStart lt cutoff and returns the count', async () => {
-  const { db, calls } = fakeDb([], 0, [], 2);
-  assert.equal(await getRateLimitMaintenanceDb(db).rateLimitBucket.deleteExpired(['a', 'b'], NOW), 2);
+  const { db, calls } = fakeDb([], 0, [], 1);
+  assert.equal(await getRateLimitMaintenanceDb(db).rateLimitBucket.deleteExpired(['a', 'b'], NOW), 1);
   assert.deepEqual(calls, [
     {
       model: 'rateLimitBucket',
@@ -207,9 +207,19 @@ test('J2b row 5: empty keys return 0 with no query; more than 500 keys throws wi
   assert.equal(calls.length, 0);
 });
 
+test('J2b row 5: exactly 500 keys resolve the count with one deleteMany', async () => {
+  const { db, calls } = fakeDb([], 0, [], 500);
+  const keys = Array.from({ length: 500 }, (_, i) => `key${i}`);
+  assert.equal(await getRateLimitMaintenanceDb(db).rateLimitBucket.deleteExpired(keys, NOW), 500);
+  assert.deepEqual(
+    calls.map((c) => c.op),
+    ['deleteMany'],
+  );
+});
+
 test('J2b row 6: consumer finds then deletes with the same now; nothing found means no delete', async () => {
-  const found = fakeDb([], 0, [{ key: 'a' }, { key: 'b' }], 2);
-  assert.equal(await deleteStaleRateLimitBuckets(getRateLimitMaintenanceDb(found.db), NOW), 2);
+  const found = fakeDb([], 0, [{ key: 'a' }, { key: 'b' }], 1);
+  assert.equal(await deleteStaleRateLimitBuckets(getRateLimitMaintenanceDb(found.db), NOW), 1);
   assert.deepEqual(
     found.calls.map((c) => c.op),
     ['findMany', 'deleteMany'],
@@ -217,6 +227,10 @@ test('J2b row 6: consumer finds then deletes with the same now; nothing found me
   assert.deepEqual(found.calls[1]!.args, {
     where: { key: { in: ['a', 'b'] }, windowStart: { lt: RL_CUTOFF } },
   });
+
+  const sized = fakeDb([], 0, [{ key: 'a' }], 1);
+  await deleteStaleRateLimitBuckets(getRateLimitMaintenanceDb(sized.db), NOW, 10);
+  assert.equal((sized.calls[0]!.args as { take: number }).take, 10);
 
   const none = fakeDb([], 0, [], 0);
   assert.equal(await deleteStaleRateLimitBuckets(getRateLimitMaintenanceDb(none.db), NOW), 0);
