@@ -278,3 +278,120 @@ test('caller abort: the refresh gets no caller signal and still finishes; the re
   assert.notEqual(calls[1]?.init.signal, caller.signal);
   assert.equal(csrfHeader(calls[2]), 'new');
 });
+
+// F2b: runAction (Server Action envelope, same retry and revoke mapping as apiFetch)
+type ActionCall = { csrf: string; input: unknown };
+const OK = { ok: true, data: { id: 1 } };
+const ACTION_INVALID = { ok: false, error: { code: 'CSRF_INVALID' } };
+
+/** Scripted Server Action: each call consumes the next reply (the last repeats) and records token and input. */
+function recorder(replies: unknown[]) {
+  const calls: ActionCall[] = [];
+  const action = (csrf: string, input: unknown): Promise<unknown> => {
+    calls.push({ csrf, input });
+    return Promise.resolve(replies[Math.min(calls.length - 1, replies.length - 1)]);
+  };
+  return { action, calls };
+}
+
+test('runAction: the action gets the current token first and the same input reference', async () => {
+  const f = scripted([{ status: 200 }]);
+  const s = createStudioCsrfSession({ initialToken: 'tok', fetch: f.fetch });
+  const a = recorder([OK]);
+  const input = { name: 'x' };
+  assert.deepEqual(await within(s.runAction(a.action, input), 'action'), OK);
+  assert.deepEqual(a.calls, [{ csrf: 'tok', input }]);
+  assert.equal(a.calls[0]?.input, input);
+  assert.equal(f.calls.length, 0);
+});
+
+test('runAction: no token bootstraps once, then the action gets the issued token', async () => {
+  const f = scripted([{ status: 200, body: TOKEN('issued') }]);
+  const s = createStudioCsrfSession({ initialToken: null, fetch: f.fetch });
+  const a = recorder([OK]);
+  await within(s.runAction(a.action, 1), 'bootstrap');
+  assert.deepEqual(f.calls.map((c) => c.init.method), ['GET']);
+  assert.deepEqual(a.calls.map((c) => c.csrf), ['issued']);
+});
+
+test('runAction: a failed bootstrap never calls the action; 401 is UNAUTHORIZED', async () => {
+  const f = scripted([{ status: 401 }]);
+  const s = createStudioCsrfSession({ initialToken: null, fetch: f.fetch });
+  const a = recorder([OK]);
+  assert.deepEqual(await within(s.runAction(a.action, 1), 'fail'), { ok: false, error: { code: 'UNAUTHORIZED' } });
+  assert.equal(a.calls.length, 0);
+});
+
+test('runAction: CSRF_INVALID refreshes once and replays the same input with the new token', async () => {
+  const f = scripted([{ status: 200, body: TOKEN('new') }]);
+  const s = createStudioCsrfSession({ initialToken: 'old', fetch: f.fetch });
+  const a = recorder([ACTION_INVALID, OK]);
+  const input = { n: 1 };
+  assert.deepEqual(await within(s.runAction(a.action, input), 'retry'), OK);
+  assert.deepEqual(a.calls.map((c) => c.csrf), ['old', 'new']);
+  assert.equal(a.calls[1]?.input, input);
+  assert.deepEqual(f.calls.map((c) => c.init.method), ['POST']);
+});
+
+test('runAction: a second CSRF_INVALID is returned as is after one replay', async () => {
+  const f = scripted([{ status: 200, body: TOKEN('new') }]);
+  const s = createStudioCsrfSession({ initialToken: 'old', fetch: f.fetch });
+  const a = recorder([ACTION_INVALID, ACTION_INVALID]);
+  assert.deepEqual(await within(s.runAction(a.action, 1), 'second'), ACTION_INVALID);
+  assert.equal(a.calls.length, 2);
+});
+
+test('runAction: refresh 401 is UNAUTHORIZED with session_revoked and the action is not replayed', async () => {
+  const f = scripted([{ status: 401 }]);
+  const s = createStudioCsrfSession({ initialToken: 'old', fetch: f.fetch });
+  const a = recorder([ACTION_INVALID, OK]);
+  assert.deepEqual(await within(s.runAction(a.action, 1), 'revoked'), {
+    ok: false,
+    error: { code: 'UNAUTHORIZED' },
+    refreshFailure: 'session_revoked',
+  });
+  assert.equal(a.calls.length, 1);
+});
+
+test('runAction: other refresh failures keep CSRF_INVALID and carry refreshFailure', async () => {
+  const f = scripted([{ status: 500 }]);
+  const s = createStudioCsrfSession({ initialToken: 'old', fetch: f.fetch });
+  const a = recorder([ACTION_INVALID]);
+  assert.deepEqual(await within(s.runAction(a.action, 1), 'unavailable'), {
+    ok: false,
+    error: { code: 'CSRF_INVALID' },
+    refreshFailure: 'unavailable',
+  });
+  assert.equal(a.calls.length, 1);
+});
+
+test('runAction: malformed results are INVALID_RESPONSE; success without data is ok; requestId is kept', async () => {
+  const INVALID = { ok: false, error: { code: 'INVALID_RESPONSE' } };
+  const cases: [unknown, unknown][] = [
+    [undefined, INVALID],
+    ['text', INVALID],
+    [null, INVALID],
+    [{ ok: 'yes', data: 1 }, INVALID],
+    [{ ok: false }, INVALID],
+    [{ ok: false, error: { code: 5 } }, INVALID],
+    [{ ok: true }, { ok: true, data: undefined }],
+    [{ ok: false, error: { code: 'NOPE', requestId: 'r9' } }, { ok: false, error: { code: 'NOPE', requestId: 'r9' } }],
+  ];
+  for (const [value, expected] of cases) {
+    const f = scripted([{ status: 200 }]);
+    const s = createStudioCsrfSession({ initialToken: 'tok', fetch: f.fetch });
+    const a = recorder([value]);
+    assert.deepEqual(await within(s.runAction(a.action, 1), 'malformed'), expected, JSON.stringify(value));
+    assert.equal(a.calls.length, 1, 'malformed result is not retried');
+  }
+});
+
+test('runAction: a thrown action rejects with no retry and no refresh', async () => {
+  const f = scripted([{ status: 200, body: TOKEN('x') }]);
+  const s = createStudioCsrfSession({ initialToken: 'tok', fetch: f.fetch });
+  let calls = 0;
+  const action = (): Promise<never> => { calls += 1; return Promise.reject(new Error('boom')); };
+  await assert.rejects(within(s.runAction(action, 1), 'throw'), /boom/);
+  assert.equal(calls, 1);
+  assert.equal(f.calls.length, 0);
+});
