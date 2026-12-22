@@ -82,6 +82,22 @@ async function upsertRateLimitRow(
   });
 }
 
+async function upsertRateLimitRowWithRetry(
+  db: RateLimitServiceDb,
+  key: string,
+  windowStart: Date,
+  count: number,
+): Promise<void> {
+  try {
+    await upsertRateLimitRow(db, key, windowStart, count);
+  } catch (error) {
+    if (!isUniqueConflict(error)) {
+      throw error;
+    }
+    await upsertRateLimitRow(db, key, windowStart, count);
+  }
+}
+
 /**
  * Record an auth failure for an HMAC IP key (never a raw IP, P2-R58).
  * In-memory failure counts are per instance until threshold; only then one row is upserted (P2-T15).
@@ -98,15 +114,7 @@ export async function recordRateLimitFailure(
     return;
   }
 
-  const windowStart = windowStartFor(now);
-  try {
-    await upsertRateLimitRow(db, key, windowStart, failures);
-  } catch (error) {
-    if (!isUniqueConflict(error)) {
-      throw error;
-    }
-    await upsertRateLimitRow(db, key, windowStart, failures);
-  }
+  await upsertRateLimitRowWithRetry(db, key, windowStartFor(now), failures);
 }
 
 /**
@@ -131,6 +139,24 @@ export async function isRateLimited(
   }
   const effective = Math.max(row.count, inMemory);
   return effective >= RATE_LIMIT_FAILURE_THRESHOLD;
+}
+
+/** Spend one slot of a per-instance fixed-window budget (H2a); the memory count is taken after the read, so a throwing read spends nothing. */
+export async function consumeRateLimitSlot(
+  db: RateLimitServiceDb,
+  key: string,
+  now: Date = new Date(),
+): Promise<boolean> {
+  assertRateLimitKey(key);
+  if (memoryFailures(key, now) >= RATE_LIMIT_FAILURE_THRESHOLD) return false;
+  const row = await db.rateLimitBucket.findUnique({ where: { key } });
+  if (row && now.getTime() - row.windowStart.getTime() < RATE_LIMIT_WINDOW_MS && row.count >= RATE_LIMIT_FAILURE_THRESHOLD) return false;
+  const count = recordMemoryFailure(key, now);
+  if (count > RATE_LIMIT_FAILURE_THRESHOLD) return false;
+  if (count === RATE_LIMIT_FAILURE_THRESHOLD) {
+    await upsertRateLimitRowWithRetry(db, key, windowStartFor(now), count);
+  }
+  return true;
 }
 
 export async function deleteStaleRateLimitBuckets(
