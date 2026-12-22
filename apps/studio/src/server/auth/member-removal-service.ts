@@ -8,7 +8,7 @@ import { readLockedOwnerRoleRowsForUpdate } from './owner-active-lock.ts';
 import type { OwnerConcurrencyTestHooks } from './owner-concurrency.ts';
 
 export class RemoveMemberError extends Error {
-  readonly code: 'not_found' | 'last_owner' | 'self_last_owner';
+  readonly code: 'not_found' | 'forbidden' | 'last_owner' | 'self_last_owner';
 
   constructor(code: RemoveMemberError['code'], message: string) {
     super(message);
@@ -38,6 +38,13 @@ export async function removeMember(
     const lockedOwners = await readLockedOwnerRoleRowsForUpdate(tx, {
       usePlainRosterForTests: testHooks.usePlainRosterForTests,
     });
+    // The owner lock covers every owner row, so a concurrently disabled or removed actor is not active here.
+    const actorIsActiveOwner = lockedOwners.some(
+      (row) => row.id === actorMemberId && row.role === 'owner' && row.status === 'active',
+    );
+    if (!actorIsActiveOwner) {
+      throw new RemoveMemberError('forbidden', 'actor must be an active owner');
+    }
     const fresh = await tx.member.findUnique({ where: { id: targetMemberId } });
     if (!fresh) {
       throw new RemoveMemberError('not_found', 'member not found');
