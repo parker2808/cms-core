@@ -75,10 +75,14 @@ function defaultRootScripts() {
   };
 }
 
+const TEST_RUNNER =
+  'node --experimental-strip-types --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/executed-tests-reporter.mjs --test-reporter-destination=stdout';
+const INTEGRATION_RUNNER = `${TEST_RUNNER} --test-concurrency=1 --test-timeout=180000`;
+
 function scripts(unit, integration) {
   return {
-    test: `node scripts/check-test-wiring.mjs && node --experimental-strip-types --test ${unit.join(' ')}`,
-    'test:integration': `node --experimental-strip-types --test --test-concurrency=1 --test-timeout=180000 ${integration.join(' ')}`,
+    test: `node scripts/check-test-wiring.mjs && ${TEST_RUNNER} ${unit.join(' ')}`,
+    'test:integration': `${INTEGRATION_RUNNER} ${integration.join(' ')}`,
     'typecheck:traps': TYPECHECK_TRAPS_EXPECTED,
   };
 }
@@ -99,6 +103,12 @@ function fixture(spec) {
     copyFileSync(
       join(studioRoot, 'scripts/studio-traps-typecheck-guard.mjs'),
       join(root, 'scripts/studio-traps-typecheck-guard.mjs'),
+    );
+  }
+  if (!spec.skipReporter) {
+    copyFileSync(
+      join(studioRoot, 'scripts/executed-tests-reporter.mjs'),
+      join(root, 'scripts/executed-tests-reporter.mjs'),
     );
   }
   const body = scripts(unit, integration);
@@ -307,7 +317,7 @@ const mutantRows = [
     'M7-empty-token',
     {
       testScript:
-        'node scripts/check-test-wiring.mjs && node --experimental-strip-types --test test/alpha.test.ts  test/beta.test.mjs',
+        `node scripts/check-test-wiring.mjs && ${TEST_RUNNER} test/alpha.test.ts  test/beta.test.mjs`,
       diskTracksLists: true,
     },
     'empty token in runner list',
@@ -354,6 +364,17 @@ const mutantRows = [
   ['M20', { rootScripts: { 'studio:typecheck:traps': 'broken' } }, 'root script mismatch: studio:typecheck:traps'],
   ['M20b-missing-file', { skipRootPackage: true }, 'root package.json unreadable'],
   ['M29', { skipWorkflow: true }, 'workflow file missing'],
+  [
+    'M9-reporter-flags-removed-from-test',
+    { testScript: `node scripts/check-test-wiring.mjs && node --experimental-strip-types --test ${unitDefault.join(' ')}` },
+    'scripts.test: runner prefix must match',
+  ],
+  [
+    'M10-reporter-flags-removed-from-integration',
+    { integrationScript: `node --experimental-strip-types --test --test-concurrency=1 --test-timeout=180000 ${intDefault.join(' ')}` },
+    'scripts.test:integration: runner prefix must match',
+  ],
+  ['M11-reporter-file-missing', { skipReporter: true }, 'scripts/executed-tests-reporter.mjs must exist'],
 ];
 
 for (const [name, spec, needle] of mutantRows) {

@@ -1,0 +1,172 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import {
+  getAuditIpRetentionDb,
+  getRateLimitMaintenanceDb,
+  getRateLimitServiceDb,
+} from '../src/server/db/capability-handles.ts';
+import { createDb } from '../src/server/db/index.ts';
+import {
+  readPrismaClientInStudioDbModule,
+  wrapPrismaClientAsStudioDb,
+} from '../src/server/db/wrap-studio-db.ts';
+
+type Fake = 'client' | 'tx';
+type Call = { fake: Fake; model: string; op: string; self: unknown };
+type AnyFn = (...args: unknown[]) => unknown;
+type Models = Record<string, Record<string, unknown>>;
+
+const MODELS = ['account', 'auditIp', 'auditLog', 'member', 'rateLimitBucket', 'session', 'user'];
+const ALL_OPS = [
+  'count', 'create', 'delete', 'deleteMany', 'findFirst', 'findMany', 'findUnique', 'update', 'updateMany', 'upsert',
+];
+
+// Literal expectations, sorted. Not derived from the source under test.
+const DB_TOP = ['$disconnect', '$transaction', 'account', 'auditIp', 'auditLog', 'member', 'rateLimitBucket', 'session', 'user'];
+const TX_TOP = ['account', 'auditIp', 'auditLog', 'lockOwnerRows', 'member', 'rateLimitBucket', 'removeMemberRows', 'session', 'user'];
+const DB_DELEGATES: Record<string, string[]> = {
+  account: ['create', 'findFirst'],
+  auditIp: ['create'],
+  auditLog: ['create', 'findMany'],
+  member: ['create', 'findUnique', 'update', 'updateMany'],
+  rateLimitBucket: ['findUnique', 'upsert'],
+  session: ['create', 'delete', 'deleteMany', 'findMany', 'findUnique', 'update'],
+  user: ['create', 'findUnique', 'update'],
+};
+const TX_DELEGATES: Record<string, string[]> = {
+  ...DB_DELEGATES,
+  member: ['create', 'findMany', 'findUnique', 'update', 'updateMany'],
+};
+
+function sortedKeys(value: object): string[] {
+  return Object.keys(value).sort();
+}
+
+function delegateOf(root: object, model: string): object {
+  const delegate = (root as Record<string, object | undefined>)[model];
+  assert.ok(delegate, `${model} delegate must exist`);
+  return delegate;
+}
+
+/** Extracted unbound, so a missing .bind() makes `self` wrong and fails the test. */
+function opOf(root: object, model: string, op: string): AnyFn {
+  const fn = (delegateOf(root, model) as Record<string, unknown>)[op];
+  assert.equal(typeof fn, 'function', `${model}.${op} must exist`);
+  return fn as AnyFn;
+}
+
+/** Fake delegates: every op (including ones the wrapper must hide) returns a tagged call record. */
+function makeModels(fake: Fake): Models {
+  const models: Models = {};
+  for (const model of MODELS) {
+    const delegate: Record<string, unknown> = { $parent: { raw: fake, model } };
+    for (const op of ALL_OPS) {
+      delegate[op] = function (this: unknown): Call {
+        return { fake, model, op, self: this };
+      };
+    }
+    models[model] = delegate;
+  }
+  return models;
+}
+
+function makeFakeClient() {
+  const clientModels = makeModels('client');
+  const txModels = makeModels('tx');
+  const fakeClient = {
+    ...clientModels,
+    $disconnect: async () => {},
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(txModels),
+  };
+  return { fakeClient, clientModels, txModels };
+}
+
+function assertCall(
+  result: unknown,
+  expected: { fake: Fake; model: string; op: string; raw: Models },
+) {
+  const call = result as Call;
+  assert.equal(call.fake, expected.fake, `${expected.model}.${expected.op} fake`);
+  assert.equal(call.model, expected.model);
+  assert.equal(call.op, expected.op);
+  assert.equal(
+    call.self,
+    expected.raw[expected.model],
+    `${expected.model}.${expected.op} must run with its own delegate as this`,
+  );
+}
+
+function assertSurface(db: object, expectedTop: string[], expectedDelegates: Record<string, string[]>) {
+  assert.deepEqual(sortedKeys(db), expectedTop);
+  for (const [model, ops] of Object.entries(expectedDelegates)) {
+    const delegate = delegateOf(db, model);
+    assert.deepEqual(sortedKeys(delegate), ops, `${model} key set`);
+    assert.equal('$parent' in delegate, false, `${model} must not expose $parent`);
+    assert.equal(Object.getPrototypeOf(delegate), Object.prototype, `${model} must be a plain literal`);
+  }
+}
+
+test('db and tx expose exactly the allow-listed delegate ops and no $parent', async () => {
+  const { fakeClient } = makeFakeClient();
+  const db = wrapPrismaClientAsStudioDb(fakeClient as never);
+  assertSurface(db, DB_TOP, DB_DELEGATES);
+  await db.$transaction(async (tx) => {
+    assertSurface(tx, TX_TOP, TX_DELEGATES);
+    assert.equal(typeof tx.lockOwnerRows, 'function');
+    assert.equal(typeof tx.removeMemberRows, 'function');
+  });
+});
+
+test('every exposed op runs on its own delegate on the matching fake', async () => {
+  const { fakeClient, clientModels, txModels } = makeFakeClient();
+  const db = wrapPrismaClientAsStudioDb(fakeClient as never);
+  for (const [model, ops] of Object.entries(DB_DELEGATES)) {
+    for (const op of ops) {
+      const result = opOf(db, model, op)({});
+      assertCall(result, { fake: 'client', model, op, raw: clientModels });
+    }
+  }
+  await db.$transaction(async (tx) => {
+    for (const [model, ops] of Object.entries(TX_DELEGATES)) {
+      for (const op of ops) {
+        const result = opOf(tx, model, op)({});
+        assertCall(result, { fake: 'tx', model, op, raw: txModels });
+      }
+    }
+  });
+});
+
+test('real PrismaClient wrapper exposes the same narrowed surface without connecting', () => {
+  const db = createDb(
+    { url: 'mysql://root@localhost:4000/studio_ci' },
+    { createAdapter: () => ({ provider: 'mysql', adapterName: 'stub' }) as never },
+  );
+  assertSurface(db, DB_TOP, DB_DELEGATES);
+  // Positive control: the raw delegate still has $parent, so the absence above is real narrowing.
+  const raw = readPrismaClientInStudioDbModule(db);
+  assert.notEqual(
+    (delegateOf(raw, 'member') as { $parent?: unknown }).$parent,
+    undefined,
+  );
+});
+
+test('capability handles expose only their own key sets and route to the client fake', () => {
+  const { fakeClient, clientModels } = makeFakeClient();
+  const db = wrapPrismaClientAsStudioDb(fakeClient as never);
+
+  const service = getRateLimitServiceDb(db);
+  assert.deepEqual(sortedKeys(service), ['rateLimitBucket']);
+  assert.deepEqual(sortedKeys(service.rateLimitBucket), ['findUnique', 'upsert']);
+  assertCall(opOf(service, 'rateLimitBucket', 'findUnique')({}), {
+    fake: 'client', model: 'rateLimitBucket', op: 'findUnique', raw: clientModels,
+  });
+
+  const retention = getAuditIpRetentionDb(db);
+  assert.deepEqual(sortedKeys(retention), ['auditIp']);
+  assert.deepEqual(sortedKeys(retention.auditIp), ['deleteExpired', 'findExpired']);
+
+  const maintenance = getRateLimitMaintenanceDb(db);
+  assert.deepEqual(sortedKeys(maintenance), ['rateLimitBucket']);
+  assert.deepEqual(sortedKeys(maintenance.rateLimitBucket), ['deleteMany', 'findMany']);
+});
