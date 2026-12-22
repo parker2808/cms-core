@@ -519,8 +519,10 @@ Numbering continues after ADR-09 of Part 1.
   uses `member.remove` with empty meta (same transaction as `StudioTx.removeMemberRows`).
 - **S2f2a / CSRF routes (r2):** `GET /api/studio/session/csrf` is read-mostly bootstrap (P2-R45):
   matching `__Host-studio.csrf` cookie vs `Session.csrfHash` returns the same token without a DB
-  write; absent cookie issues once; mismatch returns 403 (client uses POST refresh). Origin and
-  Sec-Fetch-Site apply on GET and POST. Cookie Max-Age follows session `expires`; cleared on
+  write; absent cookie issues once; mismatch returns 403 (client uses POST refresh). On GET, Origin may be absent only
+  when Sec-Fetch-Site is exactly `same-origin` (browsers omit Origin on same-origin GET; GET writes
+  nothing); POST always requires Origin. A present Origin must equal the configured origin, and
+  Sec-Fetch-Site, if present, must be `same-origin`. Cookie Max-Age follows session `expires`; cleared on
   sign-out. First plain token after sign-in: adapter stores only the hash; browser receives the
   cookie via GET bootstrap (or POST refresh). `POST .../csrf` rotates once on desync (section 7).
   S2f2b ships `CsrfProvider` auto-retry once.
