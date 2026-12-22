@@ -241,13 +241,24 @@ test(
         });
       }
       const retentionDb = getAuditIpRetentionDb(db);
-      const deleted = await deleteExpiredAuditIpRows(
-        retentionDb,
-        new Date('2026-06-01T00:00:00.000Z'),
-      );
+      const now = new Date('2026-06-01T00:00:00.000Z');
+      const deleted = await deleteExpiredAuditIpRows(retentionDb, now);
       assert.equal(deleted, AUDIT_IP_DELETE_BATCH_MAX);
-      const remaining = await retentionDb.auditIp.findMany({ select: { auditId: true } });
-      assert.equal(remaining.length, 5);
+      assert.equal(await deleteExpiredAuditIpRows(retentionDb, now), 5);
+      assert.equal(await deleteExpiredAuditIpRows(retentionDb, now), 0);
+      // Row 10: an unexpired id passed to deleteExpired is kept by the cutoff in the delete.
+      const live = await db.auditLog.create({ data: { action: 'auth.logout', outcome: 'ok' } });
+      auditIds.push(live.id);
+      await db.auditIp.create({
+        data: {
+          auditId: live.id,
+          ipHmac: randomBytes(32).toString('hex'),
+          keyVer: 1,
+          at: new Date('2026-05-31T00:00:00.000Z'),
+        },
+      });
+      assert.equal(await retentionDb.auditIp.deleteExpired([live.id], now), 0);
+      assert.equal(await integrationPrisma(db).auditIp.count({ where: { auditId: live.id } }), 1);
       const staleDeleted = await deleteStaleRateLimitBuckets(
         getRateLimitMaintenanceDb(db),
         new Date('2099-01-01T00:00:00.000Z'),
