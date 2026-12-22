@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- 22 Dec 2026 (S2f2b H2b): each successful CSRF token rotation (POST refresh and GET issue) writes a `csrf.refresh` audit row in the same transaction as the rotation; the row holds the member and session ids and no token or hash; an audit failure returns 503 `UNAVAILABLE` with no cookie and no rotation; a 429 writes no row.
 - 22 Dec 2026 (S2f2b H2a): CSRF token rotation (POST refresh and GET issue) spends a per-member budget of 5 per 15-minute window; over the limit returns 429 `RATE_LIMITED` with no rotation or cookie; limiter errors return 503 `UNAVAILABLE` (fail closed); the `csrf.refresh` audit row and a cross-instance global limit are not included.
 - 22 Dec 2026 (S2f2b G1b): The strict input check for `defineRoute` parts and `defineAction` input walks every nested schema and fails closed on kinds it cannot prove strict (any, unknown, record, map, custom, catch, and a transform reached directly such as `z.preprocess`); nesting deeper than 32 levels is rejected; the K1 top-level catchall probe is removed. Not covered: `.default(value)` returns its value without validating it, and `.overwrite()` reshapes values inside checks.
 - 22 Dec 2026 (S2f2b F2a-1): Studio client CSRF token transport (`src/client/studio-csrf-transport.ts`): memory-only token store and single-flight refresh POST with a 10 s default deadline covering headers and body; no bootstrap GET (F2a-1b), `apiFetch` (F2a-2), `runAction` or provider yet (F2b), and no real-browser test.
