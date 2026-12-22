@@ -194,6 +194,7 @@ test('hung refresh headers time out, concurrent waiters settle, and a later refr
   assert.deepEqual(waiters, [{ ok: false, reason: 'unavailable' }, { ok: false, reason: 'unavailable' }]);
   assert.equal(f.calls.length, 1);
   assert.equal(t.getToken(), 'old');
+  assert.equal(f.calls[0]?.init.signal?.aborted, true);
   assert.deepEqual(await within(t.refresh(), 'recovery'), { ok: true });
   assert.equal(t.getToken(), 'after');
   assert.equal(f.calls.length, 2);
