@@ -467,6 +467,7 @@ const BOUNDARY_GUARDS = [
   { selector: 'ImportExpression:not([source.type="Literal"])', message: BOUNDARY_MESSAGE },
   { selector: 'Identifier[name="Reflect"]', message: BOUNDARY_MESSAGE },
   { selector: 'MemberExpression > Literal.property[value="Reflect"]', message: BOUNDARY_MESSAGE },
+  { selector: 'ObjectPattern > Property[key.value="Reflect"]', message: BOUNDARY_MESSAGE },
   { selector: 'MemberExpression[property.name="$parent"]', message: BOUNDARY_MESSAGE },
   { selector: 'MemberExpression > Literal.property[value="$parent"]', message: BOUNDARY_MESSAGE },
   { selector: 'ObjectPattern > Property[key.name="$parent"]', message: BOUNDARY_MESSAGE },

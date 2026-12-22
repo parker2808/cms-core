@@ -85,16 +85,19 @@ const syntaxRed: Case[] = [
   { id: 'Reflect bracket get', probes: SRC_SCOPES, source: "export const g = Reflect['get'];\n", rule: BOUNDARY_MSG },
   { id: 'Reflect destructure', probes: SRC_SCOPES, source: 'export const { get } = Reflect;\n', rule: BOUNDARY_MSG },
   { id: 'globalThis Reflect string key', probes: SRC_SCOPES, source: "export const r = globalThis['Reflect'];\n", rule: BOUNDARY_MSG },
+  { id: 'Reflect quoted destructure key', probes: SRC_SCOPES, source: "export const { 'Reflect': r } = globalThis;\n", rule: BOUNDARY_MSG },
   { id: '$parent member', probes: SRC_SCOPES, source: 'export const f = (t: { $parent: unknown }) => t.$parent;\n', rule: BOUNDARY_MSG },
   { id: '$parent bracket', probes: SRC_SCOPES, source: "export const f = (t: { $parent: unknown }) => t['$parent'];\n", rule: BOUNDARY_MSG },
   { id: '$parent destructure', probes: SRC_SCOPES, source: 'export const f = ({ $parent: p }: { $parent: unknown }) => p;\n', rule: BOUNDARY_MSG },
   { id: '$parent quoted destructure key', probes: SRC_SCOPES, source: "export const f = ({ '$parent': p }: { $parent: unknown }) => p;\n", rule: BOUNDARY_MSG },
   { id: 'dynamic privileged db', probes: DYN_PRIV_SCOPES, source: dyn("'../db/capability-handles.ts'"), rule: DYN_PRIV_MSG },
+  { id: 'dynamic privileged db uppercase', probes: DYN_PRIV_SCOPES, source: dyn("'../DB/Capability-Handles.TS'"), rule: DYN_PRIV_MSG },
   { id: 'dynamic generated prisma', probes: DYN_PRIV_SCOPES, source: dyn("'../../generated/prisma/client.ts'"), rule: DYN_PRIV_MSG },
   { id: 'dynamic stdio node:fs', probes: STDIO_SCOPES, source: dyn("'node:fs'"), rule: STDIO_MSG },
   { id: 'dynamic stdio node:fs/promises', probes: STDIO_SCOPES, source: dyn("'node:fs/promises'"), rule: STDIO_MSG },
   { id: 'dynamic stdio node:module', probes: STDIO_SCOPES, source: dyn("'node:module'"), rule: STDIO_MSG },
   { id: 'dynamic stdio process', probes: STDIO_SCOPES, source: dyn("'process'"), rule: STDIO_MSG },
+  { id: 'dynamic stdio uppercase', probes: STDIO_SCOPES, source: dyn("'NODE:FS'"), rule: STDIO_MSG },
 ];
 
 // Green: legitimate imports must lint clean.
@@ -202,6 +205,7 @@ const MUTANTS: Mutant[] = [
     ["import() non-literal guard", `  { selector: 'ImportExpression:not([source.type="Literal"])', message: BOUNDARY_MESSAGE },`, 'wide', dyn('`x`')],
     ['Reflect identifier guard', `  { selector: 'Identifier[name="Reflect"]', message: BOUNDARY_MESSAGE },`, 'wide', 'export const { get } = Reflect;\n'],
     ['Reflect string-key guard', `  { selector: 'MemberExpression > Literal.property[value="Reflect"]', message: BOUNDARY_MESSAGE },`, 'wide', "export const r = globalThis['Reflect'];\n"],
+    ['Reflect quoted destructure-key guard', `  { selector: 'ObjectPattern > Property[key.value="Reflect"]', message: BOUNDARY_MESSAGE },`, 'wide', "export const { 'Reflect': r } = globalThis;\n"],
     ['$parent member guard', `  { selector: 'MemberExpression[property.name="$parent"]', message: BOUNDARY_MESSAGE },`, 'wide', 'export const f = (t: { $parent: unknown }) => t.$parent;\n'],
     ['$parent bracket guard', `  { selector: 'MemberExpression > Literal.property[value="$parent"]', message: BOUNDARY_MESSAGE },`, 'wide', "export const f = (t: { $parent: unknown }) => t['$parent'];\n"],
     ['$parent destructure guard', `  { selector: 'ObjectPattern > Property[key.name="$parent"]', message: BOUNDARY_MESSAGE },`, 'wide', 'export const f = ({ $parent: p }: { $parent: unknown }) => p;\n'],
@@ -213,6 +217,8 @@ const MUTANTS: Mutant[] = [
   { id: 'dynamic stdio regex (?!) (P3 path)', from: "const STDIO_DYNAMIC_SRC = '^((node:)?(console|fs(/promises)?|util|module|process))$';", to: "const STDIO_DYNAMIC_SRC = '(?!)';", probe: 'http', source: dyn("'node:fs/promises'") },
   { id: 'db block drops BOUNDARY', from: "      'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX, ...BOUNDARY_GUARDS],", to: "      'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX],", probe: 'db', source: 'export const f = (t: { $parent: unknown }) => t.$parent;\n' },
   { id: 'audit-repository drops dynamic guard', from: '        ...RAW_SQL_ALL,\n        ...BOUNDARY_GUARDS,\n        ...DYNAMIC_PRIVILEGED_GUARDS,\n', to: '        ...RAW_SQL_ALL,\n        ...BOUNDARY_GUARDS,\n', probe: 'auditRepository', source: dyn("'../db/capability-handles.ts'") },
+  { id: 'dynamic stdio selector drops /i (uppercase)', from: `STDIO_DYNAMIC_SRC.replaceAll('/', '\\\\u002F')}/i]\``, to: `STDIO_DYNAMIC_SRC.replaceAll('/', '\\\\u002F')}/]\``, probe: 'http', source: dyn("'NODE:FS'") },
+  { id: 'dynamic privileged selector drops /i (uppercase)', from: `PRIVILEGED_IMPORT_SRC.replaceAll('/', '\\\\u002F')}/i]\``, to: `PRIVILEGED_IMPORT_SRC.replaceAll('/', '\\\\u002F')}/]\``, probe: 'wide', source: dyn("'../DB/Capability-Handles.TS'") },
 ];
 
 for (const m of MUTANTS) {
