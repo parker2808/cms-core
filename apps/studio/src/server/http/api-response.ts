@@ -6,6 +6,7 @@ export type StudioApiErrorCode =
   | 'NOT_FOUND'
   | 'VALIDATION_ERROR'
   | 'CSRF_INVALID'
+  | 'RATE_LIMITED'
   | 'METHOD_NOT_ALLOWED'
   | 'UNAVAILABLE';
 
