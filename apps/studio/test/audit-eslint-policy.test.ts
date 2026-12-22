@@ -394,7 +394,7 @@ function mutationAllowed(relPath: string, form: MutationForm): boolean {
     return form.id === 'auditIp.deleteMany';
   }
   if (relPath === 'src/server/db/capability-handles.ts') {
-    return form.id === 'auditIp.deleteMany';
+    return form.id === 'auditIp.deleteMany' || form.id === 'rateLimitBucket.deleteMany';
   }
   if (relPath === 'src/server/ratelimit/rate-limit-bucket.ts') {
     if (form.id === 'rateLimitBucket.upsert' || form.id === 'rateLimitBucket.deleteMany') {

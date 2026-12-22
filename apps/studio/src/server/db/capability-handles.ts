@@ -1,4 +1,9 @@
-import { AUDIT_IP_DELETE_BATCH_MAX, auditIpCutoff } from './retention-policy.ts';
+import {
+  AUDIT_IP_DELETE_BATCH_MAX,
+  auditIpCutoff,
+  RATE_LIMIT_DELETE_BATCH_MAX,
+  rateLimitCutoff,
+} from './retention-policy.ts';
 import type {
   AuditIpRetentionDb,
   RateLimitMaintenanceDb,
@@ -37,8 +42,24 @@ export function getRateLimitMaintenanceDb(studio: StudioDb): RateLimitMaintenanc
   const client = readPrismaClientInStudioDbModule(studio);
   return {
     rateLimitBucket: {
-      findMany: client.rateLimitBucket.findMany.bind(client.rateLimitBucket),
-      deleteMany: client.rateLimitBucket.deleteMany.bind(client.rateLimitBucket),
+      async findExpired(now, take) {
+        if (!Number.isInteger(take)) throw new Error('take must be an integer');
+        const rows = await client.rateLimitBucket.findMany({
+          where: { windowStart: { lt: rateLimitCutoff(now) } },
+          select: { key: true },
+          take: Math.min(Math.max(take, 1), RATE_LIMIT_DELETE_BATCH_MAX),
+          orderBy: { windowStart: 'asc' },
+        });
+        return rows.map((row) => row.key);
+      },
+      async deleteExpired(keys, now) {
+        if (keys.length === 0) return 0;
+        if (keys.length > RATE_LIMIT_DELETE_BATCH_MAX) throw new Error('too many keys');
+        const result = await client.rateLimitBucket.deleteMany({
+          where: { key: { in: keys }, windowStart: { lt: rateLimitCutoff(now) } },
+        });
+        return result.count;
+      },
     },
   };
 }

@@ -203,9 +203,12 @@ test(
       const rowAfter = await db.rateLimitBucket.findUnique({ where: { key } });
       assert.ok(rowAfter);
       assert.equal(rowAfter.count, RATE_LIMIT_FAILURE_THRESHOLD);
+      // Row 10: an unexpired key passed to deleteExpired is kept by the cutoff in the delete.
+      assert.equal(await getRateLimitMaintenanceDb(db).rateLimitBucket.deleteExpired([key], now), 0);
+      assert.ok(await db.rateLimitBucket.findUnique({ where: { key } }));
     } finally {
       await getRateLimitMaintenanceDb(db).rateLimitBucket
-        .deleteMany({ where: { key } })
+        .deleteExpired([key], new Date('2099-01-01T00:00:00.000Z'))
         .catch(() => undefined);
       await db.$disconnect();
     }

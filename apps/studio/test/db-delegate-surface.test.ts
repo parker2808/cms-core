@@ -168,5 +168,5 @@ test('capability handles expose only their own key sets and route to the client 
 
   const maintenance = getRateLimitMaintenanceDb(db);
   assert.deepEqual(sortedKeys(maintenance), ['rateLimitBucket']);
-  assert.deepEqual(sortedKeys(maintenance.rateLimitBucket), ['deleteMany', 'findMany']);
+  assert.deepEqual(sortedKeys(maintenance.rateLimitBucket), ['deleteExpired', 'findExpired']);
 });
