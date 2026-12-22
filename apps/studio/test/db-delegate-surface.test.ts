@@ -164,7 +164,7 @@ test('capability handles expose only their own key sets and route to the client 
 
   const retention = getAuditIpRetentionDb(db);
   assert.deepEqual(sortedKeys(retention), ['auditIp']);
-  assert.deepEqual(sortedKeys(retention.auditIp), ['deleteMany', 'findMany']);
+  assert.deepEqual(sortedKeys(retention.auditIp), ['deleteExpired', 'findExpired']);
 
   const maintenance = getRateLimitMaintenanceDb(db);
   assert.deepEqual(sortedKeys(maintenance), ['rateLimitBucket']);

@@ -399,6 +399,9 @@ const AUDIT_RETENTION_GUARDS = [
   ...RAW_SQL_ALL,
 ];
 
+/** capability-handles.ts (J2a): all auditLog/auditIp/rateLimitBucket mutations banned except auditIp.deleteMany. */
+const CAPABILITY_HANDLE_GUARDS = [...AUDIT_RETENTION_GUARDS, ...STDIO_SYNTAX_SELECTORS, ...TYPE_SAFETY_GUARDS];
+
 const SCOPED_NO_RESTRICTED_SYNTAX = [
   ...STDIO_SYNTAX_SELECTORS,
   ...AUDIT_LOG_IP_GUARDS,
@@ -589,11 +592,19 @@ export default tseslint.config(
   },
   {
     files: ['src/server/db/**/*.{ts,tsx}'],
-    ignores: [OWNER_LOCK_FILE],
+    ignores: [OWNER_LOCK_FILE, 'src/server/db/capability-handles.ts'],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
       'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX, ...BOUNDARY_GUARDS],
+    },
+  },
+  {
+    files: ['src/server/db/capability-handles.ts'],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...CAPABILITY_HANDLE_GUARDS, ...BOUNDARY_GUARDS],
     },
   },
   {
