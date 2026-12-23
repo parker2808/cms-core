@@ -37,6 +37,22 @@ for (const [name, line] of [
   });
 }
 
+// S3 P16b: the interpolation and value-import guards of the narrow raw-SQL block, each shown red.
+test('row lint red: a call inside a tagged SQL interpolation fails the interpolation allow-list', async () => {
+  const line =
+    'export const m = (tx: { $queryRaw: (s: TemplateStringsArray, ...v: unknown[]) => unknown }, x: unknown) => tx.$queryRaw`SELECT ${String(x)}`;';
+  const { status, output } = await linter.lintText(`${realSource}\n${line}\n`, HELPER_FILE);
+  assert.equal(status, 1, output);
+  assert.match(output, /tagged SQL interpolation must be a plain identifier/);
+});
+
+test('row lint red: a value import in move-latest-rows.ts fails the type-only rule', async () => {
+  const line = "import { Prisma as PrismaValue } from '../../generated/prisma/client.ts';";
+  const { status, output } = await linter.lintText(`${realSource}\n${line}\n`, HELPER_FILE);
+  assert.equal(status, 1, output);
+  assert.match(output, /only `import type` is allowed here/);
+});
+
 type Call =
   | { kind: 'raw'; sql: string; values: unknown[] }
   | { kind: 'updateMany'; args: unknown };

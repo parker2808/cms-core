@@ -33,8 +33,8 @@ const DB_TOP = [
   'rateLimitBucket', 'session', 'user',
 ];
 const TX_TOP = [
-  'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'lockOwnerRows', 'lockProject', 'member', 'project',
-  'rateLimitBucket', 'removeMemberRows', 'session', 'user',
+  'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'lockOwnerRows', 'lockProject', 'member',
+  'moveLatestChannels', 'project', 'rateLimitBucket', 'removeMemberRows', 'session', 'user',
 ];
 const DB_DELEGATES: Record<string, string[]> = {
   account: ['create', 'findFirst'],
@@ -134,8 +134,33 @@ test('db and tx expose exactly the allow-listed delegate ops and no $parent', as
     assertSurface(tx, TX_TOP, TX_DELEGATES);
     assert.equal(typeof tx.lockOwnerRows, 'function');
     assert.equal(typeof tx.lockProject, 'function');
+    assert.equal(typeof tx.moveLatestChannels, 'function');
     assert.equal(typeof tx.removeMemberRows, 'function');
   });
+  assert.equal('moveLatestChannels' in db, false, 'StudioDb must not expose moveLatestChannels');
+});
+
+test('tx.moveLatestChannels runs both locking reads on the transaction handle, never the client (S3 P16b)', async () => {
+  const seen: string[] = [];
+  const rawQuery = (handle: string) => async (...args: unknown[]) => {
+    seen.push(`${handle}:${args.slice(1).join(',')}`);
+    return [];
+  };
+  const fakeClient = {
+    ...makeModels('client'),
+    $queryRaw: rawQuery('client'),
+    $disconnect: async () => {},
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) =>
+      fn({ ...makeModels('tx'), $queryRaw: rawQuery('tx') }),
+  };
+  const db = wrapPrismaClientAsStudioDb(fakeClient as never);
+  const moved = await db.$transaction(async (tx) => tx.moveLatestChannels('rel-1'));
+  assert.deepEqual(moved, [], 'no matching rows gives an empty list');
+  assert.deepEqual(
+    seen,
+    ['tx:active', 'tx:active,latest,rel-1'],
+    'project lock then channel lock, both on the tx handle, with bound values',
+  );
 });
 
 test('tx.lockProject runs its reads on the transaction handle, never on the client (S3 P2b)', async () => {
