@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+import { DeniedPanel, deniedStateFromQuery } from '../src/client/denied-panel.ts';
 import { LoginPanel, signInFormFields, startSignIn } from '../src/client/login-panel.ts';
 import { decideLoginPage, loginStateFromQuery, safeReturnPath } from '../src/client/login-state.ts';
 import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
@@ -380,5 +381,67 @@ test('startSignIn returns false and submits nothing when the bootstrap fails', a
       assert.equal(await startSignIn('/'), false, `case ${index}`);
       assert.equal(appended.length, 0, `case ${index}`);
     });
+  }
+});
+
+test('deniedStateFromQuery gives membership copy only for the exact string AccessDenied', () => {
+  assert.equal(deniedStateFromQuery({ error: 'AccessDenied' }), 'membership');
+  const others: ReadonlyArray<readonly [string, unknown]> = [
+    ['missing', undefined],
+    ['empty', ''],
+    ['lower case', 'accessdenied'],
+    ['upper case', 'ACCESSDENIED'],
+    ['trailing space', 'AccessDenied '],
+    ['other code', 'OAuthCallbackError'],
+    ['repeated as array', ['AccessDenied']],
+    ['repeated twice', ['AccessDenied', 'AccessDenied']],
+    ['number', 1],
+  ];
+  for (const [label, value] of others) {
+    assert.equal(deniedStateFromQuery({ error: value }), 'unavailable', label);
+  }
+  assert.equal(deniedStateFromQuery({}), 'unavailable');
+});
+
+test('DeniedPanel membership markup: one h1, main landmark, sign-out line, back to sign-in', () => {
+  const html = renderToStaticMarkup(createElement(DeniedPanel, { state: 'membership' }));
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.equal(html.match(/<main/g)?.length, 1);
+  assert.ok(html.includes('This account has not been granted access'));
+  assert.ok(html.includes('Ask the owner to add you.'));
+  assert.ok(html.includes('To use another account, sign out on github.com first.'));
+  assert.ok(html.includes('href="/login"'));
+  assert.ok(html.includes('Back to sign-in'));
+  assert.ok(!html.includes('Cannot sign in right now'));
+  assert.ok(!html.includes('role="alert"'));
+});
+
+test('DeniedPanel other markup: Cannot sign in right now, alert, and Retry to /login', () => {
+  const html = renderToStaticMarkup(createElement(DeniedPanel, { state: 'unavailable' }));
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.equal(html.match(/<main/g)?.length, 1);
+  assert.ok(html.includes('Cannot sign in right now'));
+  assert.ok(html.includes('role="alert"'));
+  assert.ok(html.includes('href="/login"'));
+  assert.ok(html.includes('>Retry<'));
+  assert.ok(!html.includes('This account has not been granted access'));
+  assert.ok(!html.includes('sign out on github.com'));
+});
+
+test('DeniedPanel links reach a 44 px target', () => {
+  for (const state of ['membership', 'unavailable'] as const) {
+    const html = renderToStaticMarkup(createElement(DeniedPanel, { state }));
+    assert.ok(html.includes('min-height:44px'), state);
+  }
+});
+
+test('DeniedPanel never echoes a query value', () => {
+  const marker = 'zq-echo-marker-7f3';
+  const hostile = [marker, `AccessDenied${marker}`, `${marker}<script>`];
+  for (const value of hostile) {
+    const state = deniedStateFromQuery({ error: value });
+    const html = renderToStaticMarkup(createElement(DeniedPanel, { state }));
+    assert.ok(!html.includes(marker), value);
+    assert.ok(!html.includes('<script'), value);
   }
 });
