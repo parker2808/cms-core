@@ -47,7 +47,7 @@ async function runCheck({
   const version = versionOf(sha);
   let db: HealthProbeDb;
   try {
-    db = await probe();
+    db = probe();
   } catch {
     return result(version, 'error', 'unknown');
   }

@@ -107,4 +107,4 @@ export type HealthProbeDb = {
 };
 
 /** The health check builds the probe inside its shared promise, so db construction can throw there. */
-export type HealthProbeFactory = () => HealthProbeDb | Promise<HealthProbeDb>;
+export type HealthProbeFactory = () => HealthProbeDb;
