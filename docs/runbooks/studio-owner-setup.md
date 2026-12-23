@@ -33,7 +33,7 @@ Rules for this file:
 | `STUDIO_OWNER_GITHUB_ID` | Production | no | `auth-env.ts` → `sign-in-policy.ts` | Digits only. Any other value is read as unset with no error, so no owner is bootstrapped. |
 | `STUDIO_OWNER_RESET` | Production, temporary | no | `auth-env.ts` | Only the exact value `1` counts. Set it for one owner sign-in, then remove it (section 6). Setting and removing each need a redeploy. Left set, it runs the reset on every owner sign-in. |
 | `AUDIT_IP_PEPPER_CURRENT` | Production | no | `audit-pepper.ts` | Positive integer that names the `AUDIT_IP_PEPPER_<n>` in use. If it or that version is missing or invalid, the `AuditLog` row is still written, `AuditIp` is skipped, and one `audit.ip.skipped` warning is logged (spec silent; fail-soft choice pending owner confirmation). |
-| `AUDIT_IP_PEPPER_<n>` | Production | yes | `audit-pepper.ts` | Hex, even length, at least 32 bytes (64 hex characters). Keep older versions while rotating. |
+| `AUDIT_IP_PEPPER_<n>` | Production | yes | `audit-pepper.ts` | Hex, even length, at least 32 bytes (64 hex characters). Keep older versions while rotating. An invalid older `AUDIT_IP_PEPPER_<n>` also makes every `AuditIp` write be skipped (the loader decodes all versions in one pass), even when `AUDIT_IP_PEPPER_CURRENT` is valid; the `AuditLog` row is still written and one `audit.ip.skipped` warning is logged. |
 | `CRON_SECRET` | Production | yes | `cron-auth.ts` | At least 16 characters after trimming. Shorter values fail closed (401). |
 
 Names in the specs that nothing on `main` reads yet:
