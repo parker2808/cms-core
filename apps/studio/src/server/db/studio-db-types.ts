@@ -26,6 +26,19 @@ export type StudioAuditIp = PickOps<'auditIp', 'create'>;
 
 export type StudioRateLimitBucket = PickOps<'rateLimitBucket', 'findUnique' | 'upsert'>;
 
+/** Part 3 project, channel and history delegates: reads on StudioDb, writes on StudioTx only (S3 P1). */
+export type StudioProject = PickOps<'project', 'findUnique' | 'findMany'>;
+
+export type StudioTxProject = PickOps<'project', 'findUnique' | 'findMany' | 'create' | 'update'>;
+
+export type StudioChannel = PickOps<'channel', 'findMany'>;
+
+export type StudioTxChannel = PickOps<'channel', 'findMany' | 'create' | 'updateMany' | 'deleteMany'>;
+
+export type StudioChannelMove = PickOps<'channelMove', 'findMany'>;
+
+export type StudioTxChannelMove = PickOps<'channelMove', 'findMany' | 'create'>;
+
 export type LockedOwnerRow = {
   id: string;
   role: string;
@@ -46,6 +59,9 @@ export type StudioTx = {
   auditLog: StudioAuditLog;
   auditIp: StudioAuditIp;
   rateLimitBucket: StudioRateLimitBucket;
+  project: StudioTxProject;
+  channel: StudioTxChannel;
+  channelMove: StudioTxChannelMove;
   lockOwnerRows: (options?: OwnerLockReadOptions) => Promise<LockedOwnerRow[]>;
   /** Sole supported member delete path (P2-R16). */
   removeMemberRows: (memberId: string) => Promise<void>;
@@ -59,6 +75,9 @@ export type StudioDb = {
   auditLog: StudioAuditLog;
   auditIp: StudioAuditIp;
   rateLimitBucket: StudioRateLimitBucket;
+  project: StudioProject;
+  channel: StudioChannel;
+  channelMove: StudioChannelMove;
   $transaction: <R>(
     fn: (tx: StudioTx) => Promise<R>,
     options?: {

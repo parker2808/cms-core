@@ -26,6 +26,9 @@ const DELEGATE_OPS: Record<string, string[]> = {
   rateLimitBucket: ['findUnique', 'upsert'],
   session: ['create', 'delete', 'deleteMany', 'findMany', 'findUnique', 'update'],
   user: ['create', 'findUnique', 'update'],
+  channel: ['create', 'deleteMany', 'findMany', 'updateMany'],
+  channelMove: ['create', 'findMany'],
+  project: ['create', 'findMany', 'findUnique', 'update'],
 };
 
 type Behaviour = {
