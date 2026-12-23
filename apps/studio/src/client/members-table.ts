@@ -9,7 +9,7 @@ import type { MemberListPage, MemberProjectChip, MemberRow } from '../server/aut
 import type { Actor, ProjectRole } from '../server/auth/policy.ts';
 
 const LINK_STYLE = { display: 'inline-flex', alignItems: 'center', minHeight: '44px' } as const;
-const CHIP_STYLE = { border: '1px solid currentColor', padding: '0 4px', marginLeft: '4px' } as const;
+const CHIP_STYLE = { border: '1px solid currentColor', padding: '0 4px' } as const;
 const LOGIN_STYLE = { overflowWrap: 'anywhere' } as const;
 
 /** Session user fields used to build the actor. Nothing else from the session is read. */
@@ -58,23 +58,28 @@ export function OwnerOnlyPanel(): ReactNode {
   return createElement(
     'div',
     null,
-    createElement('h1', null, 'Members'),
+    createElement('h1', null, 'Members and permissions'),
     createElement('p', { role: 'status' }, 'Only the workspace owner can view and manage members.'),
     createElement('p', null, createElement('a', { href: '/', style: LINK_STYLE }, 'Back to Studio home')),
   );
 }
 
-function projectCell(projects: MemberProjectChip[]): ReactNode {
-  if (projects.length === 0) return 'No project access';
+/**
+ * Owners get every project from can(), so they read "All projects" whatever their rows say. Others
+ * see their assigned projects, with a text "Archived" chip after the name.
+ */
+function projectCell(member: MemberRow): ReactNode {
+  if (member.role === 'owner') return 'All projects';
+  if (member.projects.length === 0) return 'No project access';
   return createElement(
     'ul',
     { style: { margin: 0, paddingLeft: '1em' } },
-    ...projects.map((project) =>
+    ...member.projects.map((project: MemberProjectChip) =>
       createElement(
         'li',
         { key: project.key },
         `${project.name}: ${projectRoleLabel(project.role)}`,
-        project.archived ? createElement('span', { style: CHIP_STYLE }, 'Archived') : null,
+        ...(project.archived ? [' ', createElement('span', { style: CHIP_STYLE }, 'Archived')] : []),
       ),
     ),
   );
@@ -96,7 +101,7 @@ function memberRow(member: MemberRow, actorMemberId: string): ReactNode {
       isYou ? `${member.login} (you)` : member.login,
     ),
     createElement('td', null, roleLabel(member.role)),
-    createElement('td', null, projectCell(member.projects)),
+    createElement('td', null, projectCell(member)),
     createElement('td', null, statusLabel(member.status)),
     createElement('td', null, lastSignInCell(member.lastLoginAt)),
   );
@@ -112,7 +117,7 @@ export type MembersTableProps = { page: MemberListPage; actorMemberId: string };
 export function MembersTable({ page, actorMemberId }: MembersTableProps): ReactNode {
   const hasOthers = page.members.some((member) => member.id !== actorMemberId);
   const header = [
-    createElement('h1', { key: 'h1' }, 'Members'),
+    createElement('h1', { key: 'h1' }, 'Members and permissions'),
     createElement(
       'p',
       { key: 'intro' },

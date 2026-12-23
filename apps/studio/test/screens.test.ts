@@ -644,3 +644,42 @@ test('MembersTable escapes member login text as text', () => {
   assert.ok(!html.includes('<img'));
   assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
 });
+
+test('MembersTable: an owner reads "All projects" even with no project rows, never "No project access"', () => {
+  const owner = memberRow({ id: 'm-other-owner', login: 'second-owner', role: 'owner', projects: [] });
+  const html = renderToStaticMarkup(
+    createElement(MembersTable, { page: { members: [SELF, owner], truncated: false }, actorMemberId: 'm-self' }),
+  );
+  assert.equal(html.match(/All projects/g)?.length, 2, 'both owner rows');
+  assert.ok(!html.includes('No project access'));
+});
+
+test('MembersTable separates the archived chip from the project name', () => {
+  const html = renderToStaticMarkup(
+    createElement(MembersTable, {
+      page: {
+        members: [
+          SELF,
+          memberRow({
+            id: 'm-archived',
+            login: 'archived-user',
+            projects: [{ key: 'old', name: 'Old project', role: 'editor', archived: true }],
+          }),
+        ],
+        truncated: false,
+      },
+      actorMemberId: 'm-self',
+    }),
+  );
+  assert.ok(html.includes('Old project: Editor <span'), 'space before the chip');
+  assert.ok(!html.includes('EditorArchived'));
+});
+
+test('owner-only panel and roster use the "Members and permissions" heading', () => {
+  const panel = renderToStaticMarkup(createElement(OwnerOnlyPanel));
+  assert.ok(panel.includes('<h1>Members and permissions</h1>'));
+  const table = renderToStaticMarkup(
+    createElement(MembersTable, { page: { members: [SELF], truncated: false }, actorMemberId: 'm-self' }),
+  );
+  assert.ok(table.includes('<h1>Members and permissions</h1>'));
+});

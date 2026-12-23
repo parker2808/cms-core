@@ -9,9 +9,11 @@ import { can } from '../../../../src/server/auth/policy.ts';
 import { getSharedStudioDb } from '../../../../src/server/db/studio-db-singleton.ts';
 
 /**
- * Members read page (WF-2.3, PR7). Takes no request input: the actor comes from the session only, and
- * the redirect targets match the layout. returnTo is not read here, because the layout redirects first
- * and cannot see this path. Without members.manage the owner-only panel renders and no query runs.
+ * Members read page (WF-2.3, PR7). The page reads no request input (no searchParams, no returnTo). It
+ * only checks whether the session cookie exists, to choose between two fixed redirect targets. The actor
+ * comes from the session only. Layouts and pages render independently, and client navigation can skip
+ * the layout, so this page keeps its own check. Without members.manage the owner-only panel renders and
+ * no member query runs.
  */
 export default async function MembersPage() {
   const session = await getStudioSession();
