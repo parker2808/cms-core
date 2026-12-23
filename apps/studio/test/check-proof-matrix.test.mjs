@@ -142,6 +142,8 @@ const RED = [
   ['name does not match template', (m) => ((killer(m, 1).name = 'other'), m), undefined, /name does not match template: other/],
   ['template wildcard matches empty at the end', (m) => ((killer(m, 1).name = 'fx: GET 401 clear '), m), undefined, /name does not match template: fx: GET 401 clear \n/],
   ['template wildcard matches empty at the start', (m) => ((killer(m, 1).name = 'fx:  401 clear x'), m), undefined, /name does not match template: fx: {2}401 clear x\n/],
+  ['template wildcard: name with the wrong start', (m) => ((killer(m, 1).name = 'zz: GET 401 clear x'), m), undefined, /name does not match template: zz: GET 401 clear x\n/],
+  ['template wildcard: name with the wrong end', (m) => ((killer(m, 1).template = 'fx: ${m} 404 ${k} done'), (killer(m, 1).name = 'fx: GET 404 x dome'), m), (put) => put('test/k.test.ts', `${KTEST}test(\`fx: \${m} 404 \${k} done\`, () => {});\n`), /name does not match template: fx: GET 404 x dome\n/],
   ['non-string template array with placeholder', (m) => ((killer(m, 1).template = ['fx: ${m} 401 clear ${k}']), m), undefined, /template must be a string/],
   ['non-string template number', (m) => ((killer(m, 1).template = 5), m), undefined, /template must be a string/],
   ['killer file with a syntax error', (m) => m, (put) => put('test/k.test.ts', `${KTEST}}\n`), /test\/k\.test\.ts: Declaration or statement expected\./],
@@ -162,3 +164,9 @@ for (const [name, fn, extra, re] of RED) {
     assert.match(r.stderr, re);
   });
 }
+
+test('check-proof-matrix: real studio matrix passes the static validator', () => {
+  const r = spawnSync(process.execPath, [SCRIPT], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /check-proof-matrix: ok/);
+});

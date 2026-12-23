@@ -50,6 +50,7 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
   F3 layout wiring of `CsrfProvider`) and S2f3 (cron, `/api/health`, housekeeping) follow.
   S2f2b K2a-1a adds the proof-matrix test-name parser (TypeScript AST, names only).
   S2f2b K2a-1b adds the proof-matrix validator (`check-proof-matrix.mjs`, schema and wiring; no matrix rows yet).
+  S2f2b K2a-2 adds proof-matrix rows R01, R03 and R04 (`test/proof-matrix.json`) and a real-repo validator test; static only, no kill claimed.
   S2h
   (Auth.js adapter spike and serverless TiDB adapter) follow. S3 through
   S11 are not dispatched. First auth migration uses `relationMode = "prisma"` until the S2 TiDB
