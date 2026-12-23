@@ -87,11 +87,16 @@ export function copyAuthMutationTree(sandbox: StudioSandbox) {
   const structuredDest = join(sandbox.studioDir, structuredLogRel);
   mkdirSync(dirname(structuredDest), { recursive: true });
   cpSync(join(studioRoot, structuredLogRel), structuredDest);
-  // audit-action-meta imports the channel and release rules from this pure module (zod only).
-  const projectValidationRel = 'src/server/projects/project-validation.ts';
-  const projectValidationDest = join(sandbox.studioDir, projectValidationRel);
-  mkdirSync(dirname(projectValidationDest), { recursive: true });
-  cpSync(join(studioRoot, projectValidationRel), projectValidationDest);
+  // audit-action-meta imports the channel and release rules from project-validation (zod only);
+  // api-response imports the pure StudioHandlerError class from service-error.
+  for (const projectsRel of [
+    'src/server/projects/project-validation.ts',
+    'src/server/projects/service-error.ts',
+  ]) {
+    const projectsDest = join(sandbox.studioDir, projectsRel);
+    mkdirSync(dirname(projectsDest), { recursive: true });
+    cpSync(join(studioRoot, projectsRel), projectsDest);
+  }
   const generatedSrc = join(studioRoot, 'src', 'generated');
   if (existsSync(generatedSrc)) {
     cpSync(generatedSrc, join(sandbox.studioDir, 'src', 'generated'), { recursive: true });

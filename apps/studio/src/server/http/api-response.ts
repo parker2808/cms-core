@@ -1,9 +1,12 @@
+import { StudioHandlerError, type StudioHandlerErrorCode } from '../projects/service-error.ts';
+
 export const AUTHENTICATED_CACHE_CONTROL = 'no-store';
 
 export type StudioApiErrorCode =
   | 'UNAUTHORIZED'
   | 'FORBIDDEN'
   | 'NOT_FOUND'
+  | 'CONFLICT'
   | 'VALIDATION_ERROR'
   | 'CSRF_INVALID'
   | 'RATE_LIMITED'
@@ -32,7 +35,56 @@ export function studioErrorResponse(
   return studioJson({ error: { code } }, status, options);
 }
 
+const HANDLER_ERROR_STATUS: Record<StudioHandlerErrorCode, number> = {
+  NOT_FOUND: 404,
+  FORBIDDEN: 403,
+  CONFLICT: 409,
+  VALIDATION_ERROR: 422,
+};
+
+// Prisma P2034 and P2028, and TiDB 1205 (lock wait), 1213 (deadlock), 9007 (write conflict).
+const BUSY_DB_CODES: ReadonlySet<string> = new Set(['P2028', 'P2034', '1205', '1213', '9007']);
+// error(0) -> meta(1) -> driverAdapterError(2) -> cause(3). Deeper values are not read.
+const BUSY_CODE_MAX_DEPTH = 3;
+
+// Prisma 7.10.1 with @prisma/adapter-mariadb 7.10.1 wraps the driver error: a raw query throws
+// P2010 and an ORM query P2039 (P2034 for TiDB 1213). The driver code sits in
+// meta.driverAdapterError.cause as `originalCode` (a string on every adapter error) and, for
+// kind "mysql" only, as `code` (a number). Reads only code, errno, originalCode and the three
+// nesting keys. Never a message or SQL.
+function hasBusyDbCode(value: unknown, depth: number): boolean {
+  if (depth > BUSY_CODE_MAX_DEPTH || typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  for (const field of [record.code, record.errno, record.originalCode]) {
+    if ((typeof field === 'string' || typeof field === 'number') && BUSY_DB_CODES.has(String(field))) {
+      return true;
+    }
+  }
+  return (
+    hasBusyDbCode(record.meta, depth + 1) ||
+    hasBusyDbCode(record.driverAdapterError, depth + 1) ||
+    hasBusyDbCode(record.cause, depth + 1)
+  );
+}
+
+function isBusyDbError(error: unknown): boolean {
+  try {
+    return hasBusyDbCode(error, 0);
+  } catch {
+    return false;
+  }
+}
+
 export function mapThrownHandlerError(error: unknown): Response {
-  void error;
+  if (error instanceof StudioHandlerError) {
+    const body =
+      error.reason === null ? { code: error.code } : { code: error.code, reason: error.reason };
+    return studioJson({ error: body }, HANDLER_ERROR_STATUS[error.code], { authenticated: true });
+  }
+  if (isBusyDbError(error)) {
+    return studioJson({ error: { code: 'CONFLICT', reason: 'busy' } }, 409, { authenticated: true });
+  }
   return studioErrorResponse('UNAVAILABLE', 500, { authenticated: true });
 }
