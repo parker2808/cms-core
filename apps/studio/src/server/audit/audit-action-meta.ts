@@ -1,3 +1,5 @@
+import { channelNameSchema, releaseIdSchema } from '../projects/project-validation.ts';
+
 export const AUDIT_META_MAX_BYTES = 2048;
 
 /** Known audit actions from Part 2 section 8 plus S2e member status naming. */
@@ -19,6 +21,13 @@ export const AUDIT_ACTIONS = [
   'release.publish',
   'release.rollback',
   'channel.move',
+  'project.create',
+  'project.update',
+  'project.archive',
+  'project.restore',
+  'channel.create',
+  'channel.policy',
+  'channel.delete',
   'settings.change',
   'draft.import',
 ] as const;
@@ -33,9 +42,19 @@ const META_REQUIRED_ACTIONS = new Set<string>([
   'member.role.change',
   'member.add',
   'project.member.set',
+  'project.create',
+  'project.update',
+  'channel.create',
+  'channel.policy',
+  'channel.delete',
   'settings.change',
   'draft.import',
 ]);
+
+/** Project PATCH fields that `project.update` may name. Field names only, never values. */
+const PROJECT_UPDATE_FIELDS = new Set<string>(['name', 'note', 'packageVersion', 'imageHosts']);
+
+const CHANNEL_POLICIES = new Set<string>(['latest', 'pinned']);
 
 export function isAuditAction(value: string): value is AuditAction {
   if ((AUDIT_ACTIONS as readonly string[]).includes(value)) return true;
@@ -90,6 +109,39 @@ function optionalString(obj: Record<string, unknown>, key: string): string | und
     throw new Error(`audit meta field ${key} must be a string when present`);
   }
   return v;
+}
+
+/** `fields` for project.update: a non-empty comma list of allowlisted field names. */
+function requireFieldList(obj: Record<string, unknown>, key: string): void {
+  const names = requireString(obj, key).split(',');
+  for (const name of names) {
+    if (!PROJECT_UPDATE_FIELDS.has(name)) {
+      throw new Error(`audit meta field ${key} must be a comma list of project field names`);
+    }
+  }
+}
+
+function optionalPolicy(obj: Record<string, unknown>, key: string): void {
+  const v = optionalString(obj, key);
+  if (v !== undefined && !CHANNEL_POLICIES.has(v)) {
+    throw new Error(`audit meta field ${key} must be latest or pinned when present`);
+  }
+}
+
+/** Channel name, using the same rule as the channel routes (project validation module). */
+function requireChannelName(obj: Record<string, unknown>, key: string): void {
+  const v = requireString(obj, key);
+  if (!channelNameSchema.safeParse(v).success) {
+    throw new Error(`audit meta field ${key} must be a channel name`);
+  }
+}
+
+/** Release id, using the same rule as the release routes (project validation module). */
+function optionalReleaseId(obj: Record<string, unknown>, key: string): void {
+  const v = optionalString(obj, key);
+  if (v !== undefined && !releaseIdSchema.safeParse(v).success) {
+    throw new Error(`audit meta field ${key} must be a release id when present`);
+  }
 }
 
 function assertMetaSize(meta: unknown): void {
@@ -176,6 +228,23 @@ export function validateAuditMeta(action: string, meta: unknown): Record<string,
       optionalString(obj, 'releaseId');
       optionalString(obj, 'channel');
       optionalString(obj, 'reason');
+      break;
+    case 'project.update':
+      rejectUnknownKeys(obj, ['fields']);
+      requireFieldList(obj, 'fields');
+      break;
+    case 'project.archive':
+    case 'project.restore':
+      rejectUnknownKeys(obj, []);
+      break;
+    case 'project.create':
+    case 'channel.create':
+    case 'channel.policy':
+    case 'channel.delete':
+      rejectUnknownKeys(obj, ['channel', 'policy', 'releaseId']);
+      requireChannelName(obj, 'channel');
+      optionalPolicy(obj, 'policy');
+      optionalReleaseId(obj, 'releaseId');
       break;
     case 'settings.change':
       rejectUnknownKeys(obj, ['key']);
