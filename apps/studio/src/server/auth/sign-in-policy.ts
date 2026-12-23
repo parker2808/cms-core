@@ -6,6 +6,8 @@ import type { OwnerConcurrencyTestHooks } from './owner-concurrency.ts';
 export type AuthEnvSignIn = {
   ownerGithubId: string | null;
   ownerReset: boolean;
+  /** Normalized client IP from getClientIp, set by the caller; absent or null writes no AuditIp (P2-R51). */
+  clientIp?: string | null;
 };
 
 export type SignInDecision =
@@ -78,6 +80,7 @@ export async function runOwnerRecoveryAndAllowlist(
             outcome: 'ok',
             meta: { disabledOwners: otherOwners.length },
             at: now,
+            clientIp: env.clientIp ?? null,
           },
           tx,
         );

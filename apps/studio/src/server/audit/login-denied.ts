@@ -11,6 +11,7 @@ export async function maybeAppendLoginDenied(
   db: StudioDb,
   githubId: string,
   now: Date = new Date(),
+  clientIp: string | null = null,
 ): Promise<void> {
   const windowStart = new Date(now.getTime() - HOUR_MS);
   const recent = await db.auditLog.findMany({
@@ -31,5 +32,6 @@ export async function maybeAppendLoginDenied(
     outcome: 'denied',
     meta: { reason: 'sign_in_denied' },
     at: now,
+    clientIp,
   });
 }
