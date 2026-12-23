@@ -227,6 +227,15 @@ test('H6: delete removes only the channel row, scoped by project and id; history
   assert.deepEqual(audit.meta, { channel: 'staging', policy: 'pinned', releaseId: 'r-0' });
 });
 
+test('H6b: deleting a channel whose releaseId is null writes audit meta of exactly {channel, policy}', async () => {
+  const studio = fakeStudio({ channels: [...fourChannels(), channel('c-null', 'canary', 'latest', null)] });
+  await deleteChannel(ctxFor(owner, studio), 'alpha', 'canary', 'canary');
+  assert.equal(studio.channels.some((c) => c.name === 'canary'), false);
+  const audit = nth(writes(studio, 'auditLog'), 0);
+  assert.equal(audit.action, 'channel.delete');
+  assert.deepEqual(audit.meta, { channel: 'canary', policy: 'latest' });
+});
+
 test('H7: a pinned add gets the newest release; history reason create points at the audit row; a null newest writes no history', async () => {
   const studio = fakeStudio({ newest: 'r-9' });
   await addChannel(ctxFor(owner, studio), 'alpha', { name: 'canary', policy: 'pinned' });
