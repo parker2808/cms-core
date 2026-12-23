@@ -1,4 +1,8 @@
-import { channelNameSchema, releaseIdSchema } from '../projects/project-validation.ts';
+import {
+  channelNameSchema,
+  moveRouteReasonSchema,
+  releaseIdSchema,
+} from '../projects/project-validation.ts';
 
 export const AUDIT_META_MAX_BYTES = 2048;
 
@@ -46,7 +50,9 @@ const META_REQUIRED_ACTIONS = new Set<string>([
   'project.update',
   'channel.create',
   'channel.policy',
+  'channel.move',
   'channel.delete',
+  'release.rollback',
   'settings.change',
   'draft.import',
 ]);
@@ -144,6 +150,22 @@ function optionalReleaseId(obj: Record<string, unknown>, key: string): void {
   }
 }
 
+/** Required release id for a move or rollback (S3 P11): the release id rule, never free text. */
+function requireReleaseId(obj: Record<string, unknown>, key: string): void {
+  const v = requireString(obj, key);
+  if (!releaseIdSchema.safeParse(v).success) {
+    throw new Error(`audit meta field ${key} must be a release id`);
+  }
+}
+
+/** Move reason for channel.move and release.rollback: the two route reasons only (S3 P11). */
+function requireMoveReason(obj: Record<string, unknown>, key: string): void {
+  const v = requireString(obj, key);
+  if (!moveRouteReasonSchema.safeParse(v).success) {
+    throw new Error(`audit meta field ${key} must be manual or rollback`);
+  }
+}
+
 function assertMetaSize(meta: unknown): void {
   const bytes = Buffer.byteLength(JSON.stringify(meta ?? null), 'utf8');
   if (bytes > AUDIT_META_MAX_BYTES) {
@@ -222,12 +244,17 @@ export function validateAuditMeta(action: string, meta: unknown): Record<string,
       rejectUnknownKeys(obj, []);
       break;
     case 'release.publish':
-    case 'release.rollback':
-    case 'channel.move':
       rejectUnknownKeys(obj, ['releaseId', 'channel', 'reason']);
       optionalString(obj, 'releaseId');
       optionalString(obj, 'channel');
       optionalString(obj, 'reason');
+      break;
+    case 'channel.move':
+    case 'release.rollback':
+      rejectUnknownKeys(obj, ['channel', 'releaseId', 'reason']);
+      requireChannelName(obj, 'channel');
+      requireReleaseId(obj, 'releaseId');
+      requireMoveReason(obj, 'reason');
       break;
     case 'project.update':
       rejectUnknownKeys(obj, ['fields']);

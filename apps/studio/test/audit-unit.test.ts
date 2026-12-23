@@ -187,6 +187,34 @@ test('S3 P3 A6: channel.policy without meta is rejected, and releaseId must be a
   );
 });
 
+test('S3 P11 A7: channel.move and release.rollback accept only a channel name, release id and route reason', () => {
+  validateAuditMeta('channel.move', { channel: 'staging', releaseId: 'r12', reason: 'manual' });
+  validateAuditMeta('release.rollback', { channel: 'production', releaseId: 'r-11', reason: 'rollback' });
+  assert.throws(() => validateAuditMeta('channel.move', undefined), /required/);
+  assert.throws(() => validateAuditMeta('release.rollback', null), /required/);
+  assert.throws(
+    () => validateAuditMeta('channel.move', { channel: 'my note here', releaseId: 'r12', reason: 'manual' }),
+    /channel name/,
+  );
+  assert.throws(
+    () => validateAuditMeta('release.rollback', { channel: 'production', releaseId: 'release notes', reason: 'rollback' }),
+    /release id/,
+  );
+  assert.throws(
+    () => validateAuditMeta('channel.move', { channel: 'staging', releaseId: 'r12', reason: 'cleanup' }),
+    /manual or rollback/,
+  );
+  assert.throws(
+    () => validateAuditMeta('release.rollback', { channel: 'production', releaseId: 'r11', reason: 'policy' }),
+    /manual or rollback/,
+  );
+  assert.throws(
+    () => validateAuditMeta('channel.move', { channel: 'staging', releaseId: 'r12', reason: 'manual', note: 'x' }),
+    /unknown field: note/,
+  );
+  assert.throws(() => validateAuditMeta('channel.move', { channel: 'staging', reason: 'manual' }), /releaseId/);
+});
+
 test('validateAuditMeta rejects non-plain meta values', () => {
   assert.throws(() => validateAuditMeta('auth.login.denied', new Date()), /plain object/);
   assert.throws(() => validateAuditMeta('settings.change', ['key']), /plain object/);
