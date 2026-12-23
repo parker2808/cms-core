@@ -17,6 +17,12 @@ export const ROUTE_ALLOWLIST = Object.freeze([
     reason:
       'defineRoute checks Origin and CSRF on writes before the handler so POST refresh after CSRF_INVALID would be blocked; buildCsrfIssueResponse calls checkStudioCsrfRouteOrigin; defineRoute returns its own 401 without a session so the route could not append or clear set-cookie',
   }),
+  Object.freeze({
+    path: 'app/api/cron/housekeeping/route.ts',
+    methods: Object.freeze(['GET']),
+    reason:
+      'P2-R64: Vercel Cron authenticates with CRON_SECRET, not a session; not behind defineRoute',
+  }),
 ]);
 
 const REXT = new Set(['ts', 'tsx', 'js', 'jsx', 'mts', 'cts', 'mjs', 'cjs']);

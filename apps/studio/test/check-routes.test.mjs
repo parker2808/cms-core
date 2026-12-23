@@ -435,7 +435,7 @@ test('symlink non-route file under app', (t) => symAssert(t, 'symlink non-route 
 
 const studioRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const checkRoutesScript = join(studioRoot, 'scripts', 'check-routes.mjs');
-const countsStdoutLine = 'discovered: 4 wrapped: 2 allowlisted: 2 failed: 0';
+const countsStdoutLine = 'discovered: 5 wrapped: 2 allowlisted: 3 failed: 0';
 
 test('check-routes real app tree', () => {
   const r = checkRoutes({ studioRoot, allowlist: ROUTE_ALLOWLIST });
@@ -449,12 +449,13 @@ test('check-routes real app tree', () => {
   assert.equal(r.ok, true, r.errors.join('\n'));
   assert.deepEqual(r.discovered, [
     'app/api/auth/[...nextauth]/route.ts',
+    'app/api/cron/housekeeping/route.ts',
     'app/api/studio/_test/project-read/route.ts',
     'app/api/studio/_test/wrapper/route.ts',
     'app/api/studio/session/csrf/route.ts',
   ]);
   assert.equal(r.counts.wrapped, 2);
-  assert.equal(r.counts.allowlisted, 2);
+  assert.equal(r.counts.allowlisted, 3);
   assert.equal(r.counts.failed, 0);
 });
 
@@ -464,6 +465,7 @@ test('check-routes ROUTE_ALLOWLIST constant', () => {
     [
       { path: 'app/api/auth/[...nextauth]/route.ts', methods: ['GET', 'POST'] },
       { path: 'app/api/studio/session/csrf/route.ts', methods: ['GET', 'POST'] },
+      { path: 'app/api/cron/housekeeping/route.ts', methods: ['GET'] },
     ],
   );
   for (const entry of ROUTE_ALLOWLIST) {
@@ -472,6 +474,15 @@ test('check-routes ROUTE_ALLOWLIST constant', () => {
     assert.equal(Object.isFrozen(entry.methods), true);
   }
   assert.equal(Object.isFrozen(ROUTE_ALLOWLIST), true);
+});
+
+test('check-routes cron housekeeping route passes with its entry and fails without it', () => {
+  const cron = 'app/api/cron/housekeeping/route.ts';
+  const withEntry = checkRoutes({ studioRoot, allowlist: ROUTE_ALLOWLIST });
+  assert.equal(withEntry.ok, true, withEntry.errors.join('\n'));
+  const without = checkRoutes({ studioRoot, allowlist: ROUTE_ALLOWLIST.filter((e) => e.path !== cron) });
+  assert.equal(without.ok, false);
+  assert.ok(without.errors.some((m) => m.includes(cron)), without.errors.join('\n'));
 });
 
 test('check-routes CLI exit 0 from tmp cwd', () => {
@@ -490,6 +501,7 @@ test('check-server-actions CLI files-scanned matches scanned', () => {
   w(tmpStudio, 'src/server/http/define-route.ts', DR);
   w(tmpStudio, 'app/api/auth/[...nextauth]/route.ts', 'export async function GET(){} export async function POST(){}');
   w(tmpStudio, 'app/api/studio/session/csrf/route.ts', 'export async function GET(){} export async function POST(){}');
+  w(tmpStudio, 'app/api/cron/housekeeping/route.ts', 'export async function GET(){}');
   w(tmpStudio, 'src/a.ts', AF('export const a = defineAction(cfg);'));
   const sa = checkServerActions({ studioRoot: tmpStudio });
   const script = join(tmpStudio, 'scripts', 'check-routes.mjs');
