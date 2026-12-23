@@ -521,6 +521,27 @@ const HEALTH_PROBE_GUARDS = [
   },
 ];
 
+// Project lock: the one raw form allowed is tagged $queryRaw on the `tx` handle, with interpolated
+// values. Every other raw form stays banned, including $queryRaw on any other handle.
+const PROJECT_LOCK_FILE = 'src/server/db/project-lock.ts';
+const PROJECT_LOCK_RAW_SQL = [
+  ...RAW_SQL_ALL.filter(
+    (guard) => guard.selector !== 'TaggedTemplateExpression[tag.property.name="$queryRaw"]',
+  ),
+  {
+    selector: 'TaggedTemplateExpression[tag.property.name="$queryRaw"]:not([tag.object.name="tx"])',
+    message: RAW_SQL_MESSAGE,
+  },
+];
+const PROJECT_LOCK_GUARDS = [
+  ...STDIO_SYNTAX_SELECTORS,
+  ...STUDIO_DB_MUTATION_GUARDS,
+  ...TYPE_SAFETY_GUARDS,
+  ...BOUNDARY_GUARDS,
+  ...DYNAMIC_PRIVILEGED_GUARDS,
+  ...PROJECT_LOCK_RAW_SQL,
+];
+
 const STDIO_PATHS = [
   'node:console',
   'console',
@@ -628,7 +649,12 @@ export default tseslint.config(
   },
   {
     files: ['src/server/db/**/*.{ts,tsx}'],
-    ignores: [OWNER_LOCK_FILE, 'src/server/db/capability-handles.ts', HEALTH_PROBE_FILE],
+    ignores: [
+      OWNER_LOCK_FILE,
+      'src/server/db/capability-handles.ts',
+      HEALTH_PROBE_FILE,
+      PROJECT_LOCK_FILE,
+    ],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
@@ -641,6 +667,14 @@ export default tseslint.config(
     rules: {
       ...SCOPED_STDIO_RULES,
       'no-restricted-syntax': ['error', ...HEALTH_PROBE_GUARDS],
+    },
+  },
+  {
+    files: [PROJECT_LOCK_FILE],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...PROJECT_LOCK_GUARDS],
     },
   },
   {
