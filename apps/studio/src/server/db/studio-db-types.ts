@@ -106,3 +106,12 @@ export type AuditIntegrationCleanupDb = {
   auditLog: PickOps<'auditLog', 'deleteMany'>;
   auditIp: PickOps<'auditIp', 'deleteMany'>;
 };
+
+/** GET /api/health probe: fixed read-only queries, no parameters. */
+export type HealthProbeDb = {
+  ping: () => Promise<void>;
+  appliedMigrationNames: () => Promise<string[]>;
+};
+
+/** The health check builds the probe inside its shared promise, so db construction can throw there. */
+export type HealthProbeFactory = () => HealthProbeDb | Promise<HealthProbeDb>;

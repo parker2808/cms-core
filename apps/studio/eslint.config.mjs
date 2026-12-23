@@ -497,6 +497,30 @@ const DYNAMIC_PRIVILEGED_GUARDS = [
   },
 ];
 
+// Health probe: RAW_SQL_ALL with the plain tagged $queryRaw selector narrowed to computed tags only;
+// the non-computed form stays allowed and interpolated tags are banned below.
+const HEALTH_PROBE_FILE = 'src/server/db/health-probe.ts';
+const HEALTH_PROBE_RAW_SQL = RAW_SQL_ALL.map((guard) =>
+  guard.selector === 'TaggedTemplateExpression[tag.property.name="$queryRaw"]'
+    ? {
+        ...guard,
+        selector: 'TaggedTemplateExpression[tag.computed=true][tag.property.name="$queryRaw"]',
+      }
+    : guard,
+);
+const HEALTH_PROBE_GUARDS = [
+  ...STDIO_SYNTAX_SELECTORS,
+  ...STUDIO_DB_MUTATION_GUARDS,
+  ...TYPE_SAFETY_GUARDS,
+  ...BOUNDARY_GUARDS,
+  ...DYNAMIC_PRIVILEGED_GUARDS,
+  ...HEALTH_PROBE_RAW_SQL,
+  {
+    selector: 'TaggedTemplateExpression[quasi.expressions.length>0]',
+    message: 'Health probe SQL takes no values: use fixed literal tagged templates only.',
+  },
+];
+
 const STDIO_PATHS = [
   'node:console',
   'console',
@@ -604,11 +628,19 @@ export default tseslint.config(
   },
   {
     files: ['src/server/db/**/*.{ts,tsx}'],
-    ignores: [OWNER_LOCK_FILE, 'src/server/db/capability-handles.ts'],
+    ignores: [OWNER_LOCK_FILE, 'src/server/db/capability-handles.ts', HEALTH_PROBE_FILE],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
       'no-restricted-syntax': ['error', ...SCOPED_NO_RESTRICTED_SYNTAX, ...BOUNDARY_GUARDS],
+    },
+  },
+  {
+    files: [HEALTH_PROBE_FILE],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...HEALTH_PROBE_GUARDS],
     },
   },
   {
