@@ -74,8 +74,9 @@ test('P2-R17 P2-R19 P2-R21 P2-R26 P2-R46 P2-R51 P10-R3: auth and ops schema shap
     /member\s+Member\s+@relation\(fields: \[memberId\]/,
     'ProjectMember keeps its member relation',
   );
+  const projectMemberBlock = source.match(/model ProjectMember \{[\s\S]*?\n\}/)?.[0] ?? '';
   assert.match(
-    source,
+    projectMemberBlock,
     /project\s+Project\s+@relation\(fields: \[projectId\], references: \[id\], onDelete: Restrict\)/,
     'ProjectMember.project relation (no SQL foreign key with relationMode prisma)',
   );

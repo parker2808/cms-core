@@ -68,7 +68,7 @@ GitHub enforces required checks only while the repository is public (10 §3). Ch
 Read this before you link Production to `main`.
 
 - A Production build of `main` runs `apps/studio/scripts/vercel-build-plan.mjs` in this order: the classifier `scripts/check-migrations.mjs` at the repo root, then `pnpm exec prisma migrate deploy`, then `prisma generate` and `next build`. It runs only when `VERCEL_ENV=production` and `VERCEL_GIT_COMMIT_REF=main`. Without `DATABASE_URL` it fails before any step.
-- So the first Production build on `main` applies every migration in `prisma/migrations` to the Production database. `main` has one migration today. Decide that you want it before the first deploy. The S3 expand migration needs its own owner approval (12 §S3).
+- So the first Production build on `main` applies every migration in `prisma/migrations` to the Production database. `prisma/migrations` holds two migrations once the S3b branch is merged: `20261210000000_s2d_auth_ops_initial` and `20261223000000_s3b_project_channel`. The second is the S3 expand migration and needs its own owner approval (12 §S3). Before that merge, `main` holds only the first. Decide that you want every listed migration before the first deploy.
 - Preview builds never run migrations.
 - `prisma/manual/` does not exist on `main`. The contract-SQL path in 10 §3 cannot run yet, because there is nothing in it.
 
