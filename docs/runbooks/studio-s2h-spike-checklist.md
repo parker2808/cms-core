@@ -36,7 +36,7 @@ means the fetched page did not state the item. Nothing here is measured.
 | TiDB Starter transaction size | not found | https://docs.pingcap.com/tidbcloud/serverless-limitations |
 | TiDB Starter foreign keys | not found | https://docs.pingcap.com/tidbcloud/serverless-limitations |
 | TiDB Starter automatic backups | not found | https://docs.pingcap.com/tidbcloud/serverless-limitations |
-| TiDB `txn-total-size-limit` (self-hosted config) | 104857600 bytes (100 MiB) default. This is the server config, not the Starter tier | https://docs.pingcap.com/tidb/stable/tidb-configuration-file |
+| TiDB `txn-total-size-limit` (self-hosted config) | 100 MiB (104,857,600 bytes) default. This is the server config, not the Starter tier | https://docs.pingcap.com/tidb/stable/tidb-configuration-file |
 | TiDB JSON column size | not found | https://docs.pingcap.com/tidb/stable/tidb-configuration-file |
 | `tidb_txn_mode` default | Variable default not stated on the page; the page says newly created clusters use pessimistic mode by default from v3.0.8 | https://docs.pingcap.com/tidb/stable/pessimistic-transaction |
 
