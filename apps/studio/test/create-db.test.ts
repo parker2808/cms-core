@@ -92,6 +92,54 @@ test('assertDatabaseUrl requires mysql protocol and database name', () => {
   assert.equal(assertDatabaseUrl('mysql://root@localhost:4000/studio_ci'), 'mysql://root@localhost:4000/studio_ci');
 });
 
+test('a DATABASE_URL that is not exactly its trimmed value is rejected, never trimmed', () => {
+  const nbsp = String.fromCharCode(0xa0);
+  const lineSeparator = String.fromCharCode(0x2028);
+  const eAcute = String.fromCharCode(0xe9);
+  const remote = remoteUrl('?sslaccept=strict');
+  const loopback = 'mysql://root@localhost:4000/studio_ci';
+  const inexact = [
+    `${remote}${nbsp}`,
+    `${remote}${lineSeparator}`,
+    `${remote}\t`,
+    `${remote}\n`,
+    `${remote} `,
+    ` ${remote}`,
+    `${nbsp}${remote}`,
+    `${lineSeparator}${remote}`,
+    `\t${remote}`,
+    `\n${remote}`,
+    `${loopback}${nbsp}`,
+    `${loopback}\n`,
+    ` ${loopback}`,
+    `mysql://${FAKE_HOST}/studio\tci?sslaccept=strict`,
+    `${remote}&x=${eAcute}`,
+  ];
+  for (const [index, url] of inexact.entries()) {
+    const label = `case ${index}`;
+    const thrown = thrownFrom(() => resolveStudioDbTarget(url));
+    assert.equal(thrown.code, 'STUDIO_DB_URL_NOT_EXACT', label);
+    for (const secret of [FAKE_HOST, FAKE_USER, FAKE_SECRET]) {
+      assert.equal(thrown.message.includes(secret), false, label);
+    }
+    assert.throws(() => assertDatabaseUrl(url), /printable ASCII/, label);
+    let adapterCalls = 0;
+    const createThrown = thrownFrom(() =>
+      createDb(
+        { url },
+        {
+          createAdapter: () => {
+            adapterCalls += 1;
+            return stubAdapter();
+          },
+        },
+      ),
+    );
+    assert.equal(createThrown.code, 'STUDIO_DB_URL_NOT_EXACT', label);
+    assert.equal(adapterCalls, 0, label);
+  }
+});
+
 test('loopback URLs pass through unchanged, with or without TLS parameters', () => {
   for (const url of [
     'mysql://root@localhost:4000/studio_ci',

@@ -13,15 +13,22 @@ export function shouldRunProductionMigrate(env) {
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
+const PRINTABLE_ASCII_ONLY = /^[\x21-\x7e]+$/;
 
 /**
  * Production migrate guard: a non-loopback DATABASE_URL must carry exactly one sslaccept=strict.
+ * The value is checked exactly as given, because the migrate step receives the same raw string
+ * (the runner passes the untrimmed env). A value that is not its own trimmed form, or that holds
+ * any character outside printable ASCII, is rejected, never trimmed.
  * Returns a fixed message that never includes the URL, host or credentials.
  *
- * @param {string} databaseUrl trimmed DATABASE_URL
+ * @param {string} databaseUrl raw DATABASE_URL, exactly as the migrate step will receive it
  * @returns {string | undefined} error message, or undefined when the URL passes
  */
 export function checkMigrateDatabaseUrl(databaseUrl) {
+  if (databaseUrl !== databaseUrl.trim() || !PRINTABLE_ASCII_ONLY.test(databaseUrl)) {
+    return 'DATABASE_URL must contain only printable ASCII with no leading or trailing spaces before production migrations run';
+  }
   let parsed;
   try {
     parsed = new URL(databaseUrl);
@@ -83,8 +90,8 @@ export function planVercelBuildSteps({ env, repoRoot, studioDir }) {
   const runMigrate = shouldRunProductionMigrate(env);
 
   if (runMigrate) {
-    const databaseUrl = env.DATABASE_URL?.trim() ?? '';
-    if (!databaseUrl) {
+    const databaseUrl = env.DATABASE_URL ?? '';
+    if (!databaseUrl.trim()) {
       return {
         ok: false,
         migrateLine,

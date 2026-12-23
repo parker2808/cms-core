@@ -295,6 +295,66 @@ test('production main with an unparsable DATABASE_URL fails before steps without
   assert.doesNotMatch(String(plan.error), new RegExp(sentinel));
 });
 
+test('production main rejects a DATABASE_URL that is not exactly its trimmed value, before any step', async () => {
+  const nbsp = String.fromCharCode(0xa0);
+  const lineSeparator = String.fromCharCode(0x2028);
+  const bases = [remoteBuildUrl('?sslaccept=strict'), 'mysql://root@localhost:4000/studio_ci'];
+  const inexact = [];
+  for (const base of bases) {
+    for (const pad of [nbsp, lineSeparator, '\t', '\n', ' ']) {
+      inexact.push(`${base}${pad}`, `${pad}${base}`);
+    }
+  }
+  inexact.push('mysql://root@localhost:4000/studio\tci');
+  for (const [index, url] of inexact.entries()) {
+    const label = `case ${index}`;
+    const env = envRecord('production', 'main', url);
+    const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
+    assert.equal(plan.ok, false, label);
+    assert.equal(
+      plan.error,
+      'DATABASE_URL must contain only printable ASCII with no leading or trailing spaces before production migrations run',
+      label,
+    );
+    for (const secret of [remoteBuildUrl(''), 'tidb.remote.example.test', 'studio-fake-user', 'fake-secret-7c1e']) {
+      assert.equal(String(plan.error).includes(secret), false, label);
+    }
+    const calls = [];
+    const code = await executeVercelBuildPlan(plan, {
+      env,
+      log: () => {},
+      errorLog: () => {},
+      runStep: (step) => {
+        calls.push(step.name);
+        return 0;
+      },
+    });
+    assert.equal(code, 1, label);
+    assert.deepEqual(calls, [], label);
+  }
+});
+
+test('production main hands the migrate step the exact validated DATABASE_URL', async () => {
+  const url = remoteBuildUrl('?sslaccept=strict');
+  const env = envRecord('production', 'main', url);
+  const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
+  assert.equal(plan.ok, true);
+  const migrateUrls = [];
+  const code = await executeVercelBuildPlan(plan, {
+    env,
+    log: () => {},
+    errorLog: () => {},
+    runStep: (step, stepEnv) => {
+      if (step.needsDatabaseUrl) {
+        migrateUrls.push(stepEnv.DATABASE_URL);
+      }
+      return 0;
+    },
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(migrateUrls, [url]);
+});
+
 test('non-production builds never need sslaccept=strict', () => {
   for (const [vercelEnv, gitRef] of [['preview', 'main'], ['production', 'feature/x'], [undefined, undefined]]) {
     const env = envRecord(vercelEnv, gitRef, remoteBuildUrl(''));

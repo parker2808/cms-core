@@ -21,6 +21,21 @@ export type StudioDbTarget = string | RemoteStudioDbConfig;
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['localhost', '127.0.0.1', '::1']);
 const LOOPBACK_REJECTED_PARAMS = ['host', 'socketPath'] as const;
 const DEFAULT_PORT = 3306;
+const PRINTABLE_ASCII_ONLY = /^[\x21-\x7e]+$/;
+
+/**
+ * Rejects a URL that is not exactly its own trimmed value, or that holds any character outside
+ * printable ASCII (0x21-0x7e). The value is never trimmed, so the string that passes here is the
+ * string the adapter receives. The message never echoes the URL.
+ */
+export function assertExactDatabaseUrl(url: string): void {
+  if (url !== url.trim() || !PRINTABLE_ASCII_ONLY.test(url)) {
+    throw dbTargetError(
+      'STUDIO_DB_URL_NOT_EXACT',
+      'The database URL must contain only printable ASCII with no leading or trailing spaces',
+    );
+  }
+}
 
 /**
  * Resolves a validated mysql URL to the adapter target. Throws fixed-code errors whose messages
@@ -28,6 +43,7 @@ const DEFAULT_PORT = 3306;
  * host, because the explicit config replaces them.
  */
 export function resolveStudioDbTarget(url: string): StudioDbTarget {
+  assertExactDatabaseUrl(url);
   const parsed = new URL(url);
   const host = stripIpv6Brackets(parsed.hostname);
   if (LOOPBACK_HOSTS.has(host)) {
