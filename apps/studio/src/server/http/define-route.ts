@@ -209,6 +209,7 @@ export function defineRoute<TInput extends RouteStructuredInput>(
       });
       return studioJson(result ?? { ok: true }, 200, { authenticated: true });
     } catch (error) {
+      const response = mapError(error);
       logWrite({
         level: 'error',
         event: 'studio.route.error',
@@ -216,9 +217,9 @@ export function defineRoute<TInput extends RouteStructuredInput>(
         route: studioRequestUrl(request).pathname,
         actor: session.actor.memberId,
         ms: Date.now() - started,
-        status: 500,
+        status: response.status,
       });
-      return mapError(error);
+      return response;
     }
   }
 
