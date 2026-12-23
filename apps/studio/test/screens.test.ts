@@ -36,7 +36,7 @@ const HOSTILE: ReadonlyArray<readonly [string, string]> = [
   ['javascript scheme', 'javascript:alert(1)'],
   ['colon after slash', '/https:/evil.com'],
   ['userinfo after slash', '/@evil.com'],
-  ['userinfo inside path', '/a@evil.com'],
+  ['userinfo inside path', '/a@example.com'],
   ['no leading slash', 'evil.com'],
   ['leading space', ' /dashboard'],
   ['empty string', ''],
