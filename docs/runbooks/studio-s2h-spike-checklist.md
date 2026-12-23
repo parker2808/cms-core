@@ -18,7 +18,7 @@ means the fetched page did not state the item. Nothing here is measured.
 | --- | --- | --- |
 | Vercel Hobby function max duration | 300 s default and maximum | https://vercel.com/docs/functions/limitations |
 | Vercel function response body (not streamed) | 4.5 MB; over the limit returns 500 `FUNCTION_RESPONSE_PAYLOAD_TOO_LARGE` | https://vercel.com/docs/functions/limitations |
-| Vercel function request body | 4.5 MB default; 20 MiB only with an opt-in beta (not Hobby default) | https://vercel.com/docs/functions/limitations |
+| Vercel function request body | 4.5 MB default. 20 MiB is not available on Hobby; the cited page ties it to Performance memory (Pro or Enterprise) | https://vercel.com/docs/functions/limitations |
 | Vercel streamed response | Streaming is allowed; the 4.5 MB limit does not apply to streamed responses | https://vercel.com/docs/functions/limitations |
 | Vercel build time (Hobby) | 45 minutes per build step | https://vercel.com/docs/limits |
 | Vercel deployments per day (Hobby) | 100 | https://vercel.com/docs/plans/hobby |
@@ -66,9 +66,9 @@ fallback, result (blank), date (blank), who (blank).
 
 | ID | Question | Where to check | Pass threshold | Assumption it can break | Fallback | Result | Date | Who |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| V1 | Does a function route finish under 300 s with the publish transaction at 200 items? | Vercel project, Functions logs, one timed request to a Preview deploy with synthetic data | Under 300 s with margin; threshold has no spec value, record the measured p95 | P8-K1: publish exceeds function runtime on Hobby | Keep the snapshot to ids and checksums (P8-K1); split the publish | | | |
-| V2 | Is a response body over 4.5 MB returned as 500? | One synthetic route response of 5 MB | 500 `FUNCTION_RESPONSE_PAYLOAD_TOO_LARGE` observed | Release payload 1 MiB assumes the body fits | Paginate delivery; stream if needed | | | |
-| V3 | Does a streamed response bypass the 4.5 MB limit? | One streamed synthetic response of 5 MB | Full body received | Streaming is the fallback for V2 | Paginate only | | | |
+| V1 | Does a function route finish under 300 s with the publish transaction at 200 items? | **Cannot be run yet; needs the publish code from S5** (no publish route in `apps/studio`, checked 23 Dec 2026). Once it exists: Vercel project, Functions logs, several timed requests (state the count) to a Preview deploy with synthetic data | Under 300 s with margin; no spec value. Record every duration and the max; a single timed request is recorded as "single timing" and is not a p95 | P8-K1: publish exceeds function runtime on Hobby | Keep the snapshot to ids and checksums (P8-K1); split the publish | | | |
+| V2 | Is a response body over 4.5 MB returned as 500? | **Cannot be run yet; needs a synthetic plain route returning 5 MB** (none in `apps/studio/app/api`, checked 23 Dec 2026). Once it exists: one synthetic route response of 5 MB | 500 `FUNCTION_RESPONSE_PAYLOAD_TOO_LARGE` observed | Release payload 1 MiB assumes the body fits | Paginate delivery; stream if needed | | | |
+| V3 | Does a streamed response bypass the 4.5 MB limit? | **Cannot be run yet; needs a synthetic streamed route returning 5 MB** (none in `apps/studio/app/api`, checked 23 Dec 2026). Once it exists: one streamed synthetic response of 5 MB | Full body received | Streaming is the fallback for V2 | Paginate only | | | |
 | V4 | How long does one build step take? | Vercel deployment build log, build duration | Under 45 min; no spec value for the target | Build time for Preview and Production | Trim dependencies | | | |
 | V5 | Do the 100 deploys per day and invocation quota leave room? | Vercel usage page for the team | Usage under 70 % (P10-R10 warn level) | P10-R10: quota is not tracked | Reduce invocations; OpsCounter warn | | | |
 | V6 | Which runtime log window is visible? | Vercel runtime logs page | Stated window matches 1 hour (documented) | P10-R20: log retention is short | Keep no logs needed for audit; use OpsError | | | |
@@ -96,7 +96,7 @@ fallback, result (blank), date (blank), who (blank).
 | ID | Question | Where to check | Pass threshold | Assumption it can break | Fallback | Result | Date | Who |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | P1 | Does the TCP adapter (`@prisma/adapter-mariadb`) connect from a Preview deploy? | Preview deploy, one health request (`GET /api/health`) | `db: ok` | P10-R12: TCP pool from serverless | Keep TCP; HTTP adapter deferred (design) | | | |
-| P2 | Do interactive transactions commit and roll back on TiDB free? | Owner: one commit and one rollback in a throwaway database. Container coverage is not re-checked in this PR | Commit and rollback both observed | Interactive transactions on TiDB | Non-interactive writes | | | |
+| P2 | Do interactive transactions commit and roll back on TiDB free? | **throwaway database only**: owner runs one commit and one rollback. Container coverage is not re-checked in this PR | Commit and rollback both observed | Interactive transactions on TiDB | Non-interactive writes | | | |
 | P3 | Does the Auth.js adapter store only hashed tokens? | Owner: read one `Session` row in a throwaway database; the value must not equal the raw token. Container coverage not re-checked in this PR | Stored value is a hash, not the raw token | P2-K2: hashed session tokens | Custom adapter (S2e) in place; record the failure and stop | | | |
 | P4 | Is the serverless HTTP driver needed? | Decision row: no HTTP adapter until a Prisma 7 release exists and owner measurements show TCP exhaustion | Decision recorded as deferred, not passed | P10-R12 | Revisit later (design) | | | |
 
@@ -113,7 +113,7 @@ comma-separated value. Outcome (c) is a third result, not a pass.
 
 ## Owner steps
 
-1. Run the Group 1 rows against a Preview deployment with synthetic data only.
+1. Run Group 1 rows V4 to V9 against a Preview deployment with synthetic data only. V1, V2 and V3 are excluded until their prerequisites exist (see those rows).
 2. Run the Group 2 read-only SQL rows, then the throwaway-database rows on a disposable TiDB database.
 3. Return the filled table to the agent or to `PROJECT_CONTEXT.md` section 7 (PR h-c).
 4. Never paste a secret, a connection string, a hostname or an account id into this file.
