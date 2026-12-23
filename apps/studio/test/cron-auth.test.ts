@@ -51,12 +51,13 @@ test('row 3b: secrets shorter than 16 characters fail closed; exactly 16 is acce
   assert.equal(isCronAuthorized(`Bearer ${fifteen}`, env(`  ${fifteen}  `)), false);
 });
 
-test('row 4: source compares digests with timingSafeEqual and contains no === or !==', () => {
+test('row 4: source compares digests with timingSafeEqual and contains no == or !=', () => {
   const source = readFileSync(
     new URL('../src/server/housekeeping/cron-auth.ts', import.meta.url),
     'utf8',
   );
   assert.match(source, /timingSafeEqual\(/);
   assert.match(source, /createHash\('sha256'\)/);
-  assert.doesNotMatch(source, /===|!==/);
+  assert.doesNotMatch(source, /==|!=/);
+  assert.match(source, /return timingSafeEqual\(sha256\(header\), sha256\(`Bearer \$\{secret\}`\)\);/);
 });
