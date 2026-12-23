@@ -4,7 +4,11 @@ import { test } from 'node:test';
 
 import { z } from 'zod';
 
-import { AUDIT_META_MAX_BYTES, validateAuditMeta } from '../src/server/audit/audit-action-meta.ts';
+import {
+  AUDIT_META_MAX_BYTES,
+  isAuditAction,
+  validateAuditMeta,
+} from '../src/server/audit/audit-action-meta.ts';
 import {
   type AuditIpPepperConfig,
   hmacIpNormalized,
@@ -75,6 +79,112 @@ test('validateAuditMeta rejects unknown action before null meta (P2-R48 meta)', 
 test('member.owner.reset requires disabledOwners meta', () => {
   assert.throws(() => validateAuditMeta('member.owner.reset', undefined), /required/);
   validateAuditMeta('member.owner.reset', { disabledOwners: 0 });
+});
+
+const S3_P3_ACTIONS = [
+  'project.create',
+  'project.update',
+  'project.archive',
+  'project.restore',
+  'channel.create',
+  'channel.policy',
+  'channel.delete',
+] as const;
+
+test('S3 P3 A1: each project and channel action is known and accepted with its meta shape', () => {
+  for (const action of S3_P3_ACTIONS) {
+    assert.equal(isAuditAction(action), true, action);
+  }
+  validateAuditMeta('project.create', { channel: 'production', policy: 'latest' });
+  validateAuditMeta('project.update', { fields: 'name,note,imageHosts' });
+  validateAuditMeta('project.archive', undefined);
+  validateAuditMeta('project.restore', {});
+  validateAuditMeta('channel.create', { channel: 'staging', policy: 'pinned', releaseId: 'r12' });
+  validateAuditMeta('channel.policy', { channel: 'staging', policy: 'latest' });
+  validateAuditMeta('channel.delete', { channel: 'staging' });
+});
+
+test('S3 P3 A2: unknown meta keys and values outside the allowlists are rejected', () => {
+  assert.throws(
+    () => validateAuditMeta('project.update', { fields: 'name', note: 'hello' }),
+    /unknown field: note/,
+  );
+  assert.throws(
+    () => validateAuditMeta('project.update', { fields: 'name,Free text note' }),
+    /comma list of project field names/,
+  );
+  assert.throws(
+    () => validateAuditMeta('project.archive', { note: 'why' }),
+    /unknown field: note/,
+  );
+  assert.throws(
+    () => validateAuditMeta('channel.create', { channel: 'staging', name: 'Staging' }),
+    /unknown field: name/,
+  );
+  assert.throws(
+    () => validateAuditMeta('channel.policy', { channel: 'staging', policy: 'pinned', host: 'x' }),
+    /unknown field: host/,
+  );
+  assert.throws(
+    () => validateAuditMeta('channel.delete', { channel: 'staging', reason: 'cleanup' }),
+    /unknown field: reason/,
+  );
+  assert.throws(
+    () => validateAuditMeta('channel.policy', { channel: 'staging', policy: 'draft' }),
+    /latest or pinned/,
+  );
+});
+
+test('S3 P3 A3: project.update requires fields, and channel actions require channel', () => {
+  assert.throws(() => validateAuditMeta('project.update', undefined), /required/);
+  assert.throws(() => validateAuditMeta('project.update', {}), /fields/);
+  assert.throws(() => validateAuditMeta('project.update', { fields: '' }), /fields/);
+  assert.throws(() => validateAuditMeta('channel.create', undefined), /required/);
+  assert.throws(() => validateAuditMeta('channel.policy', {}), /channel/);
+  assert.throws(() => validateAuditMeta('channel.delete', undefined), /required/);
+  assert.throws(() => validateAuditMeta('project.create', undefined), /required/);
+});
+
+test('S3 P3 A4: a free-text channel or releaseId is rejected by the channel and release rules', () => {
+  assert.throws(
+    () => validateAuditMeta('channel.create', { channel: 'Free text channel' }),
+    /channel name/,
+  );
+  assert.throws(
+    () => validateAuditMeta('project.create', { channel: 'my note here' }),
+    /channel name/,
+  );
+  assert.throws(
+    () => validateAuditMeta('channel.delete', { channel: 'a'.repeat(31) }),
+    /channel name/,
+  );
+  assert.throws(() => validateAuditMeta('channel.delete', { channel: '' }), /non-empty/);
+  assert.throws(
+    () => validateAuditMeta('channel.create', { channel: 'staging', releaseId: 'release notes' }),
+    /release id/,
+  );
+  assert.throws(
+    () => validateAuditMeta('channel.policy', { channel: 'staging', releaseId: 'r/12' }),
+    /release id/,
+  );
+});
+
+test('S3 P3 A5: packageVersion is an accepted project.update field', () => {
+  validateAuditMeta('project.update', { fields: 'packageVersion' });
+  validateAuditMeta('project.update', { fields: 'name,packageVersion,imageHosts' });
+});
+
+test('S3 P3 A6: channel.policy without meta is rejected, and releaseId must be a string', () => {
+  assert.throws(() => validateAuditMeta('channel.policy', undefined), /required/);
+  assert.throws(() => validateAuditMeta('channel.policy', null), /required/);
+  assert.throws(
+    () => validateAuditMeta('channel.create', { channel: 'staging', releaseId: 42 }),
+    /string/,
+  );
+  assert.throws(
+    () => validateAuditMeta('channel.policy', { channel: 'staging', releaseId: ['r12'] }),
+    /string/,
+  );
 });
 
 test('validateAuditMeta rejects non-plain meta values', () => {
@@ -564,6 +674,9 @@ test('B2-8 R57: expired AuditIp batch is deleted at sign-in; a rejecting delete 
     session: base.session,
     auditLog: base.auditLog,
     rateLimitBucket: base.rateLimitBucket,
+    project: { create: async () => null, findMany: async () => [], findUnique: async () => null, update: async () => null },
+    channel: { create: async () => null, deleteMany: async () => null, findMany: async () => [], updateMany: async () => null },
+    channelMove: { create: async () => null, findMany: async () => [] },
     auditIp: {
       create: base.auditIp.create,
       async findMany() {
