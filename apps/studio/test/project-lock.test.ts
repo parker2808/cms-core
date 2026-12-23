@@ -78,6 +78,45 @@ const RED_MUTANTS: Array<[string, string]> = [
     'assignment-aliased $executeRaw',
     'export const m = (tx: { $executeRaw: (s: TemplateStringsArray) => unknown }, holder: { q?: unknown }) => { holder.q = tx.$executeRaw; return holder.q; };',
   ],
+  // Allow-list: each row is one banned node type at the interpolation, with no call under a member.
+  [
+    'interpolation: logical x && y',
+    'export const m = (tx: { $queryRaw: (s: TemplateStringsArray, ...v: unknown[]) => unknown }, x: string, y: string) => tx.$queryRaw`SELECT ${x && y}`;',
+  ],
+  [
+    'interpolation: non-null x!',
+    'export const m = (tx: { $queryRaw: (s: TemplateStringsArray, ...v: unknown[]) => unknown }, x: string | undefined) => tx.$queryRaw`SELECT ${x!}`;',
+  ],
+  [
+    'interpolation: ternary',
+    'export const m = (tx: { $queryRaw: (s: TemplateStringsArray, ...v: unknown[]) => unknown }, x: string, y: string) => tx.$queryRaw`SELECT ${x ? y : x}`;',
+  ],
+  [
+    'interpolation: new X()',
+    'export const m = (tx: { $queryRaw: (s: TemplateStringsArray, ...v: unknown[]) => unknown }) => tx.$queryRaw`SELECT ${new Map()}`;',
+  ],
+  [
+    'interpolation: optional chain x?.y',
+    'export const m = (tx: { $queryRaw: (s: TemplateStringsArray, ...v: unknown[]) => unknown }, x: { y?: string }) => tx.$queryRaw`SELECT ${x?.y}`;',
+  ],
+  [
+    'member in interpolation whose object is a call, f(x).y',
+    'export const m = (tx: { $queryRaw: (s: TemplateStringsArray, ...v: unknown[]) => unknown }, f: (v: string) => { y: string }, x: string) => tx.$queryRaw`SELECT ${f(x).y}`;',
+  ],
+  [
+    'member in interpolation whose computed property is a call, rows[f(x)]',
+    'export const m = (tx: { $queryRaw: (s: TemplateStringsArray, ...v: unknown[]) => unknown }, rows: string[], f: (v: string) => number, x: string) => tx.$queryRaw`SELECT ${rows[f(x)]}`;',
+  ],
+  // Module graph: no dynamic import() of a non-stdio module, no export ... from.
+  [
+    'dynamic import() of a literal non-stdio module',
+    "export const m = () => import('./other.ts');",
+  ],
+  [
+    'export named from another module',
+    "export { raw } from '../../generated/prisma/client.ts';",
+  ],
+  ['export star from another module', "export * from './other.ts';"],
 ];
 
 test('row lint: the real project-lock.ts lints clean under the narrow block', async () => {

@@ -521,13 +521,19 @@ const HEALTH_PROBE_GUARDS = [
   },
 ];
 
-// Project lock: the one raw form allowed is tagged $queryRaw on the `tx` handle, with interpolated
-// values. Every other raw form stays banned, including $queryRaw on any other handle.
+// Project lock: the one raw form allowed is tagged $queryRaw on the `tx` handle, with interpolations
+// limited by allow-list to plain identifiers and member expressions. Every other raw form stays
+// banned, including $queryRaw on any other handle. This is a guard against accidents, not a
+// barrier against a deliberate bypass.
 const PROJECT_LOCK_FILE = 'src/server/db/project-lock.ts';
 const PROJECT_LOCK_VALUE_IMPORT_MESSAGE =
   'Project lock: only `import type` is allowed here; a value import could bring in Prisma.raw or other raw helpers.';
 const PROJECT_LOCK_INTERPOLATION_MESSAGE =
-  'Project lock: tagged SQL interpolations take plain values only; no call expressions (Prisma.raw, aliases, or helpers).';
+  'Project lock: a tagged SQL interpolation must be a plain identifier or member expression (allow-list).';
+const PROJECT_LOCK_MEMBER_MESSAGE =
+  'Project lock: members inside a tagged SQL interpolation take identifiers, literals, or member expressions only.';
+const PROJECT_LOCK_MODULE_GRAPH_MESSAGE =
+  'Project lock: no dynamic import() and no `export ... from`; the module graph stays static and visible.';
 const PROJECT_LOCK_RAW_SQL = [
   ...RAW_SQL_ALL.filter(
     (guard) => guard.selector !== 'TaggedTemplateExpression[tag.property.name="$queryRaw"]',
@@ -554,9 +560,32 @@ const PROJECT_LOCK_GUARDS = [
     selector: 'ImportDeclaration:not([importKind="type"])',
     message: PROJECT_LOCK_VALUE_IMPORT_MESSAGE,
   },
+  // Allow-list at the interpolation: the expression must be a plain Identifier or MemberExpression.
+  // Any other node type is banned, including logical, ternary, call, new, non-null and as-casts.
   {
-    selector: 'TaggedTemplateExpression > TemplateLiteral > CallExpression',
+    selector:
+      'TaggedTemplateExpression > TemplateLiteral > :not(TemplateElement):not(Identifier):not(MemberExpression)',
     message: PROJECT_LOCK_INTERPOLATION_MESSAGE,
+  },
+  // Allow-list inside a member expression that sits in an interpolation: object and property must
+  // each be an Identifier, Literal or MemberExpression. Stops `f(x).y` and `x[f(y)]` from passing.
+  {
+    selector:
+      'TaggedTemplateExpression > TemplateLiteral MemberExpression > :not(Identifier):not(MemberExpression):not(Literal)',
+    message: PROJECT_LOCK_MEMBER_MESSAGE,
+  },
+  // Module graph: no dynamic import() of any module and no re-export from another module.
+  {
+    selector: 'ImportExpression',
+    message: PROJECT_LOCK_MODULE_GRAPH_MESSAGE,
+  },
+  {
+    selector: 'ExportNamedDeclaration[source]',
+    message: PROJECT_LOCK_MODULE_GRAPH_MESSAGE,
+  },
+  {
+    selector: 'ExportAllDeclaration',
+    message: PROJECT_LOCK_MODULE_GRAPH_MESSAGE,
   },
 ];
 
