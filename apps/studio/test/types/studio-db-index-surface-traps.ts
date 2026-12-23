@@ -6,6 +6,7 @@ import type { StudioDb, StudioTx } from '../../src/server/db/index.ts';
 import {
   getAuditIpRetentionDb,
   getHealthProbeDb,
+  getOpsErrorMaintenanceDb,
   getRateLimitMaintenanceDb,
   getRateLimitServiceDb,
   getSessionMaintenanceDb,
@@ -53,6 +54,13 @@ async function studioDbAuditSurfaceTraps() {
   const probe = getHealthProbeDb(db);
   // @ts-expect-error health probe exposes ping and appliedMigrationNames only
   void probe.auditLog;
+  // @ts-expect-error opsError is not on StudioDb (maintenance handle only)
+  void db.opsError;
+  const opsErrors = getOpsErrorMaintenanceDb(db);
+  // @ts-expect-error opsError.deleteMany is not on OpsErrorMaintenanceDb (trimToNewest only)
+  void opsErrors.opsError.deleteMany;
+  // @ts-expect-error opsError.findMany is not on OpsErrorMaintenanceDb (trimToNewest only)
+  void opsErrors.opsError.findMany;
 }
 
 void studioDbAuditSurfaceTraps;
