@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { chdir, cwd, env as processEnv } from 'node:process';
 import { test } from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL, URL } from 'node:url';
 
 import { resolveVercelBuildLayout } from '../scripts/vercel-build-layout.mjs';
 import {
@@ -243,6 +243,127 @@ test('production main without DATABASE_URL fails before steps', async () => {
   assert.deepEqual(calls, []);
 });
 
+/**
+ * Builds a non-local test URL from parts (no literal credentials in source).
+ * @param {string} query
+ * @returns {string}
+ */
+function remoteBuildUrl(query) {
+  const url = new URL(`mysql://${['tidb', 'remote', 'example', 'test'].join('.')}/studio_ci`);
+  url.username = ['studio', 'fake', 'user'].join('-');
+  url.password = ['fake', 'secret', '7c1e'].join('-');
+  url.search = query;
+  return url.toString();
+}
+
+test('production main with a non-local URL needs exactly sslaccept=strict before any step', async () => {
+  for (const query of ['', '?sslaccept=none', '?sslaccept=strictX', '?sslaccept=strict&sslaccept=strict']) {
+    const env = envRecord('production', 'main', remoteBuildUrl(query));
+    const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
+    assert.equal(plan.ok, false, `query ${query}`);
+    assert.equal(plan.error, 'DATABASE_URL for a non-local host requires sslaccept=strict before production migrations run');
+    for (const secret of [remoteBuildUrl(''), 'tidb.remote.example.test', 'studio-fake-user', 'fake-secret-7c1e']) {
+      assert.equal(String(plan.error).includes(secret), false);
+    }
+    const calls = [];
+    const code = await executeVercelBuildPlan(plan, {
+      env,
+      log: () => {},
+      errorLog: () => {},
+      runStep: (step) => {
+        calls.push(step.name);
+        return 0;
+      },
+    });
+    assert.equal(code, 1, `query ${query}`);
+    assert.deepEqual(calls, [], `query ${query}`);
+  }
+});
+
+test('production main with sslaccept=strict on a non-local URL plans the migrate step', () => {
+  const env = envRecord('production', 'main', remoteBuildUrl('?sslaccept=strict'));
+  const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
+  assert.equal(plan.ok, true);
+  const names = plan.steps?.map((s) => s.name) ?? [];
+  assert.ok(names.includes('prisma-migrate-deploy'));
+});
+
+test('production main with an unparsable DATABASE_URL fails before steps without echoing it', () => {
+  const env = envRecord('production', 'main', `not a url ${sentinel}`);
+  const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
+  assert.equal(plan.ok, false);
+  assert.doesNotMatch(String(plan.error), new RegExp(sentinel));
+});
+
+test('production main rejects a DATABASE_URL that is not exactly its trimmed value, before any step', async () => {
+  const nbsp = String.fromCharCode(0xa0);
+  const lineSeparator = String.fromCharCode(0x2028);
+  const bases = [remoteBuildUrl('?sslaccept=strict'), 'mysql://root@localhost:4000/studio_ci'];
+  const inexact = [];
+  for (const base of bases) {
+    for (const pad of [nbsp, lineSeparator, '\t', '\n', ' ']) {
+      inexact.push(`${base}${pad}`, `${pad}${base}`);
+    }
+  }
+  inexact.push('mysql://root@localhost:4000/studio\tci');
+  for (const [index, url] of inexact.entries()) {
+    const label = `case ${index}`;
+    const env = envRecord('production', 'main', url);
+    const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
+    assert.equal(plan.ok, false, label);
+    assert.equal(
+      plan.error,
+      'DATABASE_URL must contain only printable ASCII with no leading or trailing spaces before production migrations run',
+      label,
+    );
+    for (const secret of [remoteBuildUrl(''), 'tidb.remote.example.test', 'studio-fake-user', 'fake-secret-7c1e']) {
+      assert.equal(String(plan.error).includes(secret), false, label);
+    }
+    const calls = [];
+    const code = await executeVercelBuildPlan(plan, {
+      env,
+      log: () => {},
+      errorLog: () => {},
+      runStep: (step) => {
+        calls.push(step.name);
+        return 0;
+      },
+    });
+    assert.equal(code, 1, label);
+    assert.deepEqual(calls, [], label);
+  }
+});
+
+test('production main hands the migrate step the exact validated DATABASE_URL', async () => {
+  const url = remoteBuildUrl('?sslaccept=strict');
+  const env = envRecord('production', 'main', url);
+  const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
+  assert.equal(plan.ok, true);
+  const migrateUrls = [];
+  const code = await executeVercelBuildPlan(plan, {
+    env,
+    log: () => {},
+    errorLog: () => {},
+    runStep: (step, stepEnv) => {
+      if (step.needsDatabaseUrl) {
+        migrateUrls.push(stepEnv.DATABASE_URL);
+      }
+      return 0;
+    },
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(migrateUrls, [url]);
+});
+
+test('non-production builds never need sslaccept=strict', () => {
+  for (const [vercelEnv, gitRef] of [['preview', 'main'], ['production', 'feature/x'], [undefined, undefined]]) {
+    const env = envRecord(vercelEnv, gitRef, remoteBuildUrl(''));
+    const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
+    assert.equal(plan.ok, true, `${String(vercelEnv)} ${String(gitRef)}`);
+    assert.equal((plan.steps ?? []).some((s) => s.name === 'prisma-migrate-deploy'), false);
+  }
+});
+
 test('executeVercelBuildPlan treats non-integer step results as failure', async () => {
   const env = envRecord('preview', 'feature/x');
   const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
@@ -337,7 +458,8 @@ function assertSentinelAbsentFromOutputs(logs, errors, plan, extra = '') {
 }
 
 test('production main with sentinel DATABASE_URL runs stub plan without leaking sentinel', async () => {
-  const env = envRecord('production', 'main', sentinel);
+  // A loopback URL keeps the sentinel in the database segment; an unparsable URL now fails the guard.
+  const env = envRecord('production', 'main', `mysql://root@localhost:4000/${sentinel}`);
   const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
   assert.equal(plan.ok, true);
   const { logs, errors, runOptions } = collectPlanOutputs(plan, env);
@@ -451,7 +573,7 @@ test('planned commands use argument arrays without shell interpolation', () => {
   const env = envRecord(
     'production',
     'main',
-    'mysql://evil$(rm -rf /)@localhost/db',
+    'mysql://evil$(rm)@localhost:4000/db',
   );
   const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
   assert.equal(plan.ok, true);

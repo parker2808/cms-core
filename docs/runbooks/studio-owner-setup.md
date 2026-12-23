@@ -28,7 +28,7 @@ Rules for this file:
 | `AUTH_SECRET` | Production | yes | `auth-env.ts`; `create-studio-auth.ts` throws when it is unset | Random and long. The code checks only that it is set. |
 | `AUTH_GITHUB_ID` | Production | no | `auth-env.ts` | OAuth App client id. |
 | `AUTH_GITHUB_SECRET` | Production | yes | `auth-env.ts` | OAuth App client secret. |
-| `DATABASE_URL` | Production. Preview only if you create a separate preview database | yes | `auth-env.ts`; `app/api/health/route.ts`; `scripts/vercel-build-plan.mjs` (Production build on `main`) | Never copy the Production value to Preview. A Production build on `main` fails before any step when it is missing. |
+| `DATABASE_URL` | Production. Preview only if you create a separate preview database | yes | `auth-env.ts`; `app/api/health/route.ts`; `scripts/vercel-build-plan.mjs` (Production build on `main`) | Never copy the Production value to Preview. A Production build on `main` fails before any step when it is missing, or when it is a non-local URL without `sslaccept=strict`. |
 | `STUDIO_ORIGIN` | Production | no | `auth-env.ts`, passed to the write-origin check (`origin-check.ts`) | One origin, no path. Write requests need an `Origin` equal to it, and fail closed when it is unset (P2-R39). |
 | `STUDIO_OWNER_GITHUB_ID` | Production | no | `auth-env.ts` → `sign-in-policy.ts` | Digits only. Any other value is read as unset with no error, so no owner is bootstrapped. |
 | `STUDIO_OWNER_RESET` | Production, temporary | no | `auth-env.ts` | Only the exact value `1` counts. Set it for one owner sign-in, then remove it (section 6). Setting and removing each need a redeploy. Left set, it runs the reset on every owner sign-in. |
@@ -45,7 +45,7 @@ Set by Vercel, not by you: `VERCEL`, `VERCEL_ENV`, `VERCEL_GIT_COMMIT_REF`, `VER
 
 Test and tooling names, never set in Vercel. Scripts or tests under `apps/studio` read them on the Mac or in CI: `CI`, `NODE_TEST_CONTEXT`, `FORCE_COLOR`, `TMPDIR`, `PATH`, `LANG`, `STUDIO_TIDB_TEST_URL`, `STUDIO_TIDB_DATABASE`, `STUDIO_TIDB_CONTAINER_NAME`, `TIDB_WAIT_TIMEOUT_MS`, `TIDB_ADMIN_SQL`, `STUDIO_MIGRATE_REPO_ROOT`, `STUDIO_MIGRATE_CHAIN_DRY_RUN`, `DIFF_BASE`, `VERCEL_BUILD_STUB_LOG`, `VERCEL_BUILD_STUB_EXIT`.
 
-`DATABASE_URL` TLS format for the TiDB Cloud connection is **unverified**. Nothing in code on `main` reads a TLS or SSL option (checked in `apps/studio/src/server/db` and `auth-env.ts`), and this runbook does not state a format. Check the TiDB and adapter docs before you set it.
+`DATABASE_URL` TLS format: a non-local host (anything except `localhost`, `127.0.0.1` and `::1`) must have exactly one `sslaccept=strict` in its query string, for example a `mysql://` URL with the host, port and database name and `?sslaccept=strict` at the end (user and password as usual, set only in Vercel). The app then connects with TLS, verifies the server certificate against the publicly trusted root CAs in Node, and checks it against the URL host. Other URL parameters are ignored for a non-local host. Loopback URLs keep the plain form and reject `host` and `socketPath` parameters. The Production build refuses a non-local URL without `sslaccept=strict` before any step, and `/api/health` reports 503 for it. `ssl=true` alone is not enough: it leaves the Prisma CLI in plaintext. Manual `prisma db execute` and `prisma migrate resolve` commands need `sslaccept=strict` too. The TiDB Cloud connection itself is still **unverified** until the S2h spike; `sslcert` is not needed for Starter but is not tested against a real cluster.
 
 Preview rules (P2.8, P10-T1):
 
@@ -67,7 +67,7 @@ GitHub enforces required checks only while the repository is public (10 §3). Ch
 
 Read this before you link Production to `main`.
 
-- A Production build of `main` runs `apps/studio/scripts/vercel-build-plan.mjs` in this order: the classifier `scripts/check-migrations.mjs` at the repo root, then `pnpm exec prisma migrate deploy`, then `prisma generate` and `next build`. It runs only when `VERCEL_ENV=production` and `VERCEL_GIT_COMMIT_REF=main`. Without `DATABASE_URL` it fails before any step.
+- A Production build of `main` runs `apps/studio/scripts/vercel-build-plan.mjs` in this order: the classifier `scripts/check-migrations.mjs` at the repo root, then `pnpm exec prisma migrate deploy`, then `prisma generate` and `next build`. It runs only when `VERCEL_ENV=production` and `VERCEL_GIT_COMMIT_REF=main`. Without `DATABASE_URL`, or with a non-local URL that lacks `sslaccept=strict`, it fails before any step.
 - So the first Production build on `main` applies every migration in `prisma/migrations` to the Production database. `prisma/migrations` holds two migrations once the S3b branch is merged: `20261210000000_s2d_auth_ops_initial` and `20261223000000_s3b_project_channel`. The second is the S3 expand migration and needs its own owner approval (12 §S3). Before that merge, `main` holds only the first. Decide that you want every listed migration before the first deploy.
 - Preview builds never run migrations.
 - `prisma/manual/` does not exist on `main`. The contract-SQL path in 10 §3 cannot run yet, because there is nothing in it.
@@ -104,7 +104,7 @@ Owner only. Agents never connect. Sources: 10 §3; Prisma's failed-migration gui
    - **Case A: every statement is in the schema.** Go to step 5 with `--applied`.
    - **Case B: no statement is in the schema.** Run no manual DDL. Go to step 5 with `--rolled-back`, then step 6.
    - **Case C: some statements are in the schema.** Preferred: after the export, run the missing statements by hand (for example with `prisma db execute`, as 10 §3 does for contract SQL), each exactly as written in the failed `migration.sql`. Then go to step 5 with `--applied`. Alternative, an owner decision not in 10 §3: after the export, and after you have checked that the partial objects hold no data you need, remove those objects. Then go to step 5 with `--rolled-back`, then step 6.
-5. Run one `resolve` flag, from the repo root, with `DATABASE_URL` set in your shell only. `migrate resolve` works only on a failed migration, and one of the two flags is required:
+5. Run one `resolve` flag, from the repo root, with `DATABASE_URL` set in your shell only. A non-local URL needs `sslaccept=strict` here too (see the `DATABASE_URL` TLS format note above). `migrate resolve` works only on a failed migration, and one of the two flags is required:
    - `pnpm exec prisma migrate resolve --applied <migration_name>`
    - `pnpm exec prisma migrate resolve --rolled-back <migration_name>`
 6. After `--rolled-back`: fix the cause before any re-run. The failed `migration.sql` stays in `prisma/migrations`. It is pending again, so the next `migrate deploy` (a redeploy, or the next push to `main`) runs it again. Prisma's guide does not state the order against newer migrations, but it says further deploys are impossible until the failed migration is recovered, so newer migrations wait for it. A new follow-up migration cannot repair a migration that fails on re-run: if the same SQL fails again, the deploy stops and no follow-up migration applies.

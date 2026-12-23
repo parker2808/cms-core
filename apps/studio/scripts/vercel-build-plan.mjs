@@ -12,6 +12,42 @@ export function shouldRunProductionMigrate(env) {
   return env.VERCEL_ENV === 'production' && env.VERCEL_GIT_COMMIT_REF === 'main';
 }
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
+const PRINTABLE_ASCII_ONLY = /^[\x21-\x7e]+$/;
+
+/**
+ * Production migrate guard: a non-loopback DATABASE_URL must carry exactly one sslaccept=strict.
+ * The value is checked exactly as given, because the migrate step receives the same raw string
+ * (the runner passes the untrimmed env). A value that is not its own trimmed form, or that holds
+ * any character outside printable ASCII, is rejected, never trimmed.
+ * Returns a fixed message that never includes the URL, host or credentials.
+ *
+ * @param {string} databaseUrl raw DATABASE_URL, exactly as the migrate step will receive it
+ * @returns {string | undefined} error message, or undefined when the URL passes
+ */
+export function checkMigrateDatabaseUrl(databaseUrl) {
+  if (databaseUrl !== databaseUrl.trim() || !PRINTABLE_ASCII_ONLY.test(databaseUrl)) {
+    return 'DATABASE_URL must contain only printable ASCII with no leading or trailing spaces before production migrations run';
+  }
+  let parsed;
+  try {
+    parsed = new URL(databaseUrl);
+  } catch {
+    return 'DATABASE_URL must be a valid URL before production migrations run';
+  }
+  const host = parsed.hostname.startsWith('[') && parsed.hostname.endsWith(']')
+    ? parsed.hostname.slice(1, -1)
+    : parsed.hostname;
+  if (LOOPBACK_HOSTS.has(host)) {
+    return undefined;
+  }
+  const sslModes = parsed.searchParams.getAll('sslaccept');
+  if (sslModes.length !== 1 || sslModes[0] !== 'strict') {
+    return 'DATABASE_URL for a non-local host requires sslaccept=strict before production migrations run';
+  }
+  return undefined;
+}
+
 /**
  * @param {NodeJS.ProcessEnv} env
  * @returns {string}
@@ -54,14 +90,18 @@ export function planVercelBuildSteps({ env, repoRoot, studioDir }) {
   const runMigrate = shouldRunProductionMigrate(env);
 
   if (runMigrate) {
-    const databaseUrl = env.DATABASE_URL?.trim() ?? '';
-    if (!databaseUrl) {
+    const databaseUrl = env.DATABASE_URL ?? '';
+    if (!databaseUrl.trim()) {
       return {
         ok: false,
         migrateLine,
         error:
           'DATABASE_URL is required for Production main builds before migrations run',
       };
+    }
+    const tlsError = checkMigrateDatabaseUrl(databaseUrl);
+    if (tlsError) {
+      return { ok: false, migrateLine, error: tlsError };
     }
   }
 
