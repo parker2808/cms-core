@@ -12,6 +12,12 @@ export const ROUTE_ALLOWLIST = Object.freeze([
       'Auth.js has its own CSRF (P2-R44) and serves unauthenticated sign-in and callbacks while defineRoute returns 401 before the handler when there is no session',
   }),
   Object.freeze({
+    path: 'app/api/health/route.ts',
+    methods: Object.freeze(['GET']),
+    reason:
+      'P10-R21 GET /api/health is public and read-only: no login, no cookie or input read, fixed literal bodies, cache-control no-store; it does not use defineRoute',
+  }),
+  Object.freeze({
     path: 'app/api/studio/session/csrf/route.ts',
     methods: Object.freeze(['GET', 'POST']),
     reason:
