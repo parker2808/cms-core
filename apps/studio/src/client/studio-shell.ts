@@ -6,6 +6,7 @@ const CSRF_PATH = '/api/auth/csrf';
 const SIGN_OUT_PATH = '/api/auth/signout';
 const SIGN_OUT_CALLBACK = '/login';
 const CSRF_TOKEN_SHAPE = /^[\x21-\x7e]{1,512}$/;
+const SIGN_OUT_TIMEOUT_MS = 10_000;
 
 const CONTROL_STYLE = { display: 'inline-flex', alignItems: 'center', minHeight: '44px' } as const;
 
@@ -25,14 +26,17 @@ export function signOutFormFields(
 
 /**
  * Signs out with a plain form POST after GET /api/auth/csrf, not the signOut() server passthrough,
- * so the existing CSRF cookie cleanup on /signout runs. False when the bootstrap or the form fails.
+ * so the existing CSRF cookie cleanup on /signout runs. False when the bootstrap fails, times out or the form is malformed.
  */
 export async function startSignOut(): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SIGN_OUT_TIMEOUT_MS);
   try {
     const response = await fetch(CSRF_PATH, {
       cache: 'no-store',
       credentials: 'same-origin',
       headers: { accept: 'application/json' },
+      signal: controller.signal,
     });
     if (!response.ok) return false;
     const body: unknown = await response.json();
@@ -54,6 +58,8 @@ export async function startSignOut(): Promise<boolean> {
     return true;
   } catch {
     return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -93,6 +99,6 @@ export function StudioShell({ login, children }: StudioShellProps): ReactNode {
       ),
       phase === 'failed' ? createElement('p', { role: 'alert' }, 'Cannot sign out right now. Try again.') : null,
     ),
-    createElement('main', { id: 'content' }, children),
+    createElement('main', { id: 'content', tabIndex: -1 }, children),
   );
 }
