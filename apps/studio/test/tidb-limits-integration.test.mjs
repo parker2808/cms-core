@@ -66,7 +66,7 @@ test('S2h P1 errors: only a code leaves the module (URL, driver, connect)', asyn
   const failingDdl = {
     query: async (sql) => {
       if (sql.startsWith('CREATE')) {
-        throw Object.assign(new Error('syntax near secret_sql on root@db.internal'), { code: 'ER_PARSE_ERROR' });
+        throw Object.assign(new Error('syntax near secret_sql on host db-internal'), { code: 'ER_PARSE_ERROR' });
       }
       return [];
     },
