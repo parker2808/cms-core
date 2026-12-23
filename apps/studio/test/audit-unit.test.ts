@@ -4,7 +4,11 @@ import { test } from 'node:test';
 
 import { z } from 'zod';
 
-import { AUDIT_META_MAX_BYTES, validateAuditMeta } from '../src/server/audit/audit-action-meta.ts';
+import {
+  AUDIT_META_MAX_BYTES,
+  isAuditAction,
+  validateAuditMeta,
+} from '../src/server/audit/audit-action-meta.ts';
 import {
   type AuditIpPepperConfig,
   hmacIpNormalized,
@@ -75,6 +79,70 @@ test('validateAuditMeta rejects unknown action before null meta (P2-R48 meta)', 
 test('member.owner.reset requires disabledOwners meta', () => {
   assert.throws(() => validateAuditMeta('member.owner.reset', undefined), /required/);
   validateAuditMeta('member.owner.reset', { disabledOwners: 0 });
+});
+
+const S3_P3_ACTIONS = [
+  'project.create',
+  'project.update',
+  'project.archive',
+  'project.restore',
+  'channel.create',
+  'channel.policy',
+  'channel.delete',
+] as const;
+
+test('S3 P3 A1: each project and channel action is known and accepted with its meta shape', () => {
+  for (const action of S3_P3_ACTIONS) {
+    assert.equal(isAuditAction(action), true, action);
+  }
+  validateAuditMeta('project.create', { channel: 'production', policy: 'latest' });
+  validateAuditMeta('project.update', { fields: 'name,note,imageHosts' });
+  validateAuditMeta('project.archive', undefined);
+  validateAuditMeta('project.restore', {});
+  validateAuditMeta('channel.create', { channel: 'staging', policy: 'pinned', releaseId: 'r12' });
+  validateAuditMeta('channel.policy', { channel: 'staging', policy: 'latest' });
+  validateAuditMeta('channel.delete', { channel: 'staging' });
+});
+
+test('S3 P3 A2: unknown meta keys and values outside the allowlists are rejected', () => {
+  assert.throws(
+    () => validateAuditMeta('project.update', { fields: 'name', note: 'hello' }),
+    /unknown field: note/,
+  );
+  assert.throws(
+    () => validateAuditMeta('project.update', { fields: 'name,Free text note' }),
+    /comma list of project field names/,
+  );
+  assert.throws(
+    () => validateAuditMeta('project.archive', { note: 'why' }),
+    /unknown field: note/,
+  );
+  assert.throws(
+    () => validateAuditMeta('channel.create', { channel: 'staging', name: 'Staging' }),
+    /unknown field: name/,
+  );
+  assert.throws(
+    () => validateAuditMeta('channel.policy', { channel: 'staging', policy: 'pinned', host: 'x' }),
+    /unknown field: host/,
+  );
+  assert.throws(
+    () => validateAuditMeta('channel.delete', { channel: 'staging', reason: 'cleanup' }),
+    /unknown field: reason/,
+  );
+  assert.throws(
+    () => validateAuditMeta('channel.policy', { channel: 'staging', policy: 'draft' }),
+    /latest or pinned/,
+  );
+});
+
+test('S3 P3 A3: project.update requires fields, and channel actions require channel', () => {
+  assert.throws(() => validateAuditMeta('project.update', undefined), /required/);
+  assert.throws(() => validateAuditMeta('project.update', {}), /fields/);
+  assert.throws(() => validateAuditMeta('project.update', { fields: '' }), /fields/);
+  assert.throws(() => validateAuditMeta('channel.create', undefined), /required/);
+  assert.throws(() => validateAuditMeta('channel.policy', {}), /channel/);
+  assert.throws(() => validateAuditMeta('channel.delete', undefined), /required/);
+  assert.throws(() => validateAuditMeta('project.create', undefined), /required/);
 });
 
 test('validateAuditMeta rejects non-plain meta values', () => {
