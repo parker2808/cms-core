@@ -63,6 +63,18 @@ test('aliased or type-only node:test imports fail', () => {
   refused(src("import type { test } from 'node:test';", "test('a', () => {});"));
 });
 
+test('a local test bound to another node:test export (skip as test) fails', () => {
+  refused(src("import { skip as test } from 'node:test';", "test('a', () => {});"));
+});
+
+test('a type-only specifier (type test) fails', () => {
+  refused(src("import { type test } from 'node:test';", "test('a', () => {});"));
+});
+
+test('a type-only default import (import type test) fails', () => {
+  refused(src("import type test from 'node:test';", "test('a', () => {});"));
+});
+
 test('shadowed test (parameter) fails', () => {
   refused(src(IMPORT, "function f(test) { test('a', () => {}); }"));
 });
@@ -183,7 +195,7 @@ test('a6477c2: name only in a line comment, a regex .test( call, and template fo
   assert.deepEqual(counted(src(IMPORT, '// test(`x ${m}`, () => {});')).templates, []);
 });
 
-// Revision 3: wrappers, void, comma, await and element-access skips count as unconditional
+// Lead review-round decisions: wrappers, void, comma, await and element-access skips count as unconditional
 test('red: parenthesised, non-null, as and satisfies wrappers around a skip are not counted', () => {
   assert.deepEqual(counted(src(IMPORT, "test('pc', (t) => (t.skip('x')));")).literals, []);
   assert.deepEqual(counted(src(IMPORT, "test('ps', (t) => { (t.skip()); });")).literals, []);
@@ -200,6 +212,10 @@ test('red: void, comma, await and element-access skips are not counted', () => {
   assert.deepEqual(counted(src(IMPORT, "test('aw', async (t) => { await t.skip('x'); });")).literals, []);
 });
 
+test('red: a comma skip on the left operand is not counted', () => {
+  assert.deepEqual(counted(src(IMPORT, "test('cl', (t) => { t.skip('x'), work(); });")).literals, []);
+});
+
 test('red: a generator callback is not counted', () => {
   assert.deepEqual(counted(src(IMPORT, "test('gen', function* () { yield 1; });")).literals, []);
   assert.deepEqual(counted(src(IMPORT, "test('gen2', function* (t) { t.todo(); });")).literals, []);
@@ -210,7 +226,7 @@ test('red: a loop over ([]), [] as const or a parenthesised empty array is not c
   assert.deepEqual(counted(src(IMPORT, "for (const m of [] as const) { test('a', () => {}); }")).literals, []);
 });
 
-// Revision 3: load-bearing rules (each removed once to verify)
+// Lead review-round decisions: load-bearing rules (each removed once to verify)
 test('red: options with skip, a four-argument call, and a non-inline callback are not counted', () => {
   assert.deepEqual(counted(src(IMPORT, "test('a', { timeout: 5, skip: true }, () => {});")).literals, []);
   assert.deepEqual(counted(src(IMPORT, "test('a', { timeout: 5 }, 'x', () => {});")).literals, []);
