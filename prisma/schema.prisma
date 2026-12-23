@@ -70,6 +70,7 @@ model ProjectMember {
   role      String   @db.VarChar(16)
   createdAt DateTime @default(now())
   member    Member   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Restrict)
 
   @@id([memberId, projectId])
   @@index([projectId])
@@ -127,4 +128,57 @@ model OpsError {
   message String   @db.VarChar(300)
 
   @@index([at])
+}
+
+// Studio projects and channels (Part 3 section 6). Expand only: no foreign keys in SQL
+// (relationMode = prisma). Lifecycle values are zod unions on String columns.
+model Project {
+  id             String          @id @default(cuid())
+  key            String          @unique @db.VarChar(40)
+  name           String          @db.VarChar(80)
+  note           String?         @db.VarChar(300)
+  packageVersion String?         @db.VarChar(40)
+  imageHosts     Json
+  status         String          @default("active") @db.VarChar(16)
+  createdAt      DateTime        @default(now())
+  createdById    String?
+  archivedAt     DateTime?
+  channels       Channel[]
+  members        ProjectMember[]
+
+  @@index([status])
+}
+
+model Channel {
+  id          String   @id @default(cuid())
+  projectId   String
+  name        String   @db.VarChar(30)
+  policy      String   @default("latest") @db.VarChar(16)
+  releaseId   String?
+  revision    Int      @default(1)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  updatedById String?
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Restrict)
+
+  @@unique([projectId, name])
+  @@index([releaseId])
+  @@index([policy])
+}
+
+// Append-only history. Snapshots project key and channel name, so rows outlive a Channel row.
+model ChannelMove {
+  id          String   @id @default(cuid())
+  at          DateTime @default(now())
+  projectKey  String   @db.VarChar(40)
+  channelName String   @db.VarChar(30)
+  fromRelease String?
+  toRelease   String?
+  reason      String   @db.VarChar(16)
+  actorId     String?
+  auditId     String?
+
+  @@index([projectKey, channelName, at])
+  @@index([toRelease])
 }

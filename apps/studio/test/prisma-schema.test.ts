@@ -10,9 +10,12 @@ const EXPECTED_MODELS = [
   'Account',
   'AuditIp',
   'AuditLog',
+  'Channel',
+  'ChannelMove',
   'Member',
   'OpsCounter',
   'OpsError',
+  'Project',
   'ProjectMember',
   'RateLimitBucket',
   'Session',
@@ -53,4 +56,27 @@ test('P2-R17 P2-R19 P2-R21 P2-R26 P2-R46 P2-R51 P10-R3: auth and ops schema shap
   assert.match(source, /@@index\(\[userId\]\)/);
   assert.match(source, /@@index\(\[expires\]\)/);
   assert.match(source, /@@index\(\[at\]\)/);
+
+  const projectBlock = source.match(/model Project \{[\s\S]*?\n\}/)?.[0] ?? '';
+  const channelBlock = source.match(/model Channel \{[\s\S]*?\n\}/)?.[0] ?? '';
+  const channelMoveBlock = source.match(/model ChannelMove \{[\s\S]*?\n\}/)?.[0] ?? '';
+  assert.match(projectBlock, /key\s+String\s+@unique @db\.VarChar\(40\)/, 'Project.key is unique');
+  assert.match(projectBlock, /@@index\(\[status\]\)/);
+  assert.match(channelBlock, /@@unique\(\[projectId, name\]\)/, 'Channel name unique per project');
+  assert.match(channelBlock, /@@index\(\[releaseId\]\)/);
+  assert.match(channelBlock, /@@index\(\[policy\]\)/);
+  assert.match(channelBlock, /updatedAt\s+DateTime\s+@updatedAt/);
+  assert.match(channelMoveBlock, /@@index\(\[projectKey, channelName, at\]\)/);
+  assert.match(channelMoveBlock, /@@index\(\[toRelease\]\)/);
+  assert.doesNotMatch(channelMoveBlock, /@relation/, 'ChannelMove is a snapshot with no relations');
+  assert.match(
+    source,
+    /member\s+Member\s+@relation\(fields: \[memberId\]/,
+    'ProjectMember keeps its member relation',
+  );
+  assert.match(
+    source,
+    /project\s+Project\s+@relation\(fields: \[projectId\], references: \[id\], onDelete: Restrict\)/,
+    'ProjectMember.project relation (no SQL foreign key with relationMode prisma)',
+  );
 });

@@ -8,7 +8,10 @@ import { wrapPrismaClientAsStudioDb } from '../src/server/db/wrap-studio-db.ts';
 const DB_URL = 'mysql://studio-health-route/studio';
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 const ENV_KEYS = ['DATABASE_URL', 'VERCEL_GIT_COMMIT_SHA'] as const;
-const APPLIED = '20261210000000_s2d_auth_ops_initial';
+const APPLIED = [
+  '20261210000000_s2d_auth_ops_initial',
+  '20261223000000_s3b_project_channel',
+];
 const EXPECTED_SQL = [
   'SELECT 1',
   'SELECT migration_name FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL',
@@ -43,7 +46,7 @@ function fakeStudio(behaviour: Behaviour = {}) {
       if (text === 'SELECT 1') return behaviour.ping ? behaviour.ping() : [{ '1': 1 }];
       return behaviour.migrations
         ? behaviour.migrations()
-        : [{ migration_name: APPLIED }];
+        : APPLIED.map((migration_name) => ({ migration_name }));
     },
   };
   for (const [model, ops] of Object.entries(DELEGATE_OPS)) {

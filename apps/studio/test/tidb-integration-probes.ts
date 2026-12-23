@@ -4,7 +4,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { StudioDb } from '../src/server/db/studio-db-types.ts';
-import { readFullPrismaClientForIntegrationTests } from './studio-integration-db-access.ts';
+import {
+  type IntegrationPrismaClient,
+  readFullPrismaClientForIntegrationTests,
+} from './studio-integration-db-access.ts';
 import { integrationPrisma } from './studio-integration-prisma.ts';
 
 const repoRoot = join(
@@ -18,14 +21,33 @@ const EXPECTED_TABLES = [
   'Account',
   'AuditIp',
   'AuditLog',
+  'Channel',
+  'ChannelMove',
   'Member',
   'OpsCounter',
   'OpsError',
+  'Project',
   'ProjectMember',
   'RateLimitBucket',
   'Session',
   'User',
 ];
+
+/** Part 3 section 6 indexes on the S3b tables: 2 unique, 5 secondary. Primary keys excluded. */
+const EXPECTED_PROJECT_CHANNEL_INDEXES: Record<string, { unique: boolean; columns: string[] }> = {
+  'Project.Project_key_key': { unique: true, columns: ['key'] },
+  'Project.Project_status_idx': { unique: false, columns: ['status'] },
+  'Channel.Channel_projectId_name_key': { unique: true, columns: ['projectId', 'name'] },
+  'Channel.Channel_releaseId_idx': { unique: false, columns: ['releaseId'] },
+  'Channel.Channel_policy_idx': { unique: false, columns: ['policy'] },
+  'ChannelMove.ChannelMove_projectKey_channelName_at_idx': {
+    unique: false,
+    columns: ['projectKey', 'channelName', 'at'],
+  },
+  'ChannelMove.ChannelMove_toRelease_idx': { unique: false, columns: ['toRelease'] },
+};
+
+const PROJECT_CHANNEL_TEST_KEYS = ['demo-site', 'demo-site-b'];
 
 export async function assertTiDbSchemaAndMemberRoundTrip(
   studio: StudioDb,
@@ -94,6 +116,8 @@ export async function assertTiDbSchemaAndMemberRoundTrip(
   assert.match(schemaSource, /@@index\(\[expires\]\)/);
   assert.match(schemaSource, /@@index\(\[at\]\)/);
 
+  await assertProjectChannelSchemaAndRows(client);
+
   const githubId = String(Date.now()).slice(-20);
   const created = await studio.member.create({
     data: {
@@ -108,6 +132,122 @@ export async function assertTiDbSchemaAndMemberRoundTrip(
   await integrationPrisma(studio).member.delete({ where: { id: created.id } });
 }
 
+/** S3b container rows C2 to C8 (design section 4). Fake keys only; rows are removed in finally. */
+async function assertProjectChannelSchemaAndRows(client: IntegrationPrismaClient): Promise<void> {
+  // C2: relationMode prisma, so the migration adds no SQL foreign keys.
+  const fkRows = await client.$queryRaw<Array<{ cnt: bigint }>>`
+    SELECT COUNT(*) AS cnt
+    FROM information_schema.TABLE_CONSTRAINTS
+    WHERE TABLE_SCHEMA = DATABASE() AND CONSTRAINT_TYPE = 'FOREIGN KEY'
+  `;
+  assert.equal(Number(fkRows[0]?.cnt ?? 0), 0, 'no SQL foreign keys (relationMode prisma)');
+
+  // C3: exact unique and secondary indexes with column order, read from TiDB itself.
+  const indexRows = await client.$queryRaw<
+    Array<{ TABLE_NAME: string; INDEX_NAME: string; NON_UNIQUE: bigint | number; COLUMN_NAME: string }>
+  >`
+    SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, COLUMN_NAME
+    FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME IN ('Project', 'Channel', 'ChannelMove')
+      AND INDEX_NAME <> 'PRIMARY'
+    ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX
+  `;
+  const actualIndexes: Record<string, { unique: boolean; columns: string[] }> = {};
+  for (const row of indexRows) {
+    const key = `${row.TABLE_NAME}.${row.INDEX_NAME}`;
+    const entry = actualIndexes[key] ?? { unique: Number(row.NON_UNIQUE) === 0, columns: [] };
+    entry.columns.push(row.COLUMN_NAME);
+    actualIndexes[key] = entry;
+  }
+  assert.deepEqual(actualIndexes, EXPECTED_PROJECT_CHANNEL_INDEXES);
+
+  try {
+    // C6: defaults on create.
+    const site = await client.project.create({
+      data: { key: 'demo-site', name: 'Demo site', imageHosts: [] },
+    });
+    const loaded = await client.project.findUniqueOrThrow({ where: { id: site.id } });
+    assert.equal(loaded.status, 'active');
+    assert.equal(loaded.note, null);
+    assert.equal(loaded.packageVersion, null);
+    assert.equal(loaded.archivedAt, null);
+    assert.deepEqual(loaded.imageHosts, []);
+
+    // C4: duplicate key and a case variant are both rejected (checked on the ci collation).
+    await assertUniqueViolation(
+      client.project.create({ data: { key: 'demo-site', name: 'Duplicate', imageHosts: [] } }),
+      'duplicate Project.key',
+    );
+    await assertUniqueViolation(
+      client.project.create({ data: { key: 'Demo-Site', name: 'Case variant', imageHosts: [] } }),
+      'case-variant Project.key',
+    );
+
+    const channel = await client.channel.create({ data: { projectId: site.id, name: 'production' } });
+    assert.equal(channel.policy, 'latest');
+    assert.equal(channel.revision, 1);
+    assert.equal(channel.sortOrder, 0);
+    assert.equal(channel.releaseId, null);
+
+    // C5: (projectId, name) is unique; the same channel name under another project is accepted.
+    await assertUniqueViolation(
+      client.channel.create({ data: { projectId: site.id, name: 'production' } }),
+      'duplicate (projectId, name)',
+    );
+    const other = await client.project.create({
+      data: { key: 'demo-site-b', name: 'Second site', imageHosts: [] },
+    });
+    const elsewhere = await client.channel.create({
+      data: { projectId: other.id, name: 'production' },
+    });
+    assert.equal(elsewhere.name, 'production');
+
+    // C7: compare-and-swap on revision.
+    const first = await client.channel.updateMany({
+      where: { id: channel.id, revision: 1 },
+      data: { policy: 'pinned', revision: 2 },
+    });
+    assert.equal(first.count, 1);
+    const stale = await client.channel.updateMany({
+      where: { id: channel.id, revision: 1 },
+      data: { policy: 'latest', revision: 2 },
+    });
+    assert.equal(stale.count, 0);
+
+    // C8: history row with null from and to survives deletion of its Channel row.
+    const move = await client.channelMove.create({
+      data: { projectKey: 'demo-site', channelName: 'production', reason: 'create' },
+    });
+    await client.channel.delete({ where: { id: channel.id } });
+    const survivor = await client.channelMove.findUnique({ where: { id: move.id } });
+    assert.ok(survivor, 'ChannelMove row survives Channel deletion');
+    assert.equal(survivor.fromRelease, null);
+    assert.equal(survivor.toRelease, null);
+  } finally {
+    await client.channelMove.deleteMany({ where: { projectKey: { in: PROJECT_CHANNEL_TEST_KEYS } } });
+    const projects = await client.project.findMany({
+      where: { key: { in: PROJECT_CHANNEL_TEST_KEYS } },
+      select: { id: true },
+    });
+    await client.channel.deleteMany({
+      where: { projectId: { in: projects.map((project) => project.id) } },
+    });
+    await client.project.deleteMany({ where: { key: { in: PROJECT_CHANNEL_TEST_KEYS } } });
+  }
+}
+
+async function assertUniqueViolation(operation: Promise<unknown>, label: string): Promise<void> {
+  await assert.rejects(operation, (error: unknown) => {
+    assert.equal((error as { code?: unknown }).code, 'P2002', `${label} must fail with P2002`);
+    return true;
+  });
+}
+
+/**
+ * A second `migrate deploy` adds no migration row, and the migrated throwaway DB then has no
+ * `prisma migrate diff` against prisma/schema.prisma (exit 0 = empty diff).
+ */
 export async function assertPrismaMigrateDeployIsIdempotent(
   studio: StudioDb,
   tidbUrl: string,
@@ -119,7 +259,7 @@ export async function assertPrismaMigrateDeployIsIdempotent(
   const first = Number(beforeCount[0]?.cnt ?? 0);
   assert.ok(first > 0);
 
-  const { execFileSync } = await import('node:child_process');
+  const { execFileSync, spawnSync } = await import('node:child_process');
   execFileSync('pnpm', ['exec', 'prisma', 'migrate', 'deploy'], {
     cwd: repoRoot,
     stdio: 'pipe',
@@ -129,6 +269,27 @@ export async function assertPrismaMigrateDeployIsIdempotent(
     SELECT COUNT(*) AS cnt FROM _prisma_migrations
   `;
   assert.equal(Number(afterCount[0]?.cnt ?? 0), first);
+
+  // Read-only: compares the migrated throwaway DB with the committed schema (exit 0 = no diff).
+  const diff = spawnSync(
+    'pnpm',
+    [
+      'exec',
+      'prisma',
+      'migrate',
+      'diff',
+      '--from-config-datasource',
+      '--to-schema',
+      join(repoRoot, 'prisma', 'schema.prisma'),
+      '--exit-code',
+    ],
+    { cwd: repoRoot, encoding: 'utf8', env: { ...process.env, DATABASE_URL: tidbUrl } },
+  );
+  assert.equal(
+    diff.status,
+    0,
+    `migrated DB differs from prisma/schema.prisma (exit ${String(diff.status)})\n${diff.stdout}${diff.stderr}`,
+  );
 }
 
 export async function probeTiDbTransactionDiagnostics(
