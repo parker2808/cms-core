@@ -154,3 +154,11 @@ test('row 6b: every task failing gives four nulls, ok false, and still runs all 
   });
   assert.equal(JSON.stringify(result).includes(SENTINEL), false);
 });
+
+test('row 6c: a throwing handle getter fails only its own task', async () => {
+  const db = { session: { findMany: async () => [] } } as unknown as StudioDb;
+  assert.deepEqual(await runHousekeeping(buildHousekeepingTasks(db, NOW)), {
+    ok: false,
+    deleted: { sessions: 0, auditIp: null, rateLimit: null, opsError: null },
+  });
+});
