@@ -90,6 +90,22 @@ test('image host rejects IPv4 literals in dotted, short and hex forms (IP-litera
   rejects(imageHostSchema, ['127.0.0.1', '10.0.0.1', '1.2.3', '127.1', '0x7f.0.0.1', '0x7f.0.0.0x1']);
 });
 
+test('image host rejects a bare 0x final label (hex IPv4 tail)', () => {
+  rejects(imageHostSchema, ['1.0x', 'cdn.0x']);
+});
+
+test('image host rejects a host over 253 characters (all labels valid)', () => {
+  // Four 63-character labels plus "io": 258 characters, every label within the 63 limit.
+  const long = `${'a'.repeat(63)}.${'b'.repeat(63)}.${'c'.repeat(63)}.${'d'.repeat(63)}.io`;
+  assert.equal(long.length, 258);
+  rejects(imageHostSchema, [long]);
+});
+
+test('image host rejects a label of 64 characters', () => {
+  rejects(imageHostSchema, [`${'a'.repeat(64)}.example.com`]);
+  accepts(imageHostSchema, [`${'a'.repeat(63)}.example.com`]);
+});
+
 test('image host rejects IPv6 literals, plain and bracketed (IP-literal rule)', () => {
   rejects(imageHostSchema, ['::1', '2001:db8::1', '[::1]', '[2001:db8::1]']);
 });
