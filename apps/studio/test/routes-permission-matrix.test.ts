@@ -1,0 +1,322 @@
+// S3 P18 (P2-R36 on the real routes). Every (route, method) of the project and channel routes
+// x anonymous, unassigned, viewer, editor, owner and a member assigned only to another project.
+// The table is literal. Discovery finds every route file under app/api (any route.* extension),
+// imports it, and fails when its exported HTTP method names differ from the table, or when a
+// table directory has no route file. Real route modules, real services and the real wrapper
+// run; only the storage is a small in-memory fake (same overlay pattern as http-channel-resource).
+import assert from 'node:assert/strict';
+import { readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { setSharedStudioDbForTests } from '../src/server/db/studio-db-singleton.ts';
+import type { StudioDb } from '../src/server/db/studio-db-types.ts';
+import { createAuthTestDb } from './auth-fixtures.ts';
+import {
+  actionHeaders,
+  asStudioRequest,
+  HTTP_TEST_ORIGIN,
+  type SeededSession,
+  seedSession,
+} from './http-test-helpers.ts';
+
+// Route modules read the environment when they are imported, so it is set before the first import.
+const DB_URL = 'mysql://studio-permission-matrix-test';
+process.env.DATABASE_URL = DB_URL;
+process.env.STUDIO_ORIGIN = HTTP_TEST_ORIGIN;
+
+type Json = Record<string, unknown>;
+type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+type Actor = 'anonymous' | 'unassigned' | 'viewer' | 'editor' | 'owner' | 'other';
+type Statuses = readonly [number, number, number, number, number, number];
+type Handler = (request: never, context: { params: Promise<Record<string, string>> }) => Promise<Response>;
+
+/** One row per (route, method). `status` is in ACTORS order. `ownerReason` is the owner's allowed business answer. */
+type Row = {
+  dir: string;
+  method: Method;
+  action: string;
+  url: string;
+  params: Record<string, string>;
+  body?: Json;
+  archived?: true;
+  status: Statuses;
+  ownerReason?: string;
+};
+
+const ACTORS: readonly Actor[] = ['anonymous', 'unassigned', 'viewer', 'editor', 'owner', 'other'];
+const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+
+/** Routes under app/api that are not project or channel routes, with the reason each is out of this table. */
+const EXCLUDED: Record<string, string> = {
+  'auth/[...nextauth]': 'Auth.js sign-in and CSRF; not defineRoute (P2-R35 deviation)',
+  health: 'unauthenticated health probe (P2-R35 allowlist)',
+  'cron/housekeeping': 'cron route with its own secret (P2-R64)',
+  'studio/session/csrf': 'CSRF issue route; not defineRoute (P2-R35 deviation)',
+  'studio/_test/project-read': 'test harness, not a project route; used by http-wrapper.test.ts',
+  'studio/_test/wrapper': 'test harness, not a project route; used by http-wrapper.test.ts',
+};
+
+// Expected statuses, written literally from the policy: owner passes everything; a project
+// route needs an assignment to that project (else 404); viewer and editor are refused 403 on a
+// manage or move action; the shared project list needs any assignment (else 404). The
+// "other" member is assigned only to beta, so alpha is 404 and the shared list is 200.
+const ROWS: Row[] = [
+  { dir: 'studio/projects', method: 'GET', action: 'project.read', url: '/api/studio/projects', params: {}, status: [401, 404, 200, 200, 200, 200] },
+  { dir: 'studio/projects', method: 'POST', action: 'project.manage', url: '/api/studio/projects', params: {}, body: { key: 'gamma', name: 'Gamma' }, status: [401, 403, 403, 403, 200, 403] },
+  { dir: 'studio/projects/[key]', method: 'GET', action: 'project.read', url: '/api/studio/projects/alpha', params: { key: 'alpha' }, status: [401, 404, 200, 200, 200, 404] },
+  { dir: 'studio/projects/[key]', method: 'PATCH', action: 'project.manage', url: '/api/studio/projects/alpha', params: { key: 'alpha' }, body: { name: 'Alpha two' }, status: [401, 404, 403, 403, 200, 404] },
+  { dir: 'studio/projects/[key]/archive', method: 'POST', action: 'project.manage', url: '/api/studio/projects/alpha/archive', params: { key: 'alpha' }, body: { confirmKey: 'alpha' }, status: [401, 404, 403, 403, 200, 404] },
+  // Alpha starts archived, so an owner restore writes and a denied restore must leave it archived.
+  { dir: 'studio/projects/[key]/restore', method: 'POST', action: 'project.manage', url: '/api/studio/projects/alpha/restore', params: { key: 'alpha' }, body: {}, archived: true, status: [401, 404, 403, 403, 200, 404] },
+  { dir: 'studio/projects/[key]/channels', method: 'GET', action: 'project.read', url: '/api/studio/projects/alpha/channels', params: { key: 'alpha' }, status: [401, 404, 200, 200, 200, 404] },
+  { dir: 'studio/projects/[key]/channels', method: 'POST', action: 'channel.manage', url: '/api/studio/projects/alpha/channels', params: { key: 'alpha' }, body: { name: 'hotfix', policy: 'latest' }, status: [401, 404, 403, 403, 200, 404] },
+  { dir: 'studio/projects/[key]/channels/[name]', method: 'PATCH', action: 'channel.manage', url: '/api/studio/projects/alpha/channels/staging', params: { key: 'alpha', name: 'staging' }, body: { policy: 'latest', expectedRevision: 1 }, status: [401, 404, 403, 403, 200, 404] },
+  { dir: 'studio/projects/[key]/channels/[name]', method: 'DELETE', action: 'channel.manage', url: '/api/studio/projects/alpha/channels/staging', params: { key: 'alpha', name: 'staging' }, body: { confirmName: 'staging' }, status: [401, 404, 403, 403, 200, 404] },
+  // Owner is allowed; noReleases answers 422 release_not_found, so the owner cell is 422 with that reason.
+  { dir: 'studio/projects/[key]/channels/[name]/move', method: 'POST', action: 'channel.move', url: '/api/studio/projects/alpha/channels/staging/move', params: { key: 'alpha', name: 'staging' }, body: { toReleaseId: 'rel-1', reason: 'manual', expectedRevision: 1 }, status: [401, 404, 403, 403, 422, 404], ownerReason: 'release_not_found' },
+  // The rollback reason is checked against release.rollback inside the service; same answers for owner.
+  { dir: 'studio/projects/[key]/channels/[name]/move', method: 'POST', action: 'release.rollback', url: '/api/studio/projects/alpha/channels/staging/move', params: { key: 'alpha', name: 'staging' }, body: { toReleaseId: 'rel-1', reason: 'rollback', expectedRevision: 1 }, status: [401, 404, 403, 403, 422, 404], ownerReason: 'release_not_found' },
+];
+
+const API_DIR = fileURLToPath(new URL('../app/api/', import.meta.url));
+const ROUTE_FILE_RE = /^route\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$/;
+
+/** Every route file under app/api, keyed by its directory (relative to app/api). */
+function findRouteFiles(dir: string = API_DIR, prefix = ''): Map<string, string[]> {
+  const found = new Map<string, string[]>();
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
+    if (entry.isDirectory()) {
+      for (const [key, files] of findRouteFiles(join(dir, entry.name), rel)) found.set(key, files);
+    } else if (ROUTE_FILE_RE.test(entry.name)) {
+      found.set(prefix, [...(found.get(prefix) ?? []), join(dir, entry.name)]);
+    }
+  }
+  return found;
+}
+
+/** Imports each non-excluded route file; a file that fails to import is a problem, not a skip. */
+async function loadRouteModules(): Promise<{ modules: Map<string, Record<string, unknown>>; problems: string[] }> {
+  const modules = new Map<string, Record<string, unknown>>();
+  const problems: string[] = [];
+  for (const [dir, files] of findRouteFiles()) {
+    if (Object.hasOwn(EXCLUDED, dir)) continue;
+    if (files.length !== 1) {
+      problems.push(`${dir}: ${files.length} route files, expected 1`);
+      continue;
+    }
+    try {
+      modules.set(dir, (await import(pathToFileURL(files[0]!).href)) as Record<string, unknown>);
+    } catch (error) {
+      problems.push(`${dir}: import failed: ${(error as Error).message.split('\n')[0]}`);
+    }
+  }
+  return { modules, problems };
+}
+
+function expectedMethods(): Map<string, string[]> {
+  const expected = new Map<string, string[]>();
+  for (const row of ROWS) {
+    expected.set(row.dir, [...new Set([...(expected.get(row.dir) ?? []), row.method])].sort());
+  }
+  return expected;
+}
+
+test('P18 discovery: every route file under app/api is a table directory or excluded, and exports exactly the table methods', async () => {
+  const onDisk = [...findRouteFiles().keys()].sort();
+  for (const name of Object.keys(EXCLUDED)) {
+    assert.ok(onDisk.includes(name), `excluded route ${name} must still exist on disk`);
+  }
+  const expected = expectedMethods();
+  assert.deepEqual(
+    onDisk.filter((dir) => !Object.hasOwn(EXCLUDED, dir)),
+    [...expected.keys()].sort(),
+    'route directories on disk and in the table differ',
+  );
+  const { modules, problems } = await loadRouteModules();
+  for (const [dir, mod] of modules) {
+    const exported = Object.keys(mod).filter((name) => HTTP_METHODS.includes(name)).sort();
+    if (exported.join(',') !== (expected.get(dir) ?? []).join(',')) {
+      problems.push(`${dir}: exports [${exported.join(', ')}], table has [${(expected.get(dir) ?? []).join(', ')}]`);
+    }
+  }
+  assert.deepEqual(problems, []);
+});
+
+// ---- in-memory storage ------------------------------------------------------
+
+type World = { projects: Json[]; channels: Json[]; moves: Json[] };
+let world: World = freshWorld();
+let seq = 0;
+
+function freshWorld(archived = false): World {
+  return {
+    projects: [
+      { id: 'p-alpha', key: 'alpha', name: 'Alpha', note: null, packageVersion: null, imageHosts: [], status: archived ? 'archived' : 'active', archivedAt: archived ? '2026-03-03T00:00:00.000Z' : null },
+      { id: 'p-beta', key: 'beta', name: 'Beta', note: null, packageVersion: null, imageHosts: [], status: 'active', archivedAt: null },
+    ],
+    channels: [
+      { id: 'c-alpha-prod', projectId: 'p-alpha', name: 'production', policy: 'latest', releaseId: null, revision: 1 },
+      { id: 'c-alpha-stg', projectId: 'p-alpha', name: 'staging', policy: 'pinned', releaseId: null, revision: 1 },
+    ],
+    moves: [],
+  };
+}
+
+function pick(row: Json, select?: Record<string, boolean>): Json {
+  if (select === undefined) return { ...row };
+  return Object.fromEntries(Object.entries(select).filter(([, on]) => on).map(([field]) => [field, row[field]]));
+}
+
+function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
+  type Where = { id?: string; key?: string | { gt: string }; status?: string; projectId?: string; revision?: number; projectKey?: string };
+  const project = {
+    async findUnique({ where, select }: { where: Where; select?: Record<string, boolean> }) {
+      const row = world.projects.find((p) => (where.key !== undefined ? p.key === where.key : p.id === where.id));
+      return row ? pick(row, select) : null;
+    },
+    async findMany({ where, take, select }: { where: Where & { id?: { in: string[] } }; take?: number; select?: Record<string, boolean> }) {
+      const rows = world.projects
+        .filter((p) => where.key === undefined || (typeof where.key === 'object' && String(p.key) > where.key.gt))
+        .filter((p) => where.status === undefined || p.status === where.status)
+        .filter((p) => where.id === undefined || where.id.in.includes(String(p.id)))
+        .sort((a, b) => String(a.key).localeCompare(String(b.key)));
+      return (take === undefined ? rows : rows.slice(0, take)).map((p) => pick(p, select));
+    },
+    async create({ data, select }: { data: Json; select?: Record<string, boolean> }) {
+      seq += 1;
+      const row = { id: `p-new-${seq}`, imageHosts: [], note: null, packageVersion: null, status: 'active', archivedAt: null, ...data };
+      world.projects.push(row);
+      return pick(row, select);
+    },
+    async update({ where, data, select }: { where: { id: string }; data: Json; select?: Record<string, boolean> }) {
+      const row = world.projects.find((p) => p.id === where.id)!;
+      Object.assign(row, data);
+      return pick(row, select);
+    },
+  };
+  const channel = {
+    async findMany({ where, select }: { where: { projectId: string }; select?: Record<string, boolean> }) {
+      return world.channels.filter((c) => c.projectId === where.projectId).map((c) => pick(c, select));
+    },
+    async create({ data }: { data: Json }) {
+      seq += 1;
+      world.channels.push({ id: `c-new-${seq}`, releaseId: null, ...data });
+      return { id: `c-new-${seq}` };
+    },
+    async updateMany({ where, data }: { where: Where & { id: string }; data: Json }) {
+      const hit = world.channels.filter(
+        (c) => c.id === where.id && (where.projectId === undefined || c.projectId === where.projectId) && (where.revision === undefined || c.revision === where.revision),
+      );
+      for (const row of hit) Object.assign(row, data);
+      return { count: hit.length };
+    },
+    async deleteMany({ where }: { where: { id: string; projectId: string } }) {
+      const before = world.channels.length;
+      world.channels = world.channels.filter((c) => !(c.id === where.id && c.projectId === where.projectId));
+      return { count: before - world.channels.length };
+    },
+  };
+  const channelMove = {
+    async findMany({ where, select }: { where: { projectKey: string }; select?: Record<string, boolean> }) {
+      return world.moves.filter((m) => m.projectKey === where.projectKey).map((m) => pick(m, select));
+    },
+    async create({ data }: { data: Json }) {
+      world.moves.push({ ...data });
+      return { id: `m-${world.moves.length}` };
+    },
+  };
+  const lockProject = async (key: string) => {
+    const row = world.projects.find((p) => p.key === key);
+    if (row === undefined) return null;
+    return { project: { ...row }, channels: world.channels.filter((c) => c.projectId === row.id).map((c) => ({ ...c })) };
+  };
+  const authTransaction = auth.$transaction.bind(auth);
+  return Object.assign(auth, {
+    project,
+    channel,
+    channelMove,
+    $transaction: (fn: (tx: object) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) =>
+      authTransaction((tx) => fn(Object.assign(tx, { project, channel, channelMove, lockProject })), options),
+  }) as unknown as StudioDb;
+}
+
+// ---- matrix -----------------------------------------------------------------
+
+function snapshot(auth: ReturnType<typeof createAuthTestDb>): string {
+  return JSON.stringify({ world, audits: auth.__audits.length });
+}
+
+function requestFor(session: SeededSession | null, row: Row): Request {
+  const headers =
+    session === null
+      ? new Headers({ host: 'localhost:3000', 'x-forwarded-proto': 'http', origin: HTTP_TEST_ORIGIN, 'content-type': 'application/json' })
+      : actionHeaders(session.plain, session.csrf);
+  const init = { method: row.method, headers, body: row.body === undefined ? undefined : JSON.stringify(row.body) };
+  return asStudioRequest(`${HTTP_TEST_ORIGIN}${row.url}`, init) as never;
+}
+
+async function withMatrix(
+  run: (ctx: { auth: ReturnType<typeof createAuthTestDb>; sessions: Record<Actor, SeededSession | null>; modules: Map<string, Record<string, unknown>> }) => Promise<void>,
+) {
+  // The routes read the real clock, so sessions are seeded live.
+  const auth = createAuthTestDb(() => new Date());
+  const sessions: Record<Actor, SeededSession | null> = {
+    anonymous: null,
+    unassigned: await seedSession(auth, new Date(), 'member'),
+    viewer: await seedSession(auth, new Date(), 'member', { projects: { 'p-alpha': 'viewer' } }),
+    editor: await seedSession(auth, new Date(), 'member', { projects: { 'p-alpha': 'editor' } }),
+    owner: await seedSession(auth, new Date(), 'owner'),
+    other: await seedSession(auth, new Date(), 'member', { projects: { 'p-beta': 'editor' } }),
+  };
+  const { modules, problems } = await loadRouteModules();
+  assert.deepEqual(problems, [], 'every route file imports and matches the table');
+  setSharedStudioDbForTests(storage(auth), DB_URL);
+  try {
+    await run({ auth, sessions, modules });
+  } finally {
+    setSharedStudioDbForTests(undefined);
+  }
+}
+
+test('P18 control: an owner PATCH on the real route changes stored state, so an unchanged snapshot means a denial wrote nothing', async () => {
+  await withMatrix(async ({ auth, sessions, modules }) => {
+    world = freshWorld();
+    const before = snapshot(auth);
+    const row = ROWS.find((r) => r.method === 'PATCH' && r.dir === 'studio/projects/[key]')!;
+    const handler = modules.get(row.dir)![row.method] as Handler;
+    const response = await handler(requestFor(sessions.owner, row) as never, { params: Promise.resolve(row.params) });
+    assert.equal(response.status, 200);
+    assert.notEqual(snapshot(auth), before, 'the snapshot sees a real write');
+    assert.equal(world.projects[0]!.name, 'Alpha two');
+  });
+});
+
+test('P18 matrix: each (route, method) x actor has the literal status; a non-2xx answer writes nothing', async () => {
+  await withMatrix(async ({ auth, sessions, modules }) => {
+    const mismatches: string[] = [];
+    for (const row of ROWS) {
+      const handler = modules.get(row.dir)![row.method] as Handler;
+      for (const [index, actor] of ACTORS.entries()) {
+        world = freshWorld(row.archived === true);
+        const before = snapshot(auth);
+        const response = await handler(requestFor(sessions[actor], row) as never, { params: Promise.resolve(row.params) });
+        const label = `${row.action} ${row.method} ${row.url} as ${actor}`;
+        const body = (await response.json()) as { error?: { reason?: string } };
+        if (response.status !== row.status[index]) {
+          mismatches.push(`${label}: got ${response.status}, expected ${row.status[index]}`);
+        }
+        if (actor === 'owner' && row.ownerReason !== undefined && body.error?.reason !== row.ownerReason) {
+          mismatches.push(`${label}: reason ${String(body.error?.reason)}, expected ${row.ownerReason}`);
+        }
+        if (!response.ok && snapshot(auth) !== before) {
+          mismatches.push(`${label}: answered ${response.status} but wrote state`);
+        }
+      }
+    }
+    world = freshWorld();
+    assert.deepEqual(mismatches, []);
+  });
+});
