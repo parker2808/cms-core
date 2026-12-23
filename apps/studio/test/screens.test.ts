@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { createElement } from 'react';
@@ -696,6 +697,11 @@ test('MembersLoadingPanel: one h1, busy region, polite status line, hidden place
   assert.ok(!html.includes('<main'));
   assert.ok(!html.includes('<table'));
   assert.ok(!html.includes('role="alert"'));
+  const busyStart = html.indexOf('aria-busy="true"');
+  const busyEnd = html.indexOf('</div></div>', busyStart);
+  assert.ok(busyStart > 0 && busyEnd > busyStart, 'busy region found');
+  assert.ok(!html.slice(busyStart, busyEnd).includes('role="status"'), 'status line sits outside the busy region');
+  assert.ok(html.indexOf('role="status"') < busyStart, 'status line comes before the busy region');
 });
 
 test('MembersErrorPanel: one h1, alert copy, native Retry button, no main, no error detail', () => {
@@ -726,10 +732,18 @@ function findButtonOnClick(node: unknown): unknown {
   return findButtonOnClick(element.props?.children);
 }
 
-test('MembersErrorPanel wires Retry to the boundary reset callback and nothing else', () => {
-  let resets = 0;
-  const onClick = findButtonOnClick(MembersErrorPanel({ onRetry: () => { resets += 1; } }));
+test('MembersErrorPanel wires Retry to the boundary retry callback and nothing else', () => {
+  let retries = 0;
+  const onClick = findButtonOnClick(MembersErrorPanel({ onRetry: () => { retries += 1; } }));
   assert.equal(typeof onClick, 'function');
   (onClick as () => void)();
-  assert.equal(resets, 1);
+  assert.equal(retries, 1);
+});
+
+test('members error.tsx passes Next retry (not reset) to the Retry panel', () => {
+  const source = readFileSync(new URL('../app/(studio)/settings/members/error.tsx', import.meta.url), 'utf8');
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(code, /export default function MembersError\(\{ retry \}/, 'boundary destructures retry');
+  assert.match(code, /onRetry=\{retry\}/, 'Retry is wired to retry');
+  assert.doesNotMatch(code, /\breset\b/, 'reset is not used in code');
 });
