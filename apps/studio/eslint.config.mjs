@@ -521,6 +521,74 @@ const HEALTH_PROBE_GUARDS = [
   },
 ];
 
+// Project lock: the one raw form allowed is tagged $queryRaw on the `tx` handle, with interpolations
+// limited by allow-list to plain identifiers and member expressions. Every other raw form stays
+// banned, including $queryRaw on any other handle. This is a guard against accidents, not a
+// barrier against a deliberate bypass.
+const PROJECT_LOCK_FILE = 'src/server/db/project-lock.ts';
+const PROJECT_LOCK_VALUE_IMPORT_MESSAGE =
+  'Project lock: only `import type` is allowed here; a value import could bring in Prisma.raw or other raw helpers.';
+const PROJECT_LOCK_INTERPOLATION_MESSAGE =
+  'Project lock: a tagged SQL interpolation must be a plain identifier or member expression (allow-list).';
+const PROJECT_LOCK_MEMBER_MESSAGE =
+  'Project lock: members inside a tagged SQL interpolation take identifiers, literals, or member expressions only.';
+const PROJECT_LOCK_MODULE_GRAPH_MESSAGE =
+  'Project lock: no dynamic import() and no `export ... from`; the module graph stays static and visible.';
+const PROJECT_LOCK_RAW_SQL = [
+  ...RAW_SQL_ALL.filter(
+    (guard) => guard.selector !== 'TaggedTemplateExpression[tag.property.name="$queryRaw"]',
+  ),
+  {
+    selector: 'TaggedTemplateExpression[tag.property.name="$queryRaw"]:not([tag.object.name="tx"])',
+    message: RAW_SQL_MESSAGE,
+  },
+  // Assignment-aliased raw methods (`q = tx.$executeRaw`); the declarator form is in RAW_SQL_ALL.
+  {
+    selector:
+      'AssignmentExpression > MemberExpression[property.name=/^(\\$executeRaw|\\$queryRaw|\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+];
+const PROJECT_LOCK_GUARDS = [
+  ...STDIO_SYNTAX_SELECTORS,
+  ...STUDIO_DB_MUTATION_GUARDS,
+  ...TYPE_SAFETY_GUARDS,
+  ...BOUNDARY_GUARDS,
+  ...DYNAMIC_PRIVILEGED_GUARDS,
+  ...PROJECT_LOCK_RAW_SQL,
+  {
+    selector: 'ImportDeclaration:not([importKind="type"])',
+    message: PROJECT_LOCK_VALUE_IMPORT_MESSAGE,
+  },
+  // Allow-list at the interpolation: the expression must be a plain Identifier or MemberExpression.
+  // Any other node type is banned, including logical, ternary, call, new, non-null and as-casts.
+  {
+    selector:
+      'TaggedTemplateExpression > TemplateLiteral > :not(TemplateElement):not(Identifier):not(MemberExpression)',
+    message: PROJECT_LOCK_INTERPOLATION_MESSAGE,
+  },
+  // Allow-list inside a member expression that sits in an interpolation: object and property must
+  // each be an Identifier, Literal or MemberExpression. Stops `f(x).y` and `x[f(y)]` from passing.
+  {
+    selector:
+      'TaggedTemplateExpression > TemplateLiteral MemberExpression > :not(Identifier):not(MemberExpression):not(Literal)',
+    message: PROJECT_LOCK_MEMBER_MESSAGE,
+  },
+  // Module graph: no dynamic import() of any module and no re-export from another module.
+  {
+    selector: 'ImportExpression',
+    message: PROJECT_LOCK_MODULE_GRAPH_MESSAGE,
+  },
+  {
+    selector: 'ExportNamedDeclaration[source]',
+    message: PROJECT_LOCK_MODULE_GRAPH_MESSAGE,
+  },
+  {
+    selector: 'ExportAllDeclaration',
+    message: PROJECT_LOCK_MODULE_GRAPH_MESSAGE,
+  },
+];
+
 const STDIO_PATHS = [
   'node:console',
   'console',
@@ -628,7 +696,12 @@ export default tseslint.config(
   },
   {
     files: ['src/server/db/**/*.{ts,tsx}'],
-    ignores: [OWNER_LOCK_FILE, 'src/server/db/capability-handles.ts', HEALTH_PROBE_FILE],
+    ignores: [
+      OWNER_LOCK_FILE,
+      'src/server/db/capability-handles.ts',
+      HEALTH_PROBE_FILE,
+      PROJECT_LOCK_FILE,
+    ],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
@@ -641,6 +714,14 @@ export default tseslint.config(
     rules: {
       ...SCOPED_STDIO_RULES,
       'no-restricted-syntax': ['error', ...HEALTH_PROBE_GUARDS],
+    },
+  },
+  {
+    files: [PROJECT_LOCK_FILE],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...PROJECT_LOCK_GUARDS],
     },
   },
   {
