@@ -24,6 +24,10 @@ import {
   getRateLimitServiceDb,
 } from '../src/server/db/index.ts';
 import {
+  buildHousekeepingTasks,
+  runHousekeeping,
+} from '../src/server/housekeeping/run-housekeeping.ts';
+import {
   deleteStaleRateLimitBuckets,
   RATE_LIMIT_FAILURE_THRESHOLD,
   RATE_LIMIT_WINDOW_MS,
@@ -385,6 +389,119 @@ test(
       assert.equal(await getOpsErrorMaintenanceDb(db).opsError.trimToNewest(500), 0);
     } finally {
       await integrationPrisma(db).opsError.deleteMany().catch(() => undefined);
+      await db.$disconnect();
+    }
+  },
+);
+
+test(
+  'housekeeping runner on TiDB removes only expired rows and the OpsError excess (P2-R64)',
+  { timeout: TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for audit TiDB tests');
+      return;
+    }
+
+    const db = createDb({ url: tidbUrl });
+    const now = new Date();
+    const past = new Date('2020-01-01T00:00:00.000Z');
+    const future = new Date(now.getTime() + 60 * 60 * 1000);
+    const auditIds: string[] = [];
+    try {
+      // This test owns the OpsError table: it clears the table before seeding and after.
+      await integrationPrisma(db).opsError.deleteMany();
+      const user = await db.user.create({ data: { name: 'CB-HK housekeeping' } });
+      const expired = await db.session.create({
+        data: { tokenHash: 'cb-hk-session-expired', csrfHash: '0'.repeat(64), userId: user.id, expires: past },
+      });
+      const live = await db.session.create({
+        data: { tokenHash: 'cb-hk-session-live', csrfHash: '0'.repeat(64), userId: user.id, expires: future },
+      });
+      // Audit rows: two expired, one live. Keys are two expired buckets and one fresh bucket.
+      for (const at of [past, past, now]) {
+        const log = await db.auditLog.create({ data: { action: 'auth.logout', outcome: 'ok' } });
+        auditIds.push(log.id);
+        await db.auditIp.create({
+          data: { auditId: log.id, ipHmac: randomBytes(32).toString('hex'), keyVer: 1, at },
+        });
+      }
+      await integrationPrisma(db).rateLimitBucket.createMany({
+        data: [
+          { key: 'cb-hk-stale-1', windowStart: past, count: 1 },
+          { key: 'cb-hk-stale-2', windowStart: past, count: 1 },
+          { key: 'cb-hk-fresh', windowStart: now, count: 1 },
+        ],
+      });
+      // 202 OpsError rows one second apart: the trim keeps the newest 200 and deletes two.
+      const base = Date.parse('2026-06-01T12:00:00.000Z');
+      await integrationPrisma(db).opsError.createMany({
+        data: Array.from({ length: 202 }, (_, i) => ({
+          id: `cb-hk-ops-${String(i).padStart(3, '0')}`,
+          at: new Date(base + i * 1000),
+          route: '/api/cb-hk',
+          code: 'CB_HK',
+          message: 'seeded for the housekeeping TiDB row',
+        })),
+      });
+
+      const result = await runHousekeeping(buildHousekeepingTasks(db, now));
+      assert.equal(result.ok, true);
+      assert.ok((result.deleted.sessions ?? 0) >= 1);
+      assert.ok((result.deleted.auditIp ?? 0) >= 2);
+      assert.ok((result.deleted.rateLimit ?? 0) >= 2);
+      assert.equal(result.deleted.opsError, 2);
+
+      const sessionRows = await integrationPrisma(db).session.findMany({
+        where: { userId: user.id },
+        select: { id: true },
+      });
+      assert.deepEqual(sessionRows.map((row) => row.id), [live.id]);
+      assert.notEqual(sessionRows[0]?.id, expired.id);
+
+      const auditRows = await integrationPrisma(db).auditIp.findMany({
+        where: { auditId: { in: auditIds } },
+        select: { auditId: true },
+      });
+      assert.deepEqual(auditRows.map((row) => row.auditId), [auditIds[2]]);
+
+      const bucketRows = await integrationPrisma(db).rateLimitBucket.findMany({
+        where: { key: { startsWith: 'cb-hk-' } },
+        select: { key: true },
+      });
+      assert.deepEqual(bucketRows.map((row) => row.key), ['cb-hk-fresh']);
+
+      const opsRows = await integrationPrisma(db).opsError.findMany({
+        select: { id: true },
+        orderBy: { id: 'asc' },
+      });
+      assert.deepEqual(
+        opsRows.map((row) => row.id),
+        Array.from({ length: 200 }, (_, i) => `cb-hk-ops-${String(i + 2).padStart(3, '0')}`),
+      );
+
+      // A second run finds nothing left to trim.
+      const again = await runHousekeeping(buildHousekeepingTasks(db, now));
+      assert.equal(again.ok, true);
+      assert.equal(again.deleted.opsError, 0);
+    } finally {
+      await integrationPrisma(db).opsError.deleteMany().catch(() => undefined);
+      await integrationPrisma(db)
+        .rateLimitBucket.deleteMany({ where: { key: { startsWith: 'cb-hk-' } } })
+        .catch(() => undefined);
+      await integrationPrisma(db)
+        .session.deleteMany({ where: { tokenHash: { startsWith: 'cb-hk-' } } })
+        .catch(() => undefined);
+      await integrationPrisma(db)
+        .auditIp.deleteMany({ where: { auditId: { in: auditIds } } })
+        .catch(() => undefined);
+      await integrationPrisma(db)
+        .auditLog.deleteMany({ where: { id: { in: auditIds } } })
+        .catch(() => undefined);
+      await integrationPrisma(db)
+        .user.deleteMany({ where: { name: 'CB-HK housekeeping' } })
+        .catch(() => undefined);
       await db.$disconnect();
     }
   },
