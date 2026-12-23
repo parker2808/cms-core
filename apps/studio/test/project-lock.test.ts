@@ -54,6 +54,30 @@ const RED_MUTANTS: Array<[string, string]> = [
     'auditLog.deleteMany on db',
     'export const m = (db: { auditLog: { deleteMany: () => unknown } }) => db.auditLog.deleteMany();',
   ],
+  [
+    'value import of Prisma',
+    "import { Prisma } from '../../generated/prisma/client.ts';\nexport const m = () => Prisma;",
+  ],
+  [
+    'call inside tagged interpolation, no import',
+    'export const m = (tx: { $queryRaw: (s: TemplateStringsArray, ...v: unknown[]) => unknown }, x: string) => tx.$queryRaw`SELECT ${String(x)}`;',
+  ],
+  [
+    'destructured raw from imported Prisma',
+    "import { Prisma } from '../../generated/prisma/client.ts';\nexport const m = (tx: { $queryRaw: (s: TemplateStringsArray, ...v: unknown[]) => unknown }, x: string) => { const { raw } = Prisma; return tx.$queryRaw`SELECT ${raw(x)}`; };",
+  ],
+  [
+    'Prisma aliased as P2, P2.raw in interpolation',
+    "import { Prisma as P2 } from '../../generated/prisma/client.ts';\nexport const m = (tx: { $queryRaw: (s: TemplateStringsArray, ...v: unknown[]) => unknown }, x: string) => tx.$queryRaw`SELECT ${P2.raw(x)}`;",
+  ],
+  [
+    'named import raw in interpolation',
+    "import { raw } from '../../generated/prisma/client.ts';\nexport const m = (tx: { $queryRaw: (s: TemplateStringsArray, ...v: unknown[]) => unknown }, x: string) => tx.$queryRaw`SELECT ${raw(x)}`;",
+  ],
+  [
+    'assignment-aliased $executeRaw',
+    'export const m = (tx: { $executeRaw: (s: TemplateStringsArray) => unknown }, holder: { q?: unknown }) => { holder.q = tx.$executeRaw; return holder.q; };',
+  ],
 ];
 
 test('row lint: the real project-lock.ts lints clean under the narrow block', async () => {

@@ -524,12 +524,22 @@ const HEALTH_PROBE_GUARDS = [
 // Project lock: the one raw form allowed is tagged $queryRaw on the `tx` handle, with interpolated
 // values. Every other raw form stays banned, including $queryRaw on any other handle.
 const PROJECT_LOCK_FILE = 'src/server/db/project-lock.ts';
+const PROJECT_LOCK_VALUE_IMPORT_MESSAGE =
+  'Project lock: only `import type` is allowed here; a value import could bring in Prisma.raw or other raw helpers.';
+const PROJECT_LOCK_INTERPOLATION_MESSAGE =
+  'Project lock: tagged SQL interpolations take plain values only; no call expressions (Prisma.raw, aliases, or helpers).';
 const PROJECT_LOCK_RAW_SQL = [
   ...RAW_SQL_ALL.filter(
     (guard) => guard.selector !== 'TaggedTemplateExpression[tag.property.name="$queryRaw"]',
   ),
   {
     selector: 'TaggedTemplateExpression[tag.property.name="$queryRaw"]:not([tag.object.name="tx"])',
+    message: RAW_SQL_MESSAGE,
+  },
+  // Assignment-aliased raw methods (`q = tx.$executeRaw`); the declarator form is in RAW_SQL_ALL.
+  {
+    selector:
+      'AssignmentExpression > MemberExpression[property.name=/^(\\$executeRaw|\\$queryRaw|\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
     message: RAW_SQL_MESSAGE,
   },
 ];
@@ -540,6 +550,14 @@ const PROJECT_LOCK_GUARDS = [
   ...BOUNDARY_GUARDS,
   ...DYNAMIC_PRIVILEGED_GUARDS,
   ...PROJECT_LOCK_RAW_SQL,
+  {
+    selector: 'ImportDeclaration:not([importKind="type"])',
+    message: PROJECT_LOCK_VALUE_IMPORT_MESSAGE,
+  },
+  {
+    selector: 'TaggedTemplateExpression > TemplateLiteral > CallExpression',
+    message: PROJECT_LOCK_INTERPOLATION_MESSAGE,
+  },
 ];
 
 const STDIO_PATHS = [
