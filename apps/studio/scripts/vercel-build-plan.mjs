@@ -68,6 +68,16 @@ export function planVercelBuildSteps({ env, repoRoot, studioDir }) {
   /** @type {VercelBuildStep[]} */
   const steps = [];
 
+  // Studio imports @parker2808/cms-core subpaths from the root dist/, so the
+  // root package builds first. It runs before any migration step, so a broken
+  // build never reaches the database. The step needs no DATABASE_URL.
+  steps.push({
+    name: 'cms-core-build',
+    command: 'pnpm',
+    args: ['run', 'build'],
+    cwd: repoRoot,
+  });
+
   if (runMigrate) {
     steps.push({
       name: 'migration-classifier',
