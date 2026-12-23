@@ -3,7 +3,7 @@ import { afterEach, test } from 'node:test';
 
 import * as route from '../app/api/cron/housekeeping/route.ts';
 import { auditIpCutoff, rateLimitCutoff } from '../src/server/db/retention-policy.ts';
-import { setSharedStudioDbForTests } from '../src/server/db/studio-db-singleton.ts';
+import { getSharedStudioDb, setSharedStudioDbForTests } from '../src/server/db/studio-db-singleton.ts';
 import type { StudioDb } from '../src/server/db/studio-db-types.ts';
 import { wrapPrismaClientAsStudioDb } from '../src/server/db/wrap-studio-db.ts';
 
@@ -96,9 +96,10 @@ test('housekeeping route exports only runtime nodejs, dynamic force-dynamic and 
   assert.equal(typeof route.GET, 'function');
 });
 
-test('401 without a valid Bearer header: no-store, and no db built or queried even with an invalid DATABASE_URL', async () => {
+test('401 without a valid Bearer header: no-store, and no db built, queried or swapped even with a valid other DATABASE_URL', async () => {
   const fake = recordingDb();
-  setEnv('not-a-url', fake);
+  // A valid URL different from the seeded one: a build before auth would succeed (createDb does not connect) and replace the shared handle.
+  setEnv('mysql://housekeeping-route-unused/studio', fake);
   for (const init of [{}, { headers: { authorization: 'Bearer wrong-secret-value-0000' } }]) {
     const r = await call(init);
     assert.equal(r.status, 401);
@@ -106,6 +107,8 @@ test('401 without a valid Bearer header: no-store, and no db built or queried ev
     assert.deepEqual(r.body, { error: { code: 'UNAUTHORIZED' } });
   }
   assert.equal(fake.calls.length, 0);
+  // Still the seeded handle for the seeded URL: a swapped singleton would give a new handle here.
+  assert.equal(getSharedStudioDb(DB_URL), fake.db);
 });
 
 test('401 when the secret is only in the query string or a cookie', async () => {
