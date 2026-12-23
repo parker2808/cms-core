@@ -15,7 +15,9 @@ import {
   VERCEL_TRUSTED_CLIENT_IP_HEADER,
 } from '../src/server/audit/client-ip.ts';
 import { normalizeIpForAudit } from '../src/server/audit/ip-normalize.ts';
-import { createAuthTestDb } from './auth-fixtures.ts';
+import { buildStudioAuthConfig } from '../src/server/auth/studio-auth-config.ts';
+import { wrapPrismaClientAsStudioDb } from '../src/server/db/wrap-studio-db.ts';
+import { type AuthTestDb, createAuthTestDb, studioTestEnv } from './auth-fixtures.ts';
 import { createOutputCapture, type OutputCapture } from './auth-output-capture.ts';
 
 const VALID_PEPPER_HEX = randomBytes(32).toString('hex');
@@ -356,4 +358,224 @@ test('B1 warning is once per skipped write', async () => {
   }
   assert.equal(db.__audits.length, 3);
   assert.equal(skipWarnings(capture).length, 3);
+});
+
+// B2: sign-in writers pass the trusted client IP to AuditIp (P2-R51, R54, R57).
+
+type SignInCallbacks = {
+  signIn: (args: { account: unknown; profile: unknown }) => Promise<unknown>;
+};
+
+type SignInEvents = {
+  signIn: (args: { user: { id: string }; account: { providerAccountId: string } }) => Promise<void>;
+  signOut: (message: unknown) => Promise<void>;
+};
+
+const B2_ENV_KEYS = ['VERCEL', 'AUDIT_IP_PEPPER_CURRENT', 'AUDIT_IP_PEPPER_1'] as const;
+type B2EnvKey = (typeof B2_ENV_KEYS)[number];
+
+/** Vercel runtime plus a synthetic pepper unless overridden (undefined deletes). process.env is restored. */
+async function withB2Env<T>(
+  overrides: Partial<Record<B2EnvKey, string | undefined>>,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const defaults: Record<B2EnvKey, string> = {
+    VERCEL: '1',
+    AUDIT_IP_PEPPER_CURRENT: '1',
+    AUDIT_IP_PEPPER_1: VALID_PEPPER_HEX,
+  };
+  const saved = B2_ENV_KEYS.map((key) => [key, process.env[key]] as const);
+  for (const key of B2_ENV_KEYS) {
+    const value = key in overrides ? overrides[key] : defaults[key];
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+function b2Request(headers: Record<string, string>): Parameters<typeof buildStudioAuthConfig>[2] {
+  return new Request('https://studio.test/api/auth/callback/github', {
+    headers,
+  }) as unknown as Parameters<typeof buildStudioAuthConfig>[2];
+}
+
+function b2ExpectedRow(): { ipHmac: string; keyVer: number } {
+  const config = loadAuditIpPepperConfig({
+    NODE_ENV: 'test',
+    AUDIT_IP_PEPPER_CURRENT: '1',
+    AUDIT_IP_PEPPER_1: VALID_PEPPER_HEX,
+  });
+  const { ipHmac, keyVer } = hmacIpNormalized(normalizeIpForAudit(DOC_IP)!, config);
+  return { ipHmac, keyVer };
+}
+
+function b2AuditIpRows(db: AuthTestDb): Array<{ ipHmac: string; keyVer: number }> {
+  return db.__auditIpRows.map(({ ipHmac, keyVer }) => ({ ipHmac, keyVer }));
+}
+
+const B2_NOW = () => new Date(FIXED_NOW);
+const B2_DOC_HEADERS = { 'x-vercel-forwarded-for': DOC_IP };
+
+test('B2-1 login.ok writes one AuditIp with the expected HMAC (P2-R51)', async () => {
+  await withB2Env({}, async () => {
+    const db = createAuthTestDb(B2_NOW);
+    const config = buildStudioAuthConfig(studioTestEnv(), db, b2Request(B2_DOC_HEADERS), B2_NOW);
+    await (config.events as unknown as SignInEvents).signIn({
+      user: { id: 'u-b2-1' },
+      account: { providerAccountId: '4001' },
+    });
+    assert.equal(db.__audits.filter((row) => row.action === 'auth.login.ok').length, 1);
+    assert.deepEqual(b2AuditIpRows(db), [b2ExpectedRow()]);
+  });
+});
+
+test('B2-2 logout writes one AuditIp with the expected HMAC (P2-R51)', async () => {
+  await withB2Env({}, async () => {
+    const db = createAuthTestDb(B2_NOW);
+    const config = buildStudioAuthConfig(studioTestEnv(), db, b2Request(B2_DOC_HEADERS), B2_NOW);
+    await (config.events as unknown as SignInEvents).signOut({ session: { userId: 'u-b2-2' } });
+    assert.equal(db.__audits.filter((row) => row.action === 'auth.logout').length, 1);
+    assert.deepEqual(b2AuditIpRows(db), [b2ExpectedRow()]);
+  });
+});
+
+test('B2-3a denied login with a non-numeric id writes one AuditIp (P2-R51)', async () => {
+  await withB2Env({}, async () => {
+    const db = createAuthTestDb(B2_NOW);
+    const config = buildStudioAuthConfig(studioTestEnv(), db, b2Request(B2_DOC_HEADERS), B2_NOW);
+    const result = await (config.callbacks as unknown as SignInCallbacks).signIn({
+      account: { providerAccountId: 'not-numeric' },
+      profile: { id: 'not-numeric' },
+    });
+    assert.equal(result, false);
+    assert.equal(db.__audits.filter((row) => row.action === 'auth.login.denied').length, 1);
+    assert.deepEqual(b2AuditIpRows(db), [b2ExpectedRow()]);
+  });
+});
+
+test('B2-3b denied login for a non-allowlisted id writes one AuditIp (P2-R51)', async () => {
+  await withB2Env({}, async () => {
+    const db = createAuthTestDb(B2_NOW);
+    const config = buildStudioAuthConfig(studioTestEnv(), db, b2Request(B2_DOC_HEADERS), B2_NOW);
+    const result = await (config.callbacks as unknown as SignInCallbacks).signIn({
+      account: { providerAccountId: '4002' },
+      profile: { id: 4002, login: 'not-allowed' },
+    });
+    assert.equal(result, false);
+    assert.equal(db.__audits.filter((row) => row.action === 'auth.login.denied').length, 1);
+    assert.deepEqual(b2AuditIpRows(db), [b2ExpectedRow()]);
+  });
+});
+
+test('B2-4 owner reset writes member.owner.reset with one AuditIp (P2-R51)', async () => {
+  await withB2Env({}, async () => {
+    const db = createAuthTestDb(B2_NOW);
+    const env = studioTestEnv({ ownerGithubId: '4004', ownerReset: true });
+    const config = buildStudioAuthConfig(env, db, b2Request(B2_DOC_HEADERS), B2_NOW);
+    const result = await (config.callbacks as unknown as SignInCallbacks).signIn({
+      account: { providerAccountId: '4004' },
+      profile: { id: 4004, login: 'owner' },
+    });
+    assert.equal(result, true);
+    assert.equal(db.__audits.filter((row) => row.action === 'member.owner.reset').length, 1);
+    assert.deepEqual(b2AuditIpRows(db), [b2ExpectedRow()]);
+  });
+});
+
+test('B2-5 x-forwarded-for alone writes no AuditIp (P2-R54)', async () => {
+  await withB2Env({}, async () => {
+    const db = createAuthTestDb(B2_NOW);
+    const request = b2Request({ 'x-forwarded-for': DOC_IP });
+    const config = buildStudioAuthConfig(studioTestEnv(), db, request, B2_NOW);
+    await (config.events as unknown as SignInEvents).signIn({
+      user: { id: 'u-b2-5' },
+      account: { providerAccountId: '4005' },
+    });
+    assert.equal(db.__audits.length, 1);
+    assert.deepEqual(b2AuditIpRows(db), []);
+  });
+});
+
+test('B2-6 VERCEL unset writes no AuditIp even with the trusted header (P2-R54)', async () => {
+  await withB2Env({ VERCEL: undefined }, async () => {
+    const db = createAuthTestDb(B2_NOW);
+    const config = buildStudioAuthConfig(studioTestEnv(), db, b2Request(B2_DOC_HEADERS), B2_NOW);
+    await (config.events as unknown as SignInEvents).signIn({
+      user: { id: 'u-b2-6' },
+      account: { providerAccountId: '4006' },
+    });
+    assert.equal(db.__audits.length, 1);
+    assert.deepEqual(b2AuditIpRows(db), []);
+  });
+});
+
+test('B2-7 no pepper on Vercel: sign-in events complete with AuditLog only', async () => {
+  const capture = createOutputCapture();
+  capture.install();
+  try {
+    await withB2Env({ AUDIT_IP_PEPPER_CURRENT: undefined, AUDIT_IP_PEPPER_1: undefined }, async () => {
+      const db = createAuthTestDb(B2_NOW);
+      const config = buildStudioAuthConfig(studioTestEnv(), db, b2Request(B2_DOC_HEADERS), B2_NOW);
+      const events = config.events as unknown as SignInEvents;
+      await events.signIn({ user: { id: 'u-b2-7' }, account: { providerAccountId: '4007' } });
+      await events.signOut({ session: { userId: 'u-b2-7' } });
+      assert.deepEqual(
+        db.__audits.map((row) => row.action),
+        ['auth.login.ok', 'auth.logout'],
+      );
+      assert.deepEqual(b2AuditIpRows(db), []);
+    });
+  } finally {
+    capture.restore();
+  }
+  assert.equal(skipWarnings(capture).length, 2);
+  assert.ok(!capture.blob().includes(DOC_IP));
+});
+
+test('B2-8 R57: expired AuditIp batch is deleted at sign-in; a rejecting delete does not reject the event', async () => {
+  const base = createAuthTestDb(B2_NOW);
+  const calls: string[] = [];
+  let deleteRejects = false;
+  // Every delegate is the auth fixture's, except auditIp.findMany/deleteMany, which the retention handle uses.
+  const client = {
+    member: base.member,
+    user: base.user,
+    account: base.account,
+    session: base.session,
+    auditLog: base.auditLog,
+    rateLimitBucket: base.rateLimitBucket,
+    auditIp: {
+      create: base.auditIp.create,
+      async findMany() {
+        calls.push('findMany');
+        return [{ auditId: 'expired-audit-1' }];
+      },
+      async deleteMany() {
+        calls.push('deleteMany');
+        if (deleteRejects) throw new Error('delete failed');
+        return { count: 1 };
+      },
+    },
+    $disconnect: async () => {},
+    $transaction: async () => {
+      throw new Error('unused');
+    },
+  };
+  const db = wrapPrismaClientAsStudioDb(client as never);
+  const config = buildStudioAuthConfig(studioTestEnv(), db, undefined, B2_NOW);
+  const events = config.events as unknown as SignInEvents;
+  await events.signIn({ user: { id: 'u-b2-8a' }, account: { providerAccountId: '4008' } });
+  assert.deepEqual(calls, ['findMany', 'deleteMany']);
+  deleteRejects = true;
+  await assert.doesNotReject(
+    events.signIn({ user: { id: 'u-b2-8b' }, account: { providerAccountId: '4009' } }),
+  );
+  assert.equal(base.__audits.filter((row) => row.action === 'auth.login.ok').length, 2);
 });

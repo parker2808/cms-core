@@ -3,8 +3,11 @@ import type { NextRequest } from 'next/server';
 import type { NextAuthConfig } from 'next-auth';
 import GitHub from 'next-auth/providers/github';
 
+import { deleteExpiredAuditIpRows } from '../audit/audit-ip-retention.ts';
 import { appendAuditLog } from '../audit/audit-repository.ts';
+import { getClientIp } from '../audit/client-ip.ts';
 import { maybeAppendLoginDenied } from '../audit/login-denied.ts';
+import { getAuditIpRetentionDb } from '../db/index.ts';
 import type { AuthDb } from './auth-db.ts';
 import {
   sessionCookieName,
@@ -34,6 +37,8 @@ export function buildStudioAuthConfig(
   options: BuildStudioAuthConfigOptions = {},
 ): NextAuthConfig {
   const ua = coarseUaLabel(request?.headers.get('user-agent'));
+  // Once per config: null off Vercel, without the trusted header, or with no request (P2-R54).
+  const clientIp = getClientIp(request);
   const auditFailureLogger = options.logger ?? createStudioAuthLogger();
 
   return {
@@ -70,7 +75,7 @@ export function buildStudioAuthConfig(
         const githubId = String(profile?.id ?? account?.providerAccountId ?? '').trim();
         if (!/^\d+$/.test(githubId)) {
           try {
-            await maybeAppendLoginDenied(db, githubId || 'unknown', now());
+            await maybeAppendLoginDenied(db, githubId || 'unknown', now(), clientIp);
           } catch {
             return false;
           }
@@ -87,13 +92,14 @@ export function buildStudioAuthConfig(
             {
               ownerGithubId: env.ownerGithubId,
               ownerReset: env.ownerReset,
+              clientIp,
             },
             githubId,
             login,
             now(),
           );
           if (!decision.allowed) {
-            await maybeAppendLoginDenied(db, githubId, now());
+            await maybeAppendLoginDenied(db, githubId, now(), clientIp);
             return false;
           }
           return true;
@@ -142,6 +148,7 @@ export function buildStudioAuthConfig(
             targetType: 'user',
             targetId: user.id,
             outcome: 'ok',
+            clientIp,
           });
         } catch {
           auditFailureLogger.warn(
@@ -149,6 +156,13 @@ export function buildStudioAuthConfig(
           );
         }
         await cleanupExpiredSessions(db, now(), 100);
+        try {
+          // P2-R57: one bounded AuditIp retention batch per sign-in. Best effort: a failure here
+          // must never fail or noticeably delay sign-in, so the error is swallowed.
+          await deleteExpiredAuditIpRows(getAuditIpRetentionDb(db), now());
+        } catch {
+          // Ignored on purpose; the next sign-in retries.
+        }
       },
       async signOut(message) {
         const userId =
@@ -168,6 +182,7 @@ export function buildStudioAuthConfig(
             targetType: 'user',
             targetId: userId,
             outcome: 'ok',
+            clientIp,
           });
         } catch {
           auditFailureLogger.warn(
