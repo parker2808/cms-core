@@ -46,6 +46,13 @@
       ]
     },
     {
+      "id": "R02",
+      "lane": "none",
+      "behaviour": "sign-out clears the CSRF cookie",
+      "entry": "app/api/auth/[...nextauth]/route.ts export const { GET, POST } = handlers (Auth.js sign-out, not the csrf route)",
+      "mutants": []
+    },
+    {
       "id": "R03",
       "lane": "node-test",
       "behaviour": "csrf route cookie attributes: HttpOnly, SameSite, Max-Age, Secure and cookie name per environment",
@@ -149,9 +156,159 @@
           ]
         }
       ]
+    },
+    {
+      "id": "R05",
+      "lane": "node-test",
+      "behaviour": "defineAction FormData input drops _csrf and rejects File, repeated, __proto__ and input-beside-field entries",
+      "entry": "defineAction",
+      "mutants": [
+        {
+          "id": "R05a",
+          "file": "src/server/http/define-action.ts",
+          "find": "if (key !== '_csrf') {",
+          "replace": "if (true) {",
+          "killers": [
+            { "file": "test/http-define-action.test.ts", "name": "defineAction FormData plain fields omit _csrf from parse input" }
+          ]
+        },
+        {
+          "id": "R05b",
+          "file": "src/server/http/define-action.ts",
+          "find": "if (typeof value !== 'string') {",
+          "replace": "if (typeof value !== 'string') {\n      continue;",
+          "killers": [
+            { "file": "test/http-define-action.test.ts", "name": "defineAction FormData rejects File, duplicate and __proto__ fields" }
+          ]
+        },
+        {
+          "id": "R05c",
+          "file": "src/server/http/define-action.ts",
+          "find": "if (Object.hasOwn(out, 'input') && Object.keys(out).length > 1) {",
+          "replace": "if (false) {",
+          "killers": [
+            { "file": "test/http-define-action.test.ts", "name": "defineAction FormData rejects File, duplicate and __proto__ fields" }
+          ]
+        },
+        {
+          "id": "R05d",
+          "file": "src/server/http/define-action.ts",
+          "find": "if (key === '__proto__' || seen.has(key)) {",
+          "replace": "if (key === '__proto__') {",
+          "killers": [
+            { "file": "test/http-define-action.test.ts", "name": "defineAction FormData rejects File, duplicate and __proto__ fields" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R06",
+      "lane": "node-test",
+      "behaviour": "owner bypasses the membership gate; an assigned member is not denied by it",
+      "entry": "defineAction",
+      "mutants": [
+        {
+          "id": "R06a",
+          "file": "src/server/http/action-project-guard.ts",
+          "find": "if (isWorkspaceOwner(actor)) {",
+          "replace": "if (false) {",
+          "killers": [
+            { "file": "test/http-action-project-membership.test.ts", "name": "defineAction owner bypasses projectId membership gate (empty actor.projects)" }
+          ]
+        },
+        {
+          "id": "R06b",
+          "file": "src/server/http/action-project-guard.ts",
+          "find": "if (!Object.hasOwn(actor.projects, projectId)) {",
+          "replace": "if (Object.hasOwn(actor.projects, projectId)) {",
+          "killers": [
+            { "file": "test/http-action-project-membership.test.ts", "name": "defineAction member with project membership reaches handler" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R07",
+      "lane": "node-test",
+      "behaviour": "a member without the permission gets 403; a project the member is not assigned to gets 404",
+      "entry": "defineRoute",
+      "mutants": [
+        {
+          "id": "R07a",
+          "file": "src/server/http/permission-status.ts",
+          "find": "return 403;",
+          "replace": "return 404;",
+          "killers": [
+            { "file": "test/http-wrapper-matrix.test.ts", "name": "403 member lacks permission; 404 hidden project" }
+          ]
+        },
+        {
+          "id": "R07b",
+          "file": "src/server/http/permission-status.ts",
+          "find": "if (resource.projectId && !hasProjectAssignment(actor, resource.projectId)) {",
+          "replace": "if (false) {",
+          "killers": [
+            { "file": "test/http-wrapper-matrix.test.ts", "name": "403 member lacks permission; 404 hidden project" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R08",
+      "lane": "tsc-traps",
+      "behaviour": "`RouteResolveParts` type (query and params) excludes the route body",
+      "entry": "defineRoute resolve parts (RouteResolveParts)",
+      "mutants": [
+        {
+          "id": "R08a",
+          "file": "src/server/http/route-structured-input.ts",
+          "find": "Pick<TInput, 'query' | 'params'>",
+          "replace": "Pick<TInput, 'query' | 'params' | 'body'>",
+          "killers": [
+            { "file": "test/types/studio-route-resolve-traps.ts" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R09",
+      "lane": "tidb-integration",
+      "behaviour": "removeMember keeps at least one active owner under concurrent removal (owner lock)",
+      "entry": "removeMember",
+      "mutants": [],
+      "killers": [
+        { "file": "test/remove-member-tidb-integration.test.ts", "name": "removeMember race on last two owners never leaves zero active owners (P2-R16)" },
+        { "file": "test/remove-member-tidb-integration.test.ts", "name": "removeMember rolls back on failure after audit append" },
+        { "file": "test/remove-member-tidb-integration.test.ts", "name": "removeMember plain roster read loses last-owner race (lock required)" },
+        { "file": "test/remove-member-tidb-integration.test.ts", "name": "removeMember vs disableMember race never leaves zero active owners (P2-R16 lock)" }
+      ]
+    },
+    {
+      "id": "R10",
+      "lane": "node-test",
+      "behaviour": "defineRoute rejects a route body that declares projectId (P2-R63)",
+      "entry": "defineRoute",
+      "mutants": [
+        {
+          "id": "R10a",
+          "file": "src/server/http/route-structured-input.ts",
+          "find": "if (body instanceof z.ZodObject && Object.hasOwn(body.shape, 'projectId')) {",
+          "replace": "if (false) {",
+          "killers": [
+            { "file": "test/strict-input-enforcement.test.ts", "name": "defineRoute rejects a body that declares projectId, required or optional (P2-R63)" }
+          ]
+        }
+      ]
     }
   ],
   "not_proven": [
+    { "reason": "R02: sign-out clears the CSRF cookie; item D2 skipped, the Auth.js handlers export is still unwrapped", "row": "R02" },
+    { "reason": "R05: _csrf inside the input JSON is not checked; nested File and duplicate fields inside input JSON", "row": "R05" },
+    { "reason": "R06: removing the gate is masked by can() when the resolver echoes projectId; zero-project member, prototype names, identical 404 bodies, gate order", "row": "R06" },
+    { "reason": "R07: shared project.read with zero projects (covered only by the helper and E matrix tests)", "row": "R07" },
+    { "reason": "R08: mutant checked once by hand with the tsc-traps lane; not run by the mutation grid", "row": "R08" },
+    { "reason": "R08: the runtime resolve object in define-route.ts is not tested", "row": "R08" },
+    { "reason": "R09: TiDB lane not run at this head; the killer links are static", "row": "R09" },
     { "reason": "R03: Path attribute (the test regex also matches a longer path)", "row": "R03" },
     { "reason": "R03: Domain attribute", "row": "R03" },
     { "reason": "R03: Max-Age floor at zero", "row": "R03" },

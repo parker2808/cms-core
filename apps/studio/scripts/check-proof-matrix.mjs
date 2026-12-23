@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Static consistency check for test/proof-matrix.json (K2a). Proves no kill; the grid does.
+// Static consistency check for test/proof-matrix.json (K2a, K2b). Proves no kill; the grid does.
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,8 +8,11 @@ import { testNames } from './proof-matrix-test-names.mjs';
 
 const studioRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const root = resolve(process.argv[2] ?? studioRoot);
-const PINNED = { R01: 'node-test', R03: 'node-test', R04: 'node-test' };
-const LANES = ['node-test'];
+const PINNED = {
+  R01: 'node-test', R02: 'none', R03: 'node-test', R04: 'node-test', R05: 'node-test',
+  R06: 'node-test', R07: 'node-test', R08: 'tsc-traps', R09: 'tidb-integration', R10: 'node-test',
+};
+const LANES = ['node-test', 'tsc-traps', 'tidb-integration', 'none'];
 const TOP_KEYS = ['rows', 'not_proven'];
 const ROW_KEYS = ['id', 'lane', 'behaviour', 'entry', 'mutants'];
 const MUTANT_KEYS = ['id', 'file', 'find', 'replace', 'killers'];
@@ -80,7 +83,7 @@ function wildMatch(name, parts) {
 
 function checkKiller(k, wired, where) {
   if (!checkKeys(k, KILLER_KEYS, ['file', 'name'], where)) return;
-  if (!wired.includes(k.file)) return err(`${where}: killer file not wired in test script: ${k.file}`);
+  if (!wired.includes(k.file)) return err(`${where}: killer file not wired in its lane script: ${k.file}`);
   if (!existsSync(join(root, k.file))) return err(`${where}: killer file missing: ${k.file}`);
   if (typeof k.name !== 'string' || k.name === '') return err(`${where}: killer name must be a string`);
   if (k.name.startsWith('mutation:')) return err(`${where}: mutation: killer is not allowed: ${k.name}`);
@@ -101,6 +104,16 @@ function checkKiller(k, wired, where) {
   else if (n > 1) err(`${where}: test name occurs ${n} times in ${k.file}: ${k.name}`);
 }
 
+// Tokens of the `&&`, `||` or `;` segment that runs the node runner with --test.
+const runnerTokens = (script) => (String(script ?? '').split(/&&|\|\||;/).find((s) => s.split(/\s+/).includes('--test')) ?? '').split(/\s+/);
+// tsc-traps killers: only {file}, under test/types/ and in that tsconfig's include (none if unreadable: fail closed).
+const tsconfigInclude = () => { try { return JSON.parse(readText('test/types/tsconfig.json')).include.map((p) => join('test/types', p)); } catch { return []; } };
+function checkTscKiller(k, tsInclude, where) {
+  if (!checkKeys(k, ['file'], ['file'], where)) return;
+  if (!k.file.startsWith('test/types/') || !tsInclude.includes(k.file)) err(`${where}: tsc killer not in tsconfig include: ${k.file}`);
+  else if (!existsSync(join(root, k.file))) err(`${where}: killer file missing: ${k.file}`);
+}
+
 function main() {
   let m;
   try {
@@ -109,23 +122,37 @@ function main() {
     return err(`matrix unreadable: ${e.message}`);
   }
   if (!checkKeys(m, TOP_KEYS, TOP_KEYS, 'matrix')) return;
-  const segs = String(JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts?.test ?? '').split(/&&|\|\||;/);
-  const wired = (segs.find((s) => s.split(/\s+/).includes('--test')) ?? '').split(/\s+/);
-  const banned = wired.find((t) => BANNED_FLAGS.some((f) => t === f || t.startsWith(`${f}=`)));
+  const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts ?? {};
+  const wired = runnerTokens(scripts.test);
+  const integWired = runnerTokens(scripts['test:integration']);
+  const banned = [...wired, ...integWired].find((t) => BANNED_FLAGS.some((f) => t === f || t.startsWith(`${f}=`)));
   if (banned) err(`--test segment uses banned flag: ${banned}`);
+  const trapsScript = String(scripts['typecheck:traps'] ?? '');
+  const trapsRunsTraps = trapsScript.split('&&').some((s) => /^\s*tsc --noEmit -p test\/types\/tsconfig\.json\s*$/.test(s));
+  if (trapsScript.includes('||')) err('typecheck:traps must not use ||');
+  const tsInclude = tsconfigInclude();
   if (!Array.isArray(m.rows) || m.rows.length === 0) return err('rows must be a non-empty array');
   const rowIds = new Set();
   const mutIds = new Set();
   for (const row of m.rows) {
     const where = `row ${row?.id}`;
-    if (!checkKeys(row, ROW_KEYS, ROW_KEYS, where)) continue;
+    const keys = row?.lane === 'tidb-integration' ? [...ROW_KEYS, 'killers'] : ROW_KEYS;
+    if (!checkKeys(row, keys, keys, where)) continue;
     if (typeof row.id !== 'string') err(`${where}: id must be a string`);
     if (rowIds.has(row.id)) err(`${where}: duplicate row id`);
     rowIds.add(row.id);
     if (!LANES.includes(row.lane)) err(`${where}: unknown lane ${row.lane}`);
     if (PINNED[row.id] !== row.lane) err(`${where}: row or lane differs from pinned map`);
-    if (!Array.isArray(row.mutants) || row.mutants.length === 0) err(`${where}: mutants must be non-empty`);
-    for (const mut of Array.isArray(row.mutants) ? row.mutants : []) {
+    if (!Array.isArray(row.mutants)) err(`${where}: mutants must be an array`);
+    const muts = Array.isArray(row.mutants) ? row.mutants : [];
+    const needsMutants = row.lane === 'node-test' || row.lane === 'tsc-traps';
+    if (needsMutants !== (muts.length > 0)) err(`${where}: mutants must be ${needsMutants ? 'non-empty' : 'empty'}`);
+    if (row.lane === 'tidb-integration') {
+      if (!Array.isArray(row.killers) || row.killers.length === 0) err(`${where}: killers must be non-empty`);
+      for (const k of Array.isArray(row.killers) ? row.killers : []) checkKiller(k, integWired, where);
+    }
+    if (row.lane === 'tsc-traps' && !trapsRunsTraps) err(`${where}: typecheck:traps does not run test/types/tsconfig.json`);
+    for (const mut of muts) {
       const w = `${where} mutant ${mut?.id}`;
       if (!checkKeys(mut, MUTANT_KEYS, MUTANT_KEYS, w)) continue;
       if (typeof mut.id !== 'string') err(`${w}: id must be a string`);
@@ -133,7 +160,10 @@ function main() {
       mutIds.add(mut.id);
       if (checkMutantFile(mut.file, w)) checkAnchor(mut, w);
       if (!Array.isArray(mut.killers) || mut.killers.length === 0) err(`${w}: killers must be non-empty`);
-      for (const k of Array.isArray(mut.killers) ? mut.killers : []) checkKiller(k, wired, w);
+      for (const k of Array.isArray(mut.killers) ? mut.killers : []) {
+        if (row.lane === 'tsc-traps') checkTscKiller(k, tsInclude, w);
+        else checkKiller(k, wired, w);
+      }
     }
   }
   for (const id of Object.keys(PINNED)) if (!rowIds.has(id)) err(`pinned row missing: ${id}`);
@@ -142,6 +172,7 @@ function main() {
     if (!checkKeys(np, NOT_PROVEN_KEYS, ['reason'], 'not_proven')) continue;
     if (np.row !== undefined && !rowIds.has(np.row)) err(`not_proven: unknown row ${np.row}`);
   }
+  for (const row of m.rows) if (row?.lane === 'none' && !(Array.isArray(m.not_proven) && m.not_proven.some((np) => np?.row === row.id))) err(`row ${row.id}: lane none needs a not_proven entry`);
 }
 
 main();
