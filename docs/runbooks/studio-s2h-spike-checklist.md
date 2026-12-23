@@ -138,9 +138,10 @@ Outcomes (compare the two rows, after both calls returned 200):
 - (a) Both rows have an `AuditIp` row and equal `ipHmac` values: the header was overwritten. Pass.
 - (b) Both rows have an `AuditIp` row and different values: the header was not overwritten.
   Stop and ask the owner. Stored HMACs are client-influenced until this is resolved.
-- (c) The control row has an `AuditIp` row and the spoofed row has none: the spoofed header
-  carried a comma-separated list, so the header was appended, not overwritten, and
-  `getClientIp` returned null. This is a third result, not a pass. Stop and ask the owner.
+- (c) The control row has an `AuditIp` row and the spoofed row has none: the header that
+  reached the function was a comma-separated list, so the platform appended to the client's
+  value instead of overwriting it, and `getClientIp` returned null. This is a third result,
+  not a pass. Stop and ask the owner.
 - (d) Anything else, for example no `AuditIp` row on the control: not an I1 result. Go to step 6.
 
 Until I1 passes, treat every `AuditIp` row as untrusted.
