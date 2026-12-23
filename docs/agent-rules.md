@@ -5,8 +5,9 @@ Start with [AGENTS.md](../AGENTS.md), the canonical repository rules, and use
 `.claude/settings.json` permits routine reads, local checks and pushes of
 `chore/`, `feat/`, `fix/`, `docs/` and `test/` branches while blocking secret
 paths, pushes to `main`, force pushes and production deploys. It does not
-authorize merges, deployments, or database access. Cursor via T3 writes code;
-Claude only plans and reviews (see `CLAUDE.md`).
+authorize merges, deployments, or database access. Who plans, writes and
+reviews follows the role map Parker has chosen (default: ai-memory
+`rules/ROLE_MAP.md`; a per-job map Parker approves overrides it; see `CLAUDE.md`).
 
 Full decision authority is task-scoped and applies only when Parker assigns it; see [PROJECT_CONTEXT.md](../PROJECT_CONTEXT.md#full-decision-authority).
 Existing review, privacy, CI, and deployment gates still apply.
