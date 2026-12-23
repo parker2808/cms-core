@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { DeniedPanel, deniedStateFromQuery } from '../src/client/denied-panel.ts';
 import { LoginPanel, signInFormFields, startSignIn } from '../src/client/login-panel.ts';
 import { decideLoginPage, loginStateFromQuery, safeReturnPath } from '../src/client/login-state.ts';
+import { MembersErrorPanel, MembersLoadingPanel } from '../src/client/members-states.ts';
 import {
   actorFromSessionUser,
   formatLastSignIn,
@@ -682,4 +683,53 @@ test('owner-only panel and roster use the "Members and permissions" heading', ()
     createElement(MembersTable, { page: { members: [SELF], truncated: false }, actorMemberId: 'm-self' }),
   );
   assert.ok(table.includes('<h1>Members and permissions</h1>'));
+});
+
+test('MembersLoadingPanel: one h1, busy region, polite status line, hidden placeholders, no main or table', () => {
+  const html = renderToStaticMarkup(createElement(MembersLoadingPanel));
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.ok(html.includes('aria-busy="true"'));
+  assert.ok(html.includes('role="status"'));
+  assert.ok(html.includes('aria-live="polite"'));
+  assert.ok(html.includes('Loading members…'));
+  assert.ok(html.includes('aria-hidden="true"'));
+  assert.ok(!html.includes('<main'));
+  assert.ok(!html.includes('<table'));
+  assert.ok(!html.includes('role="alert"'));
+});
+
+test('MembersErrorPanel: one h1, alert copy, native Retry button, no main, no error detail', () => {
+  const html = renderToStaticMarkup(createElement(MembersErrorPanel, { onRetry: () => {} }));
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.ok(html.includes('role="alert"'));
+  assert.ok(html.includes('Members could not load right now.'));
+  assert.ok(html.includes('<button type="button"'));
+  assert.ok(html.includes('>Retry</button>'));
+  assert.ok(!html.includes('<main'));
+  for (const leak of ['digest', 'stack', 'Error', 'message']) {
+    assert.ok(!html.includes(leak), `markup must not contain "${leak}"`);
+  }
+});
+
+/** Finds the first button element's onClick in a rendered element tree. */
+function findButtonOnClick(node: unknown): unknown {
+  if (node === null || typeof node !== 'object') return undefined;
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findButtonOnClick(child);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+  const element = node as { type?: unknown; props?: { onClick?: unknown; children?: unknown } };
+  if (element.type === 'button' && element.props?.onClick) return element.props.onClick;
+  return findButtonOnClick(element.props?.children);
+}
+
+test('MembersErrorPanel wires Retry to the boundary reset callback and nothing else', () => {
+  let resets = 0;
+  const onClick = findButtonOnClick(MembersErrorPanel({ onRetry: () => { resets += 1; } }));
+  assert.equal(typeof onClick, 'function');
+  (onClick as () => void)();
+  assert.equal(resets, 1);
 });
