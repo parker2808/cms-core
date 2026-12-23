@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { chdir, cwd, env as processEnv } from 'node:process';
 import { test } from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL, URL } from 'node:url';
 
 import { resolveVercelBuildLayout } from '../scripts/vercel-build-layout.mjs';
 import {
@@ -73,6 +73,24 @@ function assertPlanStepArgsSafe(steps) {
       `prisma step ${step.name} must be generate or migrate deploy, got ${after.join(' ')}`,
     );
   }
+}
+
+/**
+ * Studio imports @parker2808/cms-core subpaths from the root dist/, so the
+ * first planned step must build the root package, with no database access.
+ *
+ * @param {import('../scripts/vercel-build-plan.mjs').VercelBuildStep[]} steps
+ * @param {string} root
+ */
+function assertRootPackageBuildFirst(steps, root) {
+  const first = steps[0];
+  assert.ok(first, 'plan must contain steps');
+  assert.equal(first.name, 'cms-core-build');
+  assert.equal(first.command, 'pnpm');
+  assert.deepEqual(first.args, ['run', 'build']);
+  assert.equal(first.cwd, root);
+  assert.ok(!first.args.includes('prisma'));
+  assert.notEqual(first.needsDatabaseUrl, true);
 }
 
 /**
@@ -150,6 +168,7 @@ test('plan steps matrix: classifier and migrate only on production main', () => 
         assert.equal(plan.ok, true);
         const names = plan.steps?.map((s) => s.name) ?? [];
         assert.deepEqual(names, [
+          'cms-core-build',
           'migration-classifier',
           'prisma-migrate-deploy',
           'prisma-generate',
@@ -158,8 +177,13 @@ test('plan steps matrix: classifier and migrate only on production main', () => 
       } else {
         assert.equal(plan.ok, true);
         const names = plan.steps?.map((s) => s.name) ?? [];
-        assert.deepEqual(names, ['prisma-generate', 'next-build']);
+        assert.deepEqual(names, [
+          'cms-core-build',
+          'prisma-generate',
+          'next-build',
+        ]);
       }
+      assertRootPackageBuildFirst(plan.steps ?? [], repoRoot);
       assertPlanStepArgsSafe(plan.steps ?? []);
     }
   }
@@ -197,7 +221,7 @@ test('preview and development without DATABASE_URL plan generate and next build'
       },
     });
     assert.equal(code, 0);
-    assert.deepEqual(calls, ['prisma-generate', 'next-build']);
+    assert.deepEqual(calls, ['cms-core-build', 'prisma-generate', 'next-build']);
   }
 });
 
@@ -217,6 +241,127 @@ test('production main without DATABASE_URL fails before steps', async () => {
   });
   assert.equal(code, 1);
   assert.deepEqual(calls, []);
+});
+
+/**
+ * Builds a non-local test URL from parts (no literal credentials in source).
+ * @param {string} query
+ * @returns {string}
+ */
+function remoteBuildUrl(query) {
+  const url = new URL(`mysql://${['tidb', 'remote', 'example', 'test'].join('.')}/studio_ci`);
+  url.username = ['studio', 'fake', 'user'].join('-');
+  url.password = ['fake', 'secret', '7c1e'].join('-');
+  url.search = query;
+  return url.toString();
+}
+
+test('production main with a non-local URL needs exactly sslaccept=strict before any step', async () => {
+  for (const query of ['', '?sslaccept=none', '?sslaccept=strictX', '?sslaccept=strict&sslaccept=strict']) {
+    const env = envRecord('production', 'main', remoteBuildUrl(query));
+    const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
+    assert.equal(plan.ok, false, `query ${query}`);
+    assert.equal(plan.error, 'DATABASE_URL for a non-local host requires sslaccept=strict before production migrations run');
+    for (const secret of [remoteBuildUrl(''), 'tidb.remote.example.test', 'studio-fake-user', 'fake-secret-7c1e']) {
+      assert.equal(String(plan.error).includes(secret), false);
+    }
+    const calls = [];
+    const code = await executeVercelBuildPlan(plan, {
+      env,
+      log: () => {},
+      errorLog: () => {},
+      runStep: (step) => {
+        calls.push(step.name);
+        return 0;
+      },
+    });
+    assert.equal(code, 1, `query ${query}`);
+    assert.deepEqual(calls, [], `query ${query}`);
+  }
+});
+
+test('production main with sslaccept=strict on a non-local URL plans the migrate step', () => {
+  const env = envRecord('production', 'main', remoteBuildUrl('?sslaccept=strict'));
+  const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
+  assert.equal(plan.ok, true);
+  const names = plan.steps?.map((s) => s.name) ?? [];
+  assert.ok(names.includes('prisma-migrate-deploy'));
+});
+
+test('production main with an unparsable DATABASE_URL fails before steps without echoing it', () => {
+  const env = envRecord('production', 'main', `not a url ${sentinel}`);
+  const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
+  assert.equal(plan.ok, false);
+  assert.doesNotMatch(String(plan.error), new RegExp(sentinel));
+});
+
+test('production main rejects a DATABASE_URL that is not exactly its trimmed value, before any step', async () => {
+  const nbsp = String.fromCharCode(0xa0);
+  const lineSeparator = String.fromCharCode(0x2028);
+  const bases = [remoteBuildUrl('?sslaccept=strict'), 'mysql://root@localhost:4000/studio_ci'];
+  const inexact = [];
+  for (const base of bases) {
+    for (const pad of [nbsp, lineSeparator, '\t', '\n', ' ']) {
+      inexact.push(`${base}${pad}`, `${pad}${base}`);
+    }
+  }
+  inexact.push('mysql://root@localhost:4000/studio\tci');
+  for (const [index, url] of inexact.entries()) {
+    const label = `case ${index}`;
+    const env = envRecord('production', 'main', url);
+    const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
+    assert.equal(plan.ok, false, label);
+    assert.equal(
+      plan.error,
+      'DATABASE_URL must contain only printable ASCII with no leading or trailing spaces before production migrations run',
+      label,
+    );
+    for (const secret of [remoteBuildUrl(''), 'tidb.remote.example.test', 'studio-fake-user', 'fake-secret-7c1e']) {
+      assert.equal(String(plan.error).includes(secret), false, label);
+    }
+    const calls = [];
+    const code = await executeVercelBuildPlan(plan, {
+      env,
+      log: () => {},
+      errorLog: () => {},
+      runStep: (step) => {
+        calls.push(step.name);
+        return 0;
+      },
+    });
+    assert.equal(code, 1, label);
+    assert.deepEqual(calls, [], label);
+  }
+});
+
+test('production main hands the migrate step the exact validated DATABASE_URL', async () => {
+  const url = remoteBuildUrl('?sslaccept=strict');
+  const env = envRecord('production', 'main', url);
+  const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
+  assert.equal(plan.ok, true);
+  const migrateUrls = [];
+  const code = await executeVercelBuildPlan(plan, {
+    env,
+    log: () => {},
+    errorLog: () => {},
+    runStep: (step, stepEnv) => {
+      if (step.needsDatabaseUrl) {
+        migrateUrls.push(stepEnv.DATABASE_URL);
+      }
+      return 0;
+    },
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(migrateUrls, [url]);
+});
+
+test('non-production builds never need sslaccept=strict', () => {
+  for (const [vercelEnv, gitRef] of [['preview', 'main'], ['production', 'feature/x'], [undefined, undefined]]) {
+    const env = envRecord(vercelEnv, gitRef, remoteBuildUrl(''));
+    const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
+    assert.equal(plan.ok, true, `${String(vercelEnv)} ${String(gitRef)}`);
+    assert.equal((plan.steps ?? []).some((s) => s.name === 'prisma-migrate-deploy'), false);
+  }
 });
 
 test('executeVercelBuildPlan treats non-integer step results as failure', async () => {
@@ -313,7 +458,8 @@ function assertSentinelAbsentFromOutputs(logs, errors, plan, extra = '') {
 }
 
 test('production main with sentinel DATABASE_URL runs stub plan without leaking sentinel', async () => {
-  const env = envRecord('production', 'main', sentinel);
+  // A loopback URL keeps the sentinel in the database segment; an unparsable URL now fails the guard.
+  const env = envRecord('production', 'main', `mysql://root@localhost:4000/${sentinel}`);
   const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
   assert.equal(plan.ok, true);
   const { logs, errors, runOptions } = collectPlanOutputs(plan, env);
@@ -396,7 +542,7 @@ test('classifier failure stops before migrate and next build', async () => {
     },
   });
   assert.equal(code, 1);
-  assert.deepEqual(calls, ['migration-classifier']);
+  assert.deepEqual(calls, ['cms-core-build', 'migration-classifier']);
 });
 
 test('migrate failure stops before next build', async () => {
@@ -417,6 +563,7 @@ test('migrate failure stops before next build', async () => {
   });
   assert.equal(code, 1);
   assert.deepEqual(calls, [
+    'cms-core-build',
     'migration-classifier',
     'prisma-migrate-deploy',
   ]);
@@ -426,7 +573,7 @@ test('planned commands use argument arrays without shell interpolation', () => {
   const env = envRecord(
     'production',
     'main',
-    'mysql://evil$(rm -rf /)@localhost/db',
+    'mysql://evil$(rm)@localhost:4000/db',
   );
   const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
   assert.equal(plan.ok, true);
@@ -690,17 +837,20 @@ test('vercel-build entry runs generate and next via stubs on direct path', () =>
   });
   assert.equal(result.status, 0, result.stderr);
   const lines = readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean);
-  assert.equal(lines.length, 2);
+  assert.equal(lines.length, 3);
   const records = lines.map((line) => JSON.parse(line));
   assert.deepEqual(
     records.map((r) => r.argv),
     [
+      ['run', 'build'],
       ['exec', 'prisma', 'generate'],
       ['exec', 'next', 'build'],
     ],
   );
   assert.equal(records[0].cwd, repoRoot);
-  assert.equal(records[1].cwd, studioDir);
+  assert.equal(records[1].cwd, repoRoot);
+  assert.equal(records[2].cwd, studioDir);
+  assert.ok(records.every((r) => !r.argv.includes('migrate')));
   assert.doesNotMatch(
     `${result.stdout}\n${result.stderr}`,
     new RegExp(sentinel),
@@ -784,7 +934,7 @@ test('runVercelBuildStep propagates child exit code 3 and stops later steps', as
     },
   });
   assert.equal(code, 3);
-  assert.deepEqual(calls, ['prisma-generate']);
+  assert.deepEqual(calls, ['cms-core-build', 'prisma-generate']);
 });
 
 test('runVercelBuildStep returns non-zero when child is SIGKILL', () => {
@@ -847,4 +997,38 @@ test('/tmp copy source scan catches adjacent-array forbidden tokens', () => {
   const text = readFileSync(path, 'utf8');
   const normalized = normalizeSourceForForbiddenScan(text);
   assert.match(normalized, /migrate\s+dev/);
+});
+
+test('mutation dropping the root package build fails the required-step assertion', () => {
+  const envs = [
+    envRecord('preview', 'feature/x'),
+    envRecord('production', 'main', 'mysql://root@localhost:4000/db'),
+  ];
+  for (const env of envs) {
+    const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
+    const steps = plan.steps ?? [];
+    const withoutRootBuild = steps.filter((s) => s.name !== 'cms-core-build');
+    assert.equal(withoutRootBuild.length, steps.length - 1);
+    assert.throws(
+      () => assertRootPackageBuildFirst(withoutRootBuild, repoRoot),
+      { name: 'AssertionError' },
+    );
+  }
+});
+
+test('root package build failure stops before any migration or studio step', async () => {
+  const env = envRecord('production', 'main', 'mysql://root@localhost:4000/db');
+  const plan = planVercelBuildSteps({ env, repoRoot, studioDir });
+  const calls = [];
+  const code = await executeVercelBuildPlan(plan, {
+    env,
+    log: () => {},
+    errorLog: () => {},
+    runStep: (step) => {
+      calls.push(step.name);
+      return step.name === 'cms-core-build' ? 1 : 0;
+    },
+  });
+  assert.equal(code, 1);
+  assert.deepEqual(calls, ['cms-core-build']);
 });

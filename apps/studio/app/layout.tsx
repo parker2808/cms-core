@@ -1,4 +1,4 @@
-import '../../../src/theme/theme.css';
+import '@parker2808/cms-core/theme.css';
 import './globals.css';
 
 import type { Metadata } from 'next';
