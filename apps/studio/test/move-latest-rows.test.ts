@@ -149,3 +149,15 @@ test('row M5: zero matching rows return an empty list and no update', async () =
   assert.equal(calls.filter((c) => c.kind === 'updateMany').length, 0);
   assert.equal(calls.filter((c) => c.kind === 'raw').length, 2);
 });
+
+// S3 P17 (P16b review): a caller in src/server/projects/ cannot import the helper; the db-internal ban rejects it.
+test('row L6 red: an import of move-latest-rows.ts from src/server/projects/ fails the internals ban', async () => {
+  const source = [
+    "import { moveLatestRowsOnTransaction } from '../db/move-latest-rows.ts';",
+    'export const m = moveLatestRowsOnTransaction;',
+    '',
+  ].join('\n');
+  const { status, output } = await linter.lintText(source, 'src/server/projects/move-latest.ts');
+  assert.equal(status, 1, output);
+  assert.match(output, /Import Studio db capability and internal modules only from src\/server\/db\/index\.ts/);
+});
