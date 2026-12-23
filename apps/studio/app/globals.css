@@ -1,0 +1,20 @@
+/*
+ * Studio base styles. Tokens, the :focus-visible outline and the .cms-core__* classes
+ * come from src/theme/theme.css, imported in layout.tsx. This file only sets the page
+ * base, the 44 px control floor and the scrolling frame for wide tables.
+ */
+
+body.cms-core {
+  margin: 0;
+}
+
+/* Native controls reach the 44 px target size. Checkboxes and radios keep their size. */
+.cms-core :where(button, select, textarea, input:not([type='checkbox']):not([type='radio'])) {
+  min-height: 44px;
+}
+
+/* Wide tables scroll inside this frame. Give the frame tabindex="0" and an accessible name where it is used. */
+.studio-table-frame {
+  max-width: 100%;
+  overflow-x: auto;
+}
