@@ -11,3 +11,5 @@ playwright-report/
 graphify-out/*
 !graphify-out/GRAPH_REPORT.md
 *.tgz
+.env*
+.vercel
