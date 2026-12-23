@@ -119,7 +119,7 @@ it('keeps the confirmation open and hides raw API errors on a failed restore', a
     'Server draft changed · reload before trying again',
   );
   expect(dialog).toBeVisible();
-  expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+  await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus());
   expect(screen.queryByText('Raw server error')).toBeNull();
   expect(screen.getByText('Publish').closest('button')).toBeDisabled();
 });
