@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { DeniedPanel, deniedStateFromQuery } from '../src/client/denied-panel.ts';
 import { LoginPanel, signInFormFields, startSignIn } from '../src/client/login-panel.ts';
 import { decideLoginPage, loginStateFromQuery, safeReturnPath } from '../src/client/login-state.ts';
+import { signOutFormFields, startSignOut, StudioShell } from '../src/client/studio-shell.ts';
 import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
 import { createAuthTestDb, studioTestEnv } from './auth-fixtures.ts';
 
@@ -444,4 +445,67 @@ test('DeniedPanel never echoes a query value', () => {
     assert.ok(!html.includes(marker), value);
     assert.ok(!html.includes('<script'), value);
   }
+});
+
+test('signOutFormFields sends the token and always the /login callback', () => {
+  const fields = signOutFormFields('abc-DEF_123~tok');
+  assert.deepEqual(fields, [
+    ['csrfToken', 'abc-DEF_123~tok'],
+    ['callbackUrl', '/login'],
+  ]);
+});
+
+test('signOutFormFields rejects a missing, malformed or oversize token', () => {
+  const bad: unknown[] = [
+    undefined,
+    null,
+    0,
+    ['tok'],
+    {},
+    '',
+    'has space',
+    'line\nbreak',
+    'tab\tinside',
+    'café',
+    'x'.repeat(513),
+  ];
+  for (const value of bad) {
+    assert.equal(signOutFormFields(value), null, String(value));
+  }
+  assert.ok(signOutFormFields('x'.repeat(512)) !== null);
+});
+
+test('startSignOut reports false when the CSRF bootstrap cannot run (no browser here)', async () => {
+  assert.equal(await startSignOut(), false);
+});
+
+test('StudioShell markup: skip link to #content, nav, login name, Sign out button, one main, no h1', () => {
+  const html = renderToStaticMarkup(createElement(StudioShell, { login: 'octo-login' }));
+  assert.equal(html.match(/<main/g)?.length, 1);
+  assert.ok(html.includes('id="content"'));
+  assert.ok(html.includes('href="#content"'));
+  assert.ok(html.includes('Skip to content'));
+  assert.ok(html.includes('aria-label="Studio"'));
+  assert.ok(html.includes('Signed in as octo-login'));
+  assert.ok(html.includes('type="button"'));
+  assert.ok(html.includes('>Sign out<'));
+  assert.equal(html.match(/<h1/g), null);
+  assert.ok(!html.includes('role="alert"'));
+});
+
+test('StudioShell without a login name shows no signed-in line', () => {
+  const html = renderToStaticMarkup(createElement(StudioShell, { login: null }));
+  assert.ok(!html.includes('Signed in as'));
+  assert.ok(html.includes('>Sign out<'));
+});
+
+test('StudioShell escapes the login name as text', () => {
+  const html = renderToStaticMarkup(createElement(StudioShell, { login: '<script>x' }));
+  assert.ok(!html.includes('<script'));
+  assert.ok(html.includes('&lt;script&gt;x'));
+});
+
+test('StudioShell controls reach a 44 px target', () => {
+  const html = renderToStaticMarkup(createElement(StudioShell, { login: 'octo-login' }));
+  assert.ok(html.includes('min-height:44px'));
 });
