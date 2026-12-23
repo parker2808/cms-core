@@ -1,0 +1,162 @@
+{
+  "rows": [
+    {
+      "id": "R01",
+      "lane": "node-test",
+      "behaviour": "csrf route 401 clears the CSRF cookie, 503 does not",
+      "entry": "app/api/studio/session/csrf/route.ts GET and POST",
+      "mutants": [
+        {
+          "id": "R01a",
+          "file": "src/server/http/csrf-issue-response.ts",
+          "find": "response.headers.append('set-cookie', formatClearCsrfCookie());",
+          "replace": "",
+          "killers": [
+            {
+              "file": "test/csrf-route-entry.test.ts",
+              "name": "csrf-route-entry: GET 401 no_session clear cookie test",
+              "template": "csrf-route-entry: ${method} 401 ${auth} clear cookie ${mode.n}"
+            }
+          ]
+        },
+        {
+          "id": "R01b",
+          "file": "src/server/http/csrf-issue-response.ts",
+          "find": "return studioErrorResponse('UNAVAILABLE', 503);",
+          "replace": "const cleared = studioErrorResponse('UNAVAILABLE', 503);\n      cleared.headers.append('set-cookie', formatClearCsrfCookie());\n      return cleared;",
+          "killers": [
+            {
+              "file": "test/csrf-route-entry.test.ts",
+              "name": "csrf-route-entry: GET 503 session.findUnique throw has no Set-Cookie (characterization no-store absent)"
+            }
+          ]
+        },
+        {
+          "id": "R01c",
+          "file": "app/api/studio/session/csrf/route.ts",
+          "find": "mode: 'bootstrap',",
+          "replace": "mode: 'refresh',",
+          "killers": [
+            {
+              "file": "test/csrf-route-entry.test.ts",
+              "name": "csrf-route-entry: GET 200 matching cookie reuse without session.update"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R03",
+      "lane": "node-test",
+      "behaviour": "csrf route cookie attributes: HttpOnly, SameSite, Max-Age, Secure and cookie name per environment",
+      "entry": "app/api/studio/session/csrf/route.ts GET and POST Set-Cookie",
+      "mutants": [
+        {
+          "id": "R03a",
+          "file": "src/server/http/csrf-cookie.ts",
+          "find": "Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}",
+          "replace": "Path=/; SameSite=Lax; Max-Age=${maxAgeSec}",
+          "killers": [
+            {
+              "file": "test/csrf-route-entry.test.ts",
+              "name": "csrf-route-entry: GET 200 bootstrap issues cookie and token matches hash"
+            }
+          ]
+        },
+        {
+          "id": "R03b",
+          "file": "src/server/http/csrf-cookie.ts",
+          "find": "Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}",
+          "replace": "Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}",
+          "killers": [
+            {
+              "file": "test/csrf-route-entry.test.ts",
+              "name": "csrf-route-entry: GET 200 bootstrap issues cookie and token matches hash"
+            }
+          ]
+        },
+        {
+          "id": "R03c",
+          "file": "src/server/http/csrf-cookie.ts",
+          "find": "const maxAgeSec = Math.max(0, Math.floor((sessionExpiresAt.getTime() - now.getTime()) / 1000));",
+          "replace": "const maxAgeSec = 7777;",
+          "killers": [
+            {
+              "file": "test/csrf-route-entry.test.ts",
+              "name": "csrf-route-entry: GET 200 issue non-default session expiry Max-Age and Expires",
+              "template": "csrf-route-entry: GET 200 ${path} non-default session expiry Max-Age and Expires"
+            }
+          ]
+        },
+        {
+          "id": "R03d",
+          "file": "src/server/http/csrf-cookie.ts",
+          "find": "return opts.secure ? '; Secure' : '';",
+          "replace": "return '';",
+          "killers": [
+            {
+              "file": "test/csrf-route-entry.test.ts",
+              "name": "csrf-route-entry: GET 200 production __Host-studio.csrf Secure"
+            }
+          ]
+        },
+        {
+          "id": "R03e",
+          "file": "src/server/auth/auth-env.ts",
+          "find": "'__Host-studio.csrf'",
+          "replace": "'studio.csrf'",
+          "killers": [
+            {
+              "file": "test/csrf-route-entry.test.ts",
+              "name": "csrf-route-entry: GET 200 production __Host-studio.csrf Secure"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R04",
+      "lane": "node-test",
+      "behaviour": "F1: defineRoute rejects non-object and non-strict input schemas at definition time, as defineAction does",
+      "entry": "defineRoute and defineAction",
+      "mutants": [
+        {
+          "id": "R04a",
+          "file": "src/server/http/route-structured-input.ts",
+          "find": "    throw new Error(\n      `${label}: studio.route_input_required input",
+          "replace": "    return String(\n      `${label}: studio.route_input_required input",
+          "killers": [
+            {
+              "file": "test/strict-input-enforcement.test.ts",
+              "name": "defineRoute rejects non-ZodObject top-level input at definition time (F1)"
+            }
+          ]
+        },
+        {
+          "id": "R04b",
+          "file": "src/server/http/strict-input-schema.ts",
+          "find": "if (def.catchall?.def.type !== 'never') fail(path, 'unknown keys pass (use .strict())');",
+          "replace": "",
+          "killers": [
+            {
+              "file": "test/strict-input-enforcement.test.ts",
+              "name": "defineAction rejects non-strict input schema at definition time"
+            },
+            {
+              "file": "test/strict-input-enforcement.test.ts",
+              "name": "defineRoute rejects non-strict body part at definition time"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "not_proven": [
+    { "reason": "R03: Path attribute (the test regex also matches a longer path)", "row": "R03" },
+    { "reason": "R03: Domain attribute", "row": "R03" },
+    { "reason": "R03: Max-Age floor at zero", "row": "R03" },
+    { "reason": "R04: nested strictness reached through a public wrapper (the G1b walk tests call the helper directly)", "row": "R04" },
+    { "reason": "origin, rate limit, audit, redaction, client code, lint and check-routes rules, J1 delegates" },
+    { "reason": "real-route action binding (no real routes yet)" }
+  ]
+}
