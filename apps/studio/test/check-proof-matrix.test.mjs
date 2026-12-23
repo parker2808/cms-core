@@ -25,6 +25,11 @@ const KBODY = [
 ].join('\n');
 const KTEST = `${IMPORT}\n${KBODY}`;
 const SCRIPT_TEST = 'node scripts/check-test-wiring.mjs && node --experimental-strip-types --test test/k.test.ts';
+const SCRIPTS = { test: SCRIPT_TEST, 'test:integration': 'node --test test/k.test.ts', 'typecheck:traps': 'tsc --noEmit -p test/types/tsconfig.json' };
+// Stub rows make the base matrix hold the full pinned set (R02, R05-R10 added in K2b).
+const stub = (id, lane, mutants, killers) => ({ id, lane, behaviour: 'b', entry: 'e', mutants, ...(killers ? { killers } : {}) });
+const smut = (id) => ({ id: `${id}a`, file: 'src/x.ts', find: 'alpha', replace: 'gamma', killers: [{ file: 'test/k.test.ts', name: 'known name' }] });
+const row = (m, id) => m.rows.find((r) => r.id === id);
 
 const base = () => ({
   rows: [
@@ -37,8 +42,15 @@ const base = () => ({
     { id: 'R04', lane: 'node-test', behaviour: 'b', entry: 'e', mutants: [
       { id: 'R04a', file: 'src/x.ts', find: 'const beta', replace: 'let beta', killers: [{ file: 'test/k.test.ts', name: 'known name' }] },
     ] },
+    stub('R02', 'none', []),
+    stub('R05', 'node-test', [smut('R05')]),
+    stub('R06', 'node-test', [smut('R06')]),
+    stub('R07', 'node-test', [smut('R07')]),
+    stub('R08', 'tsc-traps', [{ id: 'R08a', file: 'src/x.ts', find: 'alpha', replace: 'gamma', killers: [{ file: 'test/types/k.ts' }] }]),
+    stub('R09', 'tidb-integration', [], [{ file: 'test/k.test.ts', name: 'known name' }]),
+    stub('R10', 'node-test', [smut('R10')]),
   ],
-  not_proven: [{ reason: 'r', row: 'R03' }],
+  not_proven: [{ reason: 'r', row: 'R03' }, { reason: 'r', row: 'R02' }],
 });
 
 // fn maps the parsed base matrix (or returns a raw string); extra(put, root) adds or overrides files.
@@ -49,9 +61,11 @@ function build(fn = (m) => m, extra = () => {}) {
     mkdirSync(dirname(join(root, rel)), { recursive: true });
     writeFileSync(join(root, rel), body);
   };
-  put('package.json', JSON.stringify({ scripts: { test: SCRIPT_TEST } }));
+  put('package.json', JSON.stringify({ scripts: SCRIPTS }));
   put('src/x.ts', SRC);
   put('test/k.test.ts', KTEST);
+  put('test/types/k.ts', 'export {};\n');
+  put('test/types/tsconfig.json', JSON.stringify({ include: ['./k.ts'] }));
   extra(put, root);
   const m = fn(base());
   put('test/proof-matrix.json', typeof m === 'string' ? m : JSON.stringify(m));
@@ -60,7 +74,7 @@ function build(fn = (m) => m, extra = () => {}) {
 
 const mut = (m, r = 0, j = 0) => m.rows[r].mutants[j];
 const killer = (m, r = 0, j = 0) => m.rows[r].mutants[j].killers[0];
-const wire = (pkgTest) => (put) => put('package.json', JSON.stringify({ scripts: { test: pkgTest } }));
+const wire = (pkgTest) => (put) => put('package.json', JSON.stringify({ scripts: { ...SCRIPTS, test: pkgTest } }));
 
 test('check-proof-matrix: base fixture passes', () => {
   const r = build();
@@ -79,6 +93,9 @@ const FLAG_RED = FLAGS.flatMap((flag) => [
   [`--test segment uses banned ${flag}=value`, (m) => m, wire(`${SCRIPT_TEST} ${flag}=1`), new RegExp(`banned flag: ${flag}=1\\n`)],
 ]);
 
+// The banned runner flags also apply to the test:integration segment.
+const INTEG_FLAG_RED = FLAGS.map((flag) => [`test:integration segment uses banned ${flag}`, (m) => m, (put) => put('package.json', JSON.stringify({ scripts: { ...SCRIPTS, 'test:integration': `node --test ${flag} test/k.test.ts` } })), new RegExp(`banned flag: ${flag}\\n`)]);
+
 const RED = [
   ['invalid JSON is unreadable', () => '{', undefined, /matrix unreadable/],
   ['missing top-level key', (m) => (delete m.not_proven, m), undefined, /matrix: missing key not_proven/],
@@ -89,9 +106,9 @@ const RED = [
   ['unknown row key', (m) => ((m.rows[0].note = 1), m), undefined, /row R01: unknown key note/],
   ['row must be an object', (m) => ((m.rows[0] = 'nope'), m), undefined, /row undefined: must be an object/],
   ['row id must be a string', (m) => ((m.rows[0].id = ['R01']), m), undefined, /row R01: id must be a string/],
-  ['unknown lane', (m) => ((m.rows[0].lane = 'tsc-traps'), m), undefined, /row R01: unknown lane tsc-traps/],
+  ['unknown lane', (m) => ((m.rows[0].lane = 'bogus'), m), undefined, /row R01: unknown lane bogus/],
   ['pinned row missing', (m) => ({ ...m, rows: m.rows.slice(0, 2) }), undefined, /pinned row missing: R04/],
-  ['row outside pinned map', (m) => (m.rows.push({ id: 'R05', lane: 'node-test', behaviour: 'b', entry: 'e', mutants: [] }), m), undefined, /row R05: row or lane differs from pinned map/],
+  ['row outside pinned map', (m) => (m.rows.push({ id: 'R11', lane: 'node-test', behaviour: 'b', entry: 'e', mutants: [] }), m), undefined, /row R11: row or lane differs from pinned map/],
   ['duplicate row id', (m) => ((m.rows[1].id = 'R01'), m), undefined, /duplicate row id/],
   ['empty mutants', (m) => ((m.rows[0].mutants = []), m), undefined, /row R01: mutants must be non-empty/],
   ['duplicate mutant id', (m) => ((m.rows[1].mutants[0].id = 'R01a'), m), undefined, /duplicate mutant id/],
@@ -116,9 +133,9 @@ const RED = [
   ['killer missing name', (m) => (delete killer(m).name, m), undefined, /missing key name/],
   ['killer name must be a string', (m) => ((killer(m).name = 5), m), undefined, /killer name must be a string/],
   // HOLD a6477c2: killer file token outside --test; name only in a comment; `.test(` regex calls; template forms of both.
-  ['killer file not wired', (m) => ((killer(m).file = 'test/other.test.ts'), m), (put) => put('test/other.test.ts', "test('known name', () => {});\n"), /killer file not wired in test script: test\/other\.test\.ts/],
+  ['killer file not wired', (m) => ((killer(m).file = 'test/other.test.ts'), m), (put) => put('test/other.test.ts', "test('known name', () => {});\n"), /killer file not wired in its lane script: test\/other\.test\.ts/],
   ['killer file missing', (m) => ((killer(m).file = 'test/gone.test.ts'), m), wire(`${SCRIPT_TEST} test/gone.test.ts`), /killer file missing: test\/gone\.test\.ts/],
-  ['killer file only wired outside the --test segment', (m) => m, wire('node scripts/check-test-wiring.mjs test/k.test.ts && node --experimental-strip-types --test test/other.test.ts'), /killer file not wired in test script: test\/k\.test\.ts/],
+  ['killer file only wired outside the --test segment', (m) => m, wire('node scripts/check-test-wiring.mjs test/k.test.ts && node --experimental-strip-types --test test/other.test.ts'), /killer file not wired in its lane script: test\/k\.test\.ts/],
   ['unknown literal test name', (m) => ((killer(m).name = 'nope'), m), undefined, /unknown test name in test\/k\.test\.ts: nope/],
   ['literal test name occurs twice', (m) => ((killer(m).name = 'dup'), m), undefined, /test name occurs 2 times in test\/k\.test\.ts: dup/],
   ['literal name only in a line comment', (m) => ((killer(m).name = 'commented out'), m), (put) => put('test/k.test.ts', KTEST + "// test('commented out', () => {});\n"), /unknown test name in test\/k\.test\.ts: commented out/],
@@ -132,8 +149,8 @@ const RED = [
   ['literal in a block comment opened after code', (m) => ((killer(m).name = 'mid line block'), m), (put) => put('test/k.test.ts', KTEST + "const a = 1; /*\ntest('mid line block', () => {});\n*/\n"), /unknown test name in test\/k\.test\.ts: mid line block/],
   ['literal inside a multi-line template literal', (m) => ((killer(m).name = 'in tpl'), m), (put) => put('test/k.test.ts', KTEST + "const s = `\ntest('in tpl', () => {});\n`;\n"), /unknown test name in test\/k\.test\.ts: in tpl/],
   ['literal inside a quoted string', (m) => ((killer(m).name = 'in quote'), m), (put) => put('test/k.test.ts', KTEST + "const q = \"test('in quote', () => {});\";\n"), /unknown test name in test\/k\.test\.ts: in quote/],
-  ['killer file wired only after a || segment', (m) => m, wire('node --experimental-strip-types --test test/o.test.ts || echo test/k.test.ts'), /killer file not wired in test script: test\/k\.test\.ts/],
-  ['killer file wired only after a ; segment', (m) => m, wire('node --experimental-strip-types --test test/o.test.ts; echo test/k.test.ts'), /killer file not wired in test script: test\/k\.test\.ts/],
+  ['killer file wired only after a || segment', (m) => m, wire('node --experimental-strip-types --test test/o.test.ts || echo test/k.test.ts'), /killer file not wired in its lane script: test\/k\.test\.ts/],
+  ['killer file wired only after a ; segment', (m) => m, wire('node --experimental-strip-types --test test/o.test.ts; echo test/k.test.ts'), /killer file not wired in its lane script: test\/k\.test\.ts/],
   ['mutation: killer', (m) => ((killer(m).name = 'mutation: x'), m), undefined, /mutation: killer is not allowed/],
   ['template without placeholder', (m) => ((killer(m, 1).template = 'plain text only here'), m), undefined, /template has no \$\{/],
   ['template under 10 literal characters', (m) => ((killer(m, 1).template = 'a${b}c'), m), undefined, /template has under 10 literal characters/],
@@ -154,7 +171,31 @@ const RED = [
   ['not_proven missing reason', (m) => ((m.not_proven = [{ row: 'R03' }]), m), undefined, /not_proven: missing key reason/],
   ['not_proven unknown row', (m) => ((m.not_proven = [{ reason: 'r', row: 'R99' }]), m), undefined, /not_proven: unknown row R99/],
   ['not_proven must be an array', (m) => ((m.not_proven = 'x'), m), undefined, /not_proven must be an array/],
+  // K2b lanes: tidb-integration killers, none rows, tsc-traps killers and the pinned map.
+  ['tidb killer not in test:integration', (m) => ((row(m, 'R09').killers[0].file = 'test/types/k.ts'), m), undefined, /killer file not wired in its lane script: test\/types\/k\.ts/],
+  ['tidb killer wired only in the test script', (m) => ((row(m, 'R09').killers[0].file = 'test/o.test.ts'), m), (put) => { put('test/o.test.ts', "test('known name', () => {});\n"); put('package.json', JSON.stringify({ scripts: { ...SCRIPTS, test: `${SCRIPT_TEST} test/o.test.ts` } })); }, /killer file not wired in its lane script: test\/o\.test\.ts/],
+  ['tidb row without killers',(m) => (delete row(m, 'R09').killers, m), undefined, /row R09: missing key killers/],
+  ['tidb row with empty killers', (m) => ((row(m, 'R09').killers = []), m), undefined, /row R09: killers must be non-empty/],
+  ['tidb killer name unknown', (m) => ((row(m, 'R09').killers[0].name = 'nope'), m), undefined, /unknown test name in test\/k\.test\.ts: nope/],
+  ['tidb row with a mutant', (m) => (row(m, 'R09').mutants.push(smut('R09')), m), undefined, /row R09: mutants must be empty/],
+  ['node row with killers key', (m) => ((row(m, 'R01').killers = []), m), undefined, /row R01: unknown key killers/],
+  ['none row with a mutant', (m) => (row(m, 'R02').mutants.push(smut('R02')), m), undefined, /row R02: mutants must be empty/],
+  ['none row without not_proven', (m) => ((m.not_proven = m.not_proven.filter((np) => np.row !== 'R02')), m), undefined, /row R02: lane none needs a not_proven entry/],
+  ['tsc row without mutants', (m) => ((row(m, 'R08').mutants = []), m), undefined, /row R08: mutants must be non-empty/],
+  ['tsc killer with a name key', (m) => ((row(m, 'R08').mutants[0].killers[0].name = 'known name'), m), undefined, /row R08 mutant R08a: unknown key name/],
+  ['tsc killer outside test/types', (m) => ((row(m, 'R08').mutants[0].killers[0].file = 'test/k.test.ts'), m), (put) => put('test/types/tsconfig.json', JSON.stringify({ include: ['./k.ts', '../k.test.ts'] })), /tsc killer not in tsconfig include: test\/k\.test\.ts/],
+  ['tsc killer not in the traps tsconfig', (m) => ((row(m, 'R08').mutants[0].killers[0].file = 'test/types/extra.ts'), m), (put) => put('test/types/extra.ts', 'export {};\n'), /tsc killer not in tsconfig include: test\/types\/extra\.ts/],
+  ['typecheck:traps does not run the traps tsconfig', (m) => m, (put) => put('package.json', JSON.stringify({ scripts: { ...SCRIPTS, 'typecheck:traps': 'tsc --noEmit' } })), /row R08: typecheck:traps does not run test\/types\/tsconfig\.json/],
+  ['tsc row changed to node-test lane', (m) => ((row(m, 'R08').lane = 'node-test'), m), undefined, /row R08: row or lane differs from pinned map/],
+  ['node row with non-array mutants', (m) => ((row(m, 'R01').mutants = 'x'), m), undefined, /row R01: mutants must be an array/],
+  ['none row with string mutants', (m) => ((row(m, 'R02').mutants = 'x'), m), undefined, /row R02: mutants must be an array/],
+  ['tidb row with string mutants', (m) => ((row(m, 'R09').mutants = 'x'), m), undefined, /row R09: mutants must be an array/],
+  ['tidb row with object mutants', (m) => ((row(m, 'R09').mutants = {}), m), undefined, /row R09: mutants must be an array/],
+  ['tidb row with null mutants', (m) => ((row(m, 'R09').mutants = null), m), undefined, /row R09: mutants must be an array/],
+  ['typecheck:traps path present but tsc not run', (m) => m, (put) => put('package.json', JSON.stringify({ scripts: { ...SCRIPTS, 'typecheck:traps': 'node -e 0 && echo test/types/tsconfig.json' } })), /row R08: typecheck:traps does not run test\/types\/tsconfig\.json/],
+  ['typecheck:traps uses ||', (m) => m, (put) => put('package.json', JSON.stringify({ scripts: { ...SCRIPTS, 'typecheck:traps': 'tsc --noEmit -p test/types/tsconfig.json || true' } })), /typecheck:traps must not use \|\|/],
   ...FLAG_RED,
+  ...INTEG_FLAG_RED,
 ];
 
 for (const [name, fn, extra, re] of RED) {
