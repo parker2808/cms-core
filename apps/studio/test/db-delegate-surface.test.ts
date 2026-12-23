@@ -20,26 +20,40 @@ type Models = Record<string, Record<string, unknown>>;
 /** Every raw fake op call, in order. Cleared by each write-guard test. */
 const calls: Call[] = [];
 
-const MODELS = ['account', 'auditIp', 'auditLog', 'member', 'rateLimitBucket', 'session', 'user'];
+const MODELS = [
+  'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'member', 'project', 'rateLimitBucket', 'session', 'user',
+];
 const ALL_OPS = [
   'count', 'create', 'delete', 'deleteMany', 'findFirst', 'findMany', 'findUnique', 'update', 'updateMany', 'upsert',
 ];
 
 // Literal expectations, sorted. Not derived from the source under test.
-const DB_TOP = ['$disconnect', '$transaction', 'account', 'auditIp', 'auditLog', 'member', 'rateLimitBucket', 'session', 'user'];
-const TX_TOP = ['account', 'auditIp', 'auditLog', 'lockOwnerRows', 'member', 'rateLimitBucket', 'removeMemberRows', 'session', 'user'];
+const DB_TOP = [
+  '$disconnect', '$transaction', 'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'member', 'project',
+  'rateLimitBucket', 'session', 'user',
+];
+const TX_TOP = [
+  'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'lockOwnerRows', 'member', 'project', 'rateLimitBucket',
+  'removeMemberRows', 'session', 'user',
+];
 const DB_DELEGATES: Record<string, string[]> = {
   account: ['create', 'findFirst'],
   auditIp: ['create'],
   auditLog: ['create', 'findMany'],
+  channel: ['findMany'],
+  channelMove: ['findMany'],
   member: ['create', 'findUnique', 'update', 'updateMany'],
+  project: ['findMany', 'findUnique'],
   rateLimitBucket: ['findUnique', 'upsert'],
   session: ['create', 'delete', 'deleteMany', 'findMany', 'findUnique', 'update'],
   user: ['create', 'findUnique', 'update'],
 };
 const TX_DELEGATES: Record<string, string[]> = {
   ...DB_DELEGATES,
+  channel: ['create', 'deleteMany', 'findMany', 'updateMany'],
+  channelMove: ['create', 'findMany'],
   member: ['create', 'findMany', 'findUnique', 'update', 'updateMany'],
+  project: ['create', 'findMany', 'findUnique', 'update'],
 };
 
 function sortedKeys(value: object): string[] {
@@ -190,10 +204,16 @@ const WRITE_OPS: Array<[string, string]> = [
   ['auditIp', 'create'],
   ['rateLimitBucket', 'upsert'],
 ];
+/** Write ops that exist only on StudioTx (P1): the db surface must not list them. */
+const TX_WRITE_OPS: Array<[string, string]> = [
+  ['project', 'create'], ['project', 'update'],
+  ['channel', 'create'], ['channel', 'deleteMany'], ['channel', 'updateMany'],
+  ['channelMove', 'create'],
+];
 const NESTED = { a: 'x', rel: { deleteMany: {} } };
 
-function assertWritesReject(root: object) {
-  for (const [model, op] of WRITE_OPS) {
+function assertWritesReject(root: object, ops: Array<[string, string]>) {
+  for (const [model, op] of ops) {
     const fn = opOf(root, model, op);
     const cases: unknown[] = op === 'upsert'
       ? [{ where: {}, create: NESTED, update: {} }, { where: {}, create: {}, update: NESTED }]
@@ -209,13 +229,40 @@ function assertWritesReject(root: object) {
 test('every write op rejects a nested relation write before the raw op runs', () => {
   const { fakeClient } = makeFakeClient();
   const db = wrapPrismaClientAsStudioDb(fakeClient as never);
-  assertWritesReject(db);
+  assertWritesReject(db, WRITE_OPS);
 });
 
 test('tx write ops reject a nested relation write too', async () => {
   const { fakeClient } = makeFakeClient();
   const db = wrapPrismaClientAsStudioDb(fakeClient as never);
-  await db.$transaction(async (tx) => assertWritesReject(tx));
+  await db.$transaction(async (tx) => assertWritesReject(tx, [...WRITE_OPS, ...TX_WRITE_OPS]));
+});
+
+test('project writes pass an imageHosts array through unchanged; every other nested field still rejects', async () => {
+  const { fakeClient, txModels } = makeFakeClient();
+  const db = wrapPrismaClientAsStudioDb(fakeClient as never);
+  const imageHosts = [{ host: 'cdn.example.test' }];
+  await db.$transaction(async (tx) => {
+    const created: unknown = tx.project.create({ data: { key: 'alpha', imageHosts } } as never);
+    assertCall(created, { fake: 'tx', model: 'project', op: 'create', raw: txModels });
+    assert.deepStrictEqual((created as Call).args, { data: { key: 'alpha', imageHosts } });
+
+    const updated: unknown = tx.project.update({ where: { id: 'p1' }, data: { imageHosts: [] } } as never);
+    assertCall(updated, { fake: 'tx', model: 'project', op: 'update', raw: txModels });
+    assert.deepStrictEqual((updated as Call).args, { where: { id: 'p1' }, data: { imageHosts: [] } });
+
+    calls.length = 0;
+    assert.throws(
+      () => tx.project.update({ where: { id: 'p1' }, data: { other: [] } } as never),
+      /nested write not allowed: other$/,
+    );
+    assert.equal(calls.length, 0);
+    assert.throws(
+      () => tx.channel.create({ data: { imageHosts } } as never),
+      /nested write not allowed: imageHosts$/,
+    );
+    assert.equal(calls.length, 0, 'imageHosts is exempt on project only');
+  });
 });
 
 test('arrays, operator objects, function values and non-object data are rejected', () => {

@@ -27,6 +27,9 @@ const DELEGATE_OPS: Record<string, string[]> = {
   rateLimitBucket: ['findMany', 'deleteMany', 'findUnique', 'upsert'],
   session: ['create', 'delete', 'deleteMany', 'findMany', 'findUnique', 'update'],
   user: ['create', 'findUnique', 'update'],
+  channel: ['create', 'deleteMany', 'findMany', 'updateMany'],
+  channelMove: ['create', 'findMany'],
+  project: ['create', 'findMany', 'findUnique', 'update'],
 };
 
 /** Recording fake: findMany returns the rows given for its model, deleteMany returns the count given. */
