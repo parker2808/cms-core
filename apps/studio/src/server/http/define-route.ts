@@ -37,6 +37,15 @@ export type RouteHandlerContext<TInput extends RouteStructuredInput> = {
   request: StudioIncomingRequest;
 };
 
+/** Next 16 App Router second argument: dynamic segments arrive as a Promise. */
+export type RouteContext = {
+  params: Promise<Record<string, string>>;
+};
+
+export type RouteResolveDeps = {
+  db: StudioDb;
+};
+
 export type DefineRouteDeps = {
   db?: StudioDb;
   now?: () => Date;
@@ -49,7 +58,10 @@ export type DefineRouteConfig<TInput extends RouteStructuredInput> = {
   action: Action;
   methods: readonly ('GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE')[];
   input: z.ZodType<TInput>;
-  resolveResource: (parts: RouteResolveParts<TInput>) => Resource;
+  resolveResource: (
+    parts: RouteResolveParts<TInput>,
+    deps: RouteResolveDeps,
+  ) => Resource | Promise<Resource>;
   handler: (ctx: RouteHandlerContext<TInput>) => Promise<unknown>;
 };
 
@@ -57,9 +69,10 @@ function methodAllowsList(methods: readonly string[]): string {
   return methods.map((m) => m.toUpperCase()).join(', ');
 }
 
-function readRouteParams(request: StudioIncomingRequest): Record<string, string> {
-  const maybe = request as StudioIncomingRequest & { routeParams?: Record<string, string> };
-  const params = maybe.routeParams;
+async function readRouteParams(
+  context: RouteContext | undefined,
+): Promise<Record<string, string>> {
+  const params = await context?.params;
   if (!params || typeof params !== 'object') {
     return {};
   }
@@ -105,7 +118,10 @@ export function defineRoute<TInput extends RouteStructuredInput>(
   const studioOrigin = deps.studioOrigin ?? env.studioOrigin;
   const mapError = deps.mapHandlerError ?? mapThrownHandlerError;
 
-  async function handle(request: StudioIncomingRequest): Promise<Response> {
+  async function handle(
+    request: StudioIncomingRequest,
+    context?: RouteContext,
+  ): Promise<Response> {
     const started = Date.now();
     const logWrite = deps.logWrite ?? writeStructuredLog;
     const requestId = resolveRequestId(request);
@@ -154,7 +170,7 @@ export function defineRoute<TInput extends RouteStructuredInput>(
     try {
       const url = studioRequestUrl(request);
       const query = Object.fromEntries(url.searchParams.entries());
-      const params = readRouteParams(request);
+      const params = await readRouteParams(context);
       if (method === 'GET' || method === 'HEAD') {
         rawInput = { query, params, body: {} };
       } else {
@@ -173,15 +189,24 @@ export function defineRoute<TInput extends RouteStructuredInput>(
       return validationErrorResponse();
     }
 
-    let resource: Resource;
+    let pendingResource: Resource | Promise<Resource>;
     try {
       const resolveParts: RouteResolveParts<TInput> = {
         query: parsed.data.query,
         params: parsed.data.params,
       } as RouteResolveParts<TInput>;
-      resource = config.resolveResource(resolveParts);
+      pendingResource = config.resolveResource(resolveParts, { db });
     } catch {
+      // A synchronous throw is a bad request (422), as before.
       return studioErrorResponse('VALIDATION_ERROR', 422, { authenticated: true });
+    }
+
+    let resource: Resource;
+    try {
+      resource = await pendingResource;
+    } catch {
+      // A rejected promise (e.g. the DB) is a dependency failure (503); the handler never runs.
+      return studioErrorResponse('UNAVAILABLE', 503, { authenticated: true });
     }
 
     const denyStatus = authorizeAction(session.actor, config.action, resource);

@@ -10,7 +10,7 @@ import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
 import { CSRF_HEADER } from '../src/server/http/csrf-verify.ts';
 import { defineRoute } from '../src/server/http/define-route.ts';
 import { createAuthTestDb, studioTestEnv } from './auth-fixtures.ts';
-import { studioRouteInputSchema } from './http-test-helpers.ts';
+import { seedSession, sessionCookie, studioRouteInputSchema } from './http-test-helpers.ts';
 
 const BASE = new Date('2026-03-02T00:00:00.000Z');
 const ORIGIN = 'http://localhost:3000';
@@ -175,6 +175,167 @@ test('defineRoute rejects missing origin', async () => {
     }),
   );
   assert.equal(response.status, 403);
+});
+
+test('defineRoute P5-R1: a Next context.params promise reaches the input', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const { plain, csrf } = await seedOwnerSession(db);
+  const paramsInput = studioRouteInputSchema(
+    z.object({ ping: z.string().min(1) }).strict(),
+    z.object({}).strict(),
+    z.object({ key: z.string().min(1) }).strict(),
+  );
+  let seenKey: string | undefined;
+  const route = defineRoute(
+    {
+      action: 'settings.manage',
+      methods: ['POST'],
+      input: paramsInput,
+      resolveResource: () => ({}),
+      handler: async ({ input }) => {
+        seenKey = input.params.key;
+        return { ok: true };
+      },
+    },
+    { db, studioOrigin: ORIGIN, now: () => BASE },
+  );
+  const context = {
+    params: new Promise<Record<string, string>>((resolve) => {
+      setTimeout(() => resolve({ key: 'alpha' }), 5);
+    }),
+  };
+  const response = await route.POST!(
+    postRequest('/api/studio/_test/wrapper', { ping: 'ok' }, `${sessionCookieName()}=${plain}`, csrf),
+    context,
+  );
+  assert.equal(response.status, 200);
+  assert.equal(seenKey, 'alpha');
+});
+
+test('defineRoute P5-R2: an async resolveResource receives the route db', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const { plain, csrf } = await seedOwnerSession(db);
+  const seenDbs: unknown[] = [];
+  const route = defineRoute(
+    {
+      action: 'settings.manage',
+      methods: ['POST'],
+      input: inputSchema,
+      resolveResource: async (_parts, deps) => {
+        seenDbs.push(deps.db);
+        await Promise.resolve();
+        return {};
+      },
+      handler: async () => ({ ok: true }),
+    },
+    { db, studioOrigin: ORIGIN, now: () => BASE },
+  );
+  const response = await route.POST!(
+    postRequest('/api/studio/_test/wrapper', { ping: 'ok' }, `${sessionCookieName()}=${plain}`, csrf),
+  );
+  assert.equal(response.status, 200);
+  assert.equal(seenDbs.length, 1);
+  assert.equal(seenDbs[0], db);
+});
+
+test('defineRoute P5-R3: rejected resolver promise is 503, sync throw stays 422, handler never runs', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const { plain, csrf } = await seedOwnerSession(db);
+  const cookie = `${sessionCookieName()}=${plain}`;
+  let handled = 0;
+  const handler = async () => {
+    handled += 1;
+    return { ok: true };
+  };
+  const rejecting = defineRoute(
+    {
+      action: 'settings.manage',
+      methods: ['POST'],
+      input: inputSchema,
+      resolveResource: async () => {
+        throw new Error('db down');
+      },
+      handler,
+    },
+    { db, studioOrigin: ORIGIN, now: () => BASE },
+  );
+  const rejected = await rejecting.POST!(postRequest('/api/studio/_test/wrapper', { ping: 'ok' }, cookie, csrf));
+  assert.equal(rejected.status, 503);
+  assert.deepEqual(await rejected.json(), { error: { code: 'UNAVAILABLE' } });
+
+  const throwing = defineRoute(
+    {
+      action: 'settings.manage',
+      methods: ['POST'],
+      input: inputSchema,
+      resolveResource: () => {
+        throw new Error('bad resource');
+      },
+      handler,
+    },
+    { db, studioOrigin: ORIGIN, now: () => BASE },
+  );
+  const thrown = await throwing.POST!(postRequest('/api/studio/_test/wrapper', { ping: 'ok' }, cookie, csrf));
+  assert.equal(thrown.status, 422);
+  assert.equal(handled, 0);
+});
+
+test('defineRoute P5-R4: a denied resource runs the resolver but never the handler', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const member = await seedSession(db, BASE, 'member');
+  let resolved = 0;
+  let handled = 0;
+  const route = defineRoute(
+    {
+      action: 'settings.manage',
+      methods: ['POST'],
+      input: inputSchema,
+      resolveResource: () => {
+        resolved += 1;
+        return {};
+      },
+      handler: async () => {
+        handled += 1;
+        return { ok: true };
+      },
+    },
+    { db, studioOrigin: ORIGIN, now: () => BASE },
+  );
+  const response = await route.POST!(
+    postRequest('/api/studio/_test/wrapper', { ping: 'ok' }, sessionCookie(member.plain), member.csrf),
+  );
+  assert.equal(response.status, 403);
+  assert.equal(resolved, 1);
+  assert.equal(handled, 0);
+});
+
+test('defineRoute P5-R5: a bad CSRF token rejects before the resolver runs', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const { plain } = await seedOwnerSession(db);
+  let resolved = 0;
+  let handled = 0;
+  const route = defineRoute(
+    {
+      action: 'settings.manage',
+      methods: ['POST'],
+      input: inputSchema,
+      resolveResource: () => {
+        resolved += 1;
+        return {};
+      },
+      handler: async () => {
+        handled += 1;
+        return { ok: true };
+      },
+    },
+    { db, studioOrigin: ORIGIN, now: () => BASE },
+  );
+  const response = await route.POST!(
+    postRequest('/api/studio/_test/wrapper', { ping: 'ok' }, `${sessionCookieName()}=${plain}`, 'not-the-token'),
+  );
+  assert.equal(response.status, 403);
+  assert.equal(resolved, 0);
+  assert.equal(handled, 0);
 });
 
 void studioTestEnv;
