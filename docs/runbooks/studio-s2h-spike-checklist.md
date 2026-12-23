@@ -104,12 +104,46 @@ fallback, result (blank), date (blank), who (blank).
 
 | ID | Question | Where to check | Pass threshold | Assumption it can break | Fallback | Result | Date | Who |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| I1 | Is the header that the platform overwrites `x-vercel-forwarded-for`? | **Cannot be verified yet; needs clientIp wired into an audit writer.** `getClientIp` (`apps/studio/src/server/audit/client-ip.ts`) has no production caller, and no production `appendAuditLog` call passes `clientIp` (checked 23 Dec 2026), so no `AuditIp` row is written by any action today. Docs say `x-forwarded-for` is overwritten but do not state the guarantee for `x-vercel-forwarded-for` (see documented limits). | Once wired: from one client, send one normal and one spoofed `x-vercel-forwarded-for` request to an action that writes an audit IP row; compare the stored `ipHmac` values. Equal means the header was overwritten. No real IP is recorded. | Assumes the header is overwritten (P2-R54 says verify in S2h) | Keep the current name; if the test shows a different name, change the constant in `client-ip.ts` (code PR) | | | |
+| I1 | Is the header that the platform overwrites `x-vercel-forwarded-for`? | **Runnable now on Production by the owner (procedure below).** `getClientIp` (`apps/studio/src/server/audit/client-ip.ts`) is called by the sign-in writers, `csrf.reject` and `csrf.refresh` (S2x-B2 and B3, checked 23 Dec 2026). The name stays unverified until this row passes. Docs say `x-forwarded-for` is overwritten but do not state the guarantee for `x-vercel-forwarded-for` (see documented limits). | Outcome (a) only: the control and spoofed `csrf.refresh` rows have equal `ipHmac` values (see the procedure below). No real IP is recorded. | Assumes the header is overwritten (P2-R54 says verify in S2h) | Keep the current name; if the test shows a different name, change the constant in `client-ip.ts` (code PR) | | | |
 
-Outcomes for I1, once wired: (a) equal HMACs: overwritten; (b) different HMACs: not
-overwritten, stop and ask the owner; (c) no `AuditIp` row for the spoofed request: the
-header was appended, not overwritten, because `getClientIp` returns null for a
-comma-separated value. Outcome (c) is a third result, not a pass.
+### I1 procedure (owner, Production)
+
+Row I1 is not a throwaway-database row. Each request writes an `AuditLog` row and an
+`AuditIp` row to the database it runs against, and each refresh rotates the owner's CSRF
+token. The owner accepts those writes on Production, where `AUDIT_IP_PEPPER_CURRENT` and
+the `AUDIT_IP_PEPPER_<n>` it names are set (owner setup runbook, section 2). The deployment
+must include S2x-B1 to B3 (#104 to #106). This procedure drives only the csrf route. The
+sign-in writers also receive a request, but whether next-auth passes one on the callback
+and signout routes is not verified on a deployment, so they are not used here.
+
+1. Sign in to Production as the owner in a browser. Keep the session cookie in the browser.
+   Do not copy it anywhere.
+2. Control: from the browser console on the Production Studio page, run
+   `fetch('/api/studio/session/csrf', { method: 'POST' })`. Expect 200.
+3. Spoof: run the same call with `headers: { 'x-vercel-forwarded-for': '198.51.100.23' }`.
+   That address is in the documentation range, so no real IP is involved. Expect 200.
+4. Budget: each refresh call spends one slot of the csrf rotation limit
+   (`RATE_LIMIT_FAILURE_THRESHOLD` = 5 per member per `RATE_LIMIT_WINDOW_MS`). A call over
+   the limit returns 429 and writes no row. Make no more than these two calls in one window.
+   A GET bootstrap that issues a new cookie also spends a slot.
+5. Read the two newest `csrf.refresh` rows for the owner's `actorId` with read-only `SELECT`:
+   `AuditLog` LEFT JOIN `AuditIp` on `auditId`, so a missing `AuditIp` row shows as NULL.
+   Compare `ipHmac` only. Do not copy HMAC values, IPs or cookies into this file or a PR.
+6. If the control row has no `AuditIp` row, stop. That is not an I1 result. Check the runtime
+   logs (within the window in row V6) for `audit.ip.skipped` with code `pepper_unavailable`,
+   fix the Production pepper, and repeat from step 2.
+
+Outcomes (compare the two rows, after both calls returned 200):
+
+- (a) Both rows have an `AuditIp` row and equal `ipHmac` values: the header was overwritten. Pass.
+- (b) Both rows have an `AuditIp` row and different values: the header was not overwritten.
+  Stop and ask the owner. Stored HMACs are client-influenced until this is resolved.
+- (c) The control row has an `AuditIp` row and the spoofed row has none: the spoofed header
+  carried a comma-separated list, so the header was appended, not overwritten, and
+  `getClientIp` returned null. This is a third result, not a pass. Stop and ask the owner.
+- (d) Anything else, for example no `AuditIp` row on the control: not an I1 result. Go to step 6.
+
+Until I1 passes, treat every `AuditIp` row as untrusted.
 
 ## Owner steps
 

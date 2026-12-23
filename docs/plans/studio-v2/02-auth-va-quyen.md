@@ -510,8 +510,8 @@ Numbering continues after ADR-09 of Part 1.
 - **S2f1 / P1-a and P1-b:** Owner reset demotions use the same pessimistic owner roster lock as
   `disableMember`, with TiDB integration proofs for post-mutation rollback and owner-reset versus
   disable races.
-- **S2f1 / AuditIp header (P2-R54):** `getClientIp` uses injectable `VERCEL_TRUSTED_CLIENT_IP_HEADER`
-  (`x-vercel-forwarded-for` placeholder); verify the Vercel-overwritten header name in spike S2h.
+- **S2f1 / AuditIp header (P2-R54):** `getClientIp` reads the exported constant `VERCEL_TRUSTED_CLIENT_IP_HEADER` (`x-vercel-forwarded-for`,
+  not an env var); verify the Vercel-overwritten header name in spike S2h (row I1, checklist procedure).
   Never use `x-forwarded-for` as trusted input.
 - **S2f1 / proposed ops defaults (P2.9 pending):** `RateLimitBucket` threshold 5 failures per 15
   minutes (in-memory below threshold); `AuditIp` retention 90 days with batches of 500. Measure in ops.
@@ -527,7 +527,9 @@ Numbering continues after ADR-09 of Part 1.
   cookie via GET bootstrap (or POST refresh). `POST .../csrf` rotates once on desync (section 7).
   S2f2b ships `CsrfProvider` auto-retry once.
 - **S2f2b H2a / CSRF rotation limit (deviation, section 7):** rotation (`POST` refresh and `GET` first issue) is limited to 5 per member per instance per fixed 15-minute window (key: HMAC of `csrf.refresh:` + memberId). Over the limit: 429 `RATE_LIMITED`, no rotation, cookie or audit row. Limiter error: 503. This is not a global limit. The `csrf.refresh` audit row (section 8) follows in H2b.
-- **S2f2b H2b / `csrf.refresh` audit (deviation, section 8):** section 8 does not list `csrf.refresh`; this note records it. Each successful rotation (POST refresh and GET issue) writes one row in the same transaction as the rotation (P2-R48): `actorId`, `actorLogin`, `targetType: session`, `targetId: sessionId`, `outcome: ok`, no meta, no token or hash. Audit or rotation failure: 503, no cookie, no rotation. Not covered: the first bootstrap after each sign-in spends a slot; a failed upsert, rotation or audit also spends a slot; the cross-instance bound is up to about 5N per window. `csrf.refresh` records no request id or audit IP hash.
+- **S2f2b H2b / `csrf.refresh` audit (deviation, section 8):** section 8 does not list `csrf.refresh`; this note records it. Each successful rotation (POST refresh and GET issue) writes one row in the same transaction as the rotation (P2-R48): `actorId`, `actorLogin`, `targetType: session`, `targetId: sessionId`, `outcome: ok`, no meta, no token or hash in the `AuditLog` row. Audit or rotation failure: 503, no cookie, no rotation. Not covered: the first bootstrap after each sign-in spends a slot; a failed upsert, rotation or audit also spends a slot; the cross-instance bound is up to about 5N per window. `csrf.refresh` records no request id. Since S2x-B3 it also writes an `AuditIp` row (IP HMAC) in the same transaction when a trusted IP and the pepper are present; with no pepper only the `AuditLog` row is written (S2x-B1). An `AuditIp` write failure gives 503 like any audit failure.
+- **S2x-B1 / audit IP fail-soft (P2-R48, P2-R51 to R58 implementation):** when the pepper is missing or invalid, `appendAuditLog` writes the `AuditLog` row, skips `AuditIp`, and logs one `audit.ip.skipped` warning (`code: pepper_unavailable`). The IP and the error text are never logged. The spec is silent on a missing pepper: P2-R48 covers audit write failure only. The choice is **pending owner confirmation**. A database failure on the `AuditIp` write still throws.
+- **S2x-B2 and B3 / member writers unwired:** `setMemberStatus` and `disableMember` (`member-status-service.ts`) and `removeMember` (`member-removal-service.ts`) have no production caller, so no `clientIp` reaches them and they write no `AuditIp` row. Their exports in `auth/index.ts` are used by tests only. Wire `clientIp` together with their routes.
 - **S2f2a / env owner (P2-R12):** `removeMember` may remove the env-owner member only when another
   active owner remains; sign-in with `STUDIO_OWNER_GITHUB_ID` recreates active owner via existing
   sign-in policy.
