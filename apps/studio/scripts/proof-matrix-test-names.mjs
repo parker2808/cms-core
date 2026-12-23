@@ -1,16 +1,15 @@
-// Counts the test names a studio test file declares with `test` from node:test.
-// Uses the TypeScript compiler AST, so comments, strings, template text and
-// regexes never count. Anything unclear is ignored (not counted) or an error.
+// Counts the test names a studio test file declares with `test` from node:test. Uses the TypeScript
+// compiler AST: comments, strings, template text and regexes never count; unclear input is ignored or an error.
 import ts from 'typescript';
 
 const K = ts.SyntaxKind;
 const DECL_KINDS = new Set([
-  K.VariableDeclaration, K.Parameter, K.FunctionDeclaration, K.FunctionExpression,
-  K.ClassDeclaration, K.ClassExpression, K.BindingElement, K.ImportClause,
-  K.ImportSpecifier, K.NamespaceImport, K.ImportEqualsDeclaration, K.EnumDeclaration,
-  K.ModuleDeclaration, K.TypeAliasDeclaration, K.InterfaceDeclaration,
+  K.VariableDeclaration, K.Parameter, K.FunctionDeclaration, K.FunctionExpression, K.ClassDeclaration,
+  K.ClassExpression, K.BindingElement, K.ImportClause, K.ImportSpecifier, K.NamespaceImport,
+  K.ImportEqualsDeclaration, K.EnumDeclaration, K.ModuleDeclaration, K.TypeAliasDeclaration, K.InterfaceDeclaration,
 ]);
 
+const bare = (n) => (n && (ts.isParenthesizedExpression(n) || ts.isNonNullExpression(n) || ts.isAsExpression(n) || ts.isSatisfiesExpression(n)) ? bare(n.expression) : n);
 const isTest = (n) => n?.kind === K.Identifier && n.text === 'test';
 const isTestCall = (n) => n?.kind === K.CallExpression && isTest(n.expression);
 const isConst = (s) => s.kind === K.VariableStatement && (s.declarationList.flags & ts.NodeFlags.Const) !== 0;
@@ -32,7 +31,8 @@ function allowedImport(decl) {
 
 // Loop body: only const, nested for...of or test statements; no for await, no [].
 function loopOk(f) {
-  const empty = f.expression.kind === K.ArrayLiteralExpression && f.expression.elements.length === 0;
+  const e = bare(f.expression);
+  const empty = e.kind === K.ArrayLiteralExpression && e.elements.length === 0;
   const body = f.statement;
   return !f.awaitModifier && !empty && (body.kind === K.ForOfStatement ||
     (body.kind === K.Block && body.statements.every((s) => isConst(s) || s.kind === K.ForOfStatement || isTestStatement(s))));
@@ -55,19 +55,22 @@ function timeoutOnly(o) {
   return (p.kind === K.PropertyAssignment || p.kind === K.ShorthandPropertyAssignment) && p.name.text === 'timeout';
 }
 
-// Unconditional .skip( or .todo( on the first parameter excludes the test. A skip under if,
-// a loop, switch, a ternary or a logical expression still counts. Walks bare blocks, try and
-// finally (not catch); a concise arrow body is itself the expression.
+// Unconditional .skip( or .todo( on the first parameter excludes the test; under if, a loop,
+// a ternary or a logical expression it still counts. Walks bare blocks, try and finally (not
+// catch). Wrappers, void, await, comma operands and t['skip'] count as the same call.
 function callbackOk(fn) {
   const first = fn.parameters[0]?.name;
   if (first?.kind !== K.Identifier) return true;
-  const skip =(n) => {
-    const e0 = n.kind === K.ExpressionStatement || n.kind === K.ReturnStatement ? n.expression : n;
-    const e = e0?.kind === K.AwaitExpression ? e0.expression : e0;
-    const callee = e?.kind === K.CallExpression ? e.expression : undefined;
-    return callee?.kind === K.PropertyAccessExpression && ['skip', 'todo'].includes(callee.name.text) && isNamed(callee.expression, first.text);
+  const skip = (x) => {
+    const e = bare(x);
+    if (e?.kind === K.AwaitExpression || e?.kind === K.VoidExpression) return skip(e.expression);
+    if (e?.kind === K.BinaryExpression && e.operatorToken.kind === K.CommaToken) return skip(e.left) || skip(e.right);
+    const c = e?.kind === K.CallExpression ? bare(e.expression) : undefined;
+    const name = c?.kind === K.PropertyAccessExpression ? c.name.text
+      : c?.kind === K.ElementAccessExpression && ts.isStringLiteralLike(c.argumentExpression) ? c.argumentExpression.text : undefined;
+    return ['skip', 'todo'].includes(name) && isNamed(bare(c.expression), first.text);
   };
-  const reaches = (stmts) => stmts.some((s) => skip(s) ||
+  const reaches = (stmts) => stmts.some((s) => skip(s.kind === K.ExpressionStatement || s.kind === K.ReturnStatement ? s.expression : s) ||
     (s.kind === K.Block && reaches(s.statements)) ||
     (s.kind === K.TryStatement && (reaches(s.tryBlock.statements) || (s.finallyBlock !== undefined && reaches(s.finallyBlock.statements)))));
   return fn.body.kind === K.Block ? !reaches(fn.body.statements) : !skip(fn.body);
@@ -92,9 +95,7 @@ export function testNames(file, text) {
   const out = { error: null, literals: [], templates: [] };
   if (!/\.(ts|mjs)$/.test(file)) return { ...out, error: `${file}: unsupported extension` };
   const t = ts.transpileModule(text, { fileName: file, reportDiagnostics: true });
-  if (t.diagnostics?.length) {
-    return { ...out, error: `${file}: ${ts.flattenDiagnosticMessageText(t.diagnostics[0].messageText, '\n')}` };
-  }
+  if (t.diagnostics?.length) return { ...out, error: `${file}: ${ts.flattenDiagnosticMessageText(t.diagnostics[0].messageText, '\n')}` };
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   let imported = false;
   let error = null;
@@ -117,7 +118,7 @@ export function testNames(file, text) {
     const args = call.arguments;
     if (args.length < 2 || args.length > 3) continue;
     const fn = args[args.length - 1];
-    if (fn.kind !== K.ArrowFunction && fn.kind !== K.FunctionExpression) continue;
+    if ((fn.kind !== K.ArrowFunction && fn.kind !== K.FunctionExpression) || fn.asteriskToken) continue;
     if (args.length === 3 && !timeoutOnly(args[1])) continue;
     if (!callbackOk(fn)) continue;
     const name = nameOf(args[0], stmt, sf);
