@@ -47,3 +47,21 @@ export function loginStateFromQuery(query: { error?: unknown; reason?: unknown }
   if (query.reason === 'expired') return 'expired';
   return 'idle';
 }
+
+export type LoginPageDecision =
+  | { kind: 'redirect'; to: string }
+  | { kind: 'render'; state: LoginUrlState; callbackUrl: string };
+
+/**
+ * Login page decision. `returnTo` is the only return parameter. A signed-in visitor goes to the safe
+ * path; anyone else gets the derived state and the safe path, never the raw query values.
+ * Lives here, not in a 'use client' module, so the server page can call it.
+ */
+export function decideLoginPage(input: {
+  query: { error?: unknown; reason?: unknown; returnTo?: unknown; [name: string]: unknown };
+  signedIn: boolean;
+}): LoginPageDecision {
+  const callbackUrl = safeReturnPath(input.query.returnTo);
+  if (input.signedIn) return { kind: 'redirect', to: callbackUrl };
+  return { kind: 'render', state: loginStateFromQuery(input.query), callbackUrl };
+}
