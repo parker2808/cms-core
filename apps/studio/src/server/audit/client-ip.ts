@@ -1,5 +1,3 @@
-import type { NextRequest } from 'next/server';
-
 /**
  * Trusted platform header for client IP (P2-R54). Verify the name in spike S2h.
  * Do not use x-forwarded-for or other client-controlled values.
@@ -24,7 +22,7 @@ export function isVercelRuntime(env: ClientIpEnv = { vercel: process.env.VERCEL 
  * Null locally and in tests (P2-R54).
  */
 export function getClientIp(
-  request: NextRequest | undefined,
+  request: Pick<Request, 'headers'> | undefined,
   env: ClientIpEnv = { vercel: process.env.VERCEL },
 ): string | null {
   if (!isVercelRuntime(env)) {

@@ -32,8 +32,8 @@ Rules for this file:
 | `STUDIO_ORIGIN` | Production | no | `auth-env.ts`, passed to the write-origin check (`origin-check.ts`) | One origin, no path. Write requests need an `Origin` equal to it, and fail closed when it is unset (P2-R39). |
 | `STUDIO_OWNER_GITHUB_ID` | Production | no | `auth-env.ts` → `sign-in-policy.ts` | Digits only. Any other value is read as unset with no error, so no owner is bootstrapped. |
 | `STUDIO_OWNER_RESET` | Production, temporary | no | `auth-env.ts` | Only the exact value `1` counts. Set it for one owner sign-in, then remove it (section 6). Setting and removing each need a redeploy. Left set, it runs the reset on every owner sign-in. |
-| `AUDIT_IP_PEPPER_CURRENT` | Production | no | `audit-pepper.ts` | Positive integer that names the `AUDIT_IP_PEPPER_<n>` in use. If it or that version is missing, audit config throws. |
-| `AUDIT_IP_PEPPER_<n>` | Production | yes | `audit-pepper.ts` | Hex, even length, at least 32 bytes (64 hex characters). Keep older versions while rotating. |
+| `AUDIT_IP_PEPPER_CURRENT` | Production | no | `audit-pepper.ts` | Positive integer that names the `AUDIT_IP_PEPPER_<n>` in use. If it or that version is missing or invalid, the `AuditLog` row is still written, `AuditIp` is skipped, and one `audit.ip.skipped` warning is logged (spec silent; fail-soft choice pending owner confirmation). |
+| `AUDIT_IP_PEPPER_<n>` | Production | yes | `audit-pepper.ts` | Hex, even length, at least 32 bytes (64 hex characters). Keep older versions while rotating. An invalid older `AUDIT_IP_PEPPER_<n>` also makes every `AuditIp` write be skipped (the loader decodes all versions in one pass), even when `AUDIT_IP_PEPPER_CURRENT` is valid; the `AuditLog` row is still written and one `audit.ip.skipped` warning is logged. |
 | `CRON_SECRET` | Production | yes | `cron-auth.ts` | At least 16 characters after trimming. Shorter values fail closed (401). |
 
 Names in the specs that nothing on `main` reads yet:
@@ -146,6 +146,6 @@ This section adds:
 - Vercel cron schedule and `vercel.json`: S9. The daily housekeeping route exists (`apps/studio/app/api/cron/housekeeping/route.ts`), but nothing calls it.
 - Six-hour health workflow (P10-R22): S9.
 - `WEBHOOK_KEY_<n>` and `WEBHOOK_KEY_CURRENT`: Part 9, S9.
-- Client IP header check (P2-R54, checklist row I1): `getClientIp` has no production caller, so no `AuditIp` row is written yet.
+- Client IP header check (P2-R54, checklist row I1): the header name is unverified until the owner runs row I1 on Production (checklist, I1 procedure). Production callers now pass the client IP for sign-in events, `csrf.reject` and `csrf.refresh` (S2x-B2 and B3). `AuditIp` rows are written only when the Production pepper is valid; treat them as untrusted until I1 passes. The member status and removal writers have no production caller, so they write no `AuditIp` row and stay unwired.
 - Preview sign-in-off check (P10-T1, P2-T9): not in code. See section 2.
 - Serverless HTTP database adapter: deferred by the S2h design. The TCP adapter stays.

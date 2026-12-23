@@ -1,4 +1,5 @@
 import { appendAuditLog } from '../audit/audit-repository.ts';
+import { getClientIp } from '../audit/client-ip.ts';
 import { readStudioAuthEnv } from '../auth/auth-env.ts';
 import { rotateCsrfForSession } from '../auth/csrf-session-service.ts';
 import { verifyCsrfTokenAgainstHash } from '../auth/csrf-token.ts';
@@ -94,6 +95,7 @@ export async function buildCsrfIssueResponse(
         actorLogin: session.login,
         targetType: 'session',
         targetId: session.sessionId,
+        clientIp: getClientIp(request),
       });
       return rotated;
     });

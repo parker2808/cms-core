@@ -1,4 +1,5 @@
 import type { StudioDb, StudioTx } from '../db/index.ts';
+import { writeStructuredLog } from '../structured-log.ts';
 import { validateAuditMeta } from './audit-action-meta.ts';
 import {
   type AuditIpPepperConfig,
@@ -84,13 +85,22 @@ export async function appendAuditLog(
 
   const normalized = input.clientIp ? normalizeIpForAudit(input.clientIp) : null;
   if (normalized) {
-    const config = input.pepperConfig ?? loadAuditIpPepperConfig(env);
-    const { ipHmac, keyVer } = hmacIpNormalized(normalized, config);
+    let hmac: { ipHmac: string; keyVer: number };
+    try {
+      const config = input.pepperConfig ?? loadAuditIpPepperConfig(env);
+      hmac = hmacIpNormalized(normalized, config);
+    } catch {
+      // Spec silent (design choice): missing or invalid pepper skips AuditIp only.
+      // The AuditLog row above is kept. The IP and the error message are never logged.
+      writeStructuredLog({ level: 'warn', event: 'audit.ip.skipped', code: 'pepper_unavailable' });
+      return created;
+    }
+    // A database failure here is not caught (P2-R48).
     await client.auditIp.create({
       data: {
         auditId: created.id,
-        ipHmac,
-        keyVer,
+        ipHmac: hmac.ipHmac,
+        keyVer: hmac.keyVer,
         at: input.at ?? new Date(),
       },
     });
