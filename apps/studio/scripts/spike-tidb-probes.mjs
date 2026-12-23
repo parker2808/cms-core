@@ -73,6 +73,15 @@ export async function errorCode(fn) {
   }
 }
 
+/** Parses stored JSON text; a parse failure leaves as a code-only ProbeError, never the parser message. */
+function parsesToPayload(text, payload) {
+  try {
+    return JSON.parse(text).p === payload;
+  } catch {
+    throw new ProbeError('JSON_PARSE');
+  }
+}
+
 /** T6 / T7: store a JSON value of about `bytes` payload bytes and read the stored value back. */
 export async function jsonRoundTrip(conn, bytes) {
   const table = `spike_json_${suffix()}`;
@@ -91,7 +100,7 @@ export async function jsonRoundTrip(conn, bytes) {
       requestedBytes: bytes,
       inputBytes: Buffer.byteLength(doc, 'utf8'),
       storedBytes: typeof back === 'string' ? Buffer.byteLength(back, 'utf8') : 0,
-      equal: typeof back === 'string' && JSON.parse(back).p === payload,
+      equal: typeof back === 'string' && parsesToPayload(back, payload),
     };
   } finally {
     await staged('CLEANUP', () => conn.query(`DROP TABLE IF EXISTS ${table}`));
@@ -159,8 +168,11 @@ export async function orphanChildInsert(conn) {
       conn.query(`INSERT INTO ${child} (id, parent_id) VALUES (1, 999)`),
     );
   } finally {
-    await staged('CLEANUP', () => conn.query(`DROP TABLE IF EXISTS ${child}`));
-    await staged('CLEANUP', () => conn.query(`DROP TABLE IF EXISTS ${parent}`));
+    try {
+      await staged('CLEANUP', () => conn.query(`DROP TABLE IF EXISTS ${child}`));
+    } finally {
+      await staged('CLEANUP', () => conn.query(`DROP TABLE IF EXISTS ${parent}`));
+    }
   }
 }
 
@@ -179,6 +191,8 @@ export async function commitAndRollback(conn, observer) {
     await staged('TXN', () => conn.beginTransaction());
     await staged('INSERT', () => conn.query(`INSERT INTO ${table} (id) VALUES (2)`));
     await staged('TXN', () => conn.rollback());
+    // Without a rollback, this commit would persist row 2 and the count would be 2.
+    await staged('TXN', () => conn.commit());
     const afterRollback = await countRows(observer, table);
     return { afterCommit, afterRollback };
   } finally {
