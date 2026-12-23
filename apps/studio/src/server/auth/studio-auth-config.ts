@@ -8,6 +8,7 @@ import { appendAuditLog } from '../audit/audit-repository.ts';
 import { getClientIp } from '../audit/client-ip.ts';
 import { maybeAppendLoginDenied } from '../audit/login-denied.ts';
 import { getAuditIpRetentionDb } from '../db/index.ts';
+import { writeStructuredLog } from '../structured-log.ts';
 import type { AuthDb } from './auth-db.ts';
 import {
   sessionCookieName,
@@ -157,11 +158,18 @@ export function buildStudioAuthConfig(
         }
         await cleanupExpiredSessions(db, now(), 100);
         try {
-          // P2-R57: one bounded AuditIp retention batch per sign-in. Best effort: a failure here
-          // must never fail or noticeably delay sign-in, so the error is swallowed.
+          // P2-R57: one bounded AuditIp retention batch per sign-in. Best effort: errors are
+          // swallowed so they cannot fail sign-in. The await still adds the batch's DB time to
+          // sign-in latency (the batch is capped at AUDIT_IP_DELETE_BATCH_MAX rows); a slow DB
+          // call is not bounded by this try/catch.
           await deleteExpiredAuditIpRows(getAuditIpRetentionDb(db), now());
         } catch {
-          // Ignored on purpose; the next sign-in retries.
+          // Fixed code only: no error text and no IP. The next sign-in retries.
+          writeStructuredLog({
+            level: 'warn',
+            event: 'audit.ip.retention_failed',
+            code: 'retention_failed',
+          });
         }
       },
       async signOut(message) {

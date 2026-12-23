@@ -574,8 +574,113 @@ test('B2-8 R57: expired AuditIp batch is deleted at sign-in; a rejecting delete 
   await events.signIn({ user: { id: 'u-b2-8a' }, account: { providerAccountId: '4008' } });
   assert.deepEqual(calls, ['findMany', 'deleteMany']);
   deleteRejects = true;
-  await assert.doesNotReject(
-    events.signIn({ user: { id: 'u-b2-8b' }, account: { providerAccountId: '4009' } }),
-  );
+  const capture = createOutputCapture();
+  capture.install();
+  try {
+    await assert.doesNotReject(
+      events.signIn({ user: { id: 'u-b2-8b' }, account: { providerAccountId: '4009' } }),
+    );
+  } finally {
+    capture.restore();
+  }
   assert.equal(base.__audits.filter((row) => row.action === 'auth.login.ok').length, 2);
+  // One fixed warning per failed batch: no error text ("delete failed") and no IP.
+  const warnings = retentionWarnings(capture);
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0]!.lvl, 'warn');
+  assert.equal(warnings[0]!.code, 'retention_failed');
+  assert.ok(!capture.blob().includes('delete failed'));
 });
+
+test('B2-9 auditIp.create failure does not block login.ok or logout (P2-R48: events catch it)', async (t) => {
+  await withB2Env({}, async () => {
+    const db = createAuthTestDb(B2_NOW);
+    t.mock.method(db.auditIp, 'create', async () => {
+      throw new Error('auditIp write failed');
+    });
+    const config = buildStudioAuthConfig(studioTestEnv(), db, b2Request(B2_DOC_HEADERS), B2_NOW);
+    const events = config.events as unknown as SignInEvents;
+    const capture = createOutputCapture();
+    capture.install();
+    try {
+      await assert.doesNotReject(
+        events.signIn({ user: { id: 'u-b2-9' }, account: { providerAccountId: '4011' } }),
+      );
+      await assert.doesNotReject(events.signOut({ session: { userId: 'u-b2-9' } }));
+    } finally {
+      capture.restore();
+    }
+    // Current behaviour: no transaction wraps these writes, so the AuditLog rows stay; no AuditIp row.
+    assert.deepEqual(
+      db.__audits.map((row) => row.action),
+      ['auth.login.ok', 'auth.logout'],
+    );
+    assert.deepEqual(db.__auditIpRows, []);
+    assert.equal(capture.blob().split('audit-append-failed').length - 1, 2);
+  });
+});
+
+test('B2-10 owner reset: auditIp.create failure rolls back the reset and denies sign-in (P2-R48)', async () => {
+  await withB2Env({}, async () => {
+    const db = createAuthTestDb(B2_NOW);
+    await db.member.create({
+      data: {
+        githubId: '4020',
+        login: 'other-owner',
+        role: 'owner',
+        status: 'active',
+        lastLoginAt: B2_NOW(),
+      },
+    });
+    // The fixture's tx.auditIp is a separate handle from db.auditIp, so fail it inside the transaction.
+    const realTransaction = db.$transaction.bind(db) as unknown as (
+      fn: (tx: Record<string, unknown>) => Promise<unknown>,
+      options?: unknown,
+    ) => Promise<unknown>;
+    (db as unknown as Record<string, unknown>).$transaction = (
+      fn: (tx: Record<string, unknown>) => Promise<unknown>,
+      options?: unknown,
+    ) =>
+      realTransaction(
+        (tx) =>
+          fn({
+            ...tx,
+            auditIp: {
+              create: async () => {
+                throw new Error('auditIp write failed');
+              },
+            },
+          }),
+        options,
+      );
+    const signInAs = (ownerReset: boolean) =>
+      (
+        buildStudioAuthConfig(
+          studioTestEnv({ ownerGithubId: '4021', ownerReset }),
+          db,
+          b2Request(B2_DOC_HEADERS),
+          B2_NOW,
+        ).callbacks as unknown as SignInCallbacks
+      ).signIn({ account: { providerAccountId: '4021' }, profile: { id: 4021, login: 'owner' } });
+
+    assert.equal(await signInAs(true), false);
+    // Rolled back: no reset row, the other owner stays active, and the owner row was not created.
+    assert.equal(db.__audits.filter((row) => row.action === 'member.owner.reset').length, 0);
+    assert.equal((await db.member.findUnique({ where: { githubId: '4020' } }))?.status, 'active');
+    assert.equal(await db.member.findUnique({ where: { githubId: '4021' } }), null);
+
+    // Unsetting STUDIO_OWNER_RESET: the reset path is skipped, so the failing write is never reached.
+    assert.equal(await signInAs(false), true);
+    assert.equal((await db.member.findUnique({ where: { githubId: '4021' } }))?.role, 'owner');
+    assert.equal((await db.member.findUnique({ where: { githubId: '4020' } }))?.status, 'active');
+  });
+});
+
+function retentionWarnings(capture: OutputCapture): Array<Record<string, unknown>> {
+  const streams = (JSON.parse(capture.blob()) as { streams: string[] }).streams;
+  return streams
+    .join('')
+    .split('\n')
+    .filter((line) => line.includes('audit.ip.retention_failed'))
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+}
