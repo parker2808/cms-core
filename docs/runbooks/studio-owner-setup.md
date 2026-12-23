@@ -89,23 +89,42 @@ Open `<STUDIO_ORIGIN>/api/health`. No login is needed. Source: `apps/studio/src/
 
 ## 7. P3009 recovery (failed or half-applied migration)
 
-Owner only. Agents never connect. Source: 10 §3. The Prisma commands were checked with `prisma migrate resolve --help` on the 7.10.1 CLI in this repo. Prisma's failed-migration guidance, read 23 Dec 2026: https://www.prisma.io/docs/orm/prisma-migrate/workflows/patching-and-hotfixing
+Owner only. Agents never connect. Sources: 10 §3; Prisma's failed-migration guide, read 23 Dec 2026 (https://www.prisma.io/docs/orm/prisma-migrate/workflows/patching-and-hotfixing); Prisma CLI reference for `migrate resolve` (https://www.prisma.io/docs/orm/reference/prisma-cli-reference). What goes beyond 10 §3 is listed after the steps.
 
-1. Stop. Do not redeploy the same commit. Do not push or merge anything to `main` until the failed row is resolved. Each push to `main` is a Production build that runs `prisma migrate deploy` (section 4), and a failed row blocks that command. Prisma's guide says further `migrate deploy` runs are blocked until the failed migration is recovered.
-2. Read the failed row, read-only: `SELECT * FROM _prisma_migrations WHERE finished_at IS NULL;`. The columns `migration_name`, `finished_at` and `rolled_back_at` are the ones `apps/studio/src/server/db/health-probe.ts` reads. Note the migration name, its logs and its checksum.
-3. Do not delete that row as the first step.
-4. Compare the live schema with the SQL of the failed migration, read-only, then pick one choice:
-   - (a) Every statement of the migration is in the schema: use `--applied` (step 5). Prisma adds the row to the history without running the SQL.
-   - (b) Only some statements are in the schema: finish the missing statements by hand first, after an export, then use (a). If you do not finish them, do not use `--applied`.
-   - (c) Partial objects are in the schema and will not be finished: use `--rolled-back` only after those partial objects are removed, so the same SQL can run again. Removing them is a manual DDL change that 10 §3 does not allow. Treat it as an owner decision and record it before you act.
-5. Run the `resolve` flag that matches your choice, from the repo root, with `DATABASE_URL` set in your shell only, before any follow-up migration:
+1. Stop. Do not redeploy the same commit. Do not push or merge anything to `main` while a failed row is open. Each push to `main` is a Production build that runs `prisma migrate deploy` (section 4). Prisma's guide says further `migrate deploy` runs are impossible until the failed migration is recovered.
+2. Read the open rows, read-only:
+
+   ```sql
+   SELECT * FROM _prisma_migrations WHERE finished_at IS NULL AND rolled_back_at IS NULL;
+   ```
+
+   Note each `migration_name`, its logs and its checksum. `apps/studio/src/server/db/health-probe.ts` filters on the same two columns.
+3. Export before any choice. Before a manual schema statement and before any `resolve` flag, take a full logical dump (10 §7: `mysqldump` or Dumpling from the Mac, with a read-only user) and confirm the file exists and is not empty. The Studio paged export is not enough on its own: 10 §7 says it leaves out tokens, secrets, sessions and hashed IPs. Never delete the failed row at any step.
+4. Compare the live schema with the failed `migration.sql`, read-only, and pick one case. Do not use `--applied` unless every statement is in the schema.
+   - **Case A: every statement is in the schema.** Go to step 5 with `--applied`.
+   - **Case B: no statement is in the schema.** Run no manual DDL. Go to step 5 with `--rolled-back`, then step 6.
+   - **Case C: some statements are in the schema.** Preferred: after the export, run the missing statements by hand (for example with `prisma db execute`, as 10 §3 does for contract SQL), each exactly as written in the failed `migration.sql`. Then go to step 5 with `--applied`. Alternative, an owner decision not in 10 §3: after the export, and after you have checked that the partial objects hold no data you need, remove those objects. Then go to step 5 with `--rolled-back`, then step 6.
+5. Run one `resolve` flag, from the repo root, with `DATABASE_URL` set in your shell only. `migrate resolve` works only on a failed migration, and one of the two flags is required:
    - `pnpm exec prisma migrate resolve --applied <migration_name>`
    - `pnpm exec prisma migrate resolve --rolled-back <migration_name>`
-6. Fix forward: after the row is resolved, add a new expand migration under `prisma/migrations` and ship it through the normal PR gate (P10-R3). The next Production build of `main` applies it with `prisma migrate deploy`. The follow-up migration cannot apply while the failed row is still open.
-7. TiDB cannot roll back DDL. Do not undo a table change by hand, except the owner-decided case in choice (c).
-8. Check `/api/health` (section 5).
+6. After `--rolled-back`: fix the cause before any re-run. The failed `migration.sql` stays in `prisma/migrations`. It is pending again, so the next `migrate deploy` (a redeploy, or the next push to `main`) runs it again. Prisma's guide does not state the order against newer migrations, but it says further deploys are impossible until the failed migration is recovered, so newer migrations wait for it. A new follow-up migration cannot repair a migration that fails on re-run: if the same SQL fails again, the deploy stops and no follow-up migration applies.
+   - Cause outside the SQL (connection, timeout, a platform limit): fix that, then redeploy and check `/api/health` (section 5).
+   - Cause in the SQL: confirm that the schema is back to its state before the migration (Case B, or the Case C alternative after removal) and that the same SQL did not succeed in any other database (Preview, dev or test). If it succeeded anywhere else, stop and decide with the owner. Correct the failed `migration.sql` through a normal PR under the gates and approvals of COMMON_RULES §3. Editing a failed migration is an owner decision (see below). The merge's Production build then runs `migrate deploy` and applies it.
+7. After `--applied`: fix forward. Prisma then treats the migration as applied. If the schema still needs a change, add a new expand migration under `prisma/migrations` through the normal PR gate (COMMON_RULES §3). The next Production build of `main` applies it. It cannot apply while a failed row is open.
+8. TiDB cannot roll back DDL. Do not undo a table change by hand, except the owner decision in step 4, Case C alternative.
+9. Check `/api/health` (section 5).
 
-10 §3 reads "resolve" and "fix forward" as alternatives, and it names only the schema-matches case. This section follows Prisma's order: resolve first, because a failed row blocks `migrate deploy`, and then fix forward. Choice (c) is not in 10 §3, so it stays an owner decision.
+What goes beyond 10 §3. 10 §3 says the owner runs the P3009 steps; the owner does not delete the failed row as the first step; fix forward with a new expand migration, or run `prisma migrate resolve` only after the owner has confirmed the schema matches the recorded migration; do not roll back DDL on TiDB. 10 §3 (P10-R4) says contract SQL in `prisma/manual/` is applied with `prisma db execute`, then `prisma migrate resolve --applied`, after an export. 10 §3 does not mention `--rolled-back`.
+
+This section adds:
+
+- The `--rolled-back` path: Case B, the Case C alternative, the fix-the-cause rule and the re-run rule in step 6.
+- An export before any choice, including `resolve`. 10 §3 requires an export for contract SQL only.
+- No push or merge to `main` while a failed row is open, and no deletion of the failed row at any step.
+- Editing a failed `migration.sql` is an owner decision. Prisma's guide allows it (for example `CREATE TABLE ... IF NOT EXISTS` to skip completed steps, with the change copied back to source control). 10 §3 does not cover it.
+- The Case C alternative, removing partial objects, is an owner decision. 10 §3 does not cover it.
+- The query adds `rolled_back_at IS NULL`.
+- Prisma's guide does not state the order of a rolled-back migration against newer ones. Step 6 follows from its statement that further deploys are impossible until recovery.
 
 ## 8. Rollback
 
