@@ -2,8 +2,16 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 
+import type { AuthenticatedActor } from '../src/server/auth/policy.ts';
 import { createDb } from '../src/server/db/index.ts';
+import type { StudioDb, StudioTx } from '../src/server/db/studio-db-types.ts';
 import { mapThrownHandlerError } from '../src/server/http/api-response.ts';
+import { addChannel } from '../src/server/projects/channel-crud.ts';
+import { moveChannel } from '../src/server/projects/channel-pointer.ts';
+import { createProject, type ServiceCtx } from '../src/server/projects/create-project.ts';
+import type { ReleasePort } from '../src/server/projects/project-resource.ts';
+import { StudioHandlerError } from '../src/server/projects/service-error.ts';
+import { archiveProject } from '../src/server/projects/update-project.ts';
 import type { IntegrationPrismaClient } from './studio-integration-db-access.ts';
 import { integrationPrisma } from './studio-integration-prisma.ts';
 
@@ -172,3 +180,358 @@ test(
     }
   },
 );
+
+// ---------------------------------------------------------------------------------------------
+// S3 T2: the real services on the real wrapped db. Interleavings are forced with barriers:
+// a hook pauses the first transaction after its lockProject call (lock held), the second
+// transaction is started, and untilBlocked() waits for TiDB to report it in DATA_LOCK_WAITS
+// (or to settle). No fixed sleeps decide the order.
+// ---------------------------------------------------------------------------------------------
+
+const T2_RELEASES = ['rel-a', 'rel-b', 'rel-c', 'rel-newest'];
+const T2_POLL_MS = 20;
+const T2_WAIT_LIMIT_MS = 30_000;
+
+// Test release port: every T2 release id exists; the newest release is rel-newest.
+const t2Releases: ReleasePort = {
+  newestId: async () => 'rel-newest',
+  exists: async (_tx: StudioTx, id: string) => T2_RELEASES.includes(id),
+};
+
+const t2Owner: AuthenticatedActor = { memberId: 'm-t2-owner', role: 'owner', projects: {} };
+
+function t2Ctx(db: StudioDb): ServiceCtx {
+  return { db, actor: t2Owner, requestId: 'req-t2', clientIp: null, releases: t2Releases };
+}
+
+type Gate = { open: () => void; wait: Promise<void> };
+
+function gate(): Gate {
+  const latch: { open?: () => void } = {};
+  const wait = new Promise<void>((resolve) => {
+    latch.open = resolve;
+  });
+  return { open: () => latch.open?.(), wait };
+}
+
+type Outcome<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+function settle<T>(work: Promise<T>): Promise<Outcome<T>> {
+  return work.then(
+    (value): Outcome<T> => ({ ok: true, value }),
+    (error: unknown): Outcome<T> => ({ ok: false, error }),
+  );
+}
+
+function assertRefusal(error: unknown, code: string, reason: string | null): void {
+  assert.ok(error instanceof StudioHandlerError, `expected a StudioHandlerError, got ${String(error)}`);
+  assert.equal(error.code, code);
+  assert.equal(error.reason, reason);
+}
+
+// Wraps a value: named members are replaced, every other function is bound to the original.
+function overlay<T extends object>(target: T, overrides: Record<string, unknown>): T {
+  return new Proxy(target, {
+    get(obj, prop) {
+      if (typeof prop === 'string' && Object.hasOwn(overrides, prop)) return overrides[prop];
+      const value: unknown = Reflect.get(obj, prop, obj);
+      return typeof value === 'function' ? value.bind(obj) : value;
+    },
+  });
+}
+
+type TxHooks = {
+  /** Runs inside the transaction after its lockProject call returned, so the row lock is held. */
+  afterLock?: () => Promise<void>;
+  /** Runs inside the transaction before the key read in createProject. */
+  beforeKeyRead?: () => Promise<void>;
+  /** Every audit insert in the transaction throws, so the whole transaction must roll back. */
+  failAudit?: boolean;
+};
+
+function hookTx(tx: StudioTx, hooks: TxHooks): StudioTx {
+  const overrides: Record<string, unknown> = {};
+  if (hooks.afterLock) {
+    const afterLock = hooks.afterLock;
+    const lockProject = tx.lockProject.bind(tx);
+    overrides.lockProject = async (key: string) => {
+      const locked = await lockProject(key);
+      await afterLock();
+      return locked;
+    };
+  }
+  if (hooks.beforeKeyRead) {
+    const beforeKeyRead = hooks.beforeKeyRead;
+    const project = tx.project;
+    overrides.project = overlay(project, {
+      findUnique: async (args: unknown) => {
+        await beforeKeyRead();
+        return project.findUnique(args as never);
+      },
+    });
+  }
+  if (hooks.failAudit) {
+    overrides.auditLog = {
+      create: async () => {
+        throw new Error('audit down');
+      },
+    };
+  }
+  return overlay(tx, overrides);
+}
+
+// The real wrapped db, with every transaction's callback receiving hooked tx members.
+function withHooks(db: StudioDb, hooks: TxHooks): StudioDb {
+  const transaction = db.$transaction.bind(db) as unknown as (
+    fn: (tx: StudioTx) => Promise<unknown>,
+    options: unknown,
+  ) => Promise<unknown>;
+  return overlay(db, {
+    $transaction: (fn: (tx: StudioTx) => Promise<unknown>, options: unknown) =>
+      transaction((tx) => fn(hookTx(tx, hooks)), options),
+  });
+}
+
+// Resolves 'blocked' once TiDB reports a transaction waiting on a lock, or 'settled' if the
+// other work finished first. Both are real outcomes; neither is a timed guess.
+async function untilBlocked(prisma: IntegrationPrismaClient, other: Promise<unknown>): Promise<'blocked' | 'settled'> {
+  let settled = false;
+  void other.then(
+    () => {
+      settled = true;
+    },
+    () => {
+      settled = true;
+    },
+  );
+  const deadline = Date.now() + T2_WAIT_LIMIT_MS;
+  while (Date.now() < deadline) {
+    if (settled) return 'settled';
+    const rows = await prisma.$queryRaw<{ waiting: bigint | number }[]>`
+      SELECT COUNT(*) AS waiting FROM information_schema.DATA_LOCK_WAITS`;
+    if (Number(rows[0]?.waiting ?? 0) > 0) return 'blocked';
+    await new Promise((resolve) => setTimeout(resolve, T2_POLL_MS));
+  }
+  throw new Error('the queued transaction neither waited on a lock nor settled in time');
+}
+
+type ChannelSeed = { name: string; policy: 'latest' | 'pinned'; releaseId: string | null };
+
+async function seedProject(prisma: IntegrationPrismaClient, key: string, channels: ChannelSeed[]): Promise<string> {
+  const project = await prisma.project.create({ data: { key, name: 'T2 project', imageHosts: [] } });
+  for (const channel of channels) {
+    await prisma.channel.create({
+      data: { projectId: project.id, name: channel.name, policy: channel.policy, releaseId: channel.releaseId },
+    });
+  }
+  return project.id;
+}
+
+async function channelState(prisma: IntegrationPrismaClient, projectId: string, name: string) {
+  const channel = await prisma.channel.findFirst({
+    where: { projectId, name },
+    select: { releaseId: true, revision: true },
+  });
+  assert.ok(channel !== null, `channel ${name} must exist`);
+  return channel;
+}
+
+async function dropT2Project(prisma: IntegrationPrismaClient, key: string): Promise<void> {
+  const project = await prisma.project.findUnique({ where: { key }, select: { id: true } });
+  await prisma.channelMove.deleteMany({ where: { projectKey: key } }).catch(() => undefined);
+  if (project) {
+    await prisma.auditLog.deleteMany({ where: { projectId: project.id } }).catch(() => undefined);
+    await prisma.channel.deleteMany({ where: { projectId: project.id } }).catch(() => undefined);
+    await prisma.project.deleteMany({ where: { id: project.id } }).catch(() => undefined);
+  }
+}
+
+type T2Run = { db: StudioDb; prisma: IntegrationPrismaClient; newKey: () => string };
+
+// Runs one T2 row against a fresh db handle; every key it creates is dropped afterwards.
+function t2Row(name: string, body: (run: T2Run) => Promise<void>): void {
+  test(name, { timeout: TIMEOUT_MS }, async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for TiDB integration tests');
+      return;
+    }
+    const db = createDb({ url: tidbUrl });
+    const prisma = integrationPrisma(db);
+    const keys: string[] = [];
+    const newKey = () => {
+      const key = `t2-${randomBytes(6).toString('hex')}`;
+      keys.push(key);
+      return key;
+    };
+    try {
+      await body({ db, prisma, newKey });
+    } finally {
+      for (const key of keys) {
+        await dropT2Project(prisma, key);
+      }
+      await db.$disconnect();
+    }
+  });
+}
+
+t2Row('T2 parallel same-revision moves: the lock holder wins, the other gets 409 stale', async ({ db, prisma, newKey }) => {
+  const key = newKey();
+  const projectId = await seedProject(prisma, key, [{ name: 'production', policy: 'latest', releaseId: 'rel-a' }]);
+
+  const held = gate();
+  const release = gate();
+  const holder = withHooks(db, {
+    afterLock: async () => {
+      held.open();
+      await release.wait;
+    },
+  });
+  const first = settle(
+    moveChannel(t2Ctx(holder), key, 'production', { toReleaseId: 'rel-b', reason: 'manual', expectedRevision: 1 }),
+  );
+  await held.wait;
+  const second = settle(
+    moveChannel(t2Ctx(db), key, 'production', { toReleaseId: 'rel-c', reason: 'manual', expectedRevision: 1 }),
+  );
+  assert.equal(await untilBlocked(prisma, second), 'blocked', 'the second move must wait on the project row lock');
+  release.open();
+
+  const a = await first;
+  const b = await second;
+  assert.equal(a.ok, true, 'the lock holder must succeed');
+  if (b.ok) assert.fail('the second move at the same revision must not succeed');
+  assertRefusal(b.error, 'CONFLICT', 'stale');
+  assert.deepEqual(await channelState(prisma, projectId, 'production'), { releaseId: 'rel-b', revision: 2 });
+  assert.equal(await prisma.channelMove.count({ where: { projectKey: key } }), 1);
+});
+
+t2Row('T2 parallel adds at four channels: one add wins, the other is 409 limit_reached, five channels', async ({ db, prisma, newKey }) => {
+  const key = newKey();
+  const projectId = await seedProject(
+    prisma,
+    key,
+    ['production', 'staging', 'qa', 'dev'].map((name) => ({ name, policy: 'latest' as const, releaseId: 'rel-a' })),
+  );
+
+  const held = gate();
+  const release = gate();
+  const holder = withHooks(db, {
+    afterLock: async () => {
+      held.open();
+      await release.wait;
+    },
+  });
+  const first = settle(addChannel(t2Ctx(holder), key, { name: 'lane-one', policy: 'latest' }));
+  await held.wait;
+  const second = settle(addChannel(t2Ctx(db), key, { name: 'lane-two', policy: 'latest' }));
+  assert.equal(await untilBlocked(prisma, second), 'blocked', 'the second add must wait on the project row lock');
+  release.open();
+
+  const a = await first;
+  const b = await second;
+  assert.equal(a.ok, true, 'the lock holder must add its channel');
+  if (b.ok) assert.fail('the second add at four channels must not succeed');
+  assertRefusal(b.error, 'CONFLICT', 'limit_reached');
+  assert.equal(await prisma.channel.count({ where: { projectId } }), 5);
+});
+
+t2Row('T2 archive holds the lock: a move queued behind it is 409 project_archived and writes nothing', async ({ db, prisma, newKey }) => {
+  const key = newKey();
+  const projectId = await seedProject(prisma, key, [{ name: 'production', policy: 'latest', releaseId: 'rel-a' }]);
+
+  const held = gate();
+  const release = gate();
+  const archiver = withHooks(db, {
+    afterLock: async () => {
+      held.open();
+      await release.wait;
+    },
+  });
+  const archive = settle(archiveProject(t2Ctx(archiver), key, key));
+  await held.wait;
+  const move = settle(
+    moveChannel(t2Ctx(db), key, 'production', { toReleaseId: 'rel-b', reason: 'manual', expectedRevision: 1 }),
+  );
+  assert.equal(await untilBlocked(prisma, move), 'blocked', 'the move must wait on the project row lock');
+  release.open();
+
+  const a = await archive;
+  const b = await move;
+  assert.equal(a.ok, true, 'the archive must succeed');
+  if (b.ok) assert.fail('no move may land after the archive');
+  assertRefusal(b.error, 'CONFLICT', 'project_archived');
+  assert.equal((await prisma.project.findUnique({ where: { key }, select: { status: true } }))?.status, 'archived');
+  assert.deepEqual(await channelState(prisma, projectId, 'production'), { releaseId: 'rel-a', revision: 1 });
+  assert.equal(await prisma.channelMove.count({ where: { projectKey: key } }), 0);
+});
+
+t2Row('T2 move holds the lock: the move lands before the archive and both succeed', async ({ db, prisma, newKey }) => {
+  const key = newKey();
+  const projectId = await seedProject(prisma, key, [{ name: 'production', policy: 'latest', releaseId: 'rel-a' }]);
+
+  const held = gate();
+  const release = gate();
+  const mover = withHooks(db, {
+    afterLock: async () => {
+      held.open();
+      await release.wait;
+    },
+  });
+  const move = settle(
+    moveChannel(t2Ctx(mover), key, 'production', { toReleaseId: 'rel-b', reason: 'manual', expectedRevision: 1 }),
+  );
+  await held.wait;
+  const archive = settle(archiveProject(t2Ctx(db), key, key));
+  assert.equal(await untilBlocked(prisma, archive), 'blocked', 'the archive must wait on the project row lock');
+  release.open();
+
+  assert.equal((await move).ok, true, 'the move that holds the lock must succeed');
+  assert.equal((await archive).ok, true, 'the archive that waited must then succeed');
+  assert.equal((await prisma.project.findUnique({ where: { key }, select: { status: true } }))?.status, 'archived');
+  assert.deepEqual(await channelState(prisma, projectId, 'production'), { releaseId: 'rel-b', revision: 2 });
+  assert.equal(await prisma.channelMove.count({ where: { projectKey: key } }), 1);
+});
+
+t2Row('T2 duplicate-key create race: both read no key, one project is created, the other is 409 key_taken', async ({ db, prisma, newKey }) => {
+  const key = newKey();
+  let arrived = 0;
+  const bothRead = gate();
+  // Each create pauses after its key read until the other has read too, so both see no key.
+  const beforeKeyRead = async () => {
+    arrived += 1;
+    if (arrived === 2) bothRead.open();
+    await bothRead.wait;
+  };
+  const a = settle(createProject(t2Ctx(withHooks(db, { beforeKeyRead })), { key, name: 'Race A' }));
+  const b = settle(createProject(t2Ctx(withHooks(db, { beforeKeyRead })), { key, name: 'Race B' }));
+  const [ra, rb] = [await a, await b];
+
+  assert.equal(arrived, 2, 'both creates must read the key before either one inserts');
+  const winners = [ra, rb].filter((outcome) => outcome.ok);
+  assert.equal(winners.length, 1, 'exactly one create must win');
+  const loser = ra.ok ? rb : ra;
+  if (loser.ok) assert.fail('the loser must be refused');
+  assertRefusal(loser.error, 'CONFLICT', 'key_taken');
+  const project = await prisma.project.findUnique({ where: { key }, select: { id: true } });
+  assert.ok(project !== null, 'the winning project must exist');
+  assert.equal(await prisma.channel.count({ where: { projectId: project.id } }), 1);
+});
+
+t2Row('T2 audit failure leaves no row: a failed create writes no project, channel or history; a failed add writes no channel', async ({ db, prisma, newKey }) => {
+  const createKey = newKey();
+  await assert.rejects(
+    createProject(t2Ctx(withHooks(db, { failAudit: true })), { key: createKey, name: 'No audit' }),
+    /audit down/,
+  );
+  assert.equal(await prisma.project.count({ where: { key: createKey } }), 0);
+  assert.equal(await prisma.channelMove.count({ where: { projectKey: createKey } }), 0);
+
+  const key = newKey();
+  const projectId = await seedProject(prisma, key, [{ name: 'production', policy: 'latest', releaseId: 'rel-a' }]);
+  await assert.rejects(
+    addChannel(t2Ctx(withHooks(db, { failAudit: true })), key, { name: 'lane-one', policy: 'latest' }),
+    /audit down/,
+  );
+  assert.equal(await prisma.channel.count({ where: { projectId } }), 1);
+});
