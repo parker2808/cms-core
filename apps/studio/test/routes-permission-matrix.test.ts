@@ -1,13 +1,14 @@
 // S3 P18 (P2-R36 on the real routes). Every (route, method) of the project and channel routes
-// on disk x anonymous, unassigned, viewer, editor, owner. The table is literal; discovery
-// fails when a route file exports a method the table does not list, or the table lists one
-// the disk does not have. Real route modules, real services and the real wrapper run; only
-// the storage is a small in-memory fake (same overlay pattern as http-channel-resource).
+// x anonymous, unassigned, viewer, editor, owner and a member assigned only to another project.
+// The table is literal. Discovery finds every route file under app/api (any route.* extension),
+// imports it, and fails when its exported HTTP method names differ from the table, or when a
+// table directory has no route file. Real route modules, real services and the real wrapper
+// run; only the storage is a small in-memory fake (same overlay pattern as http-channel-resource).
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { setSharedStudioDbForTests } from '../src/server/db/studio-db-singleton.ts';
 import type { StudioDb } from '../src/server/db/studio-db-types.ts';
@@ -20,13 +21,16 @@ import {
   seedSession,
 } from './http-test-helpers.ts';
 
+// Route modules read the environment when they are imported, so it is set before the first import.
+const DB_URL = 'mysql://studio-permission-matrix-test';
+process.env.DATABASE_URL = DB_URL;
+process.env.STUDIO_ORIGIN = HTTP_TEST_ORIGIN;
+
 type Json = Record<string, unknown>;
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
-type Actor = 'anonymous' | 'unassigned' | 'viewer' | 'editor' | 'owner';
-type Handler = (
-  request: never,
-  context: { params: Promise<Record<string, string>> },
-) => Promise<Response>;
+type Actor = 'anonymous' | 'unassigned' | 'viewer' | 'editor' | 'owner' | 'other';
+type Statuses = readonly [number, number, number, number, number, number];
+type Handler = (request: never, context: { params: Promise<Record<string, string>> }) => Promise<Response>;
 
 /** One row per (route, method). `status` is in ACTORS order. `ownerReason` is the owner's allowed business answer. */
 type Row = {
@@ -36,12 +40,13 @@ type Row = {
   url: string;
   params: Record<string, string>;
   body?: Json;
-  status: readonly [number, number, number, number, number];
+  archived?: true;
+  status: Statuses;
   ownerReason?: string;
 };
 
-const ACTORS: readonly Actor[] = ['anonymous', 'unassigned', 'viewer', 'editor', 'owner'];
-const DB_URL = 'mysql://studio-permission-matrix-test';
+const ACTORS: readonly Actor[] = ['anonymous', 'unassigned', 'viewer', 'editor', 'owner', 'other'];
+const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 
 /** Routes under app/api that are not project or channel routes, with the reason each is out of this table. */
 const EXCLUDED: Record<string, string> = {
@@ -54,66 +59,90 @@ const EXCLUDED: Record<string, string> = {
 };
 
 // Expected statuses, written literally from the policy: owner passes everything; a project
-// route needs an assignment to the project (else 404); a viewer or editor is refused 403 on a
-// manage or move action; the shared project list needs any assignment (else 404).
+// route needs an assignment to that project (else 404); viewer and editor are refused 403 on a
+// manage or move action; the shared project list needs any assignment (else 404). The
+// "other" member is assigned only to beta, so alpha is 404 and the shared list is 200.
 const ROWS: Row[] = [
-  { dir: 'studio/projects', method: 'GET', action: 'project.read', url: '/api/studio/projects', params: {}, status: [401, 404, 200, 200, 200] },
-  { dir: 'studio/projects', method: 'POST', action: 'project.manage', url: '/api/studio/projects', params: {}, body: { key: 'gamma', name: 'Gamma' }, status: [401, 403, 403, 403, 200] },
-  { dir: 'studio/projects/[key]', method: 'GET', action: 'project.read', url: '/api/studio/projects/alpha', params: { key: 'alpha' }, status: [401, 404, 200, 200, 200] },
-  { dir: 'studio/projects/[key]', method: 'PATCH', action: 'project.manage', url: '/api/studio/projects/alpha', params: { key: 'alpha' }, body: { name: 'Alpha two' }, status: [401, 404, 403, 403, 200] },
-  { dir: 'studio/projects/[key]/archive', method: 'POST', action: 'project.manage', url: '/api/studio/projects/alpha/archive', params: { key: 'alpha' }, body: { confirmKey: 'alpha' }, status: [401, 404, 403, 403, 200] },
-  { dir: 'studio/projects/[key]/restore', method: 'POST', action: 'project.manage', url: '/api/studio/projects/alpha/restore', params: { key: 'alpha' }, body: {}, status: [401, 404, 403, 403, 200] },
-  { dir: 'studio/projects/[key]/channels', method: 'GET', action: 'project.read', url: '/api/studio/projects/alpha/channels', params: { key: 'alpha' }, status: [401, 404, 200, 200, 200] },
-  { dir: 'studio/projects/[key]/channels', method: 'POST', action: 'channel.manage', url: '/api/studio/projects/alpha/channels', params: { key: 'alpha' }, body: { name: 'hotfix', policy: 'latest' }, status: [401, 404, 403, 403, 200] },
-  { dir: 'studio/projects/[key]/channels/[name]', method: 'PATCH', action: 'channel.manage', url: '/api/studio/projects/alpha/channels/staging', params: { key: 'alpha', name: 'staging' }, body: { policy: 'latest', expectedRevision: 1 }, status: [401, 404, 403, 403, 200] },
-  { dir: 'studio/projects/[key]/channels/[name]', method: 'DELETE', action: 'channel.manage', url: '/api/studio/projects/alpha/channels/staging', params: { key: 'alpha', name: 'staging' }, body: { confirmName: 'staging' }, status: [401, 404, 403, 403, 200] },
+  { dir: 'studio/projects', method: 'GET', action: 'project.read', url: '/api/studio/projects', params: {}, status: [401, 404, 200, 200, 200, 200] },
+  { dir: 'studio/projects', method: 'POST', action: 'project.manage', url: '/api/studio/projects', params: {}, body: { key: 'gamma', name: 'Gamma' }, status: [401, 403, 403, 403, 200, 403] },
+  { dir: 'studio/projects/[key]', method: 'GET', action: 'project.read', url: '/api/studio/projects/alpha', params: { key: 'alpha' }, status: [401, 404, 200, 200, 200, 404] },
+  { dir: 'studio/projects/[key]', method: 'PATCH', action: 'project.manage', url: '/api/studio/projects/alpha', params: { key: 'alpha' }, body: { name: 'Alpha two' }, status: [401, 404, 403, 403, 200, 404] },
+  { dir: 'studio/projects/[key]/archive', method: 'POST', action: 'project.manage', url: '/api/studio/projects/alpha/archive', params: { key: 'alpha' }, body: { confirmKey: 'alpha' }, status: [401, 404, 403, 403, 200, 404] },
+  // Alpha starts archived, so an owner restore writes and a denied restore must leave it archived.
+  { dir: 'studio/projects/[key]/restore', method: 'POST', action: 'project.manage', url: '/api/studio/projects/alpha/restore', params: { key: 'alpha' }, body: {}, archived: true, status: [401, 404, 403, 403, 200, 404] },
+  { dir: 'studio/projects/[key]/channels', method: 'GET', action: 'project.read', url: '/api/studio/projects/alpha/channels', params: { key: 'alpha' }, status: [401, 404, 200, 200, 200, 404] },
+  { dir: 'studio/projects/[key]/channels', method: 'POST', action: 'channel.manage', url: '/api/studio/projects/alpha/channels', params: { key: 'alpha' }, body: { name: 'hotfix', policy: 'latest' }, status: [401, 404, 403, 403, 200, 404] },
+  { dir: 'studio/projects/[key]/channels/[name]', method: 'PATCH', action: 'channel.manage', url: '/api/studio/projects/alpha/channels/staging', params: { key: 'alpha', name: 'staging' }, body: { policy: 'latest', expectedRevision: 1 }, status: [401, 404, 403, 403, 200, 404] },
+  { dir: 'studio/projects/[key]/channels/[name]', method: 'DELETE', action: 'channel.manage', url: '/api/studio/projects/alpha/channels/staging', params: { key: 'alpha', name: 'staging' }, body: { confirmName: 'staging' }, status: [401, 404, 403, 403, 200, 404] },
   // Owner is allowed; noReleases answers 422 release_not_found, so the owner cell is 422 with that reason.
-  { dir: 'studio/projects/[key]/channels/[name]/move', method: 'POST', action: 'channel.move', url: '/api/studio/projects/alpha/channels/staging/move', params: { key: 'alpha', name: 'staging' }, body: { toReleaseId: 'rel-1', reason: 'manual', expectedRevision: 1 }, status: [401, 404, 403, 403, 422], ownerReason: 'release_not_found' },
+  { dir: 'studio/projects/[key]/channels/[name]/move', method: 'POST', action: 'channel.move', url: '/api/studio/projects/alpha/channels/staging/move', params: { key: 'alpha', name: 'staging' }, body: { toReleaseId: 'rel-1', reason: 'manual', expectedRevision: 1 }, status: [401, 404, 403, 403, 422, 404], ownerReason: 'release_not_found' },
+  // The rollback reason is checked against release.rollback inside the service; same answers for owner.
+  { dir: 'studio/projects/[key]/channels/[name]/move', method: 'POST', action: 'release.rollback', url: '/api/studio/projects/alpha/channels/staging/move', params: { key: 'alpha', name: 'staging' }, body: { toReleaseId: 'rel-1', reason: 'rollback', expectedRevision: 1 }, status: [401, 404, 403, 403, 422, 404], ownerReason: 'release_not_found' },
 ];
 
-const LOADERS: Record<string, () => Promise<object>> = {
-  'studio/projects': () => import('../app/api/studio/projects/route.ts'),
-  'studio/projects/[key]': () => import('../app/api/studio/projects/[key]/route.ts'),
-  'studio/projects/[key]/archive': () => import('../app/api/studio/projects/[key]/archive/route.ts'),
-  'studio/projects/[key]/restore': () => import('../app/api/studio/projects/[key]/restore/route.ts'),
-  'studio/projects/[key]/channels': () => import('../app/api/studio/projects/[key]/channels/route.ts'),
-  'studio/projects/[key]/channels/[name]': () => import('../app/api/studio/projects/[key]/channels/[name]/route.ts'),
-  'studio/projects/[key]/channels/[name]/move': () => import('../app/api/studio/projects/[key]/channels/[name]/move/route.ts'),
-};
-
 const API_DIR = fileURLToPath(new URL('../app/api/', import.meta.url));
+const ROUTE_FILE_RE = /^route\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$/;
 
-/** Every route.ts under app/api, keyed by its directory, with the methods it exports. */
-function routeFilesOnDisk(dir: string = API_DIR, prefix = ''): Map<string, string[]> {
+/** Every route file under app/api, keyed by its directory (relative to app/api). */
+function findRouteFiles(dir: string = API_DIR, prefix = ''): Map<string, string[]> {
   const found = new Map<string, string[]>();
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const rel = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
     if (entry.isDirectory()) {
-      for (const [key, methods] of routeFilesOnDisk(join(dir, entry.name), rel)) found.set(key, methods);
-    } else if (entry.name === 'route.ts') {
-      const source = readFileSync(join(dir, entry.name), 'utf8');
-      const methods = [...source.matchAll(/^export (?:const|async function|function) (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/gm)].map((m) => m[1]!);
-      found.set(prefix, methods.sort());
+      for (const [key, files] of findRouteFiles(join(dir, entry.name), rel)) found.set(key, files);
+    } else if (ROUTE_FILE_RE.test(entry.name)) {
+      found.set(prefix, [...(found.get(prefix) ?? []), join(dir, entry.name)]);
     }
   }
   return found;
 }
 
-test('P18 discovery: the table lists every method of every project and channel route file, and nothing else', () => {
-  const onDisk = routeFilesOnDisk();
-  for (const name of Object.keys(EXCLUDED)) {
-    assert.ok(onDisk.has(name), `excluded route ${name} must still exist on disk`);
+/** Imports each non-excluded route file; a file that fails to import is a problem, not a skip. */
+async function loadRouteModules(): Promise<{ modules: Map<string, Record<string, unknown>>; problems: string[] }> {
+  const modules = new Map<string, Record<string, unknown>>();
+  const problems: string[] = [];
+  for (const [dir, files] of findRouteFiles()) {
+    if (Object.hasOwn(EXCLUDED, dir)) continue;
+    if (files.length !== 1) {
+      problems.push(`${dir}: ${files.length} route files, expected 1`);
+      continue;
+    }
+    try {
+      modules.set(dir, (await import(pathToFileURL(files[0]!).href)) as Record<string, unknown>);
+    } catch (error) {
+      problems.push(`${dir}: import failed: ${(error as Error).message.split('\n')[0]}`);
+    }
   }
+  return { modules, problems };
+}
+
+function expectedMethods(): Map<string, string[]> {
   const expected = new Map<string, string[]>();
   for (const row of ROWS) {
-    expected.set(row.dir, [...(expected.get(row.dir) ?? []), row.method].sort());
+    expected.set(row.dir, [...new Set([...(expected.get(row.dir) ?? []), row.method])].sort());
   }
-  const actual = new Map([...onDisk].filter(([dir]) => !Object.hasOwn(EXCLUDED, dir)));
-  assert.deepEqual([...actual.keys()].sort(), [...expected.keys()].sort(), 'route directories on disk and in the table differ');
-  for (const [dir, methods] of expected) {
-    assert.deepEqual(actual.get(dir), methods, `methods exported by ${dir}/route.ts`);
+  return expected;
+}
+
+test('P18 discovery: every route file under app/api is a table directory or excluded, and exports exactly the table methods', async () => {
+  const onDisk = [...findRouteFiles().keys()].sort();
+  for (const name of Object.keys(EXCLUDED)) {
+    assert.ok(onDisk.includes(name), `excluded route ${name} must still exist on disk`);
   }
-  assert.deepEqual([...expected.keys()].sort(), Object.keys(LOADERS).sort(), 'every table directory has a loader');
+  const expected = expectedMethods();
+  assert.deepEqual(
+    onDisk.filter((dir) => !Object.hasOwn(EXCLUDED, dir)),
+    [...expected.keys()].sort(),
+    'route directories on disk and in the table differ',
+  );
+  const { modules, problems } = await loadRouteModules();
+  for (const [dir, mod] of modules) {
+    const exported = Object.keys(mod).filter((name) => HTTP_METHODS.includes(name)).sort();
+    if (exported.join(',') !== (expected.get(dir) ?? []).join(',')) {
+      problems.push(`${dir}: exports [${exported.join(', ')}], table has [${(expected.get(dir) ?? []).join(', ')}]`);
+    }
+  }
+  assert.deepEqual(problems, []);
 });
 
 // ---- in-memory storage ------------------------------------------------------
@@ -122,10 +151,11 @@ type World = { projects: Json[]; channels: Json[]; moves: Json[] };
 let world: World = freshWorld();
 let seq = 0;
 
-function freshWorld(): World {
+function freshWorld(archived = false): World {
   return {
     projects: [
-      { id: 'p-alpha', key: 'alpha', name: 'Alpha', note: null, packageVersion: null, imageHosts: [], status: 'active', archivedAt: null },
+      { id: 'p-alpha', key: 'alpha', name: 'Alpha', note: null, packageVersion: null, imageHosts: [], status: archived ? 'archived' : 'active', archivedAt: archived ? '2026-03-03T00:00:00.000Z' : null },
+      { id: 'p-beta', key: 'beta', name: 'Beta', note: null, packageVersion: null, imageHosts: [], status: 'active', archivedAt: null },
     ],
     channels: [
       { id: 'c-alpha-prod', projectId: 'p-alpha', name: 'production', policy: 'latest', releaseId: null, revision: 1 },
@@ -229,10 +259,8 @@ function requestFor(session: SeededSession | null, row: Row): Request {
 }
 
 async function withMatrix(
-  run: (ctx: { auth: ReturnType<typeof createAuthTestDb>; sessions: Record<Actor, SeededSession | null>; routes: Record<string, Record<string, Handler | undefined>> }) => Promise<void>,
+  run: (ctx: { auth: ReturnType<typeof createAuthTestDb>; sessions: Record<Actor, SeededSession | null>; modules: Map<string, Record<string, unknown>> }) => Promise<void>,
 ) {
-  process.env.DATABASE_URL = DB_URL;
-  process.env.STUDIO_ORIGIN = HTTP_TEST_ORIGIN;
   // The routes read the real clock, so sessions are seeded live.
   const auth = createAuthTestDb(() => new Date());
   const sessions: Record<Actor, SeededSession | null> = {
@@ -241,23 +269,25 @@ async function withMatrix(
     viewer: await seedSession(auth, new Date(), 'member', { projects: { 'p-alpha': 'viewer' } }),
     editor: await seedSession(auth, new Date(), 'member', { projects: { 'p-alpha': 'editor' } }),
     owner: await seedSession(auth, new Date(), 'owner'),
+    other: await seedSession(auth, new Date(), 'member', { projects: { 'p-beta': 'editor' } }),
   };
-  const loaded = await Promise.all(Object.entries(LOADERS).map(async ([dir, load]) => [dir, await load()] as const));
-  const routes = Object.fromEntries(loaded) as unknown as Record<string, Record<string, Handler | undefined>>;
+  const { modules, problems } = await loadRouteModules();
+  assert.deepEqual(problems, [], 'every route file imports and matches the table');
   setSharedStudioDbForTests(storage(auth), DB_URL);
   try {
-    await run({ auth, sessions, routes });
+    await run({ auth, sessions, modules });
   } finally {
     setSharedStudioDbForTests(undefined);
   }
 }
 
 test('P18 control: an owner PATCH on the real route changes stored state, so an unchanged snapshot means a denial wrote nothing', async () => {
-  await withMatrix(async ({ auth, sessions, routes }) => {
+  await withMatrix(async ({ auth, sessions, modules }) => {
     world = freshWorld();
     const before = snapshot(auth);
     const row = ROWS.find((r) => r.method === 'PATCH' && r.dir === 'studio/projects/[key]')!;
-    const response = await routes[row.dir]![row.method]!(requestFor(sessions.owner, row) as never, { params: Promise.resolve(row.params) });
+    const handler = modules.get(row.dir)![row.method] as Handler;
+    const response = await handler(requestFor(sessions.owner, row) as never, { params: Promise.resolve(row.params) });
     assert.equal(response.status, 200);
     assert.notEqual(snapshot(auth), before, 'the snapshot sees a real write');
     assert.equal(world.projects[0]!.name, 'Alpha two');
@@ -265,12 +295,12 @@ test('P18 control: an owner PATCH on the real route changes stored state, so an 
 });
 
 test('P18 matrix: each (route, method) x actor has the literal status; a non-2xx answer writes nothing', async () => {
-  await withMatrix(async ({ auth, sessions, routes }) => {
+  await withMatrix(async ({ auth, sessions, modules }) => {
     const mismatches: string[] = [];
     for (const row of ROWS) {
-      const handler = routes[row.dir]![row.method]!;
+      const handler = modules.get(row.dir)![row.method] as Handler;
       for (const [index, actor] of ACTORS.entries()) {
-        world = freshWorld();
+        world = freshWorld(row.archived === true);
         const before = snapshot(auth);
         const response = await handler(requestFor(sessions[actor], row) as never, { params: Promise.resolve(row.params) });
         const label = `${row.action} ${row.method} ${row.url} as ${actor}`;
