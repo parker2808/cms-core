@@ -462,7 +462,7 @@ const SCOPED_STDIO_RULES = {
 };
 
 const PRIVILEGED_DB_SRC =
-  '(^|/)db/((capability-handles|wrap-studio-db|studio-db-internal|remove-member-rows)([.](ts|tsx|js|mjs))?$|testing(/|$))';
+  '(^|/)db/((capability-handles|wrap-studio-db|studio-db-internal|remove-member-rows|move-latest-rows)([.](ts|tsx|js|mjs))?$|testing(/|$))';
 const PRISMA_GENERATED_SRC = '(^|/)generated/prisma(/|$)';
 
 const AUTHJS_MESSAGE = 'Import Auth.js only via src/server/auth (ADR-13).';

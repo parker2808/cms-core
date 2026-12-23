@@ -1,5 +1,6 @@
 import type { PrismaClient } from '../../generated/prisma/client.ts';
 import type { Prisma } from '../../generated/prisma/client.ts';
+import { moveLatestRowsOnTransaction } from './move-latest-rows.ts';
 import { lockOwnerRowsOnTransaction } from './owner-lock.ts';
 import { lockProjectOnTransaction } from './project-lock.ts';
 import { removeMemberRowsOnTransaction } from './remove-member-rows.ts';
@@ -144,6 +145,7 @@ function asStudioTx(tx: PrismaTx): StudioTx {
     },
     lockOwnerRows: (options) => lockOwnerRowsOnTransaction(tx, options),
     lockProject: (key) => lockProjectOnTransaction(tx, key),
+    moveLatestChannels: (releaseId) => moveLatestRowsOnTransaction(tx, releaseId),
     removeMemberRows: (memberId) => removeMemberRowsOnTransaction(tx, memberId),
   };
 }
