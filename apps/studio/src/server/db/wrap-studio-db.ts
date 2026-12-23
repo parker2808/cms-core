@@ -104,14 +104,43 @@ function narrowDelegates(c: PrismaTx) {
       findUnique: c.rateLimitBucket.findUnique.bind(c.rateLimitBucket),
       upsert: guard(c.rateLimitBucket.upsert.bind(c.rateLimitBucket), ['create', 'update']),
     },
+    project: {
+      findUnique: c.project.findUnique.bind(c.project),
+      findMany: c.project.findMany.bind(c.project),
+    },
+    channel: {
+      findMany: c.channel.findMany.bind(c.channel),
+    },
+    channelMove: {
+      findMany: c.channelMove.findMany.bind(c.channelMove),
+    },
   } satisfies Omit<StudioDb, '$transaction' | '$disconnect'>;
 }
 
+/** Project.imageHosts is a Json column: its array value is the only non-scalar write field allowed. */
+const PROJECT_JSON_EXEMPT = ['imageHosts'] as const;
+
+/** Tx-only writes (P1-D1, P1-D2): each goes through guard, so a transaction is the only write path. */
 function asStudioTx(tx: PrismaTx): StudioTx {
   const d = narrowDelegates(tx);
   return {
     ...d,
     member: { ...d.member, findMany: tx.member.findMany.bind(tx.member) },
+    project: {
+      ...d.project,
+      create: guard(tx.project.create.bind(tx.project), ['data'], PROJECT_JSON_EXEMPT),
+      update: guard(tx.project.update.bind(tx.project), ['data'], PROJECT_JSON_EXEMPT),
+    },
+    channel: {
+      ...d.channel,
+      create: guard(tx.channel.create.bind(tx.channel)),
+      updateMany: guard(tx.channel.updateMany.bind(tx.channel)),
+      deleteMany: guard(tx.channel.deleteMany.bind(tx.channel)),
+    },
+    channelMove: {
+      ...d.channelMove,
+      create: guard(tx.channelMove.create.bind(tx.channelMove)),
+    },
     lockOwnerRows: (options) => lockOwnerRowsOnTransaction(tx, options),
     removeMemberRows: (memberId) => removeMemberRowsOnTransaction(tx, memberId),
   };
