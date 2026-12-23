@@ -15,10 +15,11 @@ approvals in [COMMON_RULES §3](https://github.com/parker2808/ai-memory/blob/mai
 Who plans, writes and reviews follows the role map Parker has chosen. The
 default reference is ai-memory's
 [`rules/ROLE_MAP.md`](https://github.com/parker2808/ai-memory/blob/main/rules/ROLE_MAP.md).
-A per-job role map that Parker approves overrides the default for that job.
+A per-job role map that Parker approves overrides the default for that job
+under ROLE_MAP's per-job override rules.
 Hands-on fixes follow the standard process (branch, gate, independent review,
 Dev note, approvals) under any role map. Grok Bot coordinators do no hands-on
-fixes unless the chosen role map says otherwise. History: the 24-25 Nov 2026
+fixes. History: the 24-25 Nov 2026
 Claude Code setup batch (this file, `.claude/settings.json` and the sibling
 setup PRs) was written by Claude per Parker, 24 Nov 2026 at 22:22 and 23:21
 ICT, as a one-time exception that has ended.
