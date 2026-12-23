@@ -435,7 +435,7 @@ test('symlink non-route file under app', (t) => symAssert(t, 'symlink non-route 
 
 const studioRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const checkRoutesScript = join(studioRoot, 'scripts', 'check-routes.mjs');
-const countsStdoutLine = 'discovered: 6 wrapped: 2 allowlisted: 4 failed: 0';
+const countsStdoutLine = 'discovered: 8 wrapped: 4 allowlisted: 4 failed: 0';
 
 test('check-routes real app tree', () => {
   const r = checkRoutes({ studioRoot, allowlist: ROUTE_ALLOWLIST });
@@ -453,9 +453,11 @@ test('check-routes real app tree', () => {
     'app/api/health/route.ts',
     'app/api/studio/_test/project-read/route.ts',
     'app/api/studio/_test/wrapper/route.ts',
+    'app/api/studio/projects/[key]/route.ts',
+    'app/api/studio/projects/route.ts',
     'app/api/studio/session/csrf/route.ts',
   ]);
-  assert.equal(r.counts.wrapped, 2);
+  assert.equal(r.counts.wrapped, 4);
   assert.equal(r.counts.allowlisted, 4);
   assert.equal(r.counts.failed, 0);
 });
