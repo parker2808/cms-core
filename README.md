@@ -134,4 +134,4 @@ Optional theme import: [docs/neutral-default-theme.md](docs/neutral-default-them
 
 Studio v2 plans (proposal, not approved): [docs/plans/studio-v2/README.md](docs/plans/studio-v2/README.md).
 
-Cursor via T3 writes code; Claude plans and reviews only ([CLAUDE.md](CLAUDE.md)).
+Who plans, writes and reviews follows the role map Parker has chosen; the default is ai-memory's [ROLE_MAP.md](https://github.com/parker2808/ai-memory/blob/main/rules/ROLE_MAP.md), and a per-job map Parker approves overrides it under ROLE_MAP's per-job override rules ([CLAUDE.md](CLAUDE.md)).

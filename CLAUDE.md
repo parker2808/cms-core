@@ -10,14 +10,19 @@ Report optional CI jobs (for example Gitleaks with full history) that cannot run
 locally. Merge and deployment require the gates, reviews, and
 approvals in [COMMON_RULES §3](https://github.com/parker2808/ai-memory/blob/main/rules/COMMON_RULES.md#3-merging-absolute).
 
-## Process: who writes code
+## Process: who plans, writes and reviews
 
+Who plans, writes and reviews follows the role map Parker has chosen. The
+default reference is ai-memory's
+[`rules/ROLE_MAP.md`](https://github.com/parker2808/ai-memory/blob/main/rules/ROLE_MAP.md).
+A per-job role map that Parker approves overrides the default for that job
+under ROLE_MAP's per-job override rules.
 Hands-on fixes follow the standard process (branch, gate, independent review,
-Dev note, approvals). Cursor via T3 writes the code; Claude only plans and
-reviews. Grok Bot coordinators do no hands-on fixes. One-time exception: the
-24-25 Nov 2026 Claude Code setup batch (this file, `.claude/settings.json` and
-the sibling setup PRs) was written by Claude per Parker, 24 Nov 2026 at 22:22
-and 23:21 ICT. The exception ends when that batch is done.
+Dev note, approvals) under any role map. Grok Bot coordinators do no hands-on
+fixes. History: the 24-25 Nov 2026
+Claude Code setup batch (this file, `.claude/settings.json` and the sibling
+setup PRs) was written by Claude per Parker, 24 Nov 2026 at 22:22 and 23:21
+ICT, as a one-time exception that has ended.
 
 Claude Code permissions and worktree rules: [`docs/claude-setup.md`](docs/claude-setup.md).
 Repo-local and core skills: see [`AGENTS.md`](AGENTS.md) § Skills.
