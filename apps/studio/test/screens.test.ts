@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { loginStateFromQuery, safeReturnPath } from '../src/client/login-state.ts';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+
+import { LoginPanel, signInFormFields } from '../src/client/login-panel.ts';
+import { decideLoginPage, loginStateFromQuery, safeReturnPath } from '../src/client/login-state.ts';
 import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
 import { createAuthTestDb, studioTestEnv } from './auth-fixtures.ts';
 
@@ -158,4 +162,94 @@ test('GitHub cancel (error=access_denied) reaches /login with error=OAuthCallbac
   assert.equal(location.pathname, '/login');
   assert.equal(location.searchParams.get('error'), 'OAuthCallbackError');
   assert.equal(loginStateFromQuery({ error: location.searchParams.get('error') }), 'cancelled');
+});
+
+test('decideLoginPage redirects a signed-in visitor to the safe returnTo path', () => {
+  assert.deepEqual(decideLoginPage({ query: { returnTo: '/settings/members' }, signedIn: true }), {
+    kind: 'redirect',
+    to: '/settings/members',
+  });
+  assert.deepEqual(decideLoginPage({ query: {}, signedIn: true }), { kind: 'redirect', to: '/' });
+  assert.deepEqual(
+    decideLoginPage({ query: { returnTo: '/dashboard', error: 'OAuthCallbackError' }, signedIn: true }),
+    { kind: 'redirect', to: '/dashboard' },
+  );
+});
+
+test('decideLoginPage sends a signed-in visitor with a hostile returnTo to "/"', () => {
+  for (const [label, returnTo] of HOSTILE) {
+    assert.deepEqual(decideLoginPage({ query: { returnTo }, signedIn: true }), { kind: 'redirect', to: '/' }, label);
+  }
+  assert.deepEqual(decideLoginPage({ query: { returnTo: ['/dashboard'] }, signedIn: true }), {
+    kind: 'redirect',
+    to: '/',
+  });
+});
+
+test('decideLoginPage reads only returnTo, not other return parameter names', () => {
+  assert.deepEqual(
+    decideLoginPage({ query: { callbackUrl: '/dashboard', next: '/dashboard' }, signedIn: true }),
+    { kind: 'redirect', to: '/' },
+  );
+  assert.deepEqual(decideLoginPage({ query: { callbackUrl: '/dashboard' }, signedIn: false }), {
+    kind: 'render',
+    state: 'idle',
+    callbackUrl: '/',
+  });
+});
+
+test('decideLoginPage gives a signed-out visitor only the derived state and the safe callback', () => {
+  assert.deepEqual(
+    decideLoginPage({ query: { returnTo: '/projects/abc?tab=2', error: 'OAuthCallbackError' }, signedIn: false }),
+    { kind: 'render', state: 'cancelled', callbackUrl: '/projects/abc?tab=2' },
+  );
+  assert.deepEqual(decideLoginPage({ query: { returnTo: '//evil.com', reason: 'expired' }, signedIn: false }), {
+    kind: 'render',
+    state: 'expired',
+    callbackUrl: '/',
+  });
+});
+
+function renderLogin(state: ReturnType<typeof loginStateFromQuery>, callbackUrl = '/'): string {
+  return renderToStaticMarkup(createElement(LoginPanel, { state, callbackUrl }));
+}
+
+test('login panel has one h1, a native button and no credential fields', () => {
+  const html = renderLogin('idle', '/dashboard');
+  assert.equal(html.match(/<h1[\s>]/g)?.length, 1);
+  assert.match(html, /<main[\s>]/);
+  assert.match(html, /<button type="button">Sign in with GitHub<\/button>/);
+  assert.doesNotMatch(html, /<input/);
+  assert.doesNotMatch(html, /type="(password|email)"/);
+});
+
+test('login panel shows each URL state in the right live region', () => {
+  assert.match(renderLogin('cancelled'), /aria-live="polite">Sign-in was cancelled/);
+  assert.match(renderLogin('expired'), /aria-live="polite">Your session has expired/);
+  assert.match(renderLogin('unavailable'), /role="alert">Cannot sign in right now/);
+  assert.doesNotMatch(renderLogin('idle'), /role="alert"/);
+});
+
+test('login panel never echoes a query value', () => {
+  const state = loginStateFromQuery({ error: '<img src=x onerror=alert(1)>' });
+  assert.equal(state, 'unavailable');
+  const html = renderLogin(state, '/');
+  assert.doesNotMatch(html, /onerror|<img/);
+});
+
+test('signInFormFields accepts a printable token and re-checks the callback', () => {
+  assert.deepEqual(signInFormFields('a1b2|c3d4', '/dashboard'), [
+    ['csrfToken', 'a1b2|c3d4'],
+    ['callbackUrl', '/dashboard'],
+  ]);
+  assert.deepEqual(signInFormFields('a1b2', '//evil.com'), [
+    ['csrfToken', 'a1b2'],
+    ['callbackUrl', '/'],
+  ]);
+});
+
+test('signInFormFields rejects a missing or malformed token', () => {
+  for (const token of [undefined, null, 0, '', 'has space', 'line\nbreak', 'x'.repeat(513)]) {
+    assert.equal(signInFormFields(token, '/'), null, String(token));
+  }
 });
