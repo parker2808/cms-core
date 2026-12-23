@@ -7,8 +7,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { DeniedPanel, deniedStateFromQuery } from '../src/client/denied-panel.ts';
 import { LoginPanel, signInFormFields, startSignIn } from '../src/client/login-panel.ts';
 import { decideLoginPage, loginStateFromQuery, safeReturnPath } from '../src/client/login-state.ts';
+import {
+  actorFromSessionUser,
+  formatLastSignIn,
+  MembersTable,
+  OwnerOnlyPanel,
+} from '../src/client/members-table.ts';
 import { signOutFormFields, startSignOut, StudioShell } from '../src/client/studio-shell.ts';
 import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
+import type { MemberRow } from '../src/server/auth/member-queries.ts';
 import { createAuthTestDb, studioTestEnv } from './auth-fixtures.ts';
 
 const BASE = new Date('2026-06-01T12:00:00.000Z');
@@ -508,4 +515,171 @@ test('StudioShell escapes the login name as text', () => {
 test('StudioShell controls reach a 44 px target', () => {
   const html = renderToStaticMarkup(createElement(StudioShell, { login: 'octo-login' }));
   assert.ok(html.includes('min-height:44px'));
+});
+
+function memberRow(overrides: Partial<MemberRow> & { id: string; login: string }): MemberRow {
+  return { role: 'member', status: 'active', lastLoginAt: null, projects: [], ...overrides };
+}
+
+const SELF = memberRow({ id: 'm-self', login: 'self-owner', role: 'owner' });
+
+test('actorFromSessionUser builds the actor from session fields and keeps only editor and viewer roles', () => {
+  assert.deepEqual(
+    actorFromSessionUser({
+      memberId: 'm-1',
+      role: 'owner',
+      projects: { p1: 'editor', p2: 'viewer', p3: 'admin', p4: 7 },
+    }),
+    { memberId: 'm-1', role: 'owner', projects: { p1: 'editor', p2: 'viewer' } },
+  );
+  assert.deepEqual(actorFromSessionUser({ memberId: 'm-2', role: 'member' }), {
+    memberId: 'm-2',
+    role: 'member',
+    projects: {},
+  });
+});
+
+test('actorFromSessionUser returns null for a missing user, member id or unknown role', () => {
+  assert.equal(actorFromSessionUser(null), null);
+  assert.equal(actorFromSessionUser(undefined), null);
+  assert.equal(actorFromSessionUser({ role: 'owner', projects: {} }), null);
+  assert.equal(actorFromSessionUser({ memberId: '', role: 'owner' }), null);
+  assert.equal(actorFromSessionUser({ memberId: 'm-3', role: 'admin' }), null);
+});
+
+test('actorFromSessionUser ignores a project map that is not an object', () => {
+  assert.deepEqual(actorFromSessionUser({ memberId: 'm-4', role: 'member', projects: 'p1' }), {
+    memberId: 'm-4',
+    role: 'member',
+    projects: {},
+  });
+  assert.deepEqual(actorFromSessionUser({ memberId: 'm-5', role: 'member', projects: ['p1'] }), {
+    memberId: 'm-5',
+    role: 'member',
+    projects: {},
+  });
+});
+
+test('formatLastSignIn uses a fixed UTC format, "Never" when unset and "Unknown" for an invalid date', () => {
+  assert.equal(formatLastSignIn(null), 'Never');
+  assert.equal(formatLastSignIn(new Date('2026-06-01T12:34:56.000Z')), '2026-06-01 12:34 UTC');
+  assert.equal(formatLastSignIn(new Date('not a date')), 'Unknown');
+});
+
+test('OwnerOnlyPanel: one h1, no table, no main, link home, no roster', () => {
+  const html = renderToStaticMarkup(createElement(OwnerOnlyPanel));
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.ok(!html.includes('<table'));
+  assert.ok(!html.includes('<main'));
+  assert.ok(html.includes('Only the workspace owner can view and manage members.'));
+  assert.ok(html.includes('href="/"'));
+  assert.ok(html.includes('Back to Studio home'));
+});
+
+test('MembersTable with only the signed-in member says "No other members" and names the table', () => {
+  const html = renderToStaticMarkup(
+    createElement(MembersTable, { page: { members: [SELF], truncated: false }, actorMemberId: 'm-self' }),
+  );
+  assert.ok(html.includes('No other members'));
+  assert.ok(html.includes('self-owner (you)'));
+  assert.equal(html.match(/scope="col"/g)?.length, 5);
+  assert.ok(html.includes('class="studio-table-frame"'));
+  assert.ok(html.includes('role="region"'));
+  assert.ok(html.includes('tabindex="0"'));
+  assert.ok(html.includes('aria-label="Members table"'));
+  assert.ok(html.includes('<caption>Workspace members</caption>'));
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.equal(html.match(/<main/g), null);
+});
+
+test('MembersTable worst case: 30 members, 39-char login, archived chip, text for status and sign-in', () => {
+  const longLogin = 'a'.repeat(39);
+  const others = Array.from({ length: 29 }, (_, i) =>
+    memberRow({
+      id: `m-${i}`,
+      login: i === 0 ? longLogin : `user-${i}`,
+      status: i === 1 ? 'disabled' : 'active',
+      lastLoginAt: i === 2 ? new Date('2026-06-01T12:34:56.000Z') : null,
+      projects:
+        i === 3 ? [{ key: 'old', name: 'Old project', role: 'editor', archived: true }] : [],
+    }),
+  );
+  const html = renderToStaticMarkup(
+    createElement(MembersTable, {
+      page: { members: [SELF, ...others], truncated: false },
+      actorMemberId: 'm-self',
+    }),
+  );
+  assert.equal(html.match(/<tr/g)?.length, 31, 'one header row and 30 member rows');
+  assert.ok(html.includes(longLogin));
+  assert.ok(!html.includes('No other members'));
+  assert.ok(html.includes('Old project: Editor'));
+  assert.ok(html.includes('>Archived<'));
+  assert.ok(html.includes('>Disabled<'));
+  assert.ok(html.includes('>Active<'));
+  assert.ok(html.includes('<time dateTime="2026-06-01T12:34:56.000Z">2026-06-01 12:34 UTC</time>'));
+  assert.ok(html.includes('>Never<'));
+  assert.ok(html.includes('No project access'));
+});
+
+test('MembersTable shows the truncation notice and the empty-roster copy', () => {
+  const truncated = renderToStaticMarkup(
+    createElement(MembersTable, { page: { members: [SELF], truncated: true }, actorMemberId: 'm-self' }),
+  );
+  assert.ok(truncated.includes('Only the first 100 members are listed.'));
+  const empty = renderToStaticMarkup(
+    createElement(MembersTable, { page: { members: [], truncated: false }, actorMemberId: 'm-self' }),
+  );
+  assert.ok(empty.includes('No members found.'));
+  assert.ok(!empty.includes('<table'));
+});
+
+test('MembersTable escapes member login text as text', () => {
+  const html = renderToStaticMarkup(
+    createElement(MembersTable, {
+      page: { members: [SELF, memberRow({ id: 'm-x', login: '<img src=x onerror=alert(1)>' })], truncated: false },
+      actorMemberId: 'm-self',
+    }),
+  );
+  assert.ok(!html.includes('<img'));
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
+});
+
+test('MembersTable: an owner reads "All projects" even with no project rows, never "No project access"', () => {
+  const owner = memberRow({ id: 'm-other-owner', login: 'second-owner', role: 'owner', projects: [] });
+  const html = renderToStaticMarkup(
+    createElement(MembersTable, { page: { members: [SELF, owner], truncated: false }, actorMemberId: 'm-self' }),
+  );
+  assert.equal(html.match(/All projects/g)?.length, 2, 'both owner rows');
+  assert.ok(!html.includes('No project access'));
+});
+
+test('MembersTable separates the archived chip from the project name', () => {
+  const html = renderToStaticMarkup(
+    createElement(MembersTable, {
+      page: {
+        members: [
+          SELF,
+          memberRow({
+            id: 'm-archived',
+            login: 'archived-user',
+            projects: [{ key: 'old', name: 'Old project', role: 'editor', archived: true }],
+          }),
+        ],
+        truncated: false,
+      },
+      actorMemberId: 'm-self',
+    }),
+  );
+  assert.ok(html.includes('Old project: Editor <span'), 'space before the chip');
+  assert.ok(!html.includes('EditorArchived'));
+});
+
+test('owner-only panel and roster use the "Members and permissions" heading', () => {
+  const panel = renderToStaticMarkup(createElement(OwnerOnlyPanel));
+  assert.ok(panel.includes('<h1>Members and permissions</h1>'));
+  const table = renderToStaticMarkup(
+    createElement(MembersTable, { page: { members: [SELF], truncated: false }, actorMemberId: 'm-self' }),
+  );
+  assert.ok(table.includes('<h1>Members and permissions</h1>'));
 });
