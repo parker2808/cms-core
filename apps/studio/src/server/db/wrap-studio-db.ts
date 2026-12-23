@@ -1,6 +1,7 @@
 import type { PrismaClient } from '../../generated/prisma/client.ts';
 import type { Prisma } from '../../generated/prisma/client.ts';
 import { lockOwnerRowsOnTransaction } from './owner-lock.ts';
+import { lockProjectOnTransaction } from './project-lock.ts';
 import { removeMemberRowsOnTransaction } from './remove-member-rows.ts';
 import type { StudioDb, StudioTx } from './studio-db-types.ts';
 
@@ -142,6 +143,7 @@ function asStudioTx(tx: PrismaTx): StudioTx {
       create: guard(tx.channelMove.create.bind(tx.channelMove)),
     },
     lockOwnerRows: (options) => lockOwnerRowsOnTransaction(tx, options),
+    lockProject: (key) => lockProjectOnTransaction(tx, key),
     removeMemberRows: (memberId) => removeMemberRowsOnTransaction(tx, memberId),
   };
 }
