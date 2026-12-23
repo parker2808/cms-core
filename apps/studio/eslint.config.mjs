@@ -526,6 +526,8 @@ const HEALTH_PROBE_GUARDS = [
 // banned, including $queryRaw on any other handle. This is a guard against accidents, not a
 // barrier against a deliberate bypass.
 const PROJECT_LOCK_FILE = 'src/server/db/project-lock.ts';
+// S3 P16a: the move-latest helper uses the same narrow raw-SQL block (tagged $queryRaw on `tx` only).
+const MOVE_LATEST_ROWS_FILE = 'src/server/db/move-latest-rows.ts';
 const PROJECT_LOCK_VALUE_IMPORT_MESSAGE =
   'Project lock: only `import type` is allowed here; a value import could bring in Prisma.raw or other raw helpers.';
 const PROJECT_LOCK_INTERPOLATION_MESSAGE =
@@ -701,6 +703,7 @@ export default tseslint.config(
       'src/server/db/capability-handles.ts',
       HEALTH_PROBE_FILE,
       PROJECT_LOCK_FILE,
+      MOVE_LATEST_ROWS_FILE,
     ],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
@@ -717,7 +720,7 @@ export default tseslint.config(
     },
   },
   {
-    files: [PROJECT_LOCK_FILE],
+    files: [PROJECT_LOCK_FILE, MOVE_LATEST_ROWS_FILE],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
