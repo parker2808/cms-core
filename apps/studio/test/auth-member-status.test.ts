@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { disableMember } from '../src/server/auth/member-status-service.ts';
+import {
+  disableMember,
+  MemberStatusError,
+  setMemberStatus,
+} from '../src/server/auth/member-status-service.ts';
 import { SESSION_SLIDING_MS } from '../src/server/auth/session-lifetime.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
 import { createAuthTestDb } from './auth-fixtures.ts';
@@ -38,7 +42,10 @@ test('disableMember sets status and deletes sessions in one transaction', async 
   });
   assert.equal(db.__sessions.size, 2);
 
-  await disableMember(db, member.id, 'actor-m1', BASE);
+  const actor = await db.member.create({
+    data: { githubId: '57', login: 'act', role: 'owner', status: 'active' },
+  });
+  await disableMember(db, member.id, actor.id, BASE);
   const refreshed = await db.member.findUnique({ where: { id: member.id } });
   assert.equal(refreshed?.status, 'disabled');
   assert.equal(db.__sessions.size, 0);
@@ -49,7 +56,13 @@ test('disableMember refuses last active owner', async () => {
   const owner = await db.member.create({
     data: { githubId: '1', login: 'o', role: 'owner', status: 'active' },
   });
-  await assert.rejects(disableMember(db, owner.id, null, BASE), /last active owner/);
+  await assert.rejects(
+    disableMember(db, owner.id, null, BASE),
+    (error: unknown) =>
+      error instanceof MemberStatusError &&
+      error.code === 'last_owner' &&
+      /last active owner/.test(error.message),
+  );
 });
 
 test('disableMember writes member.disable audit with actor, no IP fields', async () => {
@@ -122,4 +135,62 @@ test('mutation: disabling owner uses locked rows not plain findMany roster', asy
   });
   await disableMember(db, owner.id, null, BASE);
   assert.equal(findManyCalls, 0);
+});
+
+test('setMemberStatus refuses an actor who is not an active owner and writes nothing (S2g PR9)', async () => {
+  const db = createAuthTestDb(() => BASE);
+  await db.member.create({
+    data: { githubId: '40', login: 'o1', role: 'owner', status: 'active' },
+  });
+  const plainMember = await db.member.create({
+    data: { githubId: '41', login: 'm1', role: 'member', status: 'active' },
+  });
+  const target = await db.member.create({
+    data: { githubId: '42', login: 'm2', role: 'member', status: 'active' },
+  });
+  await assert.rejects(
+    setMemberStatus(db, target.id, 'disabled', plainMember.id, BASE),
+    (error: unknown) => error instanceof MemberStatusError && error.code === 'forbidden',
+  );
+  const row = await db.member.findUnique({ where: { id: target.id } });
+  assert.equal(row?.status, 'active');
+  assert.equal(db.__audits.some((entry) => entry.action === 'member.disable'), false);
+});
+
+test('setMemberStatus re-checks the actor under the owner lock, not only before it (S2g PR9)', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const actor = await db.member.create({
+    data: { githubId: '50', login: 'a', role: 'owner', status: 'active' },
+  });
+  await db.member.create({
+    data: { githubId: '51', login: 'b', role: 'owner', status: 'active' },
+  });
+  const target = await db.member.create({
+    data: { githubId: '52', login: 'm', role: 'member', status: 'active' },
+  });
+  // The actor passed the caller's check, then was disabled before the owner lock is taken.
+  await assert.rejects(
+    disableMember(db, target.id, actor.id, BASE, {
+      memberStatusBeforeOwnerLock: async () => {
+        await db.member.update({ where: { id: actor.id }, data: { status: 'disabled' } });
+      },
+    }),
+    (error: unknown) => error instanceof MemberStatusError && error.code === 'forbidden',
+  );
+  const row = await db.member.findUnique({ where: { id: target.id } });
+  assert.equal(row?.status, 'active');
+  assert.equal(db.__audits.some((entry) => entry.action === 'member.disable'), false);
+});
+
+test('setMemberStatus with an active owner actor still disables a member (S2g PR9)', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const actor = await db.member.create({
+    data: { githubId: '60', login: 'a', role: 'owner', status: 'active' },
+  });
+  const target = await db.member.create({
+    data: { githubId: '61', login: 'm', role: 'member', status: 'active' },
+  });
+  await setMemberStatus(db, target.id, 'disabled', actor.id, BASE);
+  const row = await db.member.findUnique({ where: { id: target.id } });
+  assert.equal(row?.status, 'disabled');
 });

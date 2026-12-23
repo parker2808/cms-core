@@ -28,6 +28,8 @@ export type ActionHandlerContext<TInput> = {
   actor: AuthenticatedActor;
   db: StudioDb;
   requestId: string;
+  /** From getClientIp on the same request headers the route wrapper reads (P2-R54). */
+  clientIp: string | null;
 };
 
 export type DefineActionDeps = {
@@ -116,6 +118,7 @@ export function defineAction<TInput>(
       : new Headers(await import('next/headers').then((mod) => mod.headers()));
     const logWrite = deps.logWrite ?? writeStructuredLog;
     const request = syntheticRequestFromHeaders(headerStore);
+    const clientIp = getClientIp(request);
     const requestId = resolveRequestId(request);
     const now = deps.now?.() ?? new Date();
     const db = deps.db ?? getSharedStudioDb(env.databaseUrl);
@@ -164,7 +167,7 @@ export function defineAction<TInput>(
             action: 'csrf.reject',
             outcome: 'denied',
             requestId,
-            clientIp: getClientIp(request),
+            clientIp,
           });
         }
       } catch {
@@ -206,6 +209,7 @@ export function defineAction<TInput>(
         actor: session.actor,
         db,
         requestId,
+        clientIp,
       });
       logWrite({
         level: 'info',
