@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { loginStateFromQuery, safeReturnPath } from '../src/client/login-state.ts';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+
+import { LoginPanel, signInFormFields, startSignIn } from '../src/client/login-panel.ts';
+import { decideLoginPage, loginStateFromQuery, safeReturnPath } from '../src/client/login-state.ts';
 import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
 import { createAuthTestDb, studioTestEnv } from './auth-fixtures.ts';
 
@@ -158,4 +162,223 @@ test('GitHub cancel (error=access_denied) reaches /login with error=OAuthCallbac
   assert.equal(location.pathname, '/login');
   assert.equal(location.searchParams.get('error'), 'OAuthCallbackError');
   assert.equal(loginStateFromQuery({ error: location.searchParams.get('error') }), 'cancelled');
+});
+
+test('decideLoginPage redirects a signed-in visitor to the safe returnTo path', () => {
+  assert.deepEqual(decideLoginPage({ query: { returnTo: '/settings/members' }, signedIn: true }), {
+    kind: 'redirect',
+    to: '/settings/members',
+  });
+  assert.deepEqual(decideLoginPage({ query: {}, signedIn: true }), { kind: 'redirect', to: '/' });
+  assert.deepEqual(
+    decideLoginPage({ query: { returnTo: '/dashboard', error: 'OAuthCallbackError' }, signedIn: true }),
+    { kind: 'redirect', to: '/dashboard' },
+  );
+});
+
+test('decideLoginPage sends a signed-in visitor with a hostile returnTo to "/"', () => {
+  for (const [label, returnTo] of HOSTILE) {
+    assert.deepEqual(decideLoginPage({ query: { returnTo }, signedIn: true }), { kind: 'redirect', to: '/' }, label);
+  }
+  assert.deepEqual(decideLoginPage({ query: { returnTo: ['/dashboard'] }, signedIn: true }), {
+    kind: 'redirect',
+    to: '/',
+  });
+});
+
+test('decideLoginPage reads only returnTo, not other return parameter names', () => {
+  assert.deepEqual(
+    decideLoginPage({ query: { callbackUrl: '/dashboard', next: '/dashboard' }, signedIn: true }),
+    { kind: 'redirect', to: '/' },
+  );
+  assert.deepEqual(decideLoginPage({ query: { callbackUrl: '/dashboard' }, signedIn: false }), {
+    kind: 'render',
+    state: 'idle',
+    callbackUrl: '/',
+  });
+});
+
+test('decideLoginPage gives a signed-out visitor only the derived state and the safe callback', () => {
+  assert.deepEqual(
+    decideLoginPage({ query: { returnTo: '/projects/abc?tab=2', error: 'OAuthCallbackError' }, signedIn: false }),
+    { kind: 'render', state: 'cancelled', callbackUrl: '/projects/abc?tab=2' },
+  );
+  assert.deepEqual(decideLoginPage({ query: { returnTo: '//evil.com', reason: 'expired' }, signedIn: false }), {
+    kind: 'render',
+    state: 'expired',
+    callbackUrl: '/',
+  });
+});
+
+function renderLogin(state: ReturnType<typeof loginStateFromQuery>, callbackUrl = '/'): string {
+  return renderToStaticMarkup(createElement(LoginPanel, { state, callbackUrl }));
+}
+
+test('login panel has one h1, a native button and no credential fields', () => {
+  const html = renderLogin('idle', '/dashboard');
+  assert.equal(html.match(/<h1[\s>]/g)?.length, 1);
+  assert.match(html, /<main[\s>]/);
+  assert.match(html, /<button type="button">Sign in with GitHub<\/button>/);
+  assert.doesNotMatch(html, /<input/);
+  assert.doesNotMatch(html, /type="(password|email)"/);
+});
+
+test('login panel copy matches WF-2.1: title, note, small print and cancelled sentence', () => {
+  const html = renderLogin('idle');
+  assert.match(html, /<h1>cms-core Studio<\/h1>/);
+  assert.match(html, /<p>internal tool, only authorized accounts<\/p>/);
+  assert.match(
+    html,
+    /<p>reads public profile only \(read:user\); Studio does not read your repos and stores no GitHub token<\/p>/,
+  );
+  assert.match(renderLogin('cancelled'), /aria-live="polite">You cancelled sign-in\. Press the button to try again\.</);
+  assert.doesNotMatch(renderLogin('cancelled'), /Sign-in was cancelled/);
+});
+
+test('login panel shows each URL state in the right live region', () => {
+  assert.match(renderLogin('cancelled'), /aria-live="polite">You cancelled sign-in/);
+  assert.match(renderLogin('expired'), /aria-live="polite">Your session has expired/);
+  assert.match(renderLogin('unavailable'), /role="alert">Cannot sign in right now/);
+  assert.doesNotMatch(renderLogin('idle'), /role="alert"/);
+});
+
+test('login panel never echoes a query value', () => {
+  const state = loginStateFromQuery({ error: '<img src=x onerror=alert(1)>' });
+  assert.equal(state, 'unavailable');
+  const html = renderLogin(state, '/');
+  assert.doesNotMatch(html, /onerror|<img/);
+});
+
+test('signInFormFields accepts a printable token and re-checks the callback', () => {
+  assert.deepEqual(signInFormFields('a1b2|c3d4', '/dashboard'), [
+    ['csrfToken', 'a1b2|c3d4'],
+    ['callbackUrl', '/dashboard'],
+  ]);
+  assert.deepEqual(signInFormFields('a1b2', '//evil.com'), [
+    ['csrfToken', 'a1b2'],
+    ['callbackUrl', '/'],
+  ]);
+});
+
+test('signInFormFields rejects a missing or malformed token', () => {
+  for (const token of [undefined, null, 0, '', 'has space', 'line\nbreak', 'x'.repeat(513)]) {
+    assert.equal(signInFormFields(token, '/'), null, String(token));
+  }
+});
+
+class FakeElement {
+  tagName: string;
+  method = '';
+  action = '';
+  type = '';
+  name = '';
+  value = '';
+  submitted = 0;
+  children: FakeElement[] = [];
+
+  constructor(tagName: string) {
+    this.tagName = tagName;
+  }
+
+  append(...nodes: FakeElement[]): void {
+    this.children.push(...nodes);
+  }
+
+  submit(): void {
+    this.submitted += 1;
+  }
+}
+
+type FetchCall = { url: string; init: RequestInit | undefined };
+
+/** Swaps in a fake fetch and a fake document for startSignIn, and restores both afterwards. */
+async function withFakeBrowser<T>(
+  fetchImpl: () => Promise<Response>,
+  run: (ctx: { appended: FakeElement[]; calls: FetchCall[] }) => Promise<T>,
+): Promise<T> {
+  const globals = globalThis as unknown as Record<string, unknown>;
+  const savedFetch = globals.fetch;
+  const savedDocument = globals.document;
+  const appended: FakeElement[] = [];
+  const calls: FetchCall[] = [];
+  globals.fetch = (url: string, init?: RequestInit) => {
+    calls.push({ url, init });
+    return fetchImpl();
+  };
+  globals.document = {
+    createElement: (tagName: string) => new FakeElement(tagName),
+    body: {
+      append: (node: FakeElement) => {
+        appended.push(node);
+      },
+    },
+  };
+  try {
+    return await run({ appended, calls });
+  } finally {
+    globals.fetch = savedFetch;
+    globals.document = savedDocument;
+  }
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+}
+
+test('startSignIn posts a hidden csrfToken and callbackUrl form to the GitHub sign-in path', async () => {
+  await withFakeBrowser(
+    async () => jsonResponse({ csrfToken: 'a1b2|c3d4' }),
+    async ({ appended, calls }) => {
+      assert.equal(await startSignIn('/projects/abc?tab=2'), true);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0]?.url, '/api/auth/csrf');
+      assert.equal(calls[0]?.init?.cache, 'no-store');
+      assert.equal(calls[0]?.init?.credentials, 'same-origin');
+      assert.equal(appended.length, 1);
+      const form = appended[0];
+      assert.ok(form);
+      assert.equal(form.tagName, 'form');
+      assert.equal(form.method, 'post');
+      assert.equal(form.action, '/api/auth/signin/github');
+      assert.equal(form.submitted, 1);
+      assert.deepEqual(
+        form.children.map((input) => [input.tagName, input.type, input.name, input.value]),
+        [
+          ['input', 'hidden', 'csrfToken', 'a1b2|c3d4'],
+          ['input', 'hidden', 'callbackUrl', '/projects/abc?tab=2'],
+        ],
+      );
+    },
+  );
+});
+
+test('startSignIn sends a hostile callbackUrl as "/" and still submits', async () => {
+  await withFakeBrowser(
+    async () => jsonResponse({ csrfToken: 'a1b2' }),
+    async ({ appended }) => {
+      assert.equal(await startSignIn('//evil.com'), true);
+      const form = appended[0];
+      assert.ok(form);
+      assert.equal(form.submitted, 1);
+      assert.equal(form.children[1]?.name, 'callbackUrl');
+      assert.equal(form.children[1]?.value, '/');
+    },
+  );
+});
+
+test('startSignIn returns false and submits nothing when the bootstrap fails', async () => {
+  const failures: Array<() => Promise<Response>> = [
+    async () => jsonResponse({ csrfToken: 'a1b2' }, 500),
+    async () => jsonResponse({ csrfToken: 'has space' }),
+    async () => jsonResponse({}),
+    async () => {
+      throw new TypeError('network down');
+    },
+  ];
+  for (const [index, fetchImpl] of failures.entries()) {
+    await withFakeBrowser(fetchImpl, async ({ appended }) => {
+      assert.equal(await startSignIn('/'), false, `case ${index}`);
+      assert.equal(appended.length, 0, `case ${index}`);
+    });
+  }
 });
