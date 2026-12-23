@@ -275,6 +275,11 @@ test('P12-X1b: list shows only assigned projects to a viewer, all to the owner',
     const owner = await sessionFor(auth, 'owner');
     const viewerKeys = (await bodyOf(await list.GET!(req(viewer, 'GET', '/api/studio/projects') as never))).projects as Json[];
     assert.deepEqual(viewerKeys.map((p) => p.key), ['alpha']);
+    const viewerList = await list.GET!(req(viewer, 'GET', '/api/studio/projects') as never);
+    assert.equal(viewerList.headers.get('cache-control'), 'no-store', 'success response is no-store');
+    const hiddenList = await list.GET!(req(await sessionFor(auth, 'unassigned'), 'GET', '/api/studio/projects') as never);
+    assert.equal(hiddenList.status, 404);
+    assert.equal(hiddenList.headers.get('cache-control'), 'no-store', 'error response is no-store');
     const ownerKeys = (await bodyOf(await list.GET!(req(owner, 'GET', '/api/studio/projects') as never))).projects as Json[];
     assert.deepEqual(ownerKeys.map((p) => p.key), ['alpha', 'beta']);
   });
@@ -312,6 +317,8 @@ test('P12-X3: a write without the CSRF header is 403 and writes nothing', async 
     const post = await list.POST!(req(owner, 'POST', '/api/studio/projects', { key: 'gamma', name: 'G' }, false) as never);
     assert.equal(post.status, 403);
     assert.equal(((await bodyOf(post)).error as { code: string }).code, 'CSRF_INVALID');
+    const afterRejectedPost = await list.GET!(req(owner, 'GET', '/api/studio/projects') as never);
+    assert.deepEqual(((await bodyOf(afterRejectedPost)).projects as Json[]).map((p) => p.key), ['alpha', 'beta'], 'rejected POST created nothing');
     const patch = await one.PATCH!(req(owner, 'PATCH', '/api/studio/projects/alpha', { name: 'X' }, false) as never, keyCtx('alpha'));
     assert.equal(patch.status, 403);
     const read = await one.GET!(req(owner, 'GET', '/api/studio/projects/alpha') as never, keyCtx('alpha'));
