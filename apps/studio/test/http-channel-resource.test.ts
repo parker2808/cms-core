@@ -1,0 +1,346 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { setSharedStudioDbForTests } from '../src/server/db/studio-db-singleton.ts';
+import type { StudioDb } from '../src/server/db/studio-db-types.ts';
+import { CSRF_HEADER } from '../src/server/http/csrf-verify.ts';
+import { createAuthTestDb } from './auth-fixtures.ts';
+import {
+  actionHeaders,
+  asStudioRequest,
+  HTTP_TEST_ORIGIN,
+  type SeededSession,
+  seedSession,
+} from './http-test-helpers.ts';
+
+// ---- S3 P14: channel routes -------------------------------------------------
+// Same harness as the P12/P13 project rows: the auth fixture plus overlaid project and channel
+// delegates. The real services and the real noReleases port run; only the storage is fake.
+
+const CHANNEL_DB_URL = 'mysql://studio-channel-routes-test';
+
+type AuthDb = ReturnType<typeof createAuthTestDb>;
+type Json = Record<string, unknown>;
+type Role = 'anonymous' | 'unassigned' | 'viewer' | 'editor' | 'owner';
+
+type ProjectRow = { id: string; key: string; name: string; status: 'active' | 'archived' };
+type ChannelRow = {
+  id: string;
+  projectId: string;
+  name: string;
+  policy: 'latest' | 'pinned';
+  releaseId: string | null;
+  revision: number;
+};
+
+function pick(row: Json, select?: Record<string, boolean>): Json {
+  if (select === undefined) return { ...row };
+  return Object.fromEntries(
+    Object.entries(select)
+      .filter(([, on]) => on)
+      .map(([field]) => [field, row[field]]),
+  );
+}
+
+/** Fresh in-memory state per test: alpha (production, staging) and beta (production, unassigned to the viewer). */
+function channelTables(auth: AuthDb, state: { projects: ProjectRow[]; channels: ChannelRow[]; moves: Json[] }): StudioDb {
+  let seq = 0;
+  const project = {
+    async findUnique({ where, select }: { where: { key?: string; id?: string }; select?: Record<string, boolean> }) {
+      const row = state.projects.find((p) => (where.key !== undefined ? p.key === where.key : p.id === where.id));
+      return row ? pick({ ...row }, select) : null;
+    },
+  };
+  const channel = {
+    async findMany({ where, select }: { where: { projectId: string }; select?: Record<string, boolean> }) {
+      return state.channels.filter((c) => c.projectId === where.projectId).map((c) => pick({ ...c }, select));
+    },
+    async create({ data }: { data: Json }) {
+      seq += 1;
+      const row = { id: `c-new-${seq}`, releaseId: null, ...data } as unknown as ChannelRow;
+      state.channels.push(row);
+      return { id: row.id };
+    },
+    async updateMany({ where, data }: { where: { id: string; projectId?: string; revision?: number }; data: Json }) {
+      const hit = state.channels.filter(
+        (c) =>
+          c.id === where.id &&
+          (where.projectId === undefined || c.projectId === where.projectId) &&
+          (where.revision === undefined || c.revision === where.revision),
+      );
+      for (const row of hit) Object.assign(row, data);
+      return { count: hit.length };
+    },
+    async deleteMany({ where }: { where: { id: string; projectId: string } }) {
+      const before = state.channels.length;
+      state.channels = state.channels.filter((c) => !(c.id === where.id && c.projectId === where.projectId));
+      return { count: before - state.channels.length };
+    },
+  };
+  const channelMove = {
+    async findMany({ where, select }: { where: { projectKey: string }; select?: Record<string, boolean> }) {
+      return state.moves.filter((m) => m.projectKey === where.projectKey).map((m) => pick(m, select));
+    },
+    async create({ data }: { data: Json }) {
+      state.moves.push({ ...data, at: new Date() });
+      return { id: `m-${state.moves.length}` };
+    },
+  };
+  const lockProject = async (key: string) => {
+    const row = state.projects.find((p) => p.key === key);
+    if (row === undefined) return null;
+    return {
+      project: { ...row },
+      channels: state.channels.filter((c) => c.projectId === row.id).map((c) => ({ ...c })),
+    };
+  };
+  const authTransaction = auth.$transaction.bind(auth);
+  return Object.assign(auth, {
+    project,
+    channel,
+    channelMove,
+    $transaction: (fn: (tx: object) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) =>
+      authTransaction((tx) => fn(Object.assign(tx, { project, channel, channelMove, lockProject })), options),
+  }) as unknown as StudioDb;
+}
+
+function freshState() {
+  return {
+    projects: [
+      { id: 'p-alpha', key: 'alpha', name: 'Alpha', status: 'active' as const },
+      { id: 'p-beta', key: 'beta', name: 'Beta', status: 'active' as const },
+    ],
+    channels: [
+      { id: 'c-alpha-prod', projectId: 'p-alpha', name: 'production', policy: 'latest' as const, releaseId: null, revision: 1 },
+      { id: 'c-alpha-stg', projectId: 'p-alpha', name: 'staging', policy: 'pinned' as const, releaseId: null, revision: 1 },
+      { id: 'c-beta-prod', projectId: 'p-beta', name: 'production', policy: 'latest' as const, releaseId: null, revision: 1 },
+    ],
+    moves: [] as Json[],
+  };
+}
+
+async function withChannelRoutes(
+  run: (ctx: {
+    auth: AuthDb;
+    state: ReturnType<typeof freshState>;
+    list: typeof import('../app/api/studio/projects/[key]/channels/route.ts');
+    one: typeof import('../app/api/studio/projects/[key]/channels/[name]/route.ts');
+  }) => Promise<void>,
+) {
+  // The route reads the real clock (defineRoute has no `now` injection), so sessions are seeded live.
+  const auth = createAuthTestDb(() => new Date());
+  process.env.DATABASE_URL = CHANNEL_DB_URL;
+  process.env.STUDIO_ORIGIN = HTTP_TEST_ORIGIN;
+  const list = await import('../app/api/studio/projects/[key]/channels/route.ts');
+  const one = await import('../app/api/studio/projects/[key]/channels/[name]/route.ts');
+  const state = freshState();
+  setSharedStudioDbForTests(channelTables(auth, state), CHANNEL_DB_URL);
+  try {
+    await run({ auth, state, list, one });
+  } finally {
+    setSharedStudioDbForTests(undefined);
+  }
+}
+
+async function sessionFor(auth: AuthDb, role: Role): Promise<SeededSession | null> {
+  if (role === 'anonymous') return null;
+  if (role === 'owner') return seedSession(auth, new Date(), 'owner');
+  if (role === 'unassigned') return seedSession(auth, new Date(), 'member');
+  return seedSession(auth, new Date(), 'member', { projects: { 'p-alpha': role } });
+}
+
+function req(session: SeededSession | null, method: string, path: string, body?: unknown, csrf = true): Request {
+  const url = `${HTTP_TEST_ORIGIN}${path}`;
+  const init = { method, body: body === undefined ? undefined : JSON.stringify(body) };
+  if (session === null) {
+    const headers = new Headers({ host: 'localhost:3000', 'x-forwarded-proto': 'http', origin: HTTP_TEST_ORIGIN, 'content-type': 'application/json' });
+    return asStudioRequest(url, { ...init, headers }) as never;
+  }
+  const headers = actionHeaders(session.plain, session.csrf);
+  if (!csrf) headers.delete(CSRF_HEADER);
+  return asStudioRequest(url, { ...init, headers }) as never;
+}
+
+const keyCtx = (key: string) => ({ params: Promise.resolve({ key }) });
+const channelCtx = (key: string, name: string) => ({ params: Promise.resolve({ key, name }) });
+
+async function bodyOf(response: Response): Promise<Json> {
+  return (await response.json()) as Json;
+}
+
+const LIST = '/api/studio/projects/alpha/channels';
+const ONE = '/api/studio/projects/alpha/channels/staging';
+
+test('P14-X1: status per role on list, create, policy change and delete', async () => {
+  const expected: Record<Role, [number, number, number, number]> = {
+    //              list GET  POST  PATCH  DELETE
+    anonymous:  [401, 401, 401, 401],
+    unassigned: [404, 404, 404, 404],
+    viewer:     [200, 403, 403, 403],
+    editor:     [200, 403, 403, 403],
+    owner:      [200, 200, 200, 200],
+  };
+  for (const role of Object.keys(expected) as Role[]) {
+    await withChannelRoutes(async ({ auth, list, one }) => {
+      const s = await sessionFor(auth, role);
+      const [listStatus, postStatus, patchStatus, deleteStatus] = expected[role];
+      assert.equal((await list.GET!(req(s, 'GET', LIST) as never, keyCtx('alpha'))).status, listStatus, `${role} list GET`);
+      assert.equal(
+        (await list.POST!(req(s, 'POST', LIST, { name: 'qa', policy: 'latest' }) as never, keyCtx('alpha'))).status,
+        postStatus,
+        `${role} POST`,
+      );
+      assert.equal(
+        (await one.PATCH!(req(s, 'PATCH', ONE, { policy: 'latest', expectedRevision: 1 }) as never, channelCtx('alpha', 'staging'))).status,
+        patchStatus,
+        `${role} PATCH`,
+      );
+      assert.equal(
+        (await one.DELETE!(req(s, 'DELETE', ONE, { confirmName: 'staging' }) as never, channelCtx('alpha', 'staging'))).status,
+        deleteStatus,
+        `${role} DELETE`,
+      );
+    });
+  }
+});
+
+test('P14-X2: unknown body, query and value fields are 422 and write nothing', async () => {
+  await withChannelRoutes(async ({ auth, list, one }) => {
+    const owner = await sessionFor(auth, 'owner');
+    const bad: Array<[string, Promise<Response>]> = [
+      ['POST status field', list.POST!(req(owner, 'POST', LIST, { name: 'qa', policy: 'latest', status: 'archived' }) as never, keyCtx('alpha'))],
+      ['POST key field', list.POST!(req(owner, 'POST', LIST, { name: 'qa', policy: 'latest', key: 'beta' }) as never, keyCtx('alpha'))],
+      ['POST projectId field', list.POST!(req(owner, 'POST', LIST, { name: 'qa', policy: 'latest', projectId: 'p-beta' }) as never, keyCtx('alpha'))],
+      ['POST uppercase name', list.POST!(req(owner, 'POST', LIST, { name: 'QA', policy: 'latest' }) as never, keyCtx('alpha'))],
+      ['POST unknown policy', list.POST!(req(owner, 'POST', LIST, { name: 'qa', policy: 'sometimes' }) as never, keyCtx('alpha'))],
+      ['POST missing policy', list.POST!(req(owner, 'POST', LIST, { name: 'qa' }) as never, keyCtx('alpha'))],
+      ['GET query field', list.GET!(req(owner, 'GET', `${LIST}?policy=latest`) as never, keyCtx('alpha'))],
+      ['PATCH key field', one.PATCH!(req(owner, 'PATCH', ONE, { policy: 'pinned', expectedRevision: 1, key: 'beta' }) as never, channelCtx('alpha', 'staging'))],
+      ['PATCH status field', one.PATCH!(req(owner, 'PATCH', ONE, { policy: 'pinned', expectedRevision: 1, status: 'archived' }) as never, channelCtx('alpha', 'staging'))],
+      ['PATCH missing revision', one.PATCH!(req(owner, 'PATCH', ONE, { policy: 'pinned' }) as never, channelCtx('alpha', 'staging'))],
+      ['PATCH zero revision', one.PATCH!(req(owner, 'PATCH', ONE, { policy: 'pinned', expectedRevision: 0 }) as never, channelCtx('alpha', 'staging'))],
+      ['PATCH string revision', one.PATCH!(req(owner, 'PATCH', ONE, { policy: 'pinned', expectedRevision: '1' }) as never, channelCtx('alpha', 'staging'))],
+      ['DELETE extra field', one.DELETE!(req(owner, 'DELETE', ONE, { confirmName: 'staging', key: 'beta' }) as never, channelCtx('alpha', 'staging'))],
+      ['DELETE empty body', one.DELETE!(req(owner, 'DELETE', ONE, {}) as never, channelCtx('alpha', 'staging'))],
+    ];
+    for (const [label, pending] of bad) {
+      const response = await pending;
+      assert.equal(response.status, 422, label);
+      assert.deepEqual(await bodyOf(response), { error: { code: 'VALIDATION_ERROR' } }, `${label} error body`);
+    }
+    const listed = await bodyOf(await list.GET!(req(owner, 'GET', LIST) as never, keyCtx('alpha')));
+    assert.deepEqual((listed.channels as Json[]).map((c) => c.name), ['production', 'staging'], 'nothing written');
+    const staging = (listed.channels as Json[]).find((c) => c.name === 'staging');
+    assert.equal(staging?.policy, 'pinned', 'PATCH rejected: policy unchanged');
+    assert.equal(staging?.revision, 1, 'PATCH rejected: revision unchanged');
+  });
+});
+
+test('P14-X3: a write without the CSRF header is 403 and changes nothing', async () => {
+  await withChannelRoutes(async ({ auth, list, one }) => {
+    const owner = await sessionFor(auth, 'owner');
+    const post = await list.POST!(req(owner, 'POST', LIST, { name: 'qa', policy: 'latest' }, false) as never, keyCtx('alpha'));
+    assert.equal(post.status, 403);
+    assert.deepEqual(await bodyOf(post), { error: { code: 'CSRF_INVALID' } });
+    const patch = await one.PATCH!(req(owner, 'PATCH', ONE, { policy: 'latest', expectedRevision: 1 }, false) as never, channelCtx('alpha', 'staging'));
+    assert.equal(patch.status, 403);
+    const del = await one.DELETE!(req(owner, 'DELETE', ONE, { confirmName: 'staging' }, false) as never, channelCtx('alpha', 'staging'));
+    assert.equal(del.status, 403);
+    const listed = await bodyOf(await list.GET!(req(owner, 'GET', LIST) as never, keyCtx('alpha')));
+    assert.deepEqual((listed.channels as Json[]).map((c) => [c.name, c.policy, c.revision]), [
+      ['production', 'latest', 1],
+      ['staging', 'pinned', 1],
+    ], 'rejected writes changed nothing');
+  });
+});
+
+test('P14-X4: unassigned and unknown keys get identical 404 bodies on every method', async () => {
+  await withChannelRoutes(async ({ auth, list, one }) => {
+    const unassigned = await sessionFor(auth, 'unassigned');
+    const viewer = await sessionFor(auth, 'viewer');
+    const owner = await sessionFor(auth, 'owner');
+    // Same method, same body, only the key differs. Unknown ('missing') and unassigned ('beta') must match.
+    const pairs: Array<[string, (key: string) => Promise<Response>]> = [
+      ['GET list', (key) => list.GET!(req(unassigned, 'GET', `/api/studio/projects/${key}/channels`) as never, keyCtx(key))],
+      ['POST create', (key) => list.POST!(req(viewer, 'POST', `/api/studio/projects/${key}/channels`, { name: 'qa', policy: 'latest' }) as never, keyCtx(key))],
+      ['PATCH policy', (key) => one.PATCH!(req(viewer, 'PATCH', `/api/studio/projects/${key}/channels/production`, { policy: 'pinned', expectedRevision: 1 }) as never, channelCtx(key, 'production'))],
+      ['DELETE channel', (key) => one.DELETE!(req(viewer, 'DELETE', `/api/studio/projects/${key}/channels/production`, { confirmName: 'production' }) as never, channelCtx(key, 'production'))],
+    ];
+    for (const [label, call] of pairs) {
+      const unknown = await call('missing');
+      const hidden = await call('beta');
+      assert.equal(unknown.status, 404, `${label} unknown`);
+      assert.equal(hidden.status, 404, `${label} unassigned`);
+      assert.equal(await unknown.text(), await hidden.text(), `${label}: unknown and unassigned bodies match`);
+    }
+    // The owner gets the same 404 body for an unknown key, from the service rather than the route gate.
+    const ownerUnknown = await one.DELETE!(req(owner, 'DELETE', '/api/studio/projects/missing/channels/production', { confirmName: 'production' }) as never, channelCtx('missing', 'production'));
+    const hiddenUnknown = await one.DELETE!(req(unassigned, 'DELETE', '/api/studio/projects/missing/channels/production', { confirmName: 'production' }) as never, channelCtx('missing', 'production'));
+    assert.equal(ownerUnknown.status, 404);
+    assert.equal(await ownerUnknown.text(), await hiddenUnknown.text(), 'owner unknown and unassigned unknown match');
+  });
+});
+
+test('P14-X5: a bad :key or :name is 422 with the exact error body, before any resolve or write', async () => {
+  await withChannelRoutes(async ({ auth, list, one }) => {
+    const owner = await sessionFor(auth, 'owner');
+    const bad: Array<[string, Promise<Response>]> = [
+      ['GET uppercase key', list.GET!(req(owner, 'GET', '/api/studio/projects/ALPHA/channels') as never, keyCtx('ALPHA'))],
+      ['GET reserved key', list.GET!(req(owner, 'GET', '/api/studio/projects/shared/channels') as never, keyCtx('shared'))],
+      ['POST short key', list.POST!(req(owner, 'POST', '/api/studio/projects/ab/channels', { name: 'qa', policy: 'latest' }) as never, keyCtx('ab'))],
+      ['PATCH uppercase name', one.PATCH!(req(owner, 'PATCH', '/api/studio/projects/alpha/channels/Staging', { policy: 'latest', expectedRevision: 1 }) as never, channelCtx('alpha', 'Staging'))],
+      ['PATCH leading hyphen name', one.PATCH!(req(owner, 'PATCH', '/api/studio/projects/alpha/channels/-x', { policy: 'latest', expectedRevision: 1 }) as never, channelCtx('alpha', '-x'))],
+      ['PATCH long name', one.PATCH!(req(owner, 'PATCH', `/api/studio/projects/alpha/channels/${'a'.repeat(31)}`, { policy: 'latest', expectedRevision: 1 }) as never, channelCtx('alpha', 'a'.repeat(31)))],
+      ['DELETE underscore name', one.DELETE!(req(owner, 'DELETE', '/api/studio/projects/alpha/channels/a_b', { confirmName: 'a_b' }) as never, channelCtx('alpha', 'a_b'))],
+      ['DELETE uppercase key', one.DELETE!(req(owner, 'DELETE', '/api/studio/projects/ALPHA/channels/staging', { confirmName: 'staging' }) as never, channelCtx('ALPHA', 'staging'))],
+    ];
+    for (const [label, pending] of bad) {
+      const response = await pending;
+      assert.equal(response.status, 422, label);
+      assert.deepEqual(await bodyOf(response), { error: { code: 'VALIDATION_ERROR' } }, `${label} exact body`);
+    }
+  });
+});
+
+test('P14-X6: production is never deleted (409 channel_protected) and the row stays', async () => {
+  await withChannelRoutes(async ({ auth, state, one }) => {
+    const owner = await sessionFor(auth, 'owner');
+    const response = await one.DELETE!(req(owner, 'DELETE', '/api/studio/projects/alpha/channels/production', { confirmName: 'production' }) as never, channelCtx('alpha', 'production'));
+    assert.equal(response.status, 409);
+    assert.deepEqual(await bodyOf(response), { error: { code: 'CONFLICT', reason: 'channel_protected' } });
+    assert.equal(state.channels.some((c) => c.id === 'c-alpha-prod'), true, 'production row kept');
+  });
+});
+
+test('P14-X7: service outcomes reach the wire: create, duplicate, stale, policy change with history, confirm mismatch', async () => {
+  await withChannelRoutes(async ({ auth, state, list, one }) => {
+    const owner = await sessionFor(auth, 'owner');
+    const created = await list.POST!(req(owner, 'POST', LIST, { name: 'qa', policy: 'latest' }) as never, keyCtx('alpha'));
+    assert.equal(created.status, 200);
+    assert.deepEqual(await bodyOf(created), { name: 'qa' });
+
+    const duplicate = await list.POST!(req(owner, 'POST', LIST, { name: 'staging', policy: 'latest' }) as never, keyCtx('alpha'));
+    assert.equal(duplicate.status, 409);
+    assert.deepEqual(await bodyOf(duplicate), { error: { code: 'CONFLICT', reason: 'name_taken' } });
+
+    const stale = await one.PATCH!(req(owner, 'PATCH', ONE, { policy: 'latest', expectedRevision: 9 }) as never, channelCtx('alpha', 'staging'));
+    assert.equal(stale.status, 409);
+    assert.deepEqual(await bodyOf(stale), { error: { code: 'CONFLICT', reason: 'stale' } });
+
+    const changed = await one.PATCH!(req(owner, 'PATCH', ONE, { policy: 'latest', expectedRevision: 1 }) as never, channelCtx('alpha', 'staging'));
+    assert.equal(changed.status, 200);
+    assert.deepEqual(await bodyOf(changed), { name: 'staging', revision: 2, changed: true });
+    assert.equal(state.moves.length, 1, 'policy change writes one history row');
+    assert.equal(state.moves[0]?.reason, 'policy');
+
+    const mismatch = await one.DELETE!(req(owner, 'DELETE', ONE, { confirmName: 'production' }) as never, channelCtx('alpha', 'staging'));
+    assert.equal(mismatch.status, 422);
+    assert.deepEqual(await bodyOf(mismatch), { error: { code: 'VALIDATION_ERROR', reason: 'confirm_mismatch' } });
+    assert.equal(state.channels.some((c) => c.name === 'staging'), true, 'mismatch deleted nothing');
+
+    const deleted = await one.DELETE!(req(owner, 'DELETE', ONE, { confirmName: 'staging' }) as never, channelCtx('alpha', 'staging'));
+    assert.equal(deleted.status, 200);
+    assert.deepEqual(await bodyOf(deleted), { name: 'staging' });
+    assert.equal(state.channels.some((c) => c.name === 'staging'), false, 'delete removed the row');
+  });
+});
