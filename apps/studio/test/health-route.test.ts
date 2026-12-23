@@ -92,6 +92,16 @@ test('all ok: exact 200 body, no-store, no set-cookie, two fixed queries only', 
   assert.deepEqual(sql, EXPECTED_SQL);
 });
 
+test('padded DATABASE_URL (spaces and trailing newline) is trimmed: 200', async () => {
+  const { studio, sql } = fakeStudio();
+  setEnv({ DATABASE_URL: `  ${DB_URL}\n`, VERCEL_GIT_COMMIT_SHA: SHA });
+  setSharedStudioDbForTests(studio, DB_URL);
+  const res = await healthRoute.GET();
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true, version: '0123456', db: 'ok', migrations: 'ok' });
+  assert.deepEqual(sql, EXPECTED_SQL);
+});
+
 test('unset DATABASE_URL: 503 with db error and no URL text', async () => {
   setEnv({ VERCEL_GIT_COMMIT_SHA: SHA });
   setSharedStudioDbForTests(undefined);
