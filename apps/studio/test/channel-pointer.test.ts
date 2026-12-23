@@ -344,3 +344,26 @@ test('an audit failure rolls back the pointer, the revision and the history row 
   assert.equal(row(studio, 'staging').policy, 'pinned');
   assert.equal(row(studio, 'staging').revision, 1);
 });
+
+test('S3 T2 unit: policy and move write the channel only where {id, projectId, revision} matches the locked row', async () => {
+  const studio = fakeStudio();
+  const ctx = ctxFor(owner, studio);
+  await changePolicy(ctx, 'alpha', 'staging', { policy: 'latest', expectedRevision: 1 });
+  await moveChannel(ctx, 'alpha', 'production', { toReleaseId: 'r-2', reason: 'manual', expectedRevision: 1 });
+  const updates = studio.committed.filter((write) => write.model === 'channel' && write.op === 'updateMany');
+  assert.deepEqual(
+    updates.map((write) => write.where),
+    [
+      { id: 'c-stage', projectId: 'p-alpha', revision: 1 },
+      { id: 'c-prod', projectId: 'p-alpha', revision: 1 },
+    ],
+  );
+});
+
+test('S3 T2 unit: an unchanged policy at the current revision writes nothing and keeps the revision', async () => {
+  const studio = fakeStudio();
+  const result = await changePolicy(ctxFor(owner, studio), 'alpha', 'staging', { policy: 'pinned', expectedRevision: 1 });
+  assert.deepEqual(result, { name: 'staging', revision: 1, changed: false });
+  assert.deepEqual(studio.committed, []);
+  assert.equal(row(studio, 'staging').revision, 1);
+});
