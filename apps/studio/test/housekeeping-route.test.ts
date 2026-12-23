@@ -9,7 +9,7 @@ import { wrapPrismaClientAsStudioDb } from '../src/server/db/wrap-studio-db.ts';
 
 const { GET } = route;
 const PATH = 'https://studio.example/api/cron/housekeeping';
-const SECRET = 'housekeeping-route-secret-0123456789';
+const SECRET = 'housekeeping-route-test-secret';
 const DB_URL = 'mysql://housekeeping-route-test/studio';
 const SENTINEL = 'SENTINEL-HOUSEKEEPING-ROUTE-ERROR-TEXT';
 const AUTH = { authorization: `Bearer ${SECRET}` };
