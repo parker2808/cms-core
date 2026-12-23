@@ -16,12 +16,34 @@ import {
 } from '../src/server/audit/client-ip.ts';
 import { normalizeIpForAudit } from '../src/server/audit/ip-normalize.ts';
 import { createAuthTestDb } from './auth-fixtures.ts';
+import { createOutputCapture, type OutputCapture } from './auth-output-capture.ts';
 
 const VALID_PEPPER_HEX = randomBytes(32).toString('hex');
+const FIXED_NOW = '2026-06-01T12:00:00.000Z';
+const NO_PEPPER_ENV: NodeJS.ProcessEnv = { NODE_ENV: 'test' };
+/** Invalid hex (ends in "zz"). Must never appear in logs or rows. */
+const INVALID_PEPPER_TEXT = `${'a1'.repeat(16)}zz`;
+const INVALID_PEPPER_ENV: NodeJS.ProcessEnv = {
+  NODE_ENV: 'test',
+  AUDIT_IP_PEPPER_CURRENT: '1',
+  AUDIT_IP_PEPPER_1: INVALID_PEPPER_TEXT,
+};
+/** Documentation-range IP (RFC 5737). */
+const DOC_IP = '203.0.113.7';
 
 function syntheticPepperConfig(): AuditIpPepperConfig {
   const pepper = randomBytes(32);
   return { currentKeyVer: 1, peppers: new Map([[1, pepper]]) };
+}
+
+/** Parsed `audit.ip.skipped` lines captured from stdout. */
+function skipWarnings(capture: OutputCapture): Array<Record<string, unknown>> {
+  const streams = (JSON.parse(capture.blob()) as { streams: string[] }).streams;
+  return streams
+    .join('')
+    .split('\n')
+    .filter((line) => line.includes('audit.ip.skipped'))
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
 test('audit meta size and strict fields (P2-R47)', () => {
@@ -190,4 +212,148 @@ test('list uses cursor page size 50 (P2-R49)', async () => {
   assert.ok(first.nextCursor);
   const second = await listAuditLogs(db, {}, first.nextCursor);
   assert.ok(second.rows.length >= 4 && second.rows.length <= 5);
+});
+
+test('B1-1 IP with no pepper env: AuditLog kept, no AuditIp, one warning (P2-R55 fail-soft)', async () => {
+  const db = createAuthTestDb(() => new Date(FIXED_NOW));
+  const capture = createOutputCapture();
+  capture.install();
+  try {
+    const row = await appendAuditLog(
+      db,
+      { action: 'auth.login.ok', outcome: 'ok', clientIp: DOC_IP },
+      undefined,
+      NO_PEPPER_ENV,
+    );
+    assert.ok(row.id);
+  } finally {
+    capture.restore();
+  }
+  assert.equal(db.__audits.length, 1);
+  assert.equal(db.__auditIpRows.length, 0);
+  const warnings = skipWarnings(capture);
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0]!.lvl, 'warn');
+  assert.equal(warnings[0]!.code, 'pepper_unavailable');
+  assert.ok(!capture.blob().includes(DOC_IP));
+});
+
+test('B1-2 IP with invalid hex pepper: same outcome, pepper text never logged', async () => {
+  const db = createAuthTestDb(() => new Date(FIXED_NOW));
+  const capture = createOutputCapture();
+  capture.install();
+  try {
+    await appendAuditLog(
+      db,
+      { action: 'auth.login.ok', outcome: 'ok', clientIp: DOC_IP },
+      undefined,
+      INVALID_PEPPER_ENV,
+    );
+  } finally {
+    capture.restore();
+  }
+  assert.equal(db.__audits.length, 1);
+  assert.equal(db.__auditIpRows.length, 0);
+  const warnings = skipWarnings(capture);
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0]!.code, 'pepper_unavailable');
+  assert.ok(!capture.blob().includes(INVALID_PEPPER_TEXT));
+});
+
+test('B1-3 injected config lacking the current version: same outcome', async () => {
+  const db = createAuthTestDb(() => new Date(FIXED_NOW));
+  const pepper = randomBytes(32);
+  const config: AuditIpPepperConfig = { currentKeyVer: 2, peppers: new Map([[1, pepper]]) };
+  const capture = createOutputCapture();
+  capture.install();
+  try {
+    await appendAuditLog(db, {
+      action: 'auth.login.ok',
+      outcome: 'ok',
+      clientIp: DOC_IP,
+      pepperConfig: config,
+    });
+  } finally {
+    capture.restore();
+  }
+  assert.equal(db.__audits.length, 1);
+  assert.equal(db.__auditIpRows.length, 0);
+  assert.equal(skipWarnings(capture).length, 1);
+  assert.ok(!capture.blob().includes(pepper.toString('hex')));
+});
+
+test('B1-4 auditIp.create rejects with valid config: append still rejects (P2-R48)', async (t) => {
+  const db = createAuthTestDb(() => new Date(FIXED_NOW));
+  t.mock.method(db.auditIp, 'create', async () => {
+    throw new Error('auditIp write failed');
+  });
+  await assert.rejects(
+    () =>
+      appendAuditLog(db, {
+        action: 'auth.login.ok',
+        outcome: 'ok',
+        clientIp: DOC_IP,
+        pepperConfig: syntheticPepperConfig(),
+      }),
+    /auditIp write failed/,
+  );
+});
+
+test('B1-5 warning and rows contain neither the IP nor pepper text', async () => {
+  const db = createAuthTestDb(() => new Date(FIXED_NOW));
+  const capture = createOutputCapture();
+  capture.install();
+  try {
+    await appendAuditLog(
+      db,
+      { action: 'auth.login.ok', outcome: 'ok', clientIp: DOC_IP },
+      undefined,
+      INVALID_PEPPER_ENV,
+    );
+  } finally {
+    capture.restore();
+  }
+  const warnings = skipWarnings(capture);
+  assert.equal(warnings.length, 1);
+  assert.deepEqual(Object.keys(warnings[0]!).sort(), ['code', 'event', 'lvl', 't']);
+  assert.equal(warnings[0]!.code, 'pepper_unavailable');
+  const rows = JSON.stringify(db.__audits);
+  for (const secret of [DOC_IP, INVALID_PEPPER_TEXT]) {
+    assert.ok(!capture.blob().includes(secret));
+    assert.ok(!rows.includes(secret));
+  }
+});
+
+test('B1-6 no IP: no warning and no AuditIp, even without pepper env', async () => {
+  const db = createAuthTestDb(() => new Date(FIXED_NOW));
+  const capture = createOutputCapture();
+  capture.install();
+  try {
+    await appendAuditLog(db, { action: 'auth.logout', outcome: 'ok' }, undefined, NO_PEPPER_ENV);
+  } finally {
+    capture.restore();
+  }
+  assert.equal(db.__audits.length, 1);
+  assert.equal(db.__auditIpRows.length, 0);
+  assert.equal(skipWarnings(capture).length, 0);
+});
+
+test('B1 warning is once per skipped write', async () => {
+  const db = createAuthTestDb(() => new Date(FIXED_NOW));
+  const capture = createOutputCapture();
+  capture.install();
+  try {
+    for (let i = 0; i < 3; i += 1) {
+      await appendAuditLog(
+        db,
+        { action: 'auth.login.ok', outcome: 'ok', clientIp: DOC_IP },
+        undefined,
+        NO_PEPPER_ENV,
+      );
+    }
+  } finally {
+    capture.restore();
+  }
+  assert.equal(db.__audits.length, 3);
+  assert.equal(skipWarnings(capture).length, 3);
 });
