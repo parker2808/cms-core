@@ -435,7 +435,7 @@ test('symlink non-route file under app', (t) => symAssert(t, 'symlink non-route 
 
 const studioRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const checkRoutesScript = join(studioRoot, 'scripts', 'check-routes.mjs');
-const countsStdoutLine = 'discovered: 4 wrapped: 2 allowlisted: 2 failed: 0';
+const countsStdoutLine = 'discovered: 5 wrapped: 2 allowlisted: 3 failed: 0';
 
 test('check-routes real app tree', () => {
   const r = checkRoutes({ studioRoot, allowlist: ROUTE_ALLOWLIST });
@@ -449,13 +449,21 @@ test('check-routes real app tree', () => {
   assert.equal(r.ok, true, r.errors.join('\n'));
   assert.deepEqual(r.discovered, [
     'app/api/auth/[...nextauth]/route.ts',
+    'app/api/health/route.ts',
     'app/api/studio/_test/project-read/route.ts',
     'app/api/studio/_test/wrapper/route.ts',
     'app/api/studio/session/csrf/route.ts',
   ]);
   assert.equal(r.counts.wrapped, 2);
-  assert.equal(r.counts.allowlisted, 2);
+  assert.equal(r.counts.allowlisted, 3);
   assert.equal(r.counts.failed, 0);
+});
+
+test('check-routes real app tree fails without the health allowlist entry', () => {
+  const allowlist = ROUTE_ALLOWLIST.filter((entry) => entry.path !== 'app/api/health/route.ts');
+  const r = checkRoutes({ studioRoot, allowlist });
+  assert.equal(r.ok, false);
+  assert.ok(r.errors.some((error) => error.includes('app/api/health/route.ts')), r.errors.join('\n'));
 });
 
 test('check-routes ROUTE_ALLOWLIST constant', () => {
@@ -463,6 +471,7 @@ test('check-routes ROUTE_ALLOWLIST constant', () => {
     ROUTE_ALLOWLIST.map(({ path, methods }) => ({ path, methods: [...methods] })),
     [
       { path: 'app/api/auth/[...nextauth]/route.ts', methods: ['GET', 'POST'] },
+      { path: 'app/api/health/route.ts', methods: ['GET'] },
       { path: 'app/api/studio/session/csrf/route.ts', methods: ['GET', 'POST'] },
     ],
   );
@@ -489,6 +498,7 @@ test('check-server-actions CLI files-scanned matches scanned', () => {
   w(tmpStudio, 'src/server/http/define-action.ts', DASTUB);
   w(tmpStudio, 'src/server/http/define-route.ts', DR);
   w(tmpStudio, 'app/api/auth/[...nextauth]/route.ts', 'export async function GET(){} export async function POST(){}');
+  w(tmpStudio, 'app/api/health/route.ts', 'export async function GET(){}');
   w(tmpStudio, 'app/api/studio/session/csrf/route.ts', 'export async function GET(){} export async function POST(){}');
   w(tmpStudio, 'src/a.ts', AF('export const a = defineAction(cfg);'));
   const sa = checkServerActions({ studioRoot: tmpStudio });
