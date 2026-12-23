@@ -212,6 +212,17 @@ test('E2 other errors map to a bare 500 with no message, SQL or values', async (
   }
 });
 
+// Real adapter shape (Prisma 7.10.1 with @prisma/adapter-mariadb 7.10.1): the driver error sits at
+// meta.driverAdapterError, and its cause holds the adapter kind and originalCode.
+function adapterMeta(cause: Record<string, unknown>): Record<string, unknown> {
+  return {
+    driverAdapterError: Object.assign(new Error(`${SENTINEL}-adapter`), {
+      name: 'DriverAdapterError',
+      cause: { ...cause, originalMessage: SENTINEL },
+    }),
+  };
+}
+
 test('busy P2034 write conflict maps to 409 busy with no message', async () => {
   const response = mapThrownHandlerError(sentinelError({ code: 'P2034' }));
   await assertBusyResponse(response, await response.text());
@@ -222,19 +233,92 @@ test('busy P2028 transaction API error maps to 409 busy with no message', async 
   await assertBusyResponse(response, await response.text());
 });
 
-test('busy TiDB 1213 deadlock inside P2010 meta maps to 409 busy', async () => {
+test('busy ORM deadlock: P2034, kind TransactionWriteConflict, originalCode 1213', async () => {
   const response = mapThrownHandlerError(
-    sentinelError({ code: 'P2010', meta: { code: 1213, message: SENTINEL } }),
+    sentinelError({ code: 'P2034', meta: adapterMeta({ kind: 'TransactionWriteConflict', originalCode: '1213' }) }),
   );
   await assertBusyResponse(response, await response.text());
 });
 
-test('busy TiDB 9007 write conflict in driver cause maps to 409 busy', async () => {
-  const response = mapThrownHandlerError(sentinelError({ cause: { errno: 9007, message: SENTINEL } }));
+test('busy raw deadlock: P2010, kind TransactionWriteConflict, originalCode 1213', async () => {
+  const response = mapThrownHandlerError(
+    sentinelError({ code: 'P2010', meta: adapterMeta({ kind: 'TransactionWriteConflict', originalCode: '1213' }) }),
+  );
   await assertBusyResponse(response, await response.text());
 });
 
-test('busy TiDB 1205 lock wait timeout as driver errno maps to 409 busy', async () => {
-  const response = mapThrownHandlerError(sentinelError({ errno: 1205 }));
+test('busy ORM lock wait: P2039, kind mysql, code 1205 and originalCode "1205"', async () => {
+  const response = mapThrownHandlerError(
+    sentinelError({ code: 'P2039', meta: adapterMeta({ kind: 'mysql', code: 1205, originalCode: '1205' }) }),
+  );
   await assertBusyResponse(response, await response.text());
+});
+
+test('busy raw lock wait: P2010, kind mysql, code 1205', async () => {
+  const response = mapThrownHandlerError(
+    sentinelError({ code: 'P2010', meta: adapterMeta({ kind: 'mysql', code: 1205, originalCode: '1205' }) }),
+  );
+  await assertBusyResponse(response, await response.text());
+});
+
+test('busy raw write conflict: P2010 with originalCode "9007" and no numeric code', async () => {
+  const response = mapThrownHandlerError(
+    sentinelError({ code: 'P2010', meta: adapterMeta({ kind: 'mysql', originalCode: '9007' }) }),
+  );
+  await assertBusyResponse(response, await response.text());
+});
+
+test('busy route: real ORM lock wait maps to 409 and logs 409 without the message', async () => {
+  const { response, body, logLines } = await postThrowing(
+    sentinelError({ code: 'P2039', meta: adapterMeta({ kind: 'mysql', code: 1205, originalCode: '1205' }) }),
+  );
+  await assertBusyResponse(response, body);
+  const log = JSON.parse(logLines.at(-1) ?? '{}') as { status?: number };
+  assert.equal(log.status, 409);
+  assert.ok(!logLines.join('').includes(SENTINEL));
+});
+
+test('E2 real non-busy adapter shapes stay a bare 500', async () => {
+  const otherErrors: unknown[] = [
+    sentinelError({ code: 'P2039', meta: adapterMeta({ kind: 'mysql', code: 1054, originalCode: '1054' }) }),
+    sentinelError({ code: 'P2010', meta: adapterMeta({ kind: 'mysql', code: 1064, originalCode: '1064' }) }),
+    sentinelError({ code: 'P2002', meta: adapterMeta({ kind: 'UniqueConstraintViolation', originalCode: '1062' }) }),
+    sentinelError({ code: 'P2037', meta: adapterMeta({ kind: 'TooManyConnections', originalCode: '1040' }) }),
+  ];
+  for (const error of otherErrors) {
+    const response = mapThrownHandlerError(error);
+    const text = await response.text();
+    assert.equal(response.status, 500);
+    assert.equal(text, '{"error":{"code":"UNAVAILABLE"}}');
+    assert.ok(!text.includes(SENTINEL));
+  }
+});
+
+test('E2 a busy code in a plain message, beyond the traversal bound, or in a cycle stays a 500', async () => {
+  const cyclic: Record<string, unknown> = { code: 'P2010' };
+  cyclic.cause = cyclic;
+  const otherErrors: unknown[] = [
+    new Error('Deadlock found when trying to get lock; errno 1213'),
+    sentinelError({ code: 'P2010', meta: { driverAdapterError: { cause: { cause: { originalCode: '1213' } } } } }),
+    cyclic,
+  ];
+  for (const error of otherErrors) {
+    const response = mapThrownHandlerError(error);
+    const text = await response.text();
+    assert.equal(response.status, 500);
+    assert.equal(text, '{"error":{"code":"UNAVAILABLE"}}');
+  }
+});
+
+test('E2 a throwing getter is contained: bare 500, no throw', async () => {
+  const error = sentinelError({ code: 'P2010' });
+  Object.defineProperty(error, 'meta', {
+    get() {
+      throw new Error(`${SENTINEL}-getter`);
+    },
+  });
+  const response = mapThrownHandlerError(error);
+  const text = await response.text();
+  assert.equal(response.status, 500);
+  assert.equal(text, '{"error":{"code":"UNAVAILABLE"}}');
 });
