@@ -27,7 +27,7 @@ export function signInFormFields(
 }
 
 /** Starts GitHub sign-in with a plain form POST, not a server action. False when the bootstrap fails. */
-async function startSignIn(callbackUrl: string): Promise<boolean> {
+export async function startSignIn(callbackUrl: string): Promise<boolean> {
   try {
     const response = await fetch(CSRF_PATH, {
       cache: 'no-store',
@@ -85,7 +85,7 @@ export function LoginPanel({ state, callbackUrl }: LoginPanelProps): ReactNode {
   const notice = busy
     ? 'Redirecting to GitHub...'
     : phase === 'idle' && state === 'cancelled'
-      ? 'Sign-in was cancelled. Choose Sign in to try again.'
+      ? 'You cancelled sign-in. Press the button to try again.'
       : phase === 'idle' && state === 'expired'
         ? 'Your session has expired. Sign in again.'
         : '';
@@ -93,7 +93,8 @@ export function LoginPanel({ state, callbackUrl }: LoginPanelProps): ReactNode {
   return createElement(
     'main',
     null,
-    createElement('h1', null, 'Sign in to Studio'),
+    createElement('h1', null, 'cms-core Studio'),
+    createElement('p', null, 'internal tool, only authorized accounts'),
     createElement('p', { 'aria-live': 'polite' }, notice),
     failure ? createElement('p', { role: 'alert' }, 'Cannot sign in right now. Try again in a moment.') : null,
     createElement(
@@ -102,5 +103,10 @@ export function LoginPanel({ state, callbackUrl }: LoginPanelProps): ReactNode {
       busy ? 'Redirecting...' : failure ? 'Try again' : 'Sign in with GitHub',
     ),
     busy && retryReady ? createElement('button', { type: 'button', onClick: begin }, 'Try again') : null,
+    createElement(
+      'p',
+      null,
+      'reads public profile only (read:user); Studio does not read your repos and stores no GitHub token',
+    ),
   );
 }
