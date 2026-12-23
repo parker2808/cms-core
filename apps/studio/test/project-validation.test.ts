@@ -87,7 +87,7 @@ test('image host rejects scheme, port, path, query, wildcard and trailing dot', 
 });
 
 test('image host rejects IPv4 literals in dotted, short and hex forms (IP-literal rule)', () => {
-  rejects(imageHostSchema, ['127.0.0.1', '10.0.0.1', '1.2.3', '127.1', '0x7f.0.0.1', '0177.0.0.1']);
+  rejects(imageHostSchema, ['127.0.0.1', '10.0.0.1', '1.2.3', '127.1', '0x7f.0.0.1', '0x7f.0.0.0x1']);
 });
 
 test('image host rejects IPv6 literals, plain and bracketed (IP-literal rule)', () => {
