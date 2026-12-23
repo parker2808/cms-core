@@ -414,7 +414,7 @@ function utcTime(ms) {
  */
 function untrustedCertificate() {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-  // ecdsa-with-SHA256, OID contents 1.2.840.10045.4.3.2 written as bytes
+  // ecdsa-with-SHA256 OID, written as DER bytes (no dotted string, so the privacy scan does not read it as a phone number)
   const sigAlg = seq(der(0x06, Buffer.from([0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02])));
   const name = seq(set(seq(oid('2.5.4.3'), utf8('untrusted-test'))));
   const now = Date.now();
