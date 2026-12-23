@@ -129,9 +129,16 @@ and signout routes is not verified on a deployment, so they are not used here.
 5. Read the two newest `csrf.refresh` rows for the owner's `actorId` with read-only `SELECT`:
    `AuditLog` LEFT JOIN `AuditIp` on `auditId`, so a missing `AuditIp` row shows as NULL.
    Compare `ipHmac` only. Do not copy HMAC values, IPs or cookies into this file or a PR.
-6. If the control row has no `AuditIp` row, stop. That is not an I1 result. Check the runtime
-   logs (within the window in row V6) for `audit.ip.skipped` with code `pepper_unavailable`,
-   fix the Production pepper, and repeat from step 2.
+6. If the control row has no `AuditIp` row, that is not an I1 result. Check the runtime logs
+   (within the window in row V6) for `audit.ip.skipped` with code `pepper_unavailable`.
+   - If that warning appears: fix the Production pepper, wait for a new 15-minute csrf window,
+     and repeat from step 2. The rate-limit bucket is fixed (`RATE_LIMIT_WINDOW_MS` in
+     `apps/studio/src/server/db/retention-policy.ts`, bucketed in
+     `apps/studio/src/server/ratelimit/rate-limit-bucket.ts`), so a repeat inside the same
+     window spends the budget again.
+   - If that warning does not appear: the header is absent, unusable or comma-separated (see
+     `getClientIp` in `apps/studio/src/server/audit/client-ip.ts`), or `VERCEL` is unset. Stop.
+     Leave the pepper alone, record I1 as not passed, and ask the owner.
 
 Outcomes (compare the two rows, after both calls returned 200):
 
