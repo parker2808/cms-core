@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  CHANNEL_NAME_MAX_LENGTH,
   channelNameSchema,
   channelPolicySchema,
-  CHANNEL_NAME_MAX_LENGTH,
+  IMAGE_HOSTS_MAX,
   imageHostSchema,
   imageHostsSchema,
-  IMAGE_HOSTS_MAX,
   moveReasonSchema,
   PROJECT_KEY_MAX_LENGTH,
   PROJECT_KEY_MIN_LENGTH,
