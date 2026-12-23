@@ -199,7 +199,13 @@ function projectTables(auth: AuthDb): StudioDb {
 }
 
 async function withProjectRoutes(
-  run: (ctx: { auth: AuthDb; list: typeof import('../app/api/studio/projects/route.ts'); one: typeof import('../app/api/studio/projects/[key]/route.ts') }) => Promise<void>,
+  run: (ctx: {
+    auth: AuthDb;
+    list: typeof import('../app/api/studio/projects/route.ts');
+    one: typeof import('../app/api/studio/projects/[key]/route.ts');
+    archive: typeof import('../app/api/studio/projects/[key]/archive/route.ts');
+    restore: typeof import('../app/api/studio/projects/[key]/restore/route.ts');
+  }) => Promise<void>,
 ) {
   // The route reads the real clock (defineRoute has no `now` injection), so sessions are seeded live.
   const auth = createAuthTestDb(() => new Date());
@@ -207,9 +213,11 @@ async function withProjectRoutes(
   process.env.STUDIO_ORIGIN = HTTP_TEST_ORIGIN;
   const list = await import('../app/api/studio/projects/route.ts');
   const one = await import('../app/api/studio/projects/[key]/route.ts');
+  const archive = await import('../app/api/studio/projects/[key]/archive/route.ts');
+  const restore = await import('../app/api/studio/projects/[key]/restore/route.ts');
   setSharedStudioDbForTests(projectTables(auth), PROJECT_DB_URL);
   try {
-    await run({ auth, list, one });
+    await run({ auth, list, one, archive, restore });
   } finally {
     setSharedStudioDbForTests(undefined);
   }
@@ -356,5 +364,132 @@ test('P12-X5: a created project is readable and an owner update is visible', asy
     assert.equal(patched.status, 200);
     const again = await one.GET!(req(owner, 'GET', '/api/studio/projects/alpha') as never, keyCtx('alpha'));
     assert.equal(((await bodyOf(again)).name as string), 'Alpha two');
+  });
+});
+
+// ---- S3 P13: archive and restore routes -------------------------------------
+
+type OneRoute = typeof import('../app/api/studio/projects/[key]/route.ts');
+const ARCHIVE = '/api/studio/projects/alpha/archive';
+const RESTORE = '/api/studio/projects/alpha/restore';
+
+async function statusOf(auth: AuthDb, one: OneRoute): Promise<Json> {
+  const owner = await sessionFor(auth, 'owner');
+  return bodyOf(await one.GET!(req(owner, 'GET', '/api/studio/projects/alpha') as never, keyCtx('alpha')));
+}
+
+test('P13-X1: status per role on archive and restore; the owner is the only one who changes state', async () => {
+  await withProjectRoutes(async ({ auth, one, archive, restore }) => {
+    const expected: Record<Role, [number, number]> = {
+      //              archive  restore
+      anonymous:  [401, 401],
+      unassigned: [404, 404],
+      viewer:     [403, 403],
+      editor:     [403, 403],
+      owner:      [200, 200],
+    };
+    for (const role of Object.keys(expected) as Role[]) {
+      const s = await sessionFor(auth, role);
+      const [archiveStatus, restoreStatus] = expected[role];
+      const archived = await archive.POST!(req(s, 'POST', ARCHIVE, { confirmKey: 'alpha' }) as never, keyCtx('alpha'));
+      assert.equal(archived.status, archiveStatus, `${role} archive`);
+      const restored = await restore.POST!(req(s, 'POST', RESTORE, {}) as never, keyCtx('alpha'));
+      assert.equal(restored.status, restoreStatus, `${role} restore`);
+      // The owner archives and then restores, so alpha ends active after every role.
+      assert.equal((await statusOf(auth, one)).status, 'active', `${role} left alpha active`);
+    }
+  });
+});
+
+test('P13-X2: extra body fields, missing confirmKey and bad keys are 422 and write nothing', async () => {
+  await withProjectRoutes(async ({ auth, one, archive, restore }) => {
+    const owner = await sessionFor(auth, 'owner');
+    const bad: Array<[string, Promise<Response>]> = [
+      ['archive extra field', archive.POST!(req(owner, 'POST', ARCHIVE, { confirmKey: 'alpha', status: 'archived' }) as never, keyCtx('alpha'))],
+      ['archive projectId field', archive.POST!(req(owner, 'POST', ARCHIVE, { confirmKey: 'alpha', projectId: 'p-alpha' }) as never, keyCtx('alpha'))],
+      ['archive empty body', archive.POST!(req(owner, 'POST', ARCHIVE, {}) as never, keyCtx('alpha'))],
+      ['archive uppercase confirmKey', archive.POST!(req(owner, 'POST', ARCHIVE, { confirmKey: 'ALPHA' }) as never, keyCtx('alpha'))],
+      ['archive uppercase key', archive.POST!(req(owner, 'POST', '/api/studio/projects/ALPHA/archive', { confirmKey: 'alpha' }) as never, keyCtx('ALPHA'))],
+      ['archive short key', archive.POST!(req(owner, 'POST', '/api/studio/projects/ab/archive', { confirmKey: 'ab' }) as never, keyCtx('ab'))],
+      ['restore extra field', restore.POST!(req(owner, 'POST', RESTORE, { status: 'active' }) as never, keyCtx('alpha'))],
+      ['restore uppercase key', restore.POST!(req(owner, 'POST', '/api/studio/projects/ALPHA/restore', {}) as never, keyCtx('ALPHA'))],
+      ['restore short key', restore.POST!(req(owner, 'POST', '/api/studio/projects/ab/restore', {}) as never, keyCtx('ab'))],
+    ];
+    for (const [label, pending] of bad) {
+      const response = await pending;
+      assert.equal(response.status, 422, label);
+      assert.equal((await bodyOf(response)).error !== undefined, true, `${label} error body`);
+    }
+    assert.equal((await statusOf(auth, one)).status, 'active', 'no rejected request archived alpha');
+  });
+});
+
+test('P13-X3: a write without the CSRF header is 403 and changes nothing', async () => {
+  await withProjectRoutes(async ({ auth, one, archive, restore }) => {
+    const owner = await sessionFor(auth, 'owner');
+    const noCsrfArchive = await archive.POST!(req(owner, 'POST', ARCHIVE, { confirmKey: 'alpha' }, false) as never, keyCtx('alpha'));
+    assert.equal(noCsrfArchive.status, 403);
+    assert.equal(((await bodyOf(noCsrfArchive)).error as { code: string }).code, 'CSRF_INVALID');
+    assert.equal((await statusOf(auth, one)).status, 'active', 'rejected archive changed nothing');
+
+    const archived = await archive.POST!(req(owner, 'POST', ARCHIVE, { confirmKey: 'alpha' }) as never, keyCtx('alpha'));
+    assert.equal(archived.status, 200);
+    const noCsrfRestore = await restore.POST!(req(owner, 'POST', RESTORE, {}, false) as never, keyCtx('alpha'));
+    assert.equal(noCsrfRestore.status, 403);
+    assert.equal((await statusOf(auth, one)).status, 'archived', 'rejected restore changed nothing');
+  });
+});
+
+test('P13-X4: an unassigned or viewer caller gets the same 404 for an unknown key and an unassigned one', async () => {
+  await withProjectRoutes(async ({ auth, archive, restore }) => {
+    const viewer = await sessionFor(auth, 'viewer');
+    const unassigned = await sessionFor(auth, 'unassigned');
+    const unknownArchive = await archive.POST!(req(viewer, 'POST', '/api/studio/projects/missing/archive', { confirmKey: 'missing' }) as never, keyCtx('missing'));
+    const hiddenArchive = await archive.POST!(req(viewer, 'POST', '/api/studio/projects/beta/archive', { confirmKey: 'beta' }) as never, keyCtx('beta'));
+    assert.equal(unknownArchive.status, 404);
+    assert.equal(hiddenArchive.status, 404);
+    assert.equal(await unknownArchive.text(), await hiddenArchive.text(), 'archive: unknown and unassigned bodies match');
+
+    const unknownRestore = await restore.POST!(req(unassigned, 'POST', '/api/studio/projects/missing/restore', {}) as never, keyCtx('missing'));
+    const hiddenRestore = await restore.POST!(req(unassigned, 'POST', '/api/studio/projects/beta/restore', {}) as never, keyCtx('beta'));
+    assert.equal(unknownRestore.status, 404);
+    assert.equal(hiddenRestore.status, 404);
+    assert.equal(await unknownRestore.text(), await hiddenRestore.text(), 'restore: unknown and unassigned bodies match');
+  });
+});
+
+test('P13-X5: confirm mismatch is 422; archive and restore repeat as no-ops', async () => {
+  await withProjectRoutes(async ({ auth, one, archive, restore }) => {
+    const owner = await sessionFor(auth, 'owner');
+    const mismatch = await archive.POST!(req(owner, 'POST', ARCHIVE, { confirmKey: 'beta' }) as never, keyCtx('alpha'));
+    assert.equal(mismatch.status, 422);
+    assert.equal(((await bodyOf(mismatch)).error as { reason: string }).reason, 'confirm_mismatch');
+    assert.equal((await statusOf(auth, one)).status, 'active', 'mismatch changed nothing');
+
+    const first = await archive.POST!(req(owner, 'POST', ARCHIVE, { confirmKey: 'alpha' }) as never, keyCtx('alpha'));
+    assert.equal(first.status, 200);
+    assert.deepEqual(await bodyOf(first), { key: 'alpha' });
+    const archivedAt = (await statusOf(auth, one)).archivedAt;
+    assert.equal(typeof archivedAt, 'string', 'archive sets archivedAt');
+
+    // Wait past a millisecond so a wrongly repeated write would produce a different timestamp.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const again = await archive.POST!(req(owner, 'POST', ARCHIVE, { confirmKey: 'alpha' }) as never, keyCtx('alpha'));
+    assert.equal(again.status, 200);
+    const afterRepeat = await statusOf(auth, one);
+    assert.equal(afterRepeat.status, 'archived');
+    assert.equal(afterRepeat.archivedAt, archivedAt, 'repeat archive keeps the first archivedAt');
+
+    const restored = await restore.POST!(req(owner, 'POST', RESTORE, {}) as never, keyCtx('alpha'));
+    assert.equal(restored.status, 200);
+    assert.deepEqual(await bodyOf(restored), { key: 'alpha' });
+    const active = await statusOf(auth, one);
+    assert.equal(active.status, 'active');
+    assert.equal(active.archivedAt, null, 'restore clears archivedAt');
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const restoredAgain = await restore.POST!(req(owner, 'POST', RESTORE, {}) as never, keyCtx('alpha'));
+    assert.equal(restoredAgain.status, 200);
+    assert.equal((await statusOf(auth, one)).status, 'active', 'repeat restore stays active');
   });
 });
