@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 
+import { z } from 'zod';
+
 import { AUDIT_META_MAX_BYTES, validateAuditMeta } from '../src/server/audit/audit-action-meta.ts';
 import {
   type AuditIpPepperConfig,
@@ -17,8 +19,19 @@ import {
 import { normalizeIpForAudit } from '../src/server/audit/ip-normalize.ts';
 import { buildStudioAuthConfig } from '../src/server/auth/studio-auth-config.ts';
 import { wrapPrismaClientAsStudioDb } from '../src/server/db/wrap-studio-db.ts';
+import { buildCsrfIssueResponse } from '../src/server/http/csrf-issue-response.ts';
+import { defineAction } from '../src/server/http/define-action.ts';
+import { defineRoute } from '../src/server/http/define-route.ts';
+import { resetRateLimitMemoryForTests } from '../src/server/ratelimit/rate-limit-bucket.ts';
 import { type AuthTestDb, createAuthTestDb, studioTestEnv } from './auth-fixtures.ts';
 import { createOutputCapture, type OutputCapture } from './auth-output-capture.ts';
+import {
+  actionHeaders,
+  asStudioRequest,
+  HTTP_TEST_ORIGIN,
+  seedSession,
+  studioRouteInputSchema,
+} from './http-test-helpers.ts';
 
 const VALID_PEPPER_HEX = randomBytes(32).toString('hex');
 const FIXED_NOW = '2026-06-01T12:00:00.000Z';
@@ -684,3 +697,208 @@ function retentionWarnings(capture: OutputCapture): Array<Record<string, unknown
     .filter((line) => line.includes('audit.ip.retention_failed'))
     .map((line) => JSON.parse(line) as Record<string, unknown>);
 }
+
+// B3: HTTP writers pass the trusted client IP to AuditIp on csrf.reject (route and action) and csrf.refresh (P2-R48, R51, R54).
+
+const B3_NOW = () => new Date(FIXED_NOW);
+const B3_ROUTE_URL = `${HTTP_TEST_ORIGIN}/api/studio/b3-probe`;
+const B3_CSRF_URL = `${HTTP_TEST_ORIGIN}/api/studio/session/csrf`;
+const B3_COMMA_HEADERS = { 'x-vercel-forwarded-for': `${DOC_IP}, 198.51.100.1` };
+const b3RouteInput = studioRouteInputSchema(z.object({ ping: z.string() }).strict());
+const b3ActionInput = z.object({ ping: z.string() }).strict();
+
+function b3RouteReject(
+  db: AuthTestDb,
+  plain: string,
+  extra: Record<string, string>,
+): Promise<Response> {
+  const route = defineRoute(
+    {
+      action: 'settings.manage',
+      methods: ['POST'],
+      input: b3RouteInput,
+      resolveResource: () => ({}),
+      handler: async () => ({ ok: true }),
+    },
+    { db, studioOrigin: HTTP_TEST_ORIGIN, now: B3_NOW },
+  );
+  return route.POST!(
+    asStudioRequest(B3_ROUTE_URL, {
+      method: 'POST',
+      headers: actionHeaders(plain, 'bad-csrf', extra),
+      body: JSON.stringify({ ping: 'x' }),
+    }),
+  );
+}
+
+/** Server action called with a wrong CSRF token; the synthetic request is built from headersForTest. */
+function b3ActionReject(
+  db: AuthTestDb,
+  plain: string,
+  extra: Record<string, string>,
+): Promise<{ ok: boolean; error?: { code: string } }> {
+  const action = defineAction(
+    {
+      action: 'settings.manage',
+      input: b3ActionInput,
+      resolveResource: () => ({}),
+      handler: async () => ({ ok: true }),
+    },
+    {
+      db,
+      studioOrigin: HTTP_TEST_ORIGIN,
+      now: B3_NOW,
+      headersForTest: actionHeaders(plain, 'bad-csrf', extra),
+    },
+  );
+  return action('bad-csrf', { ping: 'x' }) as Promise<{ ok: boolean; error?: { code: string } }>;
+}
+
+function b3Refresh(
+  db: AuthTestDb,
+  plain: string,
+  csrf: string,
+  extra: Record<string, string>,
+): Promise<Response> {
+  return buildCsrfIssueResponse(
+    asStudioRequest(B3_CSRF_URL, { method: 'POST', headers: actionHeaders(plain, csrf, extra) }),
+    { db, now: new Date(FIXED_NOW), studioOrigin: HTTP_TEST_ORIGIN, mode: 'refresh' },
+  );
+}
+
+const b3Audits = (db: AuthTestDb, action: string) =>
+  db.__audits.filter((row) => row.action === action);
+
+/** Makes the transaction handle's auditIp.create throw. The fixture's tx.auditIp is separate from db.auditIp (as in B2-10). */
+function b3FailTxAuditIp(db: AuthTestDb): void {
+  const realTransaction = db.$transaction.bind(db) as unknown as (
+    fn: (tx: Record<string, unknown>) => Promise<unknown>,
+    options?: unknown,
+  ) => Promise<unknown>;
+  (db as unknown as Record<string, unknown>).$transaction = (
+    fn: (tx: Record<string, unknown>) => Promise<unknown>,
+    options?: unknown,
+  ) =>
+    realTransaction(
+      (tx) =>
+        fn({
+          ...tx,
+          auditIp: {
+            create: async () => {
+              throw new Error('auditIp write failed');
+            },
+          },
+        }),
+      options,
+    );
+}
+
+test('B3-1 route csrf.reject writes one AuditIp with the expected HMAC (P2-R51)', async () => {
+  resetRateLimitMemoryForTests();
+  await withB2Env({}, async () => {
+    const db = createAuthTestDb(B3_NOW);
+    const { plain } = await seedSession(db, new Date(FIXED_NOW), 'owner');
+    const response = await b3RouteReject(db, plain, B2_DOC_HEADERS);
+    assert.equal(response.status, 403);
+    assert.equal(b3Audits(db, 'csrf.reject').length, 1);
+    assert.deepEqual(b2AuditIpRows(db), [b2ExpectedRow()]);
+  });
+});
+
+test('B3-2 action csrf.reject writes one AuditIp with the expected HMAC (P2-R51)', async () => {
+  resetRateLimitMemoryForTests();
+  await withB2Env({}, async () => {
+    const db = createAuthTestDb(B3_NOW);
+    const { plain } = await seedSession(db, new Date(FIXED_NOW), 'owner');
+    const result = await b3ActionReject(db, plain, B2_DOC_HEADERS);
+    assert.equal(result.ok, false);
+    assert.equal(result.error?.code, 'CSRF_INVALID');
+    assert.equal(b3Audits(db, 'csrf.reject').length, 1);
+    assert.deepEqual(b2AuditIpRows(db), [b2ExpectedRow()]);
+  });
+});
+
+test('B3-3 csrf.refresh writes one AuditIp with the expected HMAC (P2-R51)', async () => {
+  resetRateLimitMemoryForTests();
+  await withB2Env({}, async () => {
+    const db = createAuthTestDb(B3_NOW);
+    const { plain, csrf } = await seedSession(db, new Date(FIXED_NOW), 'owner');
+    const response = await b3Refresh(db, plain, csrf, B2_DOC_HEADERS);
+    assert.equal(response.status, 200);
+    assert.equal(b3Audits(db, 'csrf.refresh').length, 1);
+    assert.deepEqual(b2AuditIpRows(db), [b2ExpectedRow()]);
+  });
+});
+
+test('B3-4 comma-separated trusted header: AuditLog rows and no AuditIp on all three writers (P2-R54)', async () => {
+  resetRateLimitMemoryForTests();
+  await withB2Env({}, async () => {
+    const db = createAuthTestDb(B3_NOW);
+    const { plain, csrf } = await seedSession(db, new Date(FIXED_NOW), 'owner');
+    assert.equal((await b3RouteReject(db, plain, B3_COMMA_HEADERS)).status, 403);
+    assert.equal((await b3ActionReject(db, plain, B3_COMMA_HEADERS)).ok, false);
+    assert.equal((await b3Refresh(db, plain, csrf, B3_COMMA_HEADERS)).status, 200);
+    assert.equal(b3Audits(db, 'csrf.reject').length, 2);
+    assert.equal(b3Audits(db, 'csrf.refresh').length, 1);
+    assert.deepEqual(db.__auditIpRows, []);
+  });
+});
+
+test('B3-5 no pepper on Vercel: csrf.refresh still 200 with cookie, AuditLog only, one warning (guards B1)', async () => {
+  resetRateLimitMemoryForTests();
+  const db = createAuthTestDb(B3_NOW);
+  const capture = createOutputCapture();
+  let response: Response;
+  capture.install();
+  try {
+    response = await withB2Env({ AUDIT_IP_PEPPER_CURRENT: undefined, AUDIT_IP_PEPPER_1: undefined }, async () => {
+      const { plain, csrf } = await seedSession(db, new Date(FIXED_NOW), 'owner');
+      return b3Refresh(db, plain, csrf, B2_DOC_HEADERS);
+    });
+  } finally {
+    capture.restore();
+  }
+  assert.equal(response.status, 200);
+  assert.notEqual(response.headers.get('set-cookie'), null);
+  assert.equal(b3Audits(db, 'csrf.refresh').length, 1);
+  assert.deepEqual(db.__auditIpRows, []);
+  assert.equal(skipWarnings(capture).length, 1);
+  assert.ok(!capture.blob().includes(DOC_IP));
+});
+
+test('B3-6 csrf.refresh: auditIp.create failure gives 503 and rolls back the rotation (P2-R48)', async () => {
+  resetRateLimitMemoryForTests();
+  await withB2Env({}, async () => {
+    const db = createAuthTestDb(B3_NOW);
+    const { plain, csrf } = await seedSession(db, new Date(FIXED_NOW), 'owner');
+    const before = [...db.__sessions.values()][0]!.csrfHash;
+    b3FailTxAuditIp(db);
+    const response = await b3Refresh(db, plain, csrf, B2_DOC_HEADERS);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: { code: 'UNAVAILABLE' } });
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(response.headers.get('set-cookie'), null);
+    assert.equal([...db.__sessions.values()][0]!.csrfHash, before);
+    assert.equal(b3Audits(db, 'csrf.refresh').length, 0);
+    assert.deepEqual(db.__auditIpRows, []);
+  });
+});
+
+test('B3-7 csrf.reject: auditIp.create failure is swallowed, the AuditLog row stays, reply unchanged (P2-R48)', async (t) => {
+  resetRateLimitMemoryForTests();
+  await withB2Env({}, async () => {
+    const db = createAuthTestDb(B3_NOW);
+    const { plain } = await seedSession(db, new Date(FIXED_NOW), 'owner');
+    t.mock.method(db.auditIp, 'create', async () => {
+      throw new Error('auditIp write failed');
+    });
+    const response = await b3RouteReject(db, plain, B2_DOC_HEADERS);
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), { error: { code: 'CSRF_INVALID' } });
+    const result = await b3ActionReject(db, plain, B2_DOC_HEADERS);
+    assert.equal(result.error?.code, 'CSRF_INVALID');
+    // Current behaviour: the reject append has no transaction, so both AuditLog rows stay and no AuditIp row exists.
+    assert.equal(b3Audits(db, 'csrf.reject').length, 2);
+    assert.deepEqual(db.__auditIpRows, []);
+  });
+});

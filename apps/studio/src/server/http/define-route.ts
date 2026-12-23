@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 
 import { appendAuditLog } from '../audit/audit-repository.ts';
+import { getClientIp } from '../audit/client-ip.ts';
 import { readStudioAuthEnv } from '../auth/auth-env.ts';
 import type { AuthenticatedActor } from '../auth/policy.ts';
 import type { Action, Resource } from '../auth/policy.ts';
@@ -140,6 +141,7 @@ export function defineRoute<TInput extends RouteStructuredInput>(
             action: 'csrf.reject',
             outcome: 'denied',
             requestId,
+            clientIp: getClientIp(request),
           });
         }
       } catch {
