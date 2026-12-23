@@ -7,6 +7,7 @@ import { after, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
+import { rowVerdict, runGrid } from '../scripts/mutation-grid.mjs';
 import { applyMutation, classify } from '../scripts/mutation-grid-core.mjs';
 import { createSandbox, runBaseline, runMutant, writeGuarded } from '../scripts/mutation-grid-sandbox.mjs';
 
@@ -224,4 +225,90 @@ test('writeGuarded refuses a regular file reached through a symlinked directory'
   writeFileSync(join(outsideDir, 'victim.txt'), 'keep');
   assert.throws(() => writeGuarded(sandbox, 'apps/linkdir/victim.txt', 'x'), /outside sandbox/);
   assert.equal(readFileSync(join(outsideDir, 'victim.txt'), 'utf8'), 'keep');
+});
+
+// K3c orchestration: synthetic matrix, injected runner and clock; no process is spawned.
+const ONE = { id: 'R01a', file: 'src/a.ts', find: 'x', replace: 'y', killers: [{ file: 'test/a.test.ts', name: 'k' }] };
+const MATRIX = {
+  rows: [
+    { id: 'R01', lane: 'node-test', mutants: [ONE] },
+    { id: 'R02', lane: 'none', mutants: [] },
+    { id: 'R08', lane: 'tsc-traps', mutants: [{ id: 'R08a', file: 'src/b.ts', find: 'x', replace: 'y', killers: [{ file: 'test/types/t.ts' }] }] },
+  ],
+};
+const KILLED_RESULT = { verdict: 'KILLED', reason: 'named killer failed by assertion' };
+const gridRun = (overrides = {}, runner = {}) => runGrid({
+  matrix: MATRIX, sandbox: {}, validate: () => {}, now: () => 0,
+  runner: { baseline: async () => {}, mutant: async () => KILLED_RESULT, ...runner },
+  ...overrides,
+});
+
+test('grid: all KILLED; R02 is NOT-PROVEN and the tsc-traps row is NOT-IN-GRID', async () => {
+  const res = await gridRun();
+  assert.equal(res.fatal, null);
+  assert.deepEqual(res.rows.map((r) => r.verdict), ['KILLED', 'NOT-PROVEN', 'NOT-IN-GRID(tsc-traps)']);
+  assert.deepEqual(res.mutants.map((m) => m.verdict), ['KILLED']);
+});
+
+test('grid: rowVerdict gives the worst mutant; no mutants is ERROR', () => {
+  assert.equal(rowVerdict({ lane: 'node-test' }, [{ verdict: 'KILLED' }, { verdict: 'SURVIVED' }, { verdict: 'ERROR' }]), 'ERROR');
+  assert.equal(rowVerdict({ lane: 'node-test' }, [{ verdict: 'KILLED' }, { verdict: 'SURVIVED' }]), 'SURVIVED');
+  assert.equal(rowVerdict({ lane: 'node-test' }, []), 'ERROR');
+  assert.equal(rowVerdict({ lane: 'tidb-integration' }, []), 'NOT-IN-GRID(tidb-integration)');
+});
+
+test('grid: a survivor sets its row and mutant to SURVIVED', async () => {
+  const res = await gridRun({}, { mutant: async () => ({ verdict: 'SURVIVED', reason: 'all named killers passed' }) });
+  assert.equal(res.rows[0].verdict, 'SURVIVED');
+  assert.equal(res.mutants[0].verdict, 'SURVIVED');
+});
+
+test('grid: a mutant run that throws (anchor missing) is ERROR with its reason', async () => {
+  const res = await gridRun({}, { mutant: async () => { throw new Error('mutation anchor found 0 times'); } });
+  assert.equal(res.mutants[0].verdict, 'ERROR');
+  assert.match(res.mutants[0].reason, /found 0 times/);
+});
+
+test('grid: a K2 validator failure stops before the baseline and any mutant', async () => {
+  let ran = false;
+  const res = await gridRun(
+    { validate: () => { throw new Error('check-proof-matrix: bad anchor'); } },
+    { baseline: async () => { ran = true; }, mutant: async () => { ran = true; return KILLED_RESULT; } },
+  );
+  assert.match(res.fatal, /K2 validator: check-proof-matrix: bad anchor/);
+  assert.equal(ran, false);
+});
+
+test('grid: a red baseline stops the run before any mutant', async () => {
+  let mutants = 0;
+  const res = await gridRun({}, {
+    baseline: async () => { throw new Error('baseline is not green: killer not run'); },
+    mutant: async () => { mutants += 1; return KILLED_RESULT; },
+  });
+  assert.match(res.fatal, /baseline is not green/);
+  assert.equal(mutants, 0);
+});
+
+test('grid: each mutant gets min(60 s, remaining budget); past 300 s it is ERROR', async () => {
+  let t = 0;
+  const timeouts = [];
+  const matrix = { rows: [{ id: 'R01', lane: 'node-test', mutants: [ONE, { ...ONE, id: 'R01b', replace: 'z' }] }] };
+  const res = await runGrid({
+    matrix, sandbox: {}, validate: () => {}, now: () => t, budgetMs: 100, maxMs: 60,
+    runner: {
+      baseline: async () => {},
+      mutant: async (_sandbox, { timeoutMs }) => { timeouts.push(timeoutMs); t += 100; return KILLED_RESULT; },
+    },
+  });
+  assert.deepEqual(timeouts, [60]);
+  assert.deepEqual(res.mutants.map((m) => m.verdict), ['KILLED', 'ERROR']);
+  assert.equal(res.mutants[1].reason, 'budget exhausted');
+  assert.equal(res.rows[0].verdict, 'ERROR');
+});
+
+test('grid: mutant and killer paths are prefixed with apps/studio/ for the sandbox root', async () => {
+  let seen;
+  await gridRun({}, { mutant: async (_sandbox, args) => { seen = args; return KILLED_RESULT; } });
+  assert.equal(seen.file, 'apps/studio/src/a.ts');
+  assert.deepEqual(seen.killers, [{ file: 'apps/studio/test/a.test.ts', name: 'k' }]);
 });
