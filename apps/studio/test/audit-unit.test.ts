@@ -145,6 +145,48 @@ test('S3 P3 A3: project.update requires fields, and channel actions require chan
   assert.throws(() => validateAuditMeta('project.create', undefined), /required/);
 });
 
+test('S3 P3 A4: a free-text channel or releaseId is rejected by the channel and release rules', () => {
+  assert.throws(
+    () => validateAuditMeta('channel.create', { channel: 'Free text channel' }),
+    /channel name/,
+  );
+  assert.throws(
+    () => validateAuditMeta('project.create', { channel: 'my note here' }),
+    /channel name/,
+  );
+  assert.throws(
+    () => validateAuditMeta('channel.delete', { channel: 'a'.repeat(31) }),
+    /channel name/,
+  );
+  assert.throws(() => validateAuditMeta('channel.delete', { channel: '' }), /non-empty/);
+  assert.throws(
+    () => validateAuditMeta('channel.create', { channel: 'staging', releaseId: 'release notes' }),
+    /release id/,
+  );
+  assert.throws(
+    () => validateAuditMeta('channel.policy', { channel: 'staging', releaseId: 'r/12' }),
+    /release id/,
+  );
+});
+
+test('S3 P3 A5: packageVersion is an accepted project.update field', () => {
+  validateAuditMeta('project.update', { fields: 'packageVersion' });
+  validateAuditMeta('project.update', { fields: 'name,packageVersion,imageHosts' });
+});
+
+test('S3 P3 A6: channel.policy without meta is rejected, and releaseId must be a string', () => {
+  assert.throws(() => validateAuditMeta('channel.policy', undefined), /required/);
+  assert.throws(() => validateAuditMeta('channel.policy', null), /required/);
+  assert.throws(
+    () => validateAuditMeta('channel.create', { channel: 'staging', releaseId: 42 }),
+    /string/,
+  );
+  assert.throws(
+    () => validateAuditMeta('channel.policy', { channel: 'staging', releaseId: ['r12'] }),
+    /string/,
+  );
+});
+
 test('validateAuditMeta rejects non-plain meta values', () => {
   assert.throws(() => validateAuditMeta('auth.login.denied', new Date()), /plain object/);
   assert.throws(() => validateAuditMeta('settings.change', ['key']), /plain object/);

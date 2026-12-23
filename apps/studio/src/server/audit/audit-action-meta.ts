@@ -1,3 +1,5 @@
+import { channelNameSchema, releaseIdSchema } from '../projects/project-validation.ts';
+
 export const AUDIT_META_MAX_BYTES = 2048;
 
 /** Known audit actions from Part 2 section 8 plus S2e member status naming. */
@@ -126,6 +128,22 @@ function optionalPolicy(obj: Record<string, unknown>, key: string): void {
   }
 }
 
+/** Channel name, using the same rule as the channel routes (project validation module). */
+function requireChannelName(obj: Record<string, unknown>, key: string): void {
+  const v = requireString(obj, key);
+  if (!channelNameSchema.safeParse(v).success) {
+    throw new Error(`audit meta field ${key} must be a channel name`);
+  }
+}
+
+/** Release id, using the same rule as the release routes (project validation module). */
+function optionalReleaseId(obj: Record<string, unknown>, key: string): void {
+  const v = optionalString(obj, key);
+  if (v !== undefined && !releaseIdSchema.safeParse(v).success) {
+    throw new Error(`audit meta field ${key} must be a release id when present`);
+  }
+}
+
 function assertMetaSize(meta: unknown): void {
   const bytes = Buffer.byteLength(JSON.stringify(meta ?? null), 'utf8');
   if (bytes > AUDIT_META_MAX_BYTES) {
@@ -224,9 +242,9 @@ export function validateAuditMeta(action: string, meta: unknown): Record<string,
     case 'channel.policy':
     case 'channel.delete':
       rejectUnknownKeys(obj, ['channel', 'policy', 'releaseId']);
-      requireString(obj, 'channel');
+      requireChannelName(obj, 'channel');
       optionalPolicy(obj, 'policy');
-      optionalString(obj, 'releaseId');
+      optionalReleaseId(obj, 'releaseId');
       break;
     case 'settings.change':
       rejectUnknownKeys(obj, ['key']);
