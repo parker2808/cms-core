@@ -19,6 +19,7 @@ import { normalizeIpForAudit } from '../src/server/audit/ip-normalize.ts';
 import {
   createDb,
   getAuditIpRetentionDb,
+  getOpsErrorMaintenanceDb,
   getRateLimitMaintenanceDb,
   getRateLimitServiceDb,
 } from '../src/server/db/index.ts';
@@ -337,6 +338,53 @@ test(
       await integrationPrisma(db).member.deleteMany({ where: { githubId } }).catch(() => undefined);
       const cleanupGithub = getAuditIntegrationCleanupDb(db);
       await cleanupGithub.auditLog.deleteMany({ where: { targetId: githubId } }).catch(() => undefined);
+      await db.$disconnect();
+    }
+  },
+);
+
+test(
+  'OpsError trim keeps the 200 newest on TiDB across a tied-timestamp cut (P10-R28)',
+  { timeout: TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for audit TiDB tests');
+      return;
+    }
+
+    const db = createDb({ url: tidbUrl });
+    try {
+      // This test owns the OpsError table: it clears the table before seeding and after.
+      await integrationPrisma(db).opsError.deleteMany();
+      const base = Date.parse('2026-06-01T12:00:00.000Z');
+      // 205 rows, ten per second: the 200-row cut falls inside the tie group at second 0.
+      // Ids are lowercase and the same length, so TiDB and JS ordering agree.
+      const data = Array.from({ length: 205 }, (_, i) => ({
+        id: `ops-f3b-${String(i).padStart(3, '0')}`,
+        at: new Date(base + Math.floor(i / 10) * 1000),
+        route: '/api/trim-test',
+        code: 'TRIM_TEST',
+        message: 'seeded for the OpsError trim row',
+      }));
+      await integrationPrisma(db).opsError.createMany({ data });
+
+      assert.equal(await getOpsErrorMaintenanceDb(db).opsError.trimToNewest(500), 5);
+      const survivors = await integrationPrisma(db).opsError.findMany({
+        select: { id: true },
+        orderBy: { id: 'asc' },
+      });
+      const expected = Array.from(
+        { length: 200 },
+        (_, i) => `ops-f3b-${String(i + 5).padStart(3, '0')}`,
+      );
+      assert.deepEqual(
+        survivors.map((row) => row.id),
+        expected,
+      );
+      assert.equal(await getOpsErrorMaintenanceDb(db).opsError.trimToNewest(500), 0);
+    } finally {
+      await integrationPrisma(db).opsError.deleteMany().catch(() => undefined);
       await db.$disconnect();
     }
   },
