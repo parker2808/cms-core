@@ -1,4 +1,5 @@
 import type { PrismaClient } from '../../generated/prisma/client.ts';
+import type { ProjectLock } from './project-lock.ts';
 
 type ModelDelegate<K extends keyof PrismaClient> = PrismaClient[K];
 
@@ -63,6 +64,8 @@ export type StudioTx = {
   channel: StudioTxChannel;
   channelMove: StudioTxChannelMove;
   lockOwnerRows: (options?: OwnerLockReadOptions) => Promise<LockedOwnerRow[]>;
+  /** Project row, then its channel rows, both FOR UPDATE (S3 P2b). Transaction-bound only: not on StudioDb. */
+  lockProject: (key: string) => Promise<ProjectLock | null>;
   /** Sole supported member delete path (P2-R16). */
   removeMemberRows: (memberId: string) => Promise<void>;
 };
