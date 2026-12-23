@@ -125,6 +125,7 @@ async function withChannelRoutes(
     state: ReturnType<typeof freshState>;
     list: typeof import('../app/api/studio/projects/[key]/channels/route.ts');
     one: typeof import('../app/api/studio/projects/[key]/channels/[name]/route.ts');
+    move: typeof import('../app/api/studio/projects/[key]/channels/[name]/move/route.ts');
   }) => Promise<void>,
 ) {
   // The route reads the real clock (defineRoute has no `now` injection), so sessions are seeded live.
@@ -133,10 +134,11 @@ async function withChannelRoutes(
   process.env.STUDIO_ORIGIN = HTTP_TEST_ORIGIN;
   const list = await import('../app/api/studio/projects/[key]/channels/route.ts');
   const one = await import('../app/api/studio/projects/[key]/channels/[name]/route.ts');
+  const move = await import('../app/api/studio/projects/[key]/channels/[name]/move/route.ts');
   const state = freshState();
   setSharedStudioDbForTests(channelTables(auth, state), CHANNEL_DB_URL);
   try {
-    await run({ auth, state, list, one });
+    await run({ auth, state, list, one, move });
   } finally {
     setSharedStudioDbForTests(undefined);
   }
@@ -342,5 +344,148 @@ test('P14-X7: service outcomes reach the wire: create, duplicate, stale, policy 
     assert.equal(deleted.status, 200);
     assert.deepEqual(await bodyOf(deleted), { name: 'staging' });
     assert.equal(state.channels.some((c) => c.name === 'staging'), false, 'delete removed the row');
+  });
+});
+
+// ---- S3 P15: move route -----------------------------------------------------
+// Declares channel.move; moveChannel enforces the reason's own action (owner-only both ways).
+// The production port is noReleases, so every move to any release answers 422 release_not_found
+// until S5. These rows check the gate and the fail-closed answer, not a successful move.
+
+const MOVE_BODY = { toReleaseId: 'rel-1', reason: 'manual', expectedRevision: 1 } as const;
+const MOVE_STAGING = '/api/studio/projects/alpha/channels/staging/move';
+
+test('P15-X1: status per role on move; only the owner reaches the service (422 release_not_found)', async () => {
+  const expected: Record<Role, number> = {
+    anonymous: 401,
+    unassigned: 404,
+    viewer: 403,
+    editor: 403,
+    owner: 422,
+  };
+  for (const role of Object.keys(expected) as Role[]) {
+    await withChannelRoutes(async ({ auth, move }) => {
+      const s = await sessionFor(auth, role);
+      const response = await move.POST!(req(s, 'POST', MOVE_STAGING, MOVE_BODY) as never, channelCtx('alpha', 'staging'));
+      assert.equal(response.status, expected[role], `${role} POST move`);
+    });
+  }
+});
+
+test('P15-X2: key, status, scope, projectId, a non-move reason or a bad revision is 422 and moves nothing', async () => {
+  await withChannelRoutes(async ({ auth, state, move }) => {
+    const owner = await sessionFor(auth, 'owner');
+    const bad: Array<[string, Json]> = [
+      ['key field', { ...MOVE_BODY, key: 'beta' }],
+      ['status field', { ...MOVE_BODY, status: 'archived' }],
+      ['scope field', { ...MOVE_BODY, scope: 'shared' }],
+      ['projectId field', { ...MOVE_BODY, projectId: 'p-beta' }],
+      ['publish reason', { ...MOVE_BODY, reason: 'publish' }],
+      ['policy reason', { ...MOVE_BODY, reason: 'policy' }],
+      ['create reason', { ...MOVE_BODY, reason: 'create' }],
+      ['missing expectedRevision', { toReleaseId: 'rel-1', reason: 'manual' }],
+      ['zero revision', { ...MOVE_BODY, expectedRevision: 0 }],
+      ['string revision', { ...MOVE_BODY, expectedRevision: '1' }],
+      ['missing toReleaseId', { reason: 'manual', expectedRevision: 1 }],
+      ['empty toReleaseId', { ...MOVE_BODY, toReleaseId: '' }],
+      ['dotted toReleaseId', { ...MOVE_BODY, toReleaseId: 'rel.1' }],
+    ];
+    for (const [label, body] of bad) {
+      const response = await move.POST!(req(owner, 'POST', MOVE_STAGING, body) as never, channelCtx('alpha', 'staging'));
+      assert.equal(response.status, 422, label);
+      assert.deepEqual(await bodyOf(response), { error: { code: 'VALIDATION_ERROR' } }, `${label} exact body`);
+    }
+    assert.deepEqual(state.moves, [], 'nothing written');
+    assert.equal(state.channels.find((c) => c.name === 'staging')?.revision, 1, 'revision unchanged');
+  });
+});
+
+test('P15-X3: a move without the CSRF header is 403 and changes nothing', async () => {
+  await withChannelRoutes(async ({ auth, state, move }) => {
+    const owner = await sessionFor(auth, 'owner');
+    const response = await move.POST!(req(owner, 'POST', MOVE_STAGING, MOVE_BODY, false) as never, channelCtx('alpha', 'staging'));
+    assert.equal(response.status, 403);
+    assert.deepEqual(await bodyOf(response), { error: { code: 'CSRF_INVALID' } });
+    assert.deepEqual(state.moves, [], 'no history row');
+    assert.equal(state.channels.find((c) => c.name === 'staging')?.revision, 1, 'revision unchanged');
+  });
+});
+
+test('P15-X4: unassigned and unknown keys get identical 404 bodies; a viewer of alpha on beta is 404, not 403', async () => {
+  await withChannelRoutes(async ({ auth, move }) => {
+    const unassigned = await sessionFor(auth, 'unassigned');
+    const viewer = await sessionFor(auth, 'viewer');
+    const owner = await sessionFor(auth, 'owner');
+    const call = (session: SeededSession | null, key: string) =>
+      move.POST!(
+        req(session, 'POST', `/api/studio/projects/${key}/channels/production/move`, MOVE_BODY) as never,
+        channelCtx(key, 'production'),
+      );
+    const unknown = await call(unassigned, 'missing');
+    const hidden = await call(unassigned, 'beta');
+    assert.equal(unknown.status, 404, 'unassigned unknown');
+    assert.equal(hidden.status, 404, 'unassigned on beta');
+    const hiddenText = await hidden.text();
+    assert.equal(await unknown.text(), hiddenText, 'unknown and unassigned bodies match');
+
+    // Resource comes from :key. If the resolver ignored it, this would be 403 (viewer of alpha).
+    const viewerOnBeta = await call(viewer, 'beta');
+    const viewerUnknown = await call(viewer, 'missing');
+    assert.equal(viewerOnBeta.status, 404, 'viewer of alpha on beta');
+    assert.equal(viewerUnknown.status, 404, 'viewer on unknown');
+    const viewerBetaText = await viewerOnBeta.text();
+    assert.equal(await viewerUnknown.text(), viewerBetaText, 'viewer: beta and unknown bodies match');
+
+    const ownerUnknown = await call(owner, 'missing');
+    assert.equal(ownerUnknown.status, 404, 'owner unknown');
+    assert.equal(await ownerUnknown.text(), hiddenText, 'owner unknown and unassigned unknown match');
+  });
+});
+
+test('P15-X5: a bad :key or :name is 422 with the exact error body before any resolve or write', async () => {
+  await withChannelRoutes(async ({ auth, state, move }) => {
+    const owner = await sessionFor(auth, 'owner');
+    const bad: Array<[string, string, string]> = [
+      ['ALPHA', 'staging', 'uppercase key'],
+      ['shared', 'staging', 'reserved key'],
+      ['ab', 'staging', 'short key'],
+      ['alpha', 'Staging', 'uppercase name'],
+      ['alpha', '-x', 'leading hyphen name'],
+      ['alpha', 'a'.repeat(31), 'long name'],
+      ['alpha', 'a_b', 'underscore name'],
+    ];
+    for (const [key, name, label] of bad) {
+      const response = await move.POST!(
+        req(owner, 'POST', `/api/studio/projects/${key}/channels/${name}/move`, MOVE_BODY) as never,
+        channelCtx(key, name),
+      );
+      assert.equal(response.status, 422, label);
+      assert.deepEqual(await bodyOf(response), { error: { code: 'VALIDATION_ERROR' } }, `${label} exact body`);
+    }
+    assert.deepEqual(state.moves, [], 'nothing written');
+  });
+});
+
+test('P15-X6: a move to any release is 422 release_not_found (production and staging, manual and rollback); nothing written', async () => {
+  await withChannelRoutes(async ({ auth, state, move }) => {
+    const owner = await sessionFor(auth, 'owner');
+    const before = JSON.stringify(state.channels);
+    const cases: Array<[string, string]> = [
+      ['production', 'manual'],
+      ['staging', 'manual'],
+      ['production', 'rollback'],
+      ['staging', 'rollback'],
+    ];
+    for (const [name, reason] of cases) {
+      const label = `${name} ${reason}`;
+      const response = await move.POST!(
+        req(owner, 'POST', `/api/studio/projects/alpha/channels/${name}/move`, { ...MOVE_BODY, reason }) as never,
+        channelCtx('alpha', name),
+      );
+      assert.equal(response.status, 422, label);
+      assert.deepEqual(await bodyOf(response), { error: { code: 'VALIDATION_ERROR', reason: 'release_not_found' } }, `${label} body`);
+    }
+    assert.deepEqual(state.moves, [], 'no history row');
+    assert.equal(JSON.stringify(state.channels), before, 'channel rows unchanged');
   });
 });
