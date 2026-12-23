@@ -1,12 +1,15 @@
 import {
   AUDIT_IP_DELETE_BATCH_MAX,
   auditIpCutoff,
+  OPS_ERROR_DELETE_BATCH_MAX,
+  OPS_ERROR_KEEP_NEWEST,
   RATE_LIMIT_DELETE_BATCH_MAX,
   rateLimitCutoff,
   SESSION_DELETE_BATCH_MAX,
 } from './retention-policy.ts';
 import type {
   AuditIpRetentionDb,
+  OpsErrorMaintenanceDb,
   RateLimitMaintenanceDb,
   RateLimitServiceDb,
   SessionMaintenanceDb,
@@ -97,6 +100,29 @@ export function getRateLimitServiceDb(studio: StudioDb): RateLimitServiceDb {
     rateLimitBucket: {
       findUnique: studio.rateLimitBucket.findUnique.bind(studio.rateLimitBucket),
       upsert: studio.rateLimitBucket.upsert.bind(studio.rateLimitBucket),
+    },
+  };
+}
+
+/** Newest-first by (at, id); skip keeps the newest rows and the id tie-break makes the cut deterministic. */
+export function getOpsErrorMaintenanceDb(studio: StudioDb): OpsErrorMaintenanceDb {
+  const client = readPrismaClientInStudioDbModule(studio);
+  return {
+    opsError: {
+      async trimToNewest(take) {
+        if (!Number.isInteger(take)) throw new Error('take must be an integer');
+        const rows = await client.opsError.findMany({
+          orderBy: [{ at: 'desc' }, { id: 'desc' }],
+          skip: OPS_ERROR_KEEP_NEWEST,
+          take: Math.min(Math.max(take, 1), OPS_ERROR_DELETE_BATCH_MAX),
+          select: { id: true },
+        });
+        if (rows.length === 0) return 0;
+        const result = await client.opsError.deleteMany({
+          where: { id: { in: rows.map((row) => row.id) } },
+        });
+        return result.count;
+      },
     },
   };
 }
