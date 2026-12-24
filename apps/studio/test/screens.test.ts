@@ -28,9 +28,18 @@ import {
   OwnerOnlyPanel,
 } from '../src/client/members-table.ts';
 import { deviceLabel, SessionsTable } from '../src/client/sessions-table.ts';
+import { PERMISSION_LABELS, PermissionMatrixSection, toMatrixView } from '../src/client/permission-matrix.ts';
 import { signOutFormFields, startSignOut, StudioShell } from '../src/client/studio-shell.ts';
 import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
 import type { MemberRow } from '../src/server/auth/member-queries.ts';
+import {
+  type Action,
+  type AuthenticatedActor,
+  buildPermissionMatrix,
+  can,
+  type Resource,
+  STUDIO_ACTIONS,
+} from '../src/server/auth/policy.ts';
 import { createAuthTestDb, studioTestEnv } from './auth-fixtures.ts';
 
 const BASE = new Date('2026-06-01T12:00:00.000Z');
@@ -1012,4 +1021,88 @@ test('my-sessions page reads no request input, shows no revoke control and uses 
   assert.match(code, /'\/login\?reason=expired' : '\/login'/, 'same redirect targets as the layout');
   assert.match(code, /listMySessions\(\{ db, actor \}\)/, 'query filters to the session actor');
   assert.doesNotMatch(code, /can\(/, 'every member may list their own sessions');
+});
+
+const MATRIX_PROJECT = 'p-matrix';
+const MATRIX_ROLES = ['owner', 'editor', 'viewer'] as const;
+const MATRIX_ACTORS: Record<(typeof MATRIX_ROLES)[number], AuthenticatedActor> = {
+  owner: { memberId: 'm-owner', role: 'owner', projects: { [MATRIX_PROJECT]: 'editor' } },
+  editor: { memberId: 'm-editor', role: 'member', projects: { [MATRIX_PROJECT]: 'editor' } },
+  viewer: { memberId: 'm-viewer', role: 'member', projects: { [MATRIX_PROJECT]: 'viewer' } },
+};
+
+/** The resource each matrix column is checked with: the Members screen shape (shared scope for draft.edit.shared). */
+function matrixResource(action: Action): Resource {
+  return action === 'draft.edit.shared' ? { scope: 'shared' } : { projectId: MATRIX_PROJECT, scope: 'project' };
+}
+
+function matrixViewRows() {
+  return toMatrixView(buildPermissionMatrix(MATRIX_PROJECT));
+}
+
+/** Reads each rendered body row back as action id to [owner, editor, viewer] cell text. */
+function matrixCellsFromMarkup(markup: string): Map<string, string[]> {
+  const cells = new Map<string, string[]>();
+  const rowPattern =
+    /<tr><th scope="row">[\s\S]*?<code>([^<]+)<\/code><\/th><td[^>]*>([^<]*)<\/td><td[^>]*>([^<]*)<\/td><td[^>]*>([^<]*)<\/td><\/tr>/g;
+  for (const match of markup.matchAll(rowPattern)) {
+    cells.set(match[1] ?? '', [match[2] ?? '', match[3] ?? '', match[4] ?? '']);
+  }
+  return cells;
+}
+
+test('PR12: every rendered Yes/No cell equals can() for its role and action', () => {
+  const markup = renderToStaticMarkup(createElement(PermissionMatrixSection, { rows: matrixViewRows() }));
+  const cells = matrixCellsFromMarkup(markup);
+  assert.equal(cells.size, STUDIO_ACTIONS.length, 'one rendered row per policy action');
+  for (const action of STUDIO_ACTIONS) {
+    const expected = MATRIX_ROLES.map((role) =>
+      can(MATRIX_ACTORS[role], action, matrixResource(action)) ? 'Yes' : 'No',
+    );
+    assert.deepEqual(cells.get(action), expected, `${action} row matches can()`);
+  }
+});
+
+test('PR12: PERMISSION_LABELS names exactly the policy actions and toMatrixView keeps policy order', () => {
+  assert.deepEqual(Object.keys(PERMISSION_LABELS).sort(), [...STUDIO_ACTIONS].sort());
+  for (const label of Object.values(PERMISSION_LABELS)) assert.ok(label.length > 0);
+  const view = matrixViewRows();
+  assert.deepEqual(
+    view.map((row) => row.action),
+    [...STUDIO_ACTIONS],
+  );
+});
+
+test('PR12: toMatrixView throws on an action with no label instead of dropping the row', () => {
+  const [first] = buildPermissionMatrix(MATRIX_PROJECT);
+  assert.ok(first, 'policy has at least one action');
+  assert.throws(() => toMatrixView([{ ...first, action: 'future.action' as Action }]), /no label/);
+});
+
+test('PR12: matrix is a named region with a caption, col and row headers, text cells and no h1', () => {
+  const markup = renderToStaticMarkup(createElement(PermissionMatrixSection, { rows: matrixViewRows() }));
+  assert.match(markup, /<h2 id="permission-matrix-heading">Permissions by role<\/h2>/);
+  assert.match(markup, /role="region"/);
+  assert.match(markup, /tabindex="0"/);
+  assert.match(markup, /aria-label="Permission matrix"/);
+  assert.match(markup, /<caption>What each role can do<\/caption>/);
+  for (const column of ['Owner', 'Editor', 'Viewer']) {
+    assert.match(markup, new RegExp(`<th scope="col">${column}</th>`));
+  }
+  assert.equal((markup.match(/<th scope="row">/g) ?? []).length, STUDIO_ACTIONS.length);
+  assert.doesNotMatch(markup, /<h1/);
+});
+
+test('PR12: permission-matrix.ts imports no next/* module', () => {
+  const source = readFileSync(new URL('../src/client/permission-matrix.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /from 'next\//);
+});
+
+test('PR12: members page builds the matrix only after the owner-only return', () => {
+  const source = readFileSync(new URL('../app/(studio)/settings/members/page.tsx', import.meta.url), 'utf8');
+  const ownerGate = source.indexOf('return <OwnerOnlyPanel />;');
+  const build = source.indexOf('buildPermissionMatrix()');
+  assert.ok(ownerGate > 0, 'owner-only return exists');
+  assert.ok(build > ownerGate, 'matrix is built after the owner-only return, so non-owners never get it');
+  assert.match(source, /<PermissionMatrixSection rows=\{matrix\} \/>/);
 });
