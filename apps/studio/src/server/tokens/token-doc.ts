@@ -16,7 +16,7 @@ import { z } from 'zod';
 
 import { REVISION_MAX } from '../projects/project-validation.ts';
 
-// Pure token document logic for Part 4 (S4 P5; design S4-theme-tokens-design.md section 3).
+// Pure token document logic for Part 4 (S4 P5; design section 3).
 // No DB, route, Prisma or React import. Inputs are never mutated.
 // Stored JSON is untrusted: sanitize before resolve, because resolveTokens throws on orphan names.
 

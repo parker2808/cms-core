@@ -32,6 +32,13 @@ test('T1: orphan and wrong-typed entries are separated and never throw', () => {
   assert.deepEqual(sanitized.invalid, [SPACE]);
   assert.deepEqual(sanitized.doc.values, { [TEXT]: { light: '#101010' } });
   assert.doesNotThrow(() => resolveStoredTokens(raw, undefined));
+
+  // The project layer is sanitized too: resolveTokens would throw on the raw orphan.
+  assert.doesNotThrow(() => resolveStoredTokens(undefined, raw));
+  const projectOnly = resolveStoredTokens(undefined, raw);
+  assert.deepEqual(projectOnly.project.orphans, ['builder-gone']);
+  assert.deepEqual(projectOnly.project.invalid, [SPACE]);
+  assert.equal(projectOnly.resolved[TEXT]?.light, '#101010');
 });
 
 test('T2: names found on Object.prototype are orphans, not tokens', () => {
@@ -72,6 +79,22 @@ test('T3: each name checks its own type, and a bad dark drops only dark', () => 
     values: { [SPACE]: { light: { value: 200, unit: 'px' } } },
   });
   assert.deepEqual(outOfBounds.invalid, [SPACE]);
+});
+
+test('T3: an unknown key in a stored mode drops the whole name, not only that key', () => {
+  const extraLight = sanitizeStoredDoc({
+    schemaVersion: 1,
+    values: { [TEXT]: { light: '#000000', extra: 1 }, [SURFACE]: { light: '#ffffff' } },
+  });
+  assert.deepEqual(extraLight.doc.values, { [SURFACE]: { light: '#ffffff' } });
+  assert.deepEqual(extraLight.invalid, [TEXT]);
+
+  const extraDark = sanitizeStoredDoc({
+    schemaVersion: 1,
+    values: { [TEXT]: { light: '#000000', dark: '#ffffff', extra: 1 } },
+  });
+  assert.deepEqual(extraDark.doc.values, {});
+  assert.deepEqual(extraDark.invalid, [TEXT]);
 });
 
 test('T3: a malformed document or a missing row never throws', () => {
@@ -120,7 +143,23 @@ test('T4: a save value is checked against its own name, per mode', () => {
   );
 });
 
-test('T5: dark resolves project.dark, shared.dark, project.light, shared.light, package.dark', () => {
+test('T4: a save item rejects an extra key, and a value outside the schema bounds', () => {
+  assert.deepEqual(
+    parse({ expectedRevision: 0, tokens: [{ name: TEXT, light: '#000000', extra: 1 }] }),
+    { ok: false, code: 'invalid' },
+  );
+  assert.deepEqual(
+    parse({ expectedRevision: 0, tokens: [{ name: SPACE, light: { value: 200, unit: 'px' } }] }),
+    { ok: false, code: 'invalid' },
+  );
+  // The bound itself is accepted (builder-space-1 max is 96).
+  assert.deepEqual(
+    parse({ expectedRevision: 0, tokens: [{ name: SPACE, light: { value: 96, unit: 'px' } }] }),
+    { ok: true, expectedRevision: 0, doc: { schemaVersion: 1, values: { [SPACE]: { light: { value: 96, unit: 'px' } } } } },
+  );
+});
+
+test('T5: dark resolves project.dark, project.light, shared.dark, shared.light, package.dark', () => {
   const dark = (shared: unknown, project: unknown) => resolveStoredTokens(shared, project).resolved[TEXT]?.dark;
 
   assert.equal(
