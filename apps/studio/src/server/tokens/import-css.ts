@@ -127,6 +127,10 @@ function closingBrace(css: string, open: number): number {
   let index = open;
   while (index < css.length) {
     const char = css[index];
+    if (char === '\\') {
+      index += 2;
+      continue;
+    }
     if (isQuote(char)) {
       index = stringEnd(css, index);
       continue;
@@ -145,7 +149,8 @@ function hasUnquotedBrace(text: string): boolean {
   let index = 0;
   while (index < text.length) {
     const char = text[index];
-    if (isQuote(char)) index = stringEnd(text, index);
+    if (char === '\\') index += 2;
+    else if (isQuote(char)) index = stringEnd(text, index);
     else if (char === '{' || char === '}') return true;
     else index += 1;
   }
@@ -161,6 +166,10 @@ function splitDeclarations(body: string): string[] {
   let index = 0;
   while (index < body.length) {
     const char = body[index];
+    if (char === '\\') {
+      index += 2;
+      continue;
+    }
     if (isQuote(char)) {
       index = stringEnd(body, index);
       continue;
@@ -184,7 +193,9 @@ function stripComments(css: string): string {
   let index = 0;
   while (index < css.length) {
     const char = css[index];
-    if (isQuote(char)) {
+    if (char === '\\') {
+      index += 2;
+    } else if (isQuote(char)) {
       index = stringEnd(css, index);
     } else if (char === '/' && css[index + 1] === '*') {
       out += `${css.slice(copied, index)} `;
@@ -260,7 +271,9 @@ export function parseImportCss(css: string): ImportCssResult {
   let index = 0;
   while (index < source.length) {
     const char = source[index];
-    if (isQuote(char)) {
+    if (char === '\\') {
+      index += 2;
+    } else if (isQuote(char)) {
       index = stringEnd(source, index);
     } else if (char === ';') {
       const statement = source.slice(statementStart, index).trim();

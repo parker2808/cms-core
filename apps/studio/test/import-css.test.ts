@@ -347,3 +347,11 @@ test('P10 review: url() values are ignored and listed (the validators also rejec
   assert.equal(tokenNamed(result, 'builder-font-body'), undefined);
   assert.ok(result.ok && result.ignored.includes('builder-font-body'));
 });
+
+// Review P3: a backslash outside a string escapes the next character, as in minified CSS.
+test('P10 review: escaped characters outside strings do not start a string or end a rule', () => {
+  const result = parseImportCss(
+    String.raw`.after\:content-\[\'\'\]::after{content:''}:root{--builder-text:#111111}`,
+  );
+  assert.equal(tokenNamed(result, 'builder-text')?.light, '#111111');
+});
