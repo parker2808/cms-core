@@ -135,6 +135,7 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 - **Studio draft fakes (S4 P4a, 24 Dec 2026):** the hand-built Prisma fakes in `audit-unit`, `db-maintenance-handles` and `health-probe` tests carry a `draft` delegate (`findUnique`, `findMany`, `create`, `updateMany`) ahead of the `Draft` table and its delegates (S4 P3 and P4). Test-only; no production change.
 - **Studio draft fakes (S4 P4b, 24 Dec 2026):** the hand-built Prisma fakes in `health-route`, `housekeeping-handles` and `housekeeping-route` tests carry the same `draft` delegate ahead of S4 P4. Test-only; no production change.
 - **Studio Vercel (out of scope for agents):** Studio deploys from a new Vercel project whose Root Directory is `apps/studio` (Parker, 9 Dec 2026). `lil-p-admin` is not reused. Agents still do not change Vercel settings.
+- **Studio token CSS import parser (S4 P10, 24 Dec 2026):** `apps/studio/src/server/tokens/import-css.ts` is pure (no DB, route or UI). It is a linear scanner, not regex over the whole input. Names come from `TOKEN_SCHEMA` with `Object.hasOwn`. Font stacks are copied from `FONT_STACK_CSS` in `src/release/tokens.ts` (not exported), and a drift test renders them through `renderTokenCss`. Dark-only results are returned; "dark without light" is left to the later import preview (P11). Known gap for P2: the package oklch regex still accepts `oklch(. . .)`, so the parser does not reject it either.
 
 ## 9. Verification and handoff
 
