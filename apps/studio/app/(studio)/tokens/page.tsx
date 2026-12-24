@@ -5,7 +5,7 @@ import { cookies } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 
 import { actorFromSessionUser } from '../../../src/client/members-table.ts';
-import { editorTokensFrom, removalNoticeFor } from '../../../src/client/tokens-editor-model.ts';
+import { editorTokensFrom, inheritedFromShared } from '../../../src/client/tokens-editor-model.ts';
 import { NoAssignmentPanel, TokensScreen } from '../../../src/client/tokens-table.ts';
 import { readStudioAuthEnv, sessionCookieName } from '../../../src/server/auth/auth-env.ts';
 import { getStudioSession } from '../../../src/server/auth/index.ts';
@@ -80,6 +80,9 @@ export default async function TokensPage({ searchParams }: { searchParams: Promi
   // document, so the editor holds every token, and the group only selects which rows show.
   const layer = view.scope === 'shared' ? view.shared : (view.override ?? { schemaVersion: 1, values: {} });
   const groupNames = Object.keys(TOKEN_SCHEMA).filter((name) => TOKEN_SCHEMA[name]?.group === group);
+  // P16b: Override starts from the shared document alone and the package defaults (what shared sets, else the package).
+  // Shared view: none.
+  const inherited = view.scope === 'shared' ? null : inheritedFromShared(view.shared.values, view.packageDefaults);
   return (
     <>
       <TokensScreen view={model} />
@@ -92,7 +95,9 @@ export default async function TokensPage({ searchParams }: { searchParams: Promi
         tokens={editorTokensFrom(TOKEN_SCHEMA, layer.values)}
         groupNames={groupNames}
         fonts={fontStackValueSchema.options}
-        removalNotice={removalNoticeFor(view.orphans.length, view.invalid.length)}
+        orphans={view.orphans}
+        invalid={view.invalid}
+        inherited={inherited}
         locked={model.lock}
       />
     </>
