@@ -181,18 +181,20 @@ test('P4-R4 every TOKEN_SCHEMA key has a package default and builder-shadow roun
     assert.ok(defaults[name], `missing package default for ${name}`);
   }
   assert.ok(defaults['builder-shadow']?.light);
+  // S4 P1: a shadow equal to the package default emits nothing, so this round-trip uses a
+  // changed light shadow (offsetY 30 px) and checks that it is emitted.
   const shared = {
     schemaVersion: 1,
     values: {
       'builder-shadow': {
-        light: defaults['builder-shadow'].light,
+        light: { ...defaults['builder-shadow'].light, offsetY: { value: 30, unit: 'px' } },
         dark: defaults['builder-shadow'].dark,
       },
     },
   };
   const resolved = resolveTokens(shared);
   const css = renderTokenCss(resolved);
-  assert.match(css, /--builder-shadow:/);
+  assert.match(css, /--builder-shadow:0px 30px 55px 0px #[0-9a-f]{6}/);
 });
 
 // S4 P2 (owner-approved D2): strict colour strings and shadow bounds.
@@ -230,13 +232,14 @@ test('S4 P2 V1 accepts oklch edges and a 64 character colour', () => {
   }
 });
 
-test('S4 P2 V2 package defaults pass the strict values and render shadows', () => {
+test('S4 P2 V2 package defaults pass the strict values and emit no CSS', () => {
   const defaults = readPackageTokenDefaults();
   assert.deepEqual(defaults['builder-shadow'].light.blur, { value: 55, unit: 'px' });
   assert.deepEqual(defaults['builder-shadow'].dark.blur, { value: 65, unit: 'px' });
   assert.ok(shadowValueSchema.safeParse(defaults['builder-shadow'].light).success);
   assert.ok(shadowValueSchema.safeParse(defaults['builder-shadow'].dark).success);
-  assert.match(renderTokenCss(defaults), /--builder-shadow:0px 20px 55px 0px #e8e9ec/);
+  // S4 P1: values equal to the package defaults are not emitted.
+  assert.equal(renderTokenCss(defaults), '');
 });
 
 const shadowBase = readPackageTokenDefaults()['builder-shadow'].light;
@@ -267,6 +270,120 @@ test('S4 P2 V3 shadow blur accepts 0..200 px and 0..12.5 rem, edges included', (
 test('S4 P2 V3 shadow colour follows the strict colour rules', () => {
   assert.equal(shadowValueSchema.safeParse(shadowWith('color', 'rgba(0,0,0,0.2)')).success, false);
   assert.equal(shadowValueSchema.safeParse(shadowWith('color', 'oklch(. . .)')).success, false);
+});
+
+// S4 P1 (owner-approved D2): output targets .cms-core, emits only values that differ from the
+// package, and re-zeroes motion under reduced motion. Exact strings, so each mutant changes one.
+const P1_LIGHT = '.cms-core.cms-core';
+const P1_DARK =
+  ':where([data-theme=dark]) .cms-core.cms-core,.dark .cms-core.cms-core:not([data-theme]),.cms-core.cms-core[data-theme=dark]';
+const p1Defaults = readPackageTokenDefaults();
+const p1Doc = (name, modes) => ({ schemaVersion: 1, values: { [name]: modes } });
+
+test('S4 P1 K1 package defaults and an empty doc render no CSS', () => {
+  assert.equal(renderTokenCss(p1Defaults), '');
+  assert.equal(renderTokenCss(resolveTokens()), '');
+});
+
+test('S4 P1 K2 a light change emits both blocks, dark falling back to light', () => {
+  const css = renderTokenCss(resolveTokens(p1Doc('builder-text', { light: '#101010' })));
+  assert.equal(css, `${P1_LIGHT}{--builder-text:#101010}${P1_DARK}{--builder-text:#101010}`);
+});
+
+test('S4 P1 K3 a dark-only change emits the dark block only', () => {
+  const css = renderTokenCss(
+    resolveTokens(p1Doc('builder-text', { light: p1Defaults['builder-text'].light, dark: '#eeeeee' })),
+  );
+  assert.equal(css, `${P1_DARK}{--builder-text:#eeeeee}`);
+});
+
+test('S4 P1 dark equal to the package dark with light unchanged emits nothing', () => {
+  const css = renderTokenCss(
+    resolveTokens(
+      p1Doc('builder-text', {
+        light: p1Defaults['builder-text'].light,
+        dark: p1Defaults['builder-text'].dark,
+      }),
+    ),
+  );
+  assert.equal(css, '');
+});
+
+test('S4 P1 dark equal to the package dark with light changed emits both blocks', () => {
+  const css = renderTokenCss(
+    resolveTokens(
+      p1Doc('builder-text', { light: '#101010', dark: p1Defaults['builder-text'].dark }),
+    ),
+  );
+  assert.equal(
+    css,
+    `${P1_LIGHT}{--builder-text:#101010}${P1_DARK}{--builder-text:${p1Defaults['builder-text'].dark}}`,
+  );
+});
+
+test('S4 P1 K4 dark selectors are theme.css dark forms with the class doubled', () => {
+  // theme.css writes the attribute quoted; the output may write it bare (same selector).
+  for (const form of [
+    ":where([data-theme='dark']) .cms-core",
+    ".dark .cms-core:not([data-theme])",
+    ".cms-core[data-theme='dark']",
+  ]) {
+    assert.ok(themeSource.includes(form), form);
+  }
+  const css = renderTokenCss(resolveTokens(p1Doc('builder-text', { light: '#101010' })));
+  assert.ok(css.startsWith(`${P1_LIGHT}{`));
+  assert.ok(css.includes(`${P1_DARK}{`));
+  assert.doesNotMatch(css, /:root/);
+});
+
+test('S4 P1 K5 motion in either mode is zeroed again under reduced motion, last', () => {
+  const dark = renderTokenCss(
+    resolveTokens(p1Doc('builder-motion-fast', { light: p1Defaults['builder-motion-fast'].light, dark: 300 })),
+  );
+  assert.equal(
+    dark,
+    `${P1_DARK}{--builder-motion-fast:300ms}@media (prefers-reduced-motion: reduce){${P1_LIGHT},${P1_DARK}{--builder-motion-fast:0ms}}`,
+  );
+  const light = renderTokenCss(resolveTokens(p1Doc('builder-motion-fast', { light: 300 })));
+  assert.equal(
+    light,
+    `${P1_LIGHT}{--builder-motion-fast:300ms}${P1_DARK}{--builder-motion-fast:300ms}@media (prefers-reduced-motion: reduce){${P1_LIGHT},${P1_DARK}{--builder-motion-fast:0ms}}`,
+  );
+});
+
+test('S4 P1 K6 shadow lengths keep their rem unit', () => {
+  const base = p1Defaults['builder-shadow'].light;
+  const css = renderTokenCss(
+    resolveTokens(
+      p1Doc('builder-shadow', { light: { ...base, offsetY: { value: 1.25, unit: 'rem' } } }),
+    ),
+  );
+  assert.ok(css.includes(`--builder-shadow:0px 1.25rem 55px 0px ${base.color}`));
+  assert.ok(css.startsWith(`${P1_LIGHT}{`));
+});
+
+test('S4 P1 dark values of any type are emitted in dark only', () => {
+  const css = renderTokenCss(
+    resolveTokens(
+      p1Doc('builder-font-body', {
+        light: p1Defaults['builder-font-body'].light,
+        dark: 'system-serif',
+      }),
+    ),
+  );
+  assert.equal(
+    css,
+    `${P1_DARK}{--builder-font-body:ui-serif,Georgia,Cambria,'Times New Roman',serif}`,
+  );
+});
+
+test('S4 P1 a name with no package default counts as changed in both modes', () => {
+  const schema = { 'builder-custom': { type: 'color', group: 'color' } };
+  const css = renderTokenCss(
+    { 'builder-custom': { light: '#101010', dark: '#202020' } },
+    schema,
+  );
+  assert.equal(css, `${P1_LIGHT}{--builder-custom:#101010}${P1_DARK}{--builder-custom:#202020}`);
 });
 
 test('P4-T3 and P4.4 contrastReport blocks body text under 4.5:1 and warns ui under 3:1', () => {

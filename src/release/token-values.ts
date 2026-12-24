@@ -5,11 +5,8 @@ import type { TokenSchema, TokenSchemaEntry } from './token-schema';
 // S4 P2: colour strings are at most 64 characters and use spaces only. oklch(L C H): L is 0..1
 // (or 0..100%), C is 0..0.5, H is 0..360. Digits only, so `oklch(. . .)` is refused.
 const COLOR_MAX_LENGTH = 64;
-const OKLCH_NUMBER = String.raw`(?:\d+(?:\.\d+)?|\.\d+)`;
-const oklchPattern = new RegExp(
-  `^oklch\\( *(${OKLCH_NUMBER})(%?) +(${OKLCH_NUMBER}) +(${OKLCH_NUMBER}) *\\)$`,
-  'i',
-);
+const oklchPattern =
+  /^oklch\( *((?:\d+(?:\.\d+)?|\.\d+))(%?) +((?:\d+(?:\.\d+)?|\.\d+)) +((?:\d+(?:\.\d+)?|\.\d+)) *\)$/i;
 const hexColor = z.string().max(COLOR_MAX_LENGTH).regex(/^#[0-9a-f]{6}$/i);
 const oklchColor = z
   .string()
@@ -63,24 +60,18 @@ export type TokenValue =
   | DurationValue
   | ShadowValue;
 
+const tokenValueSchema = z.union([
+  colorValueSchema,
+  lengthValueSchema,
+  fontStackValueSchema,
+  durationValueSchema,
+  shadowValueSchema,
+]);
+
 const tokenModeSchema = z
   .object({
-    light: z.union([
-      colorValueSchema,
-      lengthValueSchema,
-      fontStackValueSchema,
-      durationValueSchema,
-      shadowValueSchema,
-    ]),
-    dark: z
-      .union([
-        colorValueSchema,
-        lengthValueSchema,
-        fontStackValueSchema,
-        durationValueSchema,
-        shadowValueSchema,
-      ])
-      .optional(),
+    light: tokenValueSchema,
+    dark: tokenValueSchema.optional(),
   })
   .strict();
 
