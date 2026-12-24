@@ -435,7 +435,7 @@ test('symlink non-route file under app', (t) => symAssert(t, 'symlink non-route 
 
 const studioRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const checkRoutesScript = join(studioRoot, 'scripts', 'check-routes.mjs');
-const countsStdoutLine = 'discovered: 18 wrapped: 14 allowlisted: 4 failed: 0';
+const countsStdoutLine = 'discovered: 19 wrapped: 14 allowlisted: 5 failed: 0';
 
 test('check-routes real app tree', () => {
   const r = checkRoutes({ studioRoot, allowlist: ROUTE_ALLOWLIST });
@@ -466,9 +466,10 @@ test('check-routes real app tree', () => {
     'app/api/studio/tokens/[scope]/import/route.ts',
     'app/api/studio/tokens/route.ts',
     'app/api/studio/tokens/shared/import/route.ts',
+    'app/preview/route.ts',
   ]);
   assert.equal(r.counts.wrapped, 14);
-  assert.equal(r.counts.allowlisted, 4);
+  assert.equal(r.counts.allowlisted, 5);
   assert.equal(r.counts.failed, 0);
 });
 
@@ -487,6 +488,7 @@ test('check-routes ROUTE_ALLOWLIST constant', () => {
       { path: 'app/api/health/route.ts', methods: ['GET'] },
       { path: 'app/api/studio/session/csrf/route.ts', methods: ['GET', 'POST'] },
       { path: 'app/api/cron/housekeeping/route.ts', methods: ['GET'] },
+      { path: 'app/preview/route.ts', methods: ['GET'] },
     ],
   );
   for (const entry of ROUTE_ALLOWLIST) {
@@ -524,6 +526,7 @@ test('check-server-actions CLI files-scanned matches scanned', () => {
   w(tmpStudio, 'app/api/health/route.ts', 'export async function GET(){}');
   w(tmpStudio, 'app/api/studio/session/csrf/route.ts', 'export async function GET(){} export async function POST(){}');
   w(tmpStudio, 'app/api/cron/housekeeping/route.ts', 'export async function GET(){}');
+  w(tmpStudio, 'app/preview/route.ts', 'export function GET(){}');
   w(tmpStudio, 'src/a.ts', AF('export const a = defineAction(cfg);'));
   const sa = checkServerActions({ studioRoot: tmpStudio });
   const script = join(tmpStudio, 'scripts', 'check-routes.mjs');
