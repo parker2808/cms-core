@@ -26,6 +26,18 @@ function runScript(script, args, env) {
   });
 }
 
+describe('loopback-db-url.mjs export surface (mirrored by hand in loopback-db-url.d.mts)', () => {
+  it('exports exactly the four names the sidecar declares', async () => {
+    const mod = await import('../scripts/loopback-db-url.mjs');
+    assert.deepEqual(Object.keys(mod).sort(), [
+      'LOOPBACK_DB_HOSTS',
+      'LoopbackUrlError',
+      'loopbackHostOf',
+      'loopbackRefusalMessage',
+    ]);
+  });
+});
+
 describe('loopbackHostOf (shared guard for the TiDB scripts)', () => {
   it('accepts exactly localhost, 127.0.0.1 and [::1] (returns the bare host)', () => {
     assert.equal(loopbackHostOf('mysql://root@localhost:4000/mysql'), 'localhost');
