@@ -1,20 +1,15 @@
 /**
  * Undo and redo of local, unsaved token edits (S4 P20). Pure: no React, no hooks, no next/* and no ./release entry.
  * The editor (tokens-editor.ts) keeps one TokensHistory in state and reads its cells and drops from the present step.
+ * Every state change the component makes goes through one of the functions below, so the rules are tested directly.
  *
  * Scope: only what the editor changed since the last save or 409 load. A save or a load moves the saved baseline,
- * so the editor starts a new history from the state it now shows (createHistory). Undo therefore never goes back past
- * the baseline, and every step is compared with the same saved layer, so the dirty flag and Save follow each step.
- * Reset, Override, Drop override and the stored-entry Drop are steps too; nothing is sent by any of them.
+ * so the editor starts a new history from the state it now shows (historyAfterSave, historyAfterLoad). Undo therefore
+ * never goes back past the baseline, and every step is compared with the same saved layer, so the dirty flag and Save
+ * follow each step. Reset, Override, Drop override and the stored-entry Drop are steps too; nothing is sent by any.
  */
 
-import {
-  type Cells,
-  type EditorMode,
-  type EditorToken,
-  type RowAction,
-  serializeCells,
-} from './tokens-editor-model.ts';
+import { cellKey, type Cells, type EditorMode, type EditorToken, type RowAction, serializeCells } from './tokens-editor-model.ts';
 
 /** The editor's local state: the cells shown and the stored entries dropped (both unsaved until Save). */
 export type HistorySnapshot = { cells: Cells; dropped: readonly string[] };
@@ -27,7 +22,7 @@ export type TokensHistory = {
   present: HistoryStep;
   /** Undone states, nearest first. A new edit clears them. */
   future: readonly HistoryStep[];
-  /** The coalescing key of the last recorded edit (one cell's typing), or null after any other step. */
+  /** The run key of the last recorded edit (one field's typing), or null once the run has ended. */
   lastKey: string | null;
 };
 
@@ -44,9 +39,12 @@ function snapshotText(tokens: readonly EditorToken[], snapshot: HistorySnapshot)
 }
 
 /**
- * Records one local edit. An edit that leaves the serialized state unchanged is not a step (a unit change on a blank
- * cell is not an edit). Consecutive edits with the same key merge into the current step, so one undo reverts a whole
- * run of typing in one cell. Any other edit starts a new step and clears redo.
+ * Records one local change. Three cases:
+ * - The saved text is unchanged (a unit chosen on a blank cell): no step, but the present snapshot takes the new
+ *   units, so the choice is kept for the next value typed. The run ends.
+ * - The same run key as the last edit (one field's typing): the run continues in the current step. If the run has
+ *   returned to the state before it (a value typed and then deleted), the empty step is dropped and the run ends.
+ * - Any other change: a new step, which clears redo.
  */
 export function recordEdit(
   history: TokensHistory,
@@ -54,12 +52,54 @@ export function recordEdit(
   snapshot: HistorySnapshot,
   edit: { key: string | null; label: string },
 ): TokensHistory {
-  if (snapshotText(tokens, snapshot) === snapshotText(tokens, history.present.snapshot)) return history;
-  if (edit.key !== null && edit.key === history.lastKey) {
+  if (snapshotText(tokens, snapshot) === snapshotText(tokens, history.present.snapshot)) {
+    return { past: history.past, present: { snapshot, label: history.present.label }, future: [], lastKey: null };
+  }
+  const last = history.past[history.past.length - 1];
+  if (edit.key !== null && edit.key === history.lastKey && last !== undefined) {
+    if (snapshotText(tokens, snapshot) === snapshotText(tokens, last.snapshot)) {
+      return { past: history.past.slice(0, -1), present: { snapshot, label: last.label }, future: [], lastKey: null };
+    }
     return { past: history.past, present: { snapshot, label: edit.label }, future: [], lastKey: edit.key };
   }
   const past = [...history.past, history.present].slice(-HISTORY_LIMIT);
   return { past, present: { snapshot, label: edit.label }, future: [], lastKey: edit.key };
+}
+
+/** Applies a change to the present snapshot as one recorded change. The change sees the latest state (pure). */
+export function applyChange(
+  history: TokensHistory,
+  tokens: readonly EditorToken[],
+  change: (snapshot: HistorySnapshot) => HistorySnapshot,
+  edit: { key: string | null; label: string },
+): TokensHistory {
+  return recordEdit(history, tokens, change(history.present.snapshot), edit);
+}
+
+/**
+ * One field of one cell changed (text, number, unit or font). The run key is per field, so typing in one field and
+ * then another starts a new step, even inside the same mode of a shadow.
+ */
+export function editCellField(
+  history: TokensHistory,
+  tokens: readonly EditorToken[],
+  name: string,
+  mode: EditorMode,
+  fieldId: string,
+  text: string,
+): TokensHistory {
+  const key = cellKey(name, mode);
+  return applyChange(
+    history,
+    tokens,
+    (snapshot) => ({ ...snapshot, cells: { ...snapshot.cells, [key]: { ...(snapshot.cells[key] ?? {}), [fieldId]: text } } }),
+    { key: `${key}|${fieldId}`, label: cellEditLabel(name, mode) },
+  );
+}
+
+/** Ends the current typing run (blur, a save attempt, undo or redo). The next edit starts a new step. */
+export function endRun(history: TokensHistory): TokensHistory {
+  return history.lastKey === null ? history : { ...history, lastKey: null };
 }
 
 export function canUndoHistory(history: TokensHistory): boolean {
@@ -87,6 +127,33 @@ export function redoHistory(history: TokensHistory): TokensHistory {
   const next = history.future[0];
   if (next === undefined) return history;
   return { past: [...history.past, history.present], present: next, future: history.future.slice(1), lastKey: null };
+}
+
+/**
+ * Undo or redo as the editor runs it. While a save or a load is pending (busy) nothing moves, so the state under a
+ * pending request is the state that was sent.
+ */
+export function stepHistory(history: TokensHistory, direction: 'undo' | 'redo', busy: boolean): TokensHistory {
+  if (busy) return history;
+  return direction === 'undo' ? undoHistory(history) : redoHistory(history);
+}
+
+/** The history after a save reply: a success makes the saved state the baseline; a failure keeps the history. */
+export function historyAfterSave(previous: TokensHistory, saved: boolean, sent: HistorySnapshot): TokensHistory {
+  return saved ? createHistory(sent) : previous;
+}
+
+/** The history after a 409 Keep or Discard load: the state shown becomes the baseline, so undo cannot go past it. */
+export function historyAfterLoad(loaded: HistorySnapshot): TokensHistory {
+  return createHistory(loaded);
+}
+
+/**
+ * Where focus goes after undo or redo. When the focused control was removed by the step (a Drop or Reset button that
+ * no longer exists), focus moves to the editor heading, so keyboard undo and redo still reach the editor.
+ */
+export function focusAfterStep(wasInside: boolean, isInside: boolean): 'editor-heading' | 'keep' {
+  return wasInside && !isInside ? 'editor-heading' : 'keep';
 }
 
 /** The status text after an undo. The label is the undone step, so the change is announced, not only shown. */

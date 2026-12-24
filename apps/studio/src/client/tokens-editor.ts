@@ -58,20 +58,23 @@ import {
   unloadDecision,
 } from './tokens-editor-model.ts';
 import {
+  applyChange,
   canRedoHistory,
   canUndoHistory,
-  cellEditLabel,
   createHistory,
   dropLabel,
+  editCellField,
+  endRun,
+  focusAfterStep,
+  historyAfterLoad,
+  historyAfterSave,
   type HistoryKey,
   type HistorySnapshot,
-  recordEdit,
-  redoHistory,
   redoNote,
   rowActionLabel,
   shortcutDecision,
+  stepHistory,
   type TokensHistory,
-  undoHistory,
   undoNote,
 } from './tokens-history.ts';
 
@@ -121,6 +124,7 @@ function control(
   describedBy: string | undefined,
   onChange: (text: string) => void,
   pending: boolean,
+  onLeave: () => void,
 ): ReactNode {
   const lock = controlLock(pending, field.kind);
   const common = {
@@ -129,6 +133,8 @@ function control(
     'aria-invalid': describedBy === undefined ? undefined : 'true',
     disabled: lock.disabled,
     style: INPUT_STYLE,
+    // Leaving a control ends its typing run (P20): the next value typed is a new undo step.
+    onBlur: onLeave,
   };
   const value = cell[field.id] ?? '';
   const onSelect = (event: { target: { value: string } }) => onChange(event.target.value);
@@ -248,6 +254,9 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
   const apiFetch = useApiFetch();
   const dirtyRef = useRef(false);
   const leavingRef = useRef(false);
+  // P20: the editor section, and whether focus was inside it when an undo or redo ran (see the effect below).
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const focusWasInsideRef = useRef(false);
 
   const heading = `Edit ${groupLabel} tokens, ${layerLabel}`;
   const groupTokens = tokens.filter((token) => groupNames.includes(token.name));
@@ -262,6 +271,15 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
   useEffect(() => {
     dirtyRef.current = dirty;
   }, [dirty]);
+
+  // P20: an undo or redo can remove the focused control (a Drop or Reset button). Focus then goes to the heading, so
+  // keyboard undo and redo still reach the editor's key handler.
+  useEffect(() => {
+    const wasInside = focusWasInsideRef.current;
+    focusWasInsideRef.current = false;
+    const isInside = sectionRef.current?.contains(document.activeElement) ?? false;
+    if (focusAfterStep(wasInside, isInside) === 'editor-heading') document.getElementById('tokens-editor-heading')?.focus();
+  }, [history]);
 
   useEffect(() => {
     if (focusIds === null) return;
@@ -318,18 +336,22 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
    * One local change, as a step of the history (P20). The change is applied to the latest state inside the update, so
    * two edits in a row cannot lose each other. A change that leaves the state as it was is not a step.
    */
-  function commitEdit(label: string, key: string | null, change: (snapshot: HistorySnapshot) => HistorySnapshot): void {
+  function commitEdit(label: string, change: (snapshot: HistorySnapshot) => HistorySnapshot): void {
     // The user is editing, so they are staying: the next leave asks again.
     leavingRef.current = leaveFlagAfter('field-edited');
-    setHistory((prev) => recordEdit(prev, tokens, change(prev.present.snapshot), { key, label }));
+    setHistory((prev) => applyChange(prev, tokens, change, { key: null, label }));
+  }
+
+  /** Ends the typing run of the control that was left (P20). */
+  function endTypingRun(): void {
+    setHistory((prev) => endRun(prev));
   }
 
   function setField(name: string, mode: EditorMode, fieldId: string, text: string): void {
+    // The user is editing, so they are staying: the next leave asks again.
+    leavingRef.current = leaveFlagAfter('field-edited');
+    setHistory((prev) => editCellField(prev, tokens, name, mode, fieldId, text));
     const key = cellKey(name, mode);
-    commitEdit(cellEditLabel(name, mode), key, (snapshot) => ({
-      ...snapshot,
-      cells: { ...snapshot.cells, [key]: { ...(snapshot.cells[key] ?? {}), [fieldId]: text } },
-    }));
     setErrors((prev) => {
       if (!(key in prev)) return prev;
       const next = { ...prev };
@@ -339,6 +361,8 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
   }
 
   async function save(): Promise<void> {
+    // A save attempt ends the typing run, so an edit after it is a new undo step.
+    endTypingRun();
     if (!canSave) return;
     const built = buildSaveBody(tokens, cells, memory.revision, fonts);
     if (!built.ok) {
@@ -362,7 +386,7 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
       // Controls are locked while the save is pending, so the cells sent are the cells now shown.
       setSaved(sentCells);
       // A save moves the baseline: undo starts again from the saved state, so no step can restore an unsaved value.
-      setHistory(createHistory({ cells: sentCells, dropped: [] }));
+      setHistory((prev) => historyAfterSave(prev, reply.ok, { cells: sentCells, dropped: [] }));
       setStored({ orphans: [], invalid: [], lightKept: [] });
       setErrors({});
       props.onSaved();
@@ -394,7 +418,7 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
     const names = (list: string[]) => list.join(', ');
     setSaved(outcome.saved);
     // The loaded state is the new baseline: undo does not go back past it (see createHistory).
-    setHistory(createHistory({ cells: outcome.cells, dropped: outcome.dropped }));
+    setHistory(historyAfterLoad({ cells: outcome.cells, dropped: outcome.dropped }));
     setStored({ orphans: snapshot.orphans, invalid: snapshot.invalid, lightKept: lightKeptNames(snapshot.invalid, snapshot.values) });
     setErrors({});
     setMemory({
@@ -418,7 +442,7 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
    */
   function runRowAction(action: RowAction, name: string, clickDetail: number, next: (current: Cells) => Cells): void {
     if (rowActionDecision(clickDetail) === 'ignore') return;
-    commitEdit(rowActionLabel(action, name), null, (snapshot) => ({ ...snapshot, cells: next(snapshot.cells) }));
+    commitEdit(rowActionLabel(action, name), (snapshot) => ({ ...snapshot, cells: next(snapshot.cells) }));
     setErrors({});
     setMemory((prev) => ({ ...prev, status: rowActionNote(action, name), problem: null, signIn: false }));
     setFocusIds([actionButtonId(name), rowHeadId(name)]);
@@ -426,7 +450,7 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
 
   function dropEntry(name: string, clickDetail: number): void {
     if (rowActionDecision(clickDetail) === 'ignore') return;
-    commitEdit(dropLabel(name), null, (snapshot) => ({
+    commitEdit(dropLabel(name), (snapshot) => ({
       ...snapshot,
       dropped: snapshot.dropped.includes(name) ? snapshot.dropped : [...snapshot.dropped, name],
     }));
@@ -439,17 +463,16 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
    * that does not exist. The status names the step, so the change is announced as well as shown.
    */
   function moveHistory(direction: 'undo' | 'redo'): void {
-    if (busy) return;
-    const moved = direction === 'undo' ? undoHistory(history) : redoHistory(history);
+    const moved = stepHistory(history, direction, busy);
     if (moved === history) return;
     leavingRef.current = leaveFlagAfter('field-edited');
+    focusWasInsideRef.current = sectionRef.current?.contains(document.activeElement) ?? false;
     setHistory(moved);
     setErrors({});
+    // Only the status line changes. A conflict explanation, an unknown-outcome note or the sign-in link stays as it was.
     setMemory((prev) => ({
       ...prev,
       status: direction === 'undo' ? undoNote(history.present.label) : redoNote(moved.present.label),
-      problem: null,
-      signIn: false,
     }));
   }
 
@@ -508,8 +531,8 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
 
   return createElement(
     'section',
-    { 'aria-labelledby': 'tokens-editor-heading', onKeyDown: onEditorKeyDown },
-    createElement('h2', { id: 'tokens-editor-heading', style: HEADING_STYLE }, heading),
+    { 'aria-labelledby': 'tokens-editor-heading', onKeyDown: onEditorKeyDown, ref: sectionRef },
+    createElement('h2', { id: 'tokens-editor-heading', tabIndex: -1, style: HEADING_STYLE }, heading),
     createElement('p', null, 'Blank means this layer sets no value for the token. Both modes blank removes it from this layer.'),
     storedSection(stored, dropped, storedTotal, undropped.length, busy, dropEntry),
     createElement(
@@ -561,7 +584,7 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
                         { style: LABEL_STYLE },
                         createElement('span', null, field.label),
                         control(token.name, mode, field, cell, fonts, error === undefined ? undefined : errId,
-                          (text) => setField(token.name, mode, field.id, text), busy),
+                          (text) => setField(token.name, mode, field.id, text), busy, endTypingRun),
                       ),
                     ),
                   ),

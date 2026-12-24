@@ -83,7 +83,12 @@ import {
   cellEditLabel,
   createHistory,
   dropLabel,
+  editCellField,
+  endRun,
+  focusAfterStep,
   HISTORY_LIMIT,
+  historyAfterLoad,
+  historyAfterSave,
   type HistoryKey,
   historyShortcut,
   type HistorySnapshot,
@@ -93,6 +98,7 @@ import {
   redoNote,
   rowActionLabel,
   shortcutDecision,
+  stepHistory,
   type TokensHistory,
   undoHistory,
   undoNote,
@@ -2507,7 +2513,7 @@ test('P16a P2: the sign-in link opens in a new tab so the page with its edits st
 // P3: the heading wraps a long layer name; Save stays focusable (aria-disabled, not disabled).
 test('P16a P3: a long layer name wraps in the heading and the caption', () => {
   const html = renderEditor({ layerLabel: `override for ${'a'.repeat(80)}` });
-  assert.match(html, /<h2 id="tokens-editor-heading" style="overflow-wrap:anywhere">Edit color tokens, override for a{80}<\/h2>/);
+  assert.match(html, /<h2 id="tokens-editor-heading" tabindex="-1" style="overflow-wrap:anywhere">Edit color tokens, override for a{80}<\/h2>/);
 });
 
 // S4 P16b: Reset, Override, Drop and the 409 keep or discard choice. The rules are pure functions, tested by behaviour.
@@ -2781,11 +2787,61 @@ test('P20: consecutive edits to one cell are one step (one undo reverts the typi
   assert.equal(separate.past.length, 2, 'row actions (no key) never merge');
 });
 
-test('P20: an edit that leaves the saved text unchanged is no step (a unit change on a blank cell)', () => {
-  const textKey = cellKey('builder-text', 'light');
-  const unitOnly = step(START, (snapshot) => ({ ...snapshot, cells: { ...snapshot.cells, [textKey]: { v: '', u: 'rem' } } }), textKey, 'x');
-  assert.equal(unitOnly, START, 'the same history object: nothing to undo, nothing to report');
-  assert.equal(dirtyAt(unitOnly), false);
+test('P20: a unit chosen on a blank cell is no step, but it is kept for the value typed next (P2: rem is saved)', () => {
+  const lengthKey = cellKey('builder-space-2', 'light');
+  const unitChosen = editCellField(START, EDITOR_TOKENS, 'builder-space-2', 'light', 'u', 'rem');
+  assert.equal(unitChosen.past.length, 0, 'no step: the saved text did not change');
+  assert.equal(unitChosen.present.snapshot.cells[lengthKey]?.u, 'rem', 'the chosen unit stays in the present snapshot');
+  assert.equal(dirtyAt(unitChosen), false);
+  const typed = editCellField(unitChosen, EDITOR_TOKENS, 'builder-space-2', 'light', 'v', '1');
+  const built = buildSaveBody(EDITOR_TOKENS, typed.present.snapshot.cells, 1, FONTS);
+  assert.ok(built.ok);
+  assert.deepEqual(built.body.tokens.find((token) => token.name === 'builder-space-2')?.light, { value: 1, unit: 'rem' }, 'the save carries rem, not px');
+});
+
+test('P20 P2: a shadow offset unit chosen on a blank dark cell is saved with the typed value (rem, not px)', () => {
+  let history = editCellField(START, EDITOR_TOKENS, 'builder-shadow', 'dark', 'oxu', 'rem');
+  for (const [fieldId, text] of [
+    ['ox', '1'],
+    ['oy', '0'],
+    ['blur', '0'],
+    ['spread', '0'],
+    ['c', '#000000'],
+  ] as const) {
+    history = editCellField(history, EDITOR_TOKENS, 'builder-shadow', 'dark', fieldId, text);
+  }
+  const built = buildSaveBody(EDITOR_TOKENS, history.present.snapshot.cells, 1, FONTS);
+  assert.ok(built.ok, built.ok ? '' : JSON.stringify(built.errors));
+  const shadow = built.body.tokens.find((token) => token.name === 'builder-shadow');
+  assert.deepEqual((shadow?.dark as { offsetX?: unknown } | undefined)?.offsetX, { value: 1, unit: 'rem' });
+});
+
+test('P20 P3a: each field has its own typing run: two fields of one shadow mode are two steps', () => {
+  const offset = editCellField(START, EDITOR_TOKENS, 'builder-shadow', 'dark', 'ox', '1');
+  const other = editCellField(offset, EDITOR_TOKENS, 'builder-shadow', 'dark', 'oy', '2');
+  assert.equal(other.past.length, 2, 'the second field is a new step');
+  assert.equal(undoHistory(other).present.snapshot.cells[cellKey('builder-shadow', 'dark')]?.ox, '1');
+});
+
+test('P20 P3a: a typing run ends on blur, a save attempt or undo; the next keystroke is a new step', () => {
+  const first = editCellField(START, EDITOR_TOKENS, 'builder-space-2', 'light', 'v', '4');
+  const ended = endRun(first);
+  assert.equal(ended.lastKey, null, 'blur ends the run');
+  assert.equal(endRun(ended), ended, 'ending a run that is already ended changes nothing');
+  const again = editCellField(ended, EDITOR_TOKENS, 'builder-space-2', 'light', 'v', '45');
+  assert.equal(again.past.length, 2, 'typing after the blur is a new step');
+  assert.equal(undoHistory(again).present.snapshot.cells[cellKey('builder-space-2', 'light')]?.v, '4');
+});
+
+test('P20 P3b: a value typed and then deleted in one run leaves no empty step', () => {
+  const typed = editCellField(START, EDITOR_TOKENS, 'builder-space-2', 'light', 'v', '4');
+  const cleared = editCellField(typed, EDITOR_TOKENS, 'builder-space-2', 'light', 'v', '');
+  assert.equal(canUndoHistory(cleared), false, 'the run returned to the saved state: its step is dropped');
+  assert.equal(dirtyAt(cleared), false);
+  const next = editCellField(cleared, EDITOR_TOKENS, 'builder-space-2', 'light', 'v', '7');
+  assert.equal(next.past.length, 1, 'the next typing is a step of its own');
+  assert.equal(canUndoHistory(undoHistory(next)), false, 'undo returns to the saved state');
+  assert.equal(dirtyAt(undoHistory(next)), false);
 });
 
 test('P20: the history keeps at most HISTORY_LIMIT steps, and drops the oldest', () => {
@@ -2906,4 +2962,52 @@ test('P20 fix: when the package dark equals the package light, an override start
   const saved = built.body.tokens.find((item) => item.name === sample);
   assert.ok(saved, 'the override carries the token');
   assert.equal('dark' in saved, false, 'no stored dark that a later light-only edit would leave behind');
+});
+
+test('P20 P3e: while a save or load is pending, undo and redo do not move; when idle they do', () => {
+  const edited = editCellField(START, EDITOR_TOKENS, 'builder-accent', 'light', 'v', '#111111');
+  assert.equal(stepHistory(edited, 'undo', true), edited, 'pending: the state under the request is the state sent');
+  assert.equal(stepHistory(edited, 'undo', false).present.snapshot.cells[ACCENT_LIGHT]?.v, '#255cce');
+  const undone = undoHistory(edited);
+  assert.equal(stepHistory(undone, 'redo', true), undone);
+  assert.equal(stepHistory(undone, 'redo', false).present.snapshot.cells[ACCENT_LIGHT]?.v, '#111111');
+});
+
+test('P20 P3e: a failed save keeps the history; a successful save or a 409 load makes the state shown the baseline', () => {
+  const edited = editCellField(START, EDITOR_TOKENS, 'builder-accent', 'light', 'v', '#111111');
+  const sent = { cells: edited.present.snapshot.cells, dropped: [] };
+  assert.equal(historyAfterSave(edited, false, sent), edited, 'a refused save keeps every step');
+  const saved = historyAfterSave(edited, true, sent);
+  assert.equal(canUndoHistory(saved), false, 'after a save, undo cannot restore the value saved before');
+  assert.equal(saved.present.snapshot.cells[ACCENT_LIGHT]?.v, '#111111');
+  const loaded = historyAfterLoad({ cells: cellsFromValues(EDITOR_TOKENS, SERVER_NEWER.values), dropped: [] });
+  assert.equal(canUndoHistory(loaded), false);
+  assert.equal(canRedoHistory(loaded), false);
+  assert.equal(loaded.present.snapshot.cells[ACCENT_LIGHT]?.v, '#222222', 'the loaded draft is the state shown');
+});
+
+test('P20 P3c: focus moves to the editor heading only when a step removed the focused control', () => {
+  assert.equal(focusAfterStep(true, false), 'editor-heading', 'the focused Drop or Reset button is gone');
+  assert.equal(focusAfterStep(true, true), 'keep', 'focus is still inside the editor');
+  assert.equal(focusAfterStep(false, false), 'keep', 'focus was not inside: nothing moves');
+});
+
+test('P20 P3d: undo and redo change only the status line; conflict, unknown-outcome and sign-in text are left as they were', () => {
+  const source = readFileSync(new URL('../src/client/tokens-editor.ts', import.meta.url), 'utf8');
+  const body = source.match(/function moveHistory\([\s\S]*?\n {2}\}\n/)?.[0] ?? '';
+  assert.ok(body.includes('undoNote(history.present.label)'), 'the function is found');
+  assert.doesNotMatch(body.replace(/\/\/.*$/gm, ''), /problem|signIn|conflict|stale/, 'undo and redo do not touch the problem, sign-in or conflict fields');
+  assert.doesNotMatch(body, /apiFetch/, 'nothing is sent');
+});
+
+test('P20 wiring (round 2): blur ends a typing run, a save attempt ends it, and the control lock and section ref are wired', () => {
+  const source = readFileSync(new URL('../src/client/tokens-editor.ts', import.meta.url), 'utf8');
+  assert.match(source, /onBlur: onLeave,/);
+  assert.match(source, /busy, endTypingRun\),/);
+  assert.match(source, /async function save\(\): Promise<void> \{\s*\/\/[^\n]*\n\s*endTypingRun\(\);/);
+  assert.match(source, /ref: sectionRef/);
+  assert.match(source, /tabIndex: -1, style: HEADING_STYLE/, 'the heading can take focus after a step removes the focused control');
+  assert.match(source, /historyAfterSave\(prev, reply\.ok,/);
+  assert.match(source, /historyAfterLoad\(\{ cells: outcome\.cells, dropped: outcome\.dropped \}\)/);
+  assert.match(source, /stepHistory\(history, direction, busy\)/);
 });
