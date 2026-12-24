@@ -102,8 +102,10 @@ export type StudioTx = {
   releaseProjectChecksum: StudioTxReleaseProjectChecksum;
   /** Creates the ReleaseHead row if missing, then locks it FOR UPDATE (S5 P5, design R1.2). */
   lockReleaseHead: () => Promise<LockedReleaseHead>;
-  /** Locks the ReleaseHead row FOR UPDATE if it exists; never inserts (S5 P9a review). A missing row is seq 0. */
-  lockExistingReleaseHead: () => Promise<LockedReleaseHead>;
+  /** Plain snapshot reads for the review (S5 P9a): no lock, no insert. Inside one transaction they share its snapshot. */
+  readReleaseHead: () => Promise<LockedReleaseHead>;
+  readReleaseById: (id: string) => Promise<LockedRelease | null>;
+  readReleaseItems: (releaseId: string, itemCount: number) => Promise<LockedReleaseItem[]>;
   /** Raw UPDATE of the locked head to a new release; the affected-row count must be exactly 1. */
   advanceReleaseHead: (releaseId: string, seq: number) => Promise<void>;
   /** Current reads of one release by id, or by its idempotency key (FOR UPDATE). */

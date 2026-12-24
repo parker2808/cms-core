@@ -10,11 +10,13 @@ import {
 } from '../src/server/db/publish-lock.ts';
 import {
   advanceReleaseHeadOnTransaction,
-  lockExistingReleaseHeadOnTransaction,
   lockReleaseByIdempotencyKeyOnTransaction,
   lockReleaseByIdOnTransaction,
   lockReleaseHeadOnTransaction,
   lockReleaseItemsOnTransaction,
+  readReleaseByIdOnTransaction,
+  readReleaseHeadOnTransaction,
+  readReleaseItemsOnTransaction,
   ReleaseItemsIntegrityError,
 } from '../src/server/db/release-lock.ts';
 import { createSandboxLinter, createStudioLintSandbox, studioRoot } from './auth-temp-sandbox.ts';
@@ -137,7 +139,7 @@ const HEAD_INSERT =
   'INSERT INTO `ReleaseHead` (`id`, `seq`) VALUES (?, 0) ON DUPLICATE KEY UPDATE `id` = `id`';
 const HEAD_SELECT = 'SELECT `releaseId`, `seq` FROM `ReleaseHead` WHERE `id` = ? FOR UPDATE';
 const HEAD_UPDATE = 'UPDATE `ReleaseHead` SET `releaseId` = ?, `seq` = ? WHERE `id` = ?';
-const HEAD_EXISTING_SELECT = 'SELECT `releaseId`, `seq` FROM `ReleaseHead` WHERE `id` = ? FOR UPDATE';
+const HEAD_PLAIN_SELECT = 'SELECT `releaseId`, `seq` FROM `ReleaseHead` WHERE `id` = ?';
 const ITEMS_SQL =
   'SELECT `ReleaseItem`.`kind`, `ReleaseItem`.`scope`, `ReleaseItem`.`key`, `ReleaseItem`.`blobChecksum`, CAST(`ItemBlob`.`doc` AS CHAR) AS `doc` FROM `ReleaseItem` INNER JOIN `ItemBlob` ON `ItemBlob`.`checksum` = `ReleaseItem`.`blobChecksum` WHERE `ReleaseItem`.`releaseId` = ? ORDER BY `ReleaseItem`.`kind`, `ReleaseItem`.`scope`, `ReleaseItem`.`key` FOR UPDATE';
 const RELEASE_BY_ID_SQL =
@@ -149,6 +151,9 @@ const CHANNELS_SQL =
   'SELECT `Project`.`key` AS `projectKey`, `Channel`.`name` AS `channelName`, `Channel`.`releaseId` AS `releaseId` FROM `Channel` INNER JOIN `Project` ON `Project`.`id` = `Channel`.`projectId` WHERE `Project`.`status` = ? AND `Channel`.`policy` = ? ORDER BY `Channel`.`id` FOR UPDATE';
 const DRAFTS_SQL =
   'SELECT `id`, `kind`, `scope`, `key`, CAST(`doc` AS CHAR) AS `doc`, `revision` FROM `Draft` ORDER BY `id` FOR UPDATE';
+// The plain reads are the locking statements without their FOR UPDATE clause.
+const RELEASE_PLAIN_SELECT = RELEASE_BY_ID_SQL.replace(/ FOR UPDATE$/, '');
+const ITEMS_PLAIN_SELECT = ITEMS_SQL.replace(/ FOR UPDATE$/, '');
 const HEAD_MISMATCH = 'release head: update did not change exactly one row';
 const ITEM_MISMATCH = 'release items: row count differs from itemCount';
 
@@ -235,19 +240,41 @@ test('row P1: all projects, archived included, are one FOR UPDATE read in id ord
   assert.deepEqual(projects, committed, 'the archived project is returned, not filtered out, with its packageVersion');
 });
 
-// S5 P9a: the review's head read locks an existing row and never inserts; a missing row is the empty head.
-test('row H5: the review head read is one FOR UPDATE select with no insert or update; a missing row is seq 0', async () => {
-  const { tx, recorded } = makeTx(lockingOnly([], []));
-  const head = await lockExistingReleaseHeadOnTransaction(tx as never);
-  assert.deepEqual(head, { releaseId: null, seq: 0 });
+// S5 P9a review: the review reads the head, releases and items with plain snapshot selects. They take no
+// lock and insert nothing; a missing head row is the empty head. The fake answers a plain read from the
+// snapshot, so a helper that added FOR UPDATE would return the committed row and fail these rows.
+test('row H5: the review head read is a plain SELECT (no FOR UPDATE, no insert); a missing row is seq 0', async () => {
+  const { tx, recorded } = makeTx(lockingOnly([{ releaseId: 'rel-2', seq: 2 }], []));
+  const head = await readReleaseHeadOnTransaction(tx as never);
+  assert.deepEqual(head, { releaseId: null, seq: 0 }, 'the snapshot has no head row: the empty head, not the locked row');
   assert.equal(recorded.length, 1);
   assert.equal(recorded[0]!.kind, 'query');
-  assert.equal(recorded[0]!.sql, HEAD_EXISTING_SELECT);
-  // FOR UPDATE is a locking read, so the statement must start with SELECT; no statement may start with a write.
-  assert.ok(recorded.every((c) => /^SELECT\b/.test(c.sql)), 'the read is a SELECT and writes nothing');
+  assert.equal(recorded[0]!.sql, HEAD_PLAIN_SELECT);
+  assert.ok(recorded.every((c) => /^SELECT\b/.test(c.sql) && !c.sql.includes('FOR UPDATE')), 'a plain SELECT only');
 
-  const present = makeTx(lockingOnly([{ releaseId: 'rel-2', seq: 2 }], [{ releaseId: 'rel-1', seq: 1 }]));
-  assert.deepEqual(await lockExistingReleaseHeadOnTransaction(present.tx as never), { releaseId: 'rel-2', seq: 2 });
+  const present = makeTx(lockingOnly([], [{ releaseId: 'rel-1', seq: 1 }]));
+  assert.deepEqual(await readReleaseHeadOnTransaction(present.tx as never), { releaseId: 'rel-1', seq: 1 });
+});
+
+test('row R6: the review release and item reads are plain SELECTs with the same join and count check', async () => {
+  const snapshotRow = { id: 'rel-1', seq: 1, checksum: 'c', idempotencyKey: 'k', bodyHash: 'b', itemCount: 1, sizeBytes: 9 };
+  const { tx, recorded } = makeTx(lockingOnly([{ ...snapshotRow, id: 'rel-locked' }], [snapshotRow]));
+  assert.deepEqual(await readReleaseByIdOnTransaction(tx as never, 'rel-1'), snapshotRow);
+  const items = [{ kind: 'tokens', scope: 'alpha', key: 'default', blobChecksum: 'c1', doc: '{}' }];
+  const itemsTx = makeTx(lockingOnly([], items));
+  assert.deepEqual(await readReleaseItemsOnTransaction(itemsTx.tx as never, 'rel-1', 1), [
+    { kind: 'tokens', scope: 'alpha', key: 'default', blobChecksum: 'c1', doc: {} },
+  ]);
+  assert.deepEqual(recorded.map((c) => c.sql), [RELEASE_PLAIN_SELECT]);
+  assert.deepEqual(itemsTx.recorded.map((c) => c.sql), [ITEMS_PLAIN_SELECT]);
+  assert.ok(
+    [...recorded, ...itemsTx.recorded].every((c) => c.kind === 'query' && !c.sql.includes('FOR UPDATE')),
+    'no read takes a lock',
+  );
+  await assert.rejects(
+    readReleaseItemsOnTransaction(makeTx(lockingOnly([], items)).tx as never, 'rel-1', 2),
+    (error: unknown) => error instanceof ReleaseItemsIntegrityError,
+  );
 });
 
 test('row P2: latest channels of active projects are one FOR UPDATE read with status and policy bound', async () => {

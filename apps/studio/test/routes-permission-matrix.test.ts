@@ -206,7 +206,7 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
       const row = world.projects.find((p) => (where.key !== undefined ? p.key === where.key : p.id === where.id));
       return row ? pick(row, select) : null;
     },
-    async findMany({ where, take, select }: { where: Where & { id?: { in: string[] } }; take?: number; select?: Record<string, boolean> }) {
+    async findMany({ where = {}, take, select }: { where?: Where & { id?: { in: string[] } }; take?: number; select?: Record<string, boolean> }) {
       const rows = world.projects
         .filter((p) => where.key === undefined || (typeof where.key === 'object' && String(p.key) > where.key.gt))
         .filter((p) => where.status === undefined || p.status === where.status)
@@ -249,16 +249,18 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     },
   };
   const draft = {
+    // A read with no filter (the S5 P9a review's snapshot) returns every draft, as Prisma does.
     async findMany({
-      where,
+      where = {},
       select,
     }: {
-      where: { kind: string; key: string; scope: { in: string[] } };
+      where?: { kind?: string; key?: string; scope?: { in: string[] } };
       select?: Record<string, boolean>;
     }) {
-      return world.drafts
-        .filter((d) => d.kind === where.kind && d.key === where.key && where.scope.in.includes(String(d.scope)))
-        .map((d) => pick(d, select));
+      const match = (d: Json) =>
+        where.kind === undefined ||
+        (d.kind === where.kind && d.key === where.key && (where.scope?.in ?? []).includes(String(d.scope)));
+      return world.drafts.filter(match).map((d) => pick(d, select));
     },
     // S4 P9a: the shared save reads one row by its unique key, then creates it or compares and swaps by {id, revision}.
     async findUnique({ where, select }: { where: { kind_scope_key: { kind: string; scope: string; key: string } }; select?: Record<string, boolean> }) {
@@ -291,16 +293,12 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     if (row === undefined) return null;
     return { project: { ...row }, channels: world.channels.filter((c) => c.projectId === row.id).map((c) => ({ ...c })) };
   };
-  // S5 P9a: the owner's review reads through the publish lock helpers. The fake has no releases, so the head is
-  // empty and the review reads the in-memory projects and drafts.
-  const reviewLocks = {
-    lockExistingReleaseHead: async () => ({ releaseId: null, seq: 0 }),
-    lockAllProjects: async () =>
-      world.projects.map((p) => ({ id: String(p.id), key: String(p.key), status: String(p.status), packageVersion: (p.packageVersion as string | null) ?? null })),
-    lockLatestChannels: async () => [],
-    lockAllDrafts: async () => [],
-    lockReleaseById: async () => null,
-    lockReleaseItems: async () => [],
+  // S5 P9a: the owner's review reads with plain snapshot reads (no lock). The fake has no releases, so the head
+  // is empty and the review reads the in-memory projects, channels and drafts.
+  const reviewReads = {
+    readReleaseHead: async () => ({ releaseId: null, seq: 0 }),
+    readReleaseById: async () => null,
+    readReleaseItems: async () => [],
   };
   const authTransaction = auth.$transaction.bind(auth);
   return Object.assign(auth, {
@@ -310,7 +308,7 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     draft,
     $transaction: (fn: (tx: object) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) =>
       authTransaction((tx) =>
-        fn(Object.assign(tx, { project, channel, channelMove, draft, lockProject, ...reviewLocks, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
+        fn(Object.assign(tx, { project, channel, channelMove, draft, lockProject, ...reviewReads, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
         options),
   }) as unknown as StudioDb;
 }

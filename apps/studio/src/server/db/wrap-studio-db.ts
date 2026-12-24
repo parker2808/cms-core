@@ -7,11 +7,13 @@ import { lockProjectOnTransaction } from './project-lock.ts';
 import { lockAllDraftsOnTransaction, lockAllProjectsOnTransaction, lockLatestChannelsOnTransaction } from './publish-lock.ts';
 import {
   advanceReleaseHeadOnTransaction,
-  lockExistingReleaseHeadOnTransaction,
   lockReleaseByIdempotencyKeyOnTransaction,
   lockReleaseByIdOnTransaction,
   lockReleaseHeadOnTransaction,
   lockReleaseItemsOnTransaction,
+  readReleaseByIdOnTransaction,
+  readReleaseHeadOnTransaction,
+  readReleaseItemsOnTransaction,
 } from './release-lock.ts';
 import { removeMemberRowsOnTransaction } from './remove-member-rows.ts';
 import type { StudioDb, StudioTx } from './studio-db-types.ts';
@@ -292,7 +294,9 @@ function asStudioTx(tx: PrismaTx): StudioTx {
       createMany: guardCreateMany(tx.releaseProjectChecksum.createMany.bind(tx.releaseProjectChecksum)),
     },
     lockReleaseHead: () => lockReleaseHeadOnTransaction(tx),
-    lockExistingReleaseHead: () => lockExistingReleaseHeadOnTransaction(tx),
+    readReleaseHead: () => readReleaseHeadOnTransaction(tx),
+    readReleaseById: (id) => readReleaseByIdOnTransaction(tx, id),
+    readReleaseItems: (releaseId, itemCount) => readReleaseItemsOnTransaction(tx, releaseId, itemCount),
     advanceReleaseHead: (releaseId, seq) => advanceReleaseHeadOnTransaction(tx, releaseId, seq),
     lockReleaseById: (id) => lockReleaseByIdOnTransaction(tx, id),
     lockReleaseByIdempotencyKey: (idempotencyKey) => lockReleaseByIdempotencyKeyOnTransaction(tx, idempotencyKey),
