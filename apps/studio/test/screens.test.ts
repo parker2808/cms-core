@@ -14,7 +14,9 @@ import {
   type ControlMember,
   dialogCopy,
   MemberStatusControl,
+  outcomeFor,
   readActionResult,
+  SAVING_COPY,
   statusActionFor,
   targetStatusFor,
 } from '../src/client/member-dialog.ts';
@@ -888,6 +890,36 @@ test('MembersTable adds an actions column only when renderActions is passed', ()
   assert.match(withActions, /<th scope="col">Actions<\/th>/);
   assert.match(withActions, /<span>you<\/span>/);
   assert.match(withActions, /<span>alice<\/span>/);
+});
+
+test('outcomeFor reopens the dialog on every refusal or failure, so the message never lands in a closed dialog', () => {
+  const refusals: ActionReading[] = [
+    readActionResult({ ok: true, data: { blocked: 'last_owner' } }, 'disabled'),
+    readActionResult({ ok: true, data: { blocked: 'not_found' } }, 'disabled'),
+    readActionResult({ ok: true, data: { blocked: 'forbidden' } }, 'disabled'),
+    readActionResult({ ok: true, data: { memberId: 'm-2', status: 'active' } }, 'disabled'),
+    readActionResult({ ok: false, error: { code: 'UNAVAILABLE' } }, 'disabled'),
+    readActionResult({ ok: false, error: { code: 'CSRF_INVALID' } }, 'disabled'),
+    readActionResult({ ok: false, error: { code: 'UNAUTHORIZED' } }, 'disabled'),
+  ];
+  for (const reading of refusals) {
+    assert.equal(reading.ok, false);
+    const outcome = outcomeFor(reading, 'disable');
+    assert.equal(outcome.open, true);
+    assert.deepEqual(outcome, { open: true, problem: reading, notice: '' });
+  }
+});
+
+test('outcomeFor closes the dialog only on a confirmed status and words the notice per action', () => {
+  const disabled = readActionResult({ ok: true, data: { memberId: 'm-2', status: 'disabled' } }, 'disabled');
+  assert.deepEqual(outcomeFor(disabled, 'disable'), { open: false, problem: null, notice: 'Member disabled.' });
+  const enabled = readActionResult({ ok: true, data: { memberId: 'm-3', status: 'active' } }, 'active');
+  assert.deepEqual(outcomeFor(enabled, 'enable'), { open: false, problem: null, notice: 'Member enabled.' });
+});
+
+test('the saving line is Saving... and the dialog title wraps long logins', () => {
+  assert.equal(SAVING_COPY, 'Saving...');
+  assert.match(renderControl(MEMBER_ACTIVE), /<h2[^>]*style="overflow-wrap:anywhere"/);
 });
 
 const MATRIX_PROJECT = 'p-matrix';

@@ -15,6 +15,8 @@ import type { StudioClientResult } from './studio-csrf.ts';
 
 const TARGET_STYLE = { minHeight: '44px', minWidth: '44px' } as const;
 const SIGN_IN_STYLE = { display: 'inline-flex', alignItems: 'center', minHeight: '44px' } as const;
+const TITLE_STYLE = { overflowWrap: 'anywhere' } as const;
+export const SAVING_COPY = 'Saving...';
 
 const COPY = {
   unauthorized: 'Your session has ended. Sign in again.',
@@ -90,6 +92,22 @@ export function dialogCopy(kind: MemberStatusKind, member: ControlMember): { tit
   };
 }
 
+export type ControlOutcome =
+  | { open: true; problem: ActionFailure; notice: '' }
+  | { open: false; problem: null; notice: string };
+
+/**
+ * Where the control goes after a result. A failure or refusal always reopens the dialog, even when the browser
+ * closed it during the request (a repeated Escape can close a modal dialog anyway), so the message is never
+ * written into a closed dialog. A success closes it and carries the text for the status line.
+ */
+export function outcomeFor(reading: ActionReading, kind: MemberStatusKind): ControlOutcome {
+  if (reading.ok) {
+    return { open: false, problem: null, notice: kind === 'disable' ? 'Member disabled.' : 'Member enabled.' };
+  }
+  return { open: true, problem: reading, notice: '' };
+}
+
 export type MemberStatusControlProps = {
   member: ControlMember;
   disableAction: (csrf: string, input: MemberStatusInput) => Promise<unknown>;
@@ -99,9 +117,12 @@ export type MemberStatusControlProps = {
 
 /**
  * Trigger, dialog and live status for one member row. The dialog opens as modal, takes focus, and gives
- * focus back to the trigger when it closes. While a change is pending both buttons are disabled and Escape
- * does nothing. A confirmed change closes the dialog, announces the result in the polite status line and
- * calls onDone. A refused or failed change keeps the dialog open with the message in an alert.
+ * focus back to the trigger when it closes. While a change is pending both buttons are disabled and a polite
+ * "Saving..." line shows in the dialog (or on the row when the dialog is closed). Escape is blocked while
+ * pending where the browser allows it; it is not relied on. A refused or failed change always leaves the
+ * dialog open, with the message in an alert and focus on the confirm button. A confirmed change closes the
+ * dialog, then writes the result to the row's status line (outside the modal, so it is announced) and calls
+ * onDone.
  */
 export function MemberStatusControl({ member, disableAction, enableAction, onDone }: MemberStatusControlProps): ReactNode {
   const kind = statusActionFor(member.status);
@@ -114,6 +135,8 @@ export function MemberStatusControl({ member, disableAction, enableAction, onDon
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<ActionFailure | null>(null);
   const [notice, setNotice] = useState('');
+  const successNotice = useRef('');
+  const confirmRef = useRef<HTMLButtonElement | null>(null);
   const runDisable = useAction<MemberStatusInput, unknown>(disableAction);
   const runEnable = useAction<MemberStatusInput, unknown>(enableAction);
 
@@ -130,7 +153,15 @@ export function MemberStatusControl({ member, disableAction, enableAction, onDon
       wasOpen.current = false;
       triggerRef.current?.focus();
     }
+    if (successNotice.current !== '') {
+      setNotice(successNotice.current);
+      successNotice.current = '';
+    }
   }, [open]);
+
+  useEffect(() => {
+    if (open && problem !== null) confirmRef.current?.focus();
+  }, [open, problem]);
 
   if (kind === null) return null;
 
@@ -150,14 +181,19 @@ export function MemberStatusControl({ member, disableAction, enableAction, onDon
       result = { ok: false, error: { code: 'UNAVAILABLE' } };
     }
     setPending(false);
-    const reading = readActionResult(result, target);
-    if (reading.ok) {
-      setOpen(false);
-      setNotice(kind === 'disable' ? 'Member disabled.' : 'Member enabled.');
-      onDone();
+    const outcome = outcomeFor(readActionResult(result, target), kind);
+    if (outcome.open) {
+      setProblem(outcome.problem);
+      setOpen(true);
       return;
     }
-    setProblem(reading);
+    if (dialogRef.current?.open === true) {
+      successNotice.current = outcome.notice;
+      setOpen(false);
+    } else {
+      setNotice(outcome.notice);
+    }
+    onDone();
   }
 
   return createElement(
@@ -168,7 +204,10 @@ export function MemberStatusControl({ member, disableAction, enableAction, onDon
       {
         type: 'button',
         ref: triggerRef,
-        onClick: () => setOpen(true),
+        onClick: () => {
+          setProblem(null);
+          setOpen(true);
+        },
         style: TARGET_STYLE,
         'aria-label': `${label} ${member.login}`,
       },
@@ -182,11 +221,13 @@ export function MemberStatusControl({ member, disableAction, enableAction, onDon
         'aria-describedby': detailId,
         onClose: () => setOpen(false),
         onCancel: (event: Event) => {
+          // Best effort only: some browsers close a modal on a repeated Escape anyway, and the outcome handles that.
           if (pending) event.preventDefault();
         },
       },
-      createElement('h2', { id: titleId }, copy.title),
+      createElement('h2', { id: titleId, style: TITLE_STYLE }, copy.title),
       createElement('p', { id: detailId }, copy.detail),
+      createElement('p', { role: 'status', 'aria-live': 'polite' }, pending ? SAVING_COPY : ''),
       problem === null ? null : createElement('p', { role: 'alert' }, problem.message),
       problem?.signIn
         ? createElement('p', null, createElement('a', { href: '/login', style: SIGN_IN_STYLE }, 'Sign in again'))
@@ -201,11 +242,11 @@ export function MemberStatusControl({ member, disableAction, enableAction, onDon
         ),
         createElement(
           'button',
-          { type: 'button', onClick: () => void confirm(), disabled: pending, style: TARGET_STYLE },
+          { type: 'button', ref: confirmRef, onClick: () => void confirm(), disabled: pending, style: TARGET_STYLE },
           `${label} member`,
         ),
       ),
     ),
-    createElement('p', { role: 'status', 'aria-live': 'polite' }, notice),
+    createElement('p', { role: 'status', 'aria-live': 'polite' }, pending && !open ? SAVING_COPY : notice),
   );
 }
