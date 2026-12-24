@@ -5,7 +5,7 @@ import { cookies } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 
 import { actorFromSessionUser } from '../../../src/client/members-table.ts';
-import { editorTokensFrom, removalNoticeFor } from '../../../src/client/tokens-editor.ts';
+import { editorTokensFrom, removalNoticeFor } from '../../../src/client/tokens-editor-model.ts';
 import { NoAssignmentPanel, TokensScreen } from '../../../src/client/tokens-table.ts';
 import { readStudioAuthEnv, sessionCookieName } from '../../../src/server/auth/auth-env.ts';
 import { getStudioSession } from '../../../src/server/auth/index.ts';

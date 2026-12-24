@@ -120,6 +120,15 @@ test('path guard: a plain path with a query or fragment is sent unchanged', asyn
   assert.equal(f.calls[0]?.url, '/api/studio/list?limit=5#top');
 });
 
+test('adapter: a 409 keeps the server reason (busy, stale, project_archived); a body without one keeps the old shape', async () => {
+  const busy = scripted([{ status: 409, body: { error: { code: 'CONFLICT', reason: 'busy' } } }]);
+  const s1 = createStudioCsrfSession({ initialToken: null, fetch: busy.fetch });
+  assert.deepEqual(await within(s1.apiFetch(PATH), 'busy'), { ok: false, error: { code: 'CONFLICT', status: 409, reason: 'busy' } });
+  const plain = scripted([{ status: 409, body: { error: { code: 'CONFLICT' } } }]);
+  const s2 = createStudioCsrfSession({ initialToken: null, fetch: plain.fetch });
+  assert.deepEqual(await within(s2.apiFetch(PATH), 'plain'), { ok: false, error: { code: 'CONFLICT', status: 409 } });
+});
+
 test('adapter: 2xx JSON is data even when the body has an error field', async () => {
   const f = scripted([{ status: 200, body: { error: { code: 'X' } } }]);
   const s = createStudioCsrfSession({ initialToken: null, fetch: f.fetch });

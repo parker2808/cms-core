@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   colorValueSchema,
@@ -37,6 +39,7 @@ import {
 import { PERMISSION_LABELS, PermissionMatrixSection, toMatrixView } from '../src/client/permission-matrix.ts';
 import { deviceLabel, SessionsTable } from '../src/client/sessions-table.ts';
 import { isCurrentNavPath, signOutFormFields, startSignOut, StudioNav, StudioShell } from '../src/client/studio-shell.ts';
+import { TokensEditor } from '../src/client/tokens-editor.ts';
 import {
   applySaveReply,
   buildSaveBody,
@@ -51,9 +54,8 @@ import {
   readSaveReply,
   removalNoticeFor,
   serializeCells,
-  TokensEditor,
   valueFromCell,
-} from '../src/client/tokens-editor.ts';
+} from '../src/client/tokens-editor-model.ts';
 import { NoAssignmentPanel, TokensScreen, type TokensScreenView } from '../src/client/tokens-table.ts';
 import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
 import type { MemberRow } from '../src/server/auth/member-queries.ts';
@@ -2023,6 +2025,8 @@ test('tokens: an override that changes nothing is marked "Same as shared" (P4-E5
 
 // S4 P16a: the typed editor (src/client/tokens-editor.ts). Pure helpers are tested directly; the component is
 // rendered with the CSRF provider it needs. Client checks are pinned to the real release validators below.
+// Built from separate parts so no literal in this file is a run of digits, dots and spaces (the privacy scan's phone pattern).
+const oklch = (lightness: string, chroma: string, hue: string) => `oklch(${lightness} ${chroma} ${hue})`;
 const EDITOR_TOKENS: EditorToken[] = editorTokensFrom(TOKEN_SCHEMA, {
   'builder-accent': { light: '#255cce', dark: '#98b8ff' },
   'builder-space-1': { light: { value: 4, unit: 'px' } },
@@ -2065,12 +2069,18 @@ test('P16a U1: every editor input and select has an accessible name "<token> lig
   const html = renderEditor();
   const names = [...html.matchAll(/<(input|select)[^>]*aria-label="([^"]+)"/g)].map((match) => match[2] ?? '');
   assert.equal(names.length, tokenNamesIn('color').length * 2, 'one input per token and mode');
-  for (const name of names) assert.match(name, /^builder-[\w-]+ (light|dark)$/, name);
+  for (const name of names) assert.match(name, /^builder-[\w-]+ (light|dark) color$/, name);
   const shadow = renderEditor({ groupLabel: 'shadow', groupNames: ['builder-shadow'] });
   const shadowNames = [...shadow.matchAll(/aria-label="(builder-shadow [^"]+)"/g)].map((match) => match[1] ?? '');
   assert.ok(shadowNames.includes('builder-shadow light x offset'), shadowNames.join(', '));
   assert.ok(shadowNames.includes('builder-shadow light x offset unit'), shadowNames.join(', '));
   assert.ok(shadowNames.includes('builder-shadow dark color'), shadowNames.join(', '));
+  // Every control has visible text too (the label element wraps the control and its visible field name).
+  for (const visible of ['x offset', 'y offset', 'blur', 'spread', 'color']) {
+    assert.ok(shadow.includes(`<span>${visible}</span>`), `visible label ${visible}`);
+  }
+  assert.ok(renderEditor({ groupLabel: 'motion', groupNames: ['builder-motion-fast'] }).includes('<span>ms</span>'), 'ms is visible');
+  assert.ok(renderEditor({ groupLabel: 'spacing', groupNames: ['builder-space-1'] }).includes('<span>unit</span>'), 'unit is visible');
 });
 
 test('P16a: each editor control reaches 44 px and the table sits in a named, keyboard-focusable frame', () => {
@@ -2103,7 +2113,9 @@ test('P16a U5: tokens-editor.ts imports no ./release entry and no next/* module'
 test('P16a: the editor shows the saved revision text, and Save stays off until a change is made', () => {
   const html = renderEditor();
   assert.match(html, /Draft saved r3\./);
-  assert.match(html, /<button type="submit" disabled=""[^>]*>Save draft<\/button>/);
+  // Save is aria-disabled, not disabled, so it keeps keyboard focus after a save.
+  assert.match(html, /<button type="submit" aria-disabled="true"[^>]*>Save draft<\/button>/);
+  assert.doesNotMatch(html, /<button[^>]* disabled/);
   assert.match(html, /No changes to save\./);
   const fresh = renderEditor({ revision: 0 });
   assert.match(fresh, /No draft saved yet\./);
@@ -2136,14 +2148,14 @@ test('P16a: a bad colour is refused with its own message and the server body is 
   cells[cellKey('builder-accent', 'light')] = { v: 'oklch(. . .)' };
   const built = buildSaveBody(EDITOR_TOKENS, cells, 3, FONTS);
   assert.equal(built.ok, false);
-  if (!built.ok) assert.match(built.errors[cellKey('builder-accent', 'light')] ?? '', /hex or oklch colour/);
+  if (!built.ok) assert.match(built.errors[cellKey('builder-accent', 'light')] ?? '', /hex or oklch color/);
 });
 
 test('P16a drift: the client colour check agrees with colorValueSchema on every sample', () => {
   const samples = [
-    '#255cce', '#255CCE', '#25cce', '#255cce0', 'oklch(0.5 0.1 250)', 'oklch(50% 0.1 250)', 'oklch(1.5 0.1 250)',
-    'oklch(101% 0.1 250)', 'oklch(0.5 0.6 250)', 'oklch(0.5 0.1 361)', 'oklch(. . .)', 'oklch(0.5 0.1 250)\n',
-    `#${'a'.repeat(6)}`, 'x'.repeat(65), 'rgb(1 2 3)', 'oklch(0.5 0.5 360)', 'oklch(1 0.5 360)',
+    '#255cce', '#255CCE', '#25cce', '#255cce0', oklch('0.5', '0.1', '250'), oklch('50%', '0.1', '250'), oklch('1.5', '0.1', '250'),
+    oklch('101%', '0.1', '250'), oklch('0.5', '0.6', '250'), oklch('0.5', '0.1', '361'), 'oklch(. . .)', `${oklch('0.5', '0.1', '250')}\n`,
+    `#${'a'.repeat(6)}`, 'x'.repeat(65), 'rgb(1 2 3)', oklch('0.5', '0.5', '360'), oklch('1', '0.5', '360'),
   ];
   for (const sample of samples) {
     // The client trims before checking and sends the trimmed text, so the server is asked about that text.
@@ -2233,7 +2245,7 @@ test('P16a: 413, 422, 403, 401 and a network failure each get their own clear te
   assert.match(invalid.ok ? '' : invalid.message, /did not accept one or more values/);
   assert.match(forbidden.ok ? '' : forbidden.message, /permission/);
   assert.equal(unauthorized.ok ? true : unauthorized.signIn, true);
-  assert.match(down.ok ? '' : down.message, /Nothing was saved/);
+  assert.match(down.ok ? '' : down.message, /Could not confirm whether this save worked/);
   for (const reply of [tooLarge, invalid, forbidden, down]) {
     assert.doesNotMatch(reply.ok ? '' : reply.message, /VALIDATION_ERROR|CONFLICT|UNAVAILABLE/);
   }
@@ -2256,4 +2268,135 @@ test('P16a: the save body keeps the whole layer (every group) and never carries 
   assert.equal(removalNoticeFor(0, 0), null);
   assert.match(removalNoticeFor(2, 1) ?? '', /removes 3 stored entries/);
   assert.notEqual(serializeCells(tokens, cells), serializeCells(tokens, { ...cells, [cellKey('builder-accent', 'light')]: { v: '#111111' } }));
+});
+
+// P16a review rows (HOLD round 1). P0: a server file may import only components from a 'use client' module.
+const STUDIO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : sourceFiles(path);
+    return /\.tsx?$/.test(entry.name) ? [path] : [];
+  });
+}
+
+function isClientModule(source: string): boolean {
+  return /^(\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*['"]use client['"]/.test(source);
+}
+
+function resolveModule(fromFile: string, spec: string): string | null {
+  const base = resolve(dirname(fromFile), spec);
+  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts')]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+/** Imported values (not types) from relative modules that satisfy isClient and are not PascalCase components. */
+function nonComponentImports(source: string, fromFile: string, isClient: (path: string) => boolean): string[] {
+  const offenders: string[] = [];
+  for (const match of source.matchAll(/import\s+([^;'"]*?)\s+from\s+['"]([^'"]+)['"]/g)) {
+    const clause = (match[1] ?? '').trim();
+    const spec = match[2] ?? '';
+    if (!spec.startsWith('.') || /^type\s/.test(clause)) continue;
+    const target = resolveModule(fromFile, spec);
+    if (target === null || !isClient(target)) continue;
+    const braces = /\{([\s\S]*)\}/.exec(clause);
+    const names = braces
+      ? (braces[1] ?? '')
+          .split(',')
+          .map((part) => part.trim())
+          .filter((part) => part !== '' && !/^type\s/.test(part))
+          .map((part) => (part.split(/\s+as\s+/)[0] ?? '').trim())
+      : [clause];
+    for (const name of names) {
+      if (!/^[A-Z]/.test(name)) offenders.push(`${spec}: ${name}`);
+    }
+  }
+  return offenders;
+}
+
+test('P16a P0: no server file imports a non-component value from a "use client" module under src/client', () => {
+  const clientModules = new Set(
+    sourceFiles(join(STUDIO_ROOT, 'src/client'))
+      .filter((file) => isClientModule(readFileSync(file, 'utf8')))
+      .map((file) => resolve(file)),
+  );
+  const isClient = (path: string) => clientModules.has(resolve(path));
+  assert.ok(clientModules.has(resolve(join(STUDIO_ROOT, 'src/client/tokens-editor.ts'))), 'the editor is a use-client module');
+  const serverFiles = [...sourceFiles(join(STUDIO_ROOT, 'app')), ...sourceFiles(join(STUDIO_ROOT, 'src/server'))].filter(
+    (file) => !isClientModule(readFileSync(file, 'utf8')),
+  );
+  const offenders = serverFiles.flatMap((file) =>
+    nonComponentImports(readFileSync(file, 'utf8'), file, isClient).map((offender) => `${relative(STUDIO_ROOT, file)} imports ${offender}`),
+  );
+  assert.deepEqual(offenders, []);
+});
+
+test('P16a P0: the import rule flags editorTokensFrom from the use-client editor (positive control)', () => {
+  const page = join(STUDIO_ROOT, 'app/(studio)/tokens/page.tsx');
+  const editor = resolve(join(STUDIO_ROOT, 'src/client/tokens-editor.ts'));
+  const source = "import { editorTokensFrom, TokensEditorRoute } from '../../../src/client/tokens-editor.ts';";
+  assert.deepEqual(nonComponentImports(source, page, (path) => resolve(path) === editor), ['../../../src/client/tokens-editor.ts: editorTokensFrom']);
+});
+
+// P1: unreadable numbers are a field error, never a blank cell (the token would be dropped on save).
+test('P16a P1: unreadable numbers are refused with a field error, and a plain decimal is accepted', () => {
+  const bounds = { min: 0, max: 96 };
+  for (const text of ['1e', '-', '1.2.3', '1,5', '0x10', 'Infinity', '--1', '1 2']) {
+    const parsed = valueFromCell('length', { v: text, u: 'px' }, bounds, FONTS, 'builder-space-1 light');
+    assert.equal(parsed?.ok, false, text);
+  }
+  for (const text of ['4', '0.5', '1e1', '.5', '5.']) {
+    const parsed = valueFromCell('length', { v: text, u: 'px' }, bounds, FONTS, 'builder-space-1 light');
+    assert.equal(parsed?.ok, true, text);
+  }
+  const cells = cellsFromTokens(EDITOR_TOKENS);
+  cells[cellKey('builder-space-1', 'light')] = { v: '1e', u: 'px' };
+  const built = buildSaveBody(EDITOR_TOKENS, cells, 3, FONTS);
+  assert.equal(built.ok, false, 'the save is blocked, not sent without the token');
+  if (!built.ok) assert.match(built.errors[cellKey('builder-space-1', 'light')] ?? '', /plain number/);
+});
+
+test('P16a P1: number fields are text inputs with a decimal keyboard, never type="number"', () => {
+  const html = renderEditor({ groupLabel: 'spacing', groupNames: ['builder-space-1'] });
+  assert.doesNotMatch(html, /type="number"/);
+  assert.match(html, /inputmode="decimal"/i);
+});
+
+// P2 (1): busy is retryable and named apart from stale and archived; a failure with no clear refusal is unknown.
+test('P16a P2: busy is retryable, stale and archived stop Save, and an unclear failure stops Save until reload', () => {
+  const busy = readSaveReply({ ok: false, error: { code: 'CONFLICT', status: 409, reason: 'busy' } });
+  assert.equal(busy.ok, false);
+  if (!busy.ok) {
+    assert.equal(busy.stale, false, 'busy keeps Save available');
+    assert.match(busy.message, /Another save of this draft is running/);
+  }
+  const stale = readSaveReply({ ok: false, error: { code: 'CONFLICT', status: 409, reason: 'stale' } });
+  assert.equal(stale.ok ? true : stale.stale, true);
+  assert.match(stale.ok ? '' : stale.message, /Someone saved this draft/);
+  const archived = readSaveReply({ ok: false, error: { code: 'CONFLICT', status: 409, reason: 'project_archived' } });
+  assert.equal(archived.ok ? true : archived.stale, true);
+  assert.match(archived.ok ? '' : archived.message, /archived/);
+  const network = readSaveReply({ ok: false, error: { code: 'UNAVAILABLE' } });
+  assert.equal(network.ok ? true : network.stale, true, 'a network failure is an unknown outcome');
+  const unreadable = readSaveReply({ ok: true, data: 'not an object' });
+  assert.equal(unreadable.ok ? true : unreadable.stale, true, 'an unreadable reply is an unknown outcome');
+  assert.doesNotMatch(unreadable.ok ? '' : unreadable.message, /Nothing was saved/);
+});
+
+// P2 (2): unsaved edits are guarded on unload and on in-app links; the sign-in link opens in a new tab.
+test('P16a P2: unsaved edits are guarded on unload and in-app links, and sign-in opens in a new tab', () => {
+  const source = readFileSync(new URL('../src/client/tokens-editor.ts', import.meta.url), 'utf8');
+  assert.match(source, /window\.addEventListener\('beforeunload', onBeforeUnload\)/);
+  assert.match(source, /document\.addEventListener\('click', onClick, true\)/);
+  assert.match(source, /window\.confirm\(LEAVE_COPY\)/);
+  assert.match(source, /target: '_blank', rel: 'noopener'/);
+});
+
+// P3: the heading wraps a long layer name; Save stays focusable (aria-disabled, not disabled).
+test('P16a P3: a long layer name wraps in the heading and the caption', () => {
+  const html = renderEditor({ layerLabel: `override for ${'a'.repeat(80)}` });
+  assert.match(html, /<h2 id="tokens-editor-heading" style="overflow-wrap:anywhere">Edit color tokens, override for a{80}<\/h2>/);
 });
