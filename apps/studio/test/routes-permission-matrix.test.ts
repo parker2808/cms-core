@@ -88,6 +88,13 @@ const ROWS: Row[] = [
   // S4 P9a shared token save. Owner only (draft.edit.shared; P2-R63 pins 403 for a member with no assignment, and every assigned member 403).
   // The body is valid in every cell, so the answer comes from authorization.
   { dir: 'studio/drafts/tokens/shared/default', method: 'PUT', action: 'draft.edit.shared', url: '/api/studio/drafts/tokens/shared/default', params: {}, body: { expectedRevision: 0, tokens: [{ name: 'builder-text', light: '#101010' }] }, status: [401, 403, 403, 403, 200, 403] },
+  // S4 P9b project token save. draft.edit is an editor of that project only: a viewer is 403, an unknown key and an unassigned member are 404 (X4).
+  { dir: 'studio/drafts/tokens/[scope]/default', method: 'PUT', action: 'draft.edit', url: '/api/studio/drafts/tokens/alpha/default', params: { scope: 'alpha' }, body: { expectedRevision: 0, tokens: [{ name: 'builder-text', light: '#101010' }] }, status: [401, 404, 403, 200, 200, 404] },
+  // Archived alpha: the permission check runs first, then the project lock refuses the save with 409 project_archived for the editor and the owner.
+  { dir: 'studio/drafts/tokens/[scope]/default', method: 'PUT', action: 'draft.edit', url: '/api/studio/drafts/tokens/alpha/default', params: { scope: 'alpha' }, archived: true, body: { expectedRevision: 0, tokens: [{ name: 'builder-text', light: '#101010' }] }, status: [401, 404, 403, 409, 409, 404], ownerReason: 'project_archived' },
+  { dir: 'studio/drafts/tokens/[scope]/default', method: 'PUT', action: 'draft.edit', url: '/api/studio/drafts/tokens/gamma/default', params: { scope: 'gamma' }, body: { expectedRevision: 0, tokens: [{ name: 'builder-text', light: '#101010' }] }, status: [401, 404, 404, 404, 404, 404] },
+  // A key that fails projectKeySchema is 422 for every signed-in actor (ALPHA is not a project key).
+  { dir: 'studio/drafts/tokens/[scope]/default', method: 'PUT', action: 'draft.edit', url: '/api/studio/drafts/tokens/ALPHA/default', params: { scope: 'ALPHA' }, body: { expectedRevision: 0, tokens: [{ name: 'builder-text', light: '#101010' }] }, status: [401, 422, 422, 422, 422, 422] },
 ];
 
 const API_DIR = fileURLToPath(new URL('../app/api/', import.meta.url));

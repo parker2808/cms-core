@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { setSharedStudioDbForTests } from '../src/server/db/studio-db-singleton.ts';
@@ -271,4 +272,11 @@ test('an anonymous write is 401 and writes nothing', async () => {
     assert.equal(response.status, 401);
     assert.equal(world.writes, 0);
   });
+});
+
+test('the declared action is draft.edit.shared, read from the route source', () => {
+  // On the shared route draft.edit and draft.edit.shared answer the same for every actor, and saveTokens checks
+  // again, so the matrix cannot see a swapped action. This pins the literal in the route file.
+  const source = readFileSync(new URL('../app/api/studio/drafts/tokens/shared/default/route.ts', import.meta.url), 'utf8');
+  assert.deepEqual(source.match(/action: '[^']*'/g), ["action: 'draft.edit.shared'"]);
 });
