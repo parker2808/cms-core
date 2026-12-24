@@ -83,11 +83,11 @@ fallback, result (blank), date (blank), who (blank).
 | T1 | Storage use against the free quota | TiDB Cloud console usage page | Under 70 % of 5 GiB row-based (P10-R11 warn) | P10-R11: free quota too small | Releases are never auto-deleted (P10-R11); reduce retained data | | | |
 | T2 | Request units per month against the free quota | TiDB Cloud console usage page | Under 70 % of 50 million RUs | P10-T4: quota exhausted mid-month | Reduce queries; delivery 304 caching | | | |
 | T3 | Connections from a serverless invocation | Read-only: `SELECT COUNT(*) FROM information_schema.processlist` during one Preview request (run sheet step 7) | Under 400 concurrent (5,000 with a spending limit) | P10-R12: connection exhaustion | Small TCP pool; one client per instance | | | |
-| T4 | Transaction mode | Throwaway CLI, run sheet step 5.3 (reads `@@tidb_txn_mode`) | Value is `pessimistic` (the auth test asserts this on the container) | P8-R14: publish CAS and unique seq | Retry once then 409 (P8-R14) | | | |
-| T5 | Transaction size for a 200-item publish | Throwaway database only (run sheet step 5.3): write 200 rows in one transaction; the CLI reports payload bytes, not engine transaction size | Commits; no spec value for size, record the observed size | P8-K2: transaction size limit | Smaller publish batches (owner decision) | | | |
-| T6 | Is a 256 KiB JSON value stored and read back equal? | Throwaway database only (run sheet step 5.3): one JSON column round trip | Equal after round trip | P8-K2, doc size 256 KiB | Smaller doc limit (spec change) | | | |
-| T7 | Is a 1 MiB JSON value stored and read back equal? | Throwaway database only (run sheet step 5.3): one JSON column round trip at 1 MiB | Equal after round trip | P8-K2, release size 1 MiB | Chunk the release (spec change) | | | |
-| T8 | Are foreign keys enforced? | Throwaway database only (run sheet step 5.3): insert a child row with no parent | Insert fails with a foreign key error | Channel to Release FK in S5 (`-- fk-check: empty`) | `relationMode = "prisma"` (decided) | | | |
+| T4 | Transaction mode | Throwaway CLI, run sheet step 5.4 (reads `@@tidb_txn_mode`) | Value is `pessimistic` (the auth test asserts this on the container) | P8-R14: publish CAS and unique seq | Retry once then 409 (P8-R14) | | | |
+| T5 | Transaction size for a 200-item publish | Throwaway database only (run sheet step 5.4): write 200 rows in one transaction; the CLI reports payload bytes, not engine transaction size | Commits; no spec value for size, record the observed size | P8-K2: transaction size limit | Smaller publish batches (owner decision) | | | |
+| T6 | Is a 256 KiB JSON value stored and read back equal? | Throwaway database only (run sheet step 5.4): one JSON column round trip | Equal after round trip | P8-K2, doc size 256 KiB | Smaller doc limit (spec change) | | | |
+| T7 | Is a 1 MiB JSON value stored and read back equal? | Throwaway database only (run sheet step 5.4): one JSON column round trip at 1 MiB | Equal after round trip | P8-K2, release size 1 MiB | Chunk the release (spec change) | | | |
+| T8 | Are foreign keys enforced? | Throwaway database only (run sheet step 5.4): insert a child row with no parent | Insert fails with a foreign key error | Channel to Release FK in S5 (`-- fk-check: empty`) | `relationMode = "prisma"` (decided) | | | |
 | T9 | What is the per-table `GRANT` ability for the app user? | Read-only: `SHOW GRANTS` as the app user (run sheet step 7; record privileges only, user and host redacted) | Owner records the grants; no spec value | Audit immutability by database grant | Audit immutability enforced in code (decided) | | | |
 | T10 | Are automatic backups on? | TiDB Cloud console backup page (not documented on the fetched page) | Owner records yes or no | Recovery plan (P10 section 7) | Owner dump from the Mac with a read-only user (P10 section 3) | | | |
 
@@ -95,9 +95,9 @@ fallback, result (blank), date (blank), who (blank).
 
 | ID | Question | Where to check | Pass threshold | Assumption it can break | Fallback | Result | Date | Who |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| P1 | Does the TCP adapter (`@prisma/adapter-mariadb`) connect from a Preview deploy? | Preview deploy, one health request (`GET /api/health`), run sheet step 8. An unmigrated Preview database returns 503 with `db: ok`; that counts for this row | `db: ok` | P10-R12: TCP pool from serverless | Keep TCP; HTTP adapter deferred (design) | | | |
-| P2 | Do interactive transactions commit and roll back on TiDB free? | **throwaway database only**: run sheet step 5.3 runs one commit and one rollback (`afterCommit` and `afterRollback` both 1). Container coverage is not re-checked in this PR | Commit and rollback both observed | Interactive transactions on TiDB | Non-interactive writes | | | |
-| P3 | Does the Auth.js adapter store only hashed tokens? | Owner: read one `Session` row in a throwaway database; the value must not equal the raw token. Container coverage not re-checked in this PR | Stored value is a hash, not the raw token | P2-K2: hashed session tokens | Custom adapter (S2e) in place; record the failure and stop | | | |
+| P1 | Does the TCP adapter (`@prisma/adapter-mariadb`) connect from a Preview deploy? | Preview deploy, one health request (`GET /api/health`), run sheet step 9.1. An unmigrated Preview database returns 503 with `db: ok`; that counts for this row | `db: ok` | P10-R12: TCP pool from serverless | Keep TCP; HTTP adapter deferred (design) | | | |
+| P2 | Do interactive transactions commit and roll back on TiDB free? | **throwaway database only**: run sheet step 5.4 runs one commit and one rollback (`afterCommit` and `afterRollback` both 1). Container coverage is not re-checked in this PR | Commit and rollback both observed | Interactive transactions on TiDB | Non-interactive writes | | | |
+| P3 | Does the Auth.js adapter store only hashed tokens? | Owner: after a Production sign-in, one read-only query on `Session` joined to the owner `Member` (run sheet step 8.3; Preview has no sign-in, so it is not used); the value must not equal the raw token. Container coverage not re-checked in this PR | Stored value is a hash, not the raw token | P2-K2: hashed session tokens | Custom adapter (S2e) in place; record the failure and stop | | | |
 | P4 | Is the serverless HTTP driver needed? | Decision row: no HTTP adapter until a Prisma 7 release exists and owner measurements show TCP exhaustion | Decision recorded as deferred, not passed | P10-R12 | Revisit later (design) | | | |
 
 ### Group 4: Vercel IP header (12 §S2 item 4; P2-R54)
@@ -130,7 +130,7 @@ and signout routes is not verified on a deployment, so they are not used here.
    only the `csrf.refresh` rows for the owner's `actorId` written after the start time taken in
    I1.2, and returns five numbers. Do not copy HMAC values, IPs or cookies into this file or a PR.
 6. If the control row has no `AuditIp` row, that is not an I1 result. Check the runtime logs
-   (within the log window in run sheet step 4) for `audit.ip.skipped` with code `pepper_unavailable`.
+   (within the log window in run sheet step 9.2) for `audit.ip.skipped` with code `pepper_unavailable`.
    - If that warning appears: fix the Production pepper, wait for a new 15-minute csrf window,
      and repeat from step 2. The rate-limit bucket is fixed (`RATE_LIMIT_WINDOW_MS` in
      `apps/studio/src/server/db/retention-policy.ts`, bucketed in
