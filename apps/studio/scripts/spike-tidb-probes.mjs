@@ -10,6 +10,8 @@ import { randomBytes } from 'node:crypto';
 
 import mariadb from 'mariadb';
 
+import { loopbackHostOf, LoopbackUrlError } from './loopback-db-url.mjs';
+
 export const PROBE_IDS = ['T4', 'T5', 'T6', 'T7', 'T8', 'P2'];
 
 const CODE_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
@@ -38,11 +40,26 @@ async function staged(stage, fn) {
   }
 }
 
+/**
+ * Probe connections carry no TLS, so only a loopback host is accepted (exactly localhost,
+ * 127.0.0.1 or [::1]). Any other host is refused before a connection is attempted.
+ */
 export function connectionConfigFromUrl(url) {
+  let parsed;
   try {
-    const parsed = new URL(url);
+    parsed = new URL(url);
+  } catch {
+    throw new ProbeError('URL_INVALID');
+  }
+  let host;
+  try {
+    host = loopbackHostOf(url);
+  } catch (err) {
+    throw new ProbeError(err instanceof LoopbackUrlError ? err.code : 'DB_URL_INVALID');
+  }
+  try {
     return {
-      host: parsed.hostname,
+      host,
       port: parsed.port ? Number(parsed.port) : 3306,
       user: decodeURIComponent(parsed.username || 'root'),
       password: decodeURIComponent(parsed.password || ''),

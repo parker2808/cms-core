@@ -4,11 +4,14 @@
  */
 import mariadb from 'mariadb';
 
+import { loopbackHostOf, loopbackRefusalMessage, LoopbackUrlError } from './loopback-db-url.mjs';
+
 function parseMysqlUrl(url) {
   const parsed = new URL(url);
   const database = parsed.pathname.replace(/^\//, '');
   return {
-    host: parsed.hostname,
+    // Only a loopback host reaches here: the host is the one loopbackHostOf validated.
+    host: loopbackHostOf(url),
     port: parsed.port ? Number(parsed.port) : 3306,
     user: decodeURIComponent(parsed.username || 'root'),
     password: decodeURIComponent(parsed.password || ''),
@@ -70,6 +73,14 @@ const databaseUrl = process.env.DATABASE_URL?.trim() ?? '';
 
 if (!databaseUrl) {
   console.error('DATABASE_URL is required');
+  process.exit(1);
+}
+
+// Refuse before any connection: this script has no TLS, so it connects to loopback only.
+try {
+  loopbackHostOf(databaseUrl);
+} catch (err) {
+  console.error(loopbackRefusalMessage(err instanceof LoopbackUrlError ? err.code : 'DB_URL_INVALID'));
   process.exit(1);
 }
 
