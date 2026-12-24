@@ -11,6 +11,7 @@ const ENV_KEYS = ['DATABASE_URL', 'VERCEL_GIT_COMMIT_SHA'] as const;
 const APPLIED = [
   '20261210000000_s2d_auth_ops_initial',
   '20261223000000_s3b_project_channel',
+  '20261224000000_s4_draft',
 ];
 const EXPECTED_SQL = [
   'SELECT 1',

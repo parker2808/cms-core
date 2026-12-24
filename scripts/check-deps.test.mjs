@@ -267,8 +267,12 @@ test('studio pins Playwright and axe devDependencies exactly with a test:e2e scr
   assert.equal(studio.devDependencies['@axe-core/playwright'], '4.14.1');
   assert.equal(studio.scripts['test:e2e'], 'playwright test');
   const rootManifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  for (const name of Object.keys(rootManifest.scripts ?? {})) {
-    assert.ok(!name.includes('e2e'), `no root script may match the e2e ask rule: ${name}`);
+  for (const [name, command] of Object.entries(rootManifest.scripts ?? {})) {
+    assert.ok(!name.includes('e2e'), `no root script name may contain e2e: ${name}`);
+    assert.ok(
+      !/e2e|playwright/i.test(command),
+      `no root script command may run e2e or Playwright: ${name}`,
+    );
   }
 });
 

@@ -12,6 +12,7 @@ const EXPECTED_MODELS = [
   'AuditLog',
   'Channel',
   'ChannelMove',
+  'Draft',
   'Member',
   'OpsCounter',
   'OpsError',
@@ -80,4 +81,12 @@ test('P2-R17 P2-R19 P2-R21 P2-R26 P2-R46 P2-R51 P10-R3: auth and ops schema shap
     /project\s+Project\s+@relation\(fields: \[projectId\], references: \[id\], onDelete: Restrict\)/,
     'ProjectMember.project relation (no SQL foreign key with relationMode prisma)',
   );
+
+  const draftBlock = source.match(/model Draft \{[\s\S]*?\n\}/)?.[0] ?? '';
+  assert.match(draftBlock, /@@unique\(\[kind, scope, key\]\)/, 'Draft unique per kind, scope and key');
+  assert.match(draftBlock, /@@index\(\[scope\]\)/);
+  assert.match(draftBlock, /revision\s+Int\s+@default\(0\)/, 'a missing draft row reads as revision 0');
+  assert.match(draftBlock, /updatedAt\s+DateTime\s+@updatedAt/);
+  assert.match(draftBlock, /doc\s+Json\s*\n/);
+  assert.doesNotMatch(draftBlock, /@relation/, 'Draft has no relations (relationMode prisma)');
 });
