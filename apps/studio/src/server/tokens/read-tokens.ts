@@ -107,16 +107,19 @@ async function readSharedView(ctx: ServiceCtx): Promise<TokenReadView> {
 }
 
 async function readProjectView(ctx: ServiceCtx, key: string): Promise<TokenReadView> {
-  const row = await ctx.db.project.findUnique({ where: { key }, select: { id: true } });
+  const row = await ctx.db.project.findUnique({ where: { key }, select: { id: true, key: true } });
   if (row === null || !can(ctx.actor, 'project.read', { projectId: row.id, scope: 'project' })) {
     throw notFound();
   }
-  const rows = await readDrafts(ctx, [SHARED_SCOPE, key]);
-  const overrideRow = rows.get(key);
+  // The stored key is the draft scope and the returned scope. The key column is case-insensitive,
+  // so the caller's casing can match a project without being its key (S4 P7 follow-up, P8).
+  const storedKey = row.key;
+  const rows = await readDrafts(ctx, [SHARED_SCOPE, storedKey]);
+  const overrideRow = rows.get(storedKey);
   const stored = resolveStoredTokens(rows.get(SHARED_SCOPE)?.doc, overrideRow?.doc);
 
   return {
-    scope: key,
+    scope: storedKey,
     schema: TOKEN_SCHEMA,
     packageDefaults: readPackageTokenDefaults(TOKEN_SCHEMA),
     shared: stored.shared.doc,
@@ -125,7 +128,7 @@ async function readProjectView(ctx: ServiceCtx, key: string): Promise<TokenReadV
     revision: overrideRow?.revision ?? 0,
     orphans: stored.project.orphans,
     invalid: stored.project.invalid,
-    contrast: [{ scope: key, ...contrastByMode(stored.resolved) }],
+    contrast: [{ scope: storedKey, ...contrastByMode(stored.resolved) }],
   };
 }
 
