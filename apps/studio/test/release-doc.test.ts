@@ -461,3 +461,89 @@ test('W23 normalizeNotes: trims, and absent, empty and blank notes are all null;
   assert.equal(normalizeNotes('  First release  '), 'First release');
   assert.equal(normalizeNotes('Line one\r\nLine two'), 'Line one\r\nLine two');
 });
+
+test('W24 manifest: scope order decides between items of one kind (design case)', () => {
+  const zero = '0'.repeat(64);
+  const items = [
+    { kind: 'page', scope: 'alpha', key: 'z', checksum: zero },
+    { kind: 'page', scope: 'beta', key: 'a', checksum: zero },
+    { kind: 'tokens', scope: 'alpha', key: 'a', checksum: zero },
+  ];
+  const expected = '02382caeb652da4b6717c47ed7f8c0cb8c29f9baa92de2bcaecca69f7bfb29c2';
+  assert.equal(releaseChecksum(items), expected);
+  assert.equal(releaseChecksum([...items].reverse()), expected);
+});
+
+test('W25 manifest sorts by code unit, not by locale: an upper-case kind sorts first', () => {
+  const zero = '0'.repeat(64);
+  const codeUnitManifest = hashCanonical({
+    schemaVersion: 1,
+    items: [
+      { kind: 'Zeta', scope: 'alpha', key: 'a', checksum: zero },
+      { kind: 'page', scope: 'alpha', key: 'a', checksum: zero },
+    ],
+  });
+  assert.equal(
+    releaseChecksum([
+      { kind: 'page', scope: 'alpha', key: 'a', checksum: zero },
+      { kind: 'Zeta', scope: 'alpha', key: 'a', checksum: zero },
+    ]),
+    codeUnitManifest,
+  );
+});
+
+test('W26 problems are sorted by identity, whatever the draft order', () => {
+  const orphanShared = {
+    schemaVersion: 1,
+    values: { ...SHARED_DOC.values, 'builder-gone': { light: '#000000' } },
+  };
+  const orphanAlpha = {
+    schemaVersion: 1,
+    values: { ...ALPHA_DOC.values, 'builder-gone': { light: '#000000' } },
+  };
+  const snapshot = snapshotOf([
+    draftOf('d-shared', 'shared', orphanShared, 3),
+    draftOf('d-alpha', 'alpha', orphanAlpha, 1),
+  ]);
+  assert.deepEqual(
+    snapshot.problems.map((problem) => problem.scope),
+    ['alpha', 'shared'],
+  );
+});
+
+test('W27 releaseChecksum does not reorder the caller array', () => {
+  const zero = '0'.repeat(64);
+  const items = [
+    { kind: 'page', scope: 'alpha', key: 'z', checksum: zero },
+    { kind: 'tokens', scope: 'alpha', key: 'a', checksum: zero },
+    { kind: 'page', scope: 'beta', key: 'a', checksum: zero },
+  ];
+  const order = () => items.map((item) => `${item.kind}/${item.scope}/${item.key}`);
+  const before = order();
+  releaseChecksum(items);
+  assert.deepEqual(order(), before);
+});
+
+test('W28 draft set: channels sort by project key, then channel name, whatever the input order', () => {
+  const alpha = { projectKey: 'alpha', channelName: 'production', releaseId: null };
+  const beta = { projectKey: 'beta', channelName: 'production', releaseId: null };
+  const checksumDrafts: [string, number][] = [
+    ['d-alpha', 1],
+    ['d-shared', 3],
+  ];
+  assert.equal(
+    draftSetChecksum({ baseSeq: 0, checksumDrafts, channels: [beta, alpha] }),
+    DRAFT_SET_HASH,
+  );
+});
+
+test('W29 diff rows: names sort by code unit whatever the document insertion order', () => {
+  const before = {
+    schemaVersion: 1,
+    values: { 'builder-space-1': { light: '#111111' }, 'builder-accent': { light: '#222222' } },
+  };
+  assert.deepEqual(
+    diffDocs('shared', 'default', before, { schemaVersion: 1, values: {} }).map((row) => row.name),
+    ['builder-accent', 'builder-space-1'],
+  );
+});

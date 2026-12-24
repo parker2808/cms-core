@@ -96,8 +96,8 @@ function carried(prev: PreviousItem): SnapshotItem {
   };
 }
 
-// A missing draft (undefined or null) is `null` with nothing invalid. A stored JSON null is never
-// a removal: it is unreadable, so it is held (see buildSnapshot step d).
+// A missing or null stored doc is held: invalid ['(document)'], so a stored JSON null is never a
+// removal (see buildSnapshot step d). An empty document (no values) is `null` with nothing invalid.
 export function toPublishDoc(raw: unknown): {
   doc: TokenSetDoc | null;
   orphans: string[];
