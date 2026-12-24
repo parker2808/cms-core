@@ -2,10 +2,11 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 
 import { actorFromSessionUser, MembersTable, OwnerOnlyPanel } from '../../../../src/client/members-table.ts';
+import { PermissionMatrixSection, toMatrixView } from '../../../../src/client/permission-matrix.ts';
 import { readStudioAuthEnv, sessionCookieName } from '../../../../src/server/auth/auth-env.ts';
 import { getStudioSession } from '../../../../src/server/auth/index.ts';
 import { listMembers } from '../../../../src/server/auth/member-queries.ts';
-import { can } from '../../../../src/server/auth/policy.ts';
+import { buildPermissionMatrix, can } from '../../../../src/server/auth/policy.ts';
 import { getSharedStudioDb } from '../../../../src/server/db/studio-db-singleton.ts';
 import { MemberStatusAction } from './member-status-action.tsx';
 
@@ -28,13 +29,17 @@ export default async function MembersPage() {
   }
   const db = getSharedStudioDb(readStudioAuthEnv().databaseUrl);
   const page = await listMembers({ db, actor });
+  const matrix = toMatrixView(buildPermissionMatrix());
   return (
-    <MembersTable
-      page={page}
-      actorMemberId={actor.memberId}
-      renderActions={(member, isYou) => (
-        <MemberStatusAction memberId={member.id} login={member.login} status={member.status} isYou={isYou} />
-      )}
-    />
+    <>
+      <MembersTable
+        page={page}
+        actorMemberId={actor.memberId}
+        renderActions={(member, isYou) => (
+          <MemberStatusAction memberId={member.id} login={member.login} status={member.status} isYou={isYou} />
+        )}
+      />
+      <PermissionMatrixSection rows={matrix} />
+    </>
   );
 }
