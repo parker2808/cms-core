@@ -545,8 +545,14 @@ t2Row('T2 duplicate-key create race: the second create waits on the release head
 });
 
 // S5 P6 head-first rows (design R6c and R7). An outside transaction holds the release head row, as a publish
-// does. The service must wait on that row before any project lock: while it waits, a NOWAIT lock on the project succeeds.
-function holdReleaseHead(prisma: IntegrationPrismaClient): HeldRowLock {
+// does, and writes a marker into it before it waits. The head is shared by every row of this file, so each
+// head-holding row resets it to NULL in finally. Neither row needs a Release row: addChannel and changePolicy
+// copy the head's releaseId and never call exists (only move does).
+const HEAD_MARKER = 'rel-head-marker';
+
+// Holds the release head row in its own transaction and writes `marker` into it before reporting locked.
+// The marker is committed when the holder finishes, so a service that reads the head after its wait sees it.
+function holdReleaseHead(prisma: IntegrationPrismaClient, marker: string): HeldRowLock {
   let markLocked!: () => void;
   const locked = new Promise<void>((resolve) => {
     markLocked = resolve;
@@ -558,10 +564,20 @@ function holdReleaseHead(prisma: IntegrationPrismaClient): HeldRowLock {
   const done = prisma.$transaction(async (tx) => {
     await tx.$executeRaw`INSERT INTO \`ReleaseHead\` (\`id\`, \`seq\`) VALUES ('head', 0) ON DUPLICATE KEY UPDATE \`id\` = \`id\``;
     await tx.$queryRaw`SELECT \`id\` FROM \`ReleaseHead\` WHERE \`id\` = 'head' FOR UPDATE`;
+    await tx.$executeRaw`UPDATE \`ReleaseHead\` SET \`releaseId\` = ${marker}, \`seq\` = 1 WHERE \`id\` = 'head'`;
     markLocked();
     await mayFinish;
   }, TX_OPTIONS);
   return { locked, release, done };
+}
+
+// The head row must be committed before another connection can lock it with NOWAIT (an uncommitted insert is invisible).
+async function ensureReleaseHeadRow(prisma: IntegrationPrismaClient): Promise<void> {
+  await prisma.$executeRaw`INSERT INTO \`ReleaseHead\` (\`id\`, \`seq\`) VALUES ('head', 0) ON DUPLICATE KEY UPDATE \`id\` = \`id\``;
+}
+
+async function resetReleaseHead(prisma: IntegrationPrismaClient): Promise<void> {
+  await prisma.$executeRaw`UPDATE \`ReleaseHead\` SET \`releaseId\` = NULL, \`seq\` = 0 WHERE \`id\` = 'head'`;
 }
 
 // Takes the project row lock with NOWAIT on its own connection. It errors while any transaction holds the row.
@@ -571,30 +587,73 @@ async function assertProjectLockIsFree(prisma: IntegrationPrismaClient, projectI
   }, TX_OPTIONS);
 }
 
-async function headReleaseId(prisma: IntegrationPrismaClient): Promise<string | null> {
-  const rows = await prisma.$queryRaw<{ releaseId: string | null }[]>`
-    SELECT \`releaseId\` FROM \`ReleaseHead\` WHERE \`id\` = 'head'`;
-  return rows[0]?.releaseId ?? null;
+// The release head is held by another transaction: a NOWAIT lock on it must fail. The check accepts TiDB's
+// NOWAIT error (driver code 3572, or the NOWAIT text). Not run locally: CI is the first run of this check.
+async function assertReleaseHeadIsHeld(prisma: IntegrationPrismaClient): Promise<void> {
+  await assert.rejects(
+    prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT \`id\` FROM \`ReleaseHead\` WHERE \`id\` = 'head' FOR UPDATE NOWAIT`;
+    }, TX_OPTIONS),
+    (error: unknown) => {
+      const shape = error as { meta?: { driverAdapterError?: { cause?: { originalCode?: unknown } } } };
+      return shape.meta?.driverAdapterError?.cause?.originalCode === '3572' || /NOWAIT/i.test(String(error));
+    },
+  );
 }
+
+t2Row('T2 S5 P6 add channel still waits on the project row lock: a project holder blocks it after the head is taken', async ({ db, prisma, newKey }) => {
+  const key = newKey();
+  const projectId = await seedProject(prisma, key, [{ name: 'production', policy: 'latest', releaseId: 'rel-a' }]);
+  await ensureReleaseHeadRow(prisma);
+  const holder = holdProjectRowLock(prisma, projectId);
+  try {
+    await holder.locked;
+    const add = settle(addChannel(t2Ctx(db), key, { name: 'lane-one', policy: 'latest' }));
+    try {
+      assert.equal(await untilBlocked(prisma, add), 'blocked', 'the add must wait on the project row lock');
+      // Head first, then the project: the waiting add already holds the release head.
+      await assertReleaseHeadIsHeld(prisma);
+    } finally {
+      holder.release();
+    }
+    await holder.done;
+    assert.equal((await add).ok, true, 'the add must succeed once the project lock is released');
+    assert.equal(await prisma.channel.count({ where: { projectId } }), 2);
+  } finally {
+    holder.release();
+    await holder.done.catch(() => undefined);
+  }
+});
 
 t2Row('T2 S5 P6 add channel waits on the release head before it takes the project lock (R6c)', async ({ db, prisma, newKey }) => {
   const key = newKey();
   const projectId = await seedProject(prisma, key, [{ name: 'production', policy: 'latest', releaseId: 'rel-a' }]);
-  const head = holdReleaseHead(prisma);
-  await head.locked;
-  const add = settle(addChannel(t2Ctx(db), key, { name: 'lane-one', policy: 'latest' }));
+  const head = holdReleaseHead(prisma, HEAD_MARKER);
   try {
-    assert.equal(await untilBlocked(prisma, add), 'blocked', 'the add must wait on the release head row');
-    await assertProjectLockIsFree(prisma, projectId);
+    await head.locked;
+    const add = settle(addChannel(t2Ctx(db), key, { name: 'lane-one', policy: 'latest' }));
+    try {
+      assert.equal(await untilBlocked(prisma, add), 'blocked', 'the add must wait on the release head row');
+      await assertProjectLockIsFree(prisma, projectId);
+    } finally {
+      head.release();
+    }
+    await head.done;
+    assert.equal((await add).ok, true, 'the add must succeed once the head is released');
+    // Read after the wait: the new channel carries the marker the holder committed (planProjectCreate copies the head).
+    assert.deepEqual(await channelState(prisma, projectId, 'lane-one'), { releaseId: HEAD_MARKER, revision: 1 });
+    assert.deepEqual(
+      await prisma.channelMove.findMany({
+        where: { projectKey: key, channelName: 'lane-one' },
+        select: { fromRelease: true, toRelease: true, reason: true },
+      }),
+      [{ fromRelease: null, toRelease: HEAD_MARKER, reason: 'create' }],
+    );
   } finally {
     head.release();
+    await head.done.catch(() => undefined);
+    await resetReleaseHead(prisma);
   }
-  await head.done;
-  assert.equal((await add).ok, true, 'the add must succeed once the head is released');
-  assert.deepEqual(await channelState(prisma, projectId, 'lane-one'), {
-    releaseId: await headReleaseId(prisma),
-    revision: 1,
-  });
 });
 
 t2Row('T2 S5 P6 change policy to latest waits on the release head before it takes the project lock (R7)', async ({ db, prisma, newKey }) => {
@@ -603,24 +662,35 @@ t2Row('T2 S5 P6 change policy to latest waits on the release head before it take
     { name: 'production', policy: 'latest', releaseId: 'rel-a' },
     { name: 'staging', policy: 'pinned', releaseId: 'rel-a' },
   ]);
-  const head = holdReleaseHead(prisma);
-  await head.locked;
-  const change = settle(changePolicy(t2Ctx(db), key, 'staging', { policy: 'latest', expectedRevision: 1 }));
+  const head = holdReleaseHead(prisma, HEAD_MARKER);
   try {
-    assert.equal(await untilBlocked(prisma, change), 'blocked', 'the policy change must wait on the release head row');
-    await assertProjectLockIsFree(prisma, projectId);
+    await head.locked;
+    const change = settle(changePolicy(t2Ctx(db), key, 'staging', { policy: 'latest', expectedRevision: 1 }));
+    try {
+      assert.equal(await untilBlocked(prisma, change), 'blocked', 'the policy change must wait on the release head row');
+      await assertProjectLockIsFree(prisma, projectId);
+    } finally {
+      head.release();
+    }
+    await head.done;
+    assert.equal((await change).ok, true, 'the policy change must succeed once the head is released');
+    // planPolicyChange: pinned to latest moves to the newest release, which is the marker read after the wait (revision 1 -> 2).
+    assert.deepEqual(await channelState(prisma, projectId, 'staging'), { releaseId: HEAD_MARKER, revision: 2 });
+    assert.deepEqual(
+      await prisma.channelMove.findMany({
+        where: { projectKey: key, channelName: 'staging', reason: 'policy' },
+        select: { fromRelease: true, toRelease: true },
+      }),
+      [{ fromRelease: 'rel-a', toRelease: HEAD_MARKER }],
+    );
   } finally {
     head.release();
+    await head.done.catch(() => undefined);
+    await resetReleaseHead(prisma);
   }
-  await head.done;
-  assert.equal((await change).ok, true, 'the policy change must succeed once the head is released');
-  assert.deepEqual(await channelState(prisma, projectId, 'staging'), {
-    releaseId: await headReleaseId(prisma),
-    revision: 2,
-  });
 });
 
-t2Row('T2 audit failure leaves no row: a failed create writes no project, channel or history; a failed add writes no channel',async ({ db, prisma, newKey }) => {
+t2Row('T2 audit failure leaves no row: a failed create writes no project, channel or history; a failed add writes no channel', async ({ db, prisma, newKey }) => {
   const createKey = newKey();
   await assert.rejects(
     createProject(t2Ctx(withHooks(db, { failAudit: true })), { key: createKey, name: 'No audit' }),
