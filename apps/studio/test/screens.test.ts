@@ -40,6 +40,7 @@ import { PERMISSION_LABELS, PermissionMatrixSection, toMatrixView } from '../src
 import { deviceLabel, SessionsTable } from '../src/client/sessions-table.ts';
 import { isCurrentNavPath, signOutFormFields, startSignOut, StudioNav, StudioShell } from '../src/client/studio-shell.ts';
 import { TokensEditor } from '../src/client/tokens-editor.ts';
+import { controlLock, leaveFlagAfter, linkClickDecision, unloadDecision } from '../src/client/tokens-editor-model.ts';
 import {
   applySaveReply,
   buildSaveBody,
@@ -2387,11 +2388,77 @@ test('P16a P2: busy is retryable, stale and archived stop Save, and an unclear f
 });
 
 // P2 (2): unsaved edits are guarded on unload and on in-app links; the sign-in link opens in a new tab.
-test('P16a P2: unsaved edits are guarded on unload and in-app links, and sign-in opens in a new tab', () => {
+// P16a re-review (P2): the leave guard is decided by pure functions, tested by behaviour (not by source text).
+const PAGE = 'http://studio.test/tokens?scope=lil-p&group=color';
+const DIRTY_ON_PAGE = { dirty: true, leaving: false, pageHref: PAGE };
+const PLAIN_LINK = {
+  button: 0,
+  metaKey: false,
+  ctrlKey: false,
+  shiftKey: false,
+  altKey: false,
+  defaultPrevented: false,
+  target: '',
+  href: 'http://studio.test/tokens?scope=shared&group=color',
+};
+
+test('P16a P2 guard: a plain primary click to another scope asks; a hash or same-query click on this page does not', () => {
+  assert.equal(linkClickDecision(PLAIN_LINK, DIRTY_ON_PAGE), 'prompt');
+  assert.equal(linkClickDecision({ ...PLAIN_LINK, href: `${PAGE}#row-2` }, DIRTY_ON_PAGE), 'ignore');
+  assert.equal(linkClickDecision({ ...PLAIN_LINK, href: PAGE }, DIRTY_ON_PAGE), 'ignore');
+});
+
+test('P16a P2 guard: Cmd, Ctrl, Shift and Alt clicks never ask and never set the leave flag', () => {
+  for (const modifier of ['metaKey', 'ctrlKey', 'shiftKey', 'altKey'] as const) {
+    const click = { ...PLAIN_LINK, [modifier]: true };
+    assert.equal(linkClickDecision(click, DIRTY_ON_PAGE), 'ignore', modifier);
+  }
+});
+
+test('P16a P2 guard: a middle or other non-primary click, a new-tab link and an already-prevented click never ask', () => {
+  assert.equal(linkClickDecision({ ...PLAIN_LINK, button: 1 }, DIRTY_ON_PAGE), 'ignore', 'middle button');
+  assert.equal(linkClickDecision({ ...PLAIN_LINK, button: 2 }, DIRTY_ON_PAGE), 'ignore', 'secondary button');
+  assert.equal(linkClickDecision({ ...PLAIN_LINK, target: '_blank' }, DIRTY_ON_PAGE), 'ignore', 'new tab');
+  assert.equal(linkClickDecision({ ...PLAIN_LINK, defaultPrevented: true }, DIRTY_ON_PAGE), 'ignore', 'prevented');
+  assert.equal(linkClickDecision({ ...PLAIN_LINK, target: '_self' }, DIRTY_ON_PAGE), 'prompt', '_self is this tab');
+});
+
+test('P16a P2 guard: a clean editor never asks, and an external link asks when there are unsaved edits', () => {
+  assert.equal(linkClickDecision(PLAIN_LINK, { ...DIRTY_ON_PAGE, dirty: false }), 'ignore');
+  assert.equal(linkClickDecision({ ...PLAIN_LINK, href: 'http://other.test/' }, DIRTY_ON_PAGE), 'prompt');
+});
+
+test('P16a P2 guard: after a confirmed leave the prompt and the block stop, and a field edit restores both', () => {
+  // 1. The user clicks another scope with edits and confirms: the leave flag is set.
+  assert.equal(linkClickDecision(PLAIN_LINK, DIRTY_ON_PAGE), 'prompt');
+  let leaving = leaveFlagAfter('leave-confirmed');
+  assert.equal(leaving, true);
+  // 2. While the page goes away, no second prompt and no unload block.
+  assert.equal(linkClickDecision(PLAIN_LINK, { ...DIRTY_ON_PAGE, leaving }), 'ignore');
+  assert.equal(unloadDecision({ dirty: true, leaving }), 'allow');
+  // 3. A field edit (the user stayed) clears the flag: the next leave asks and blocks again.
+  leaving = leaveFlagAfter('field-edited');
+  assert.equal(leaving, false);
+  assert.equal(linkClickDecision(PLAIN_LINK, { ...DIRTY_ON_PAGE, leaving }), 'prompt');
+  assert.equal(unloadDecision({ dirty: true, leaving }), 'block');
+});
+
+test('P16a P2 guard: a reload is blocked only while there are unsaved edits and no confirmed leave', () => {
+  assert.equal(unloadDecision({ dirty: true, leaving: false }), 'block');
+  assert.equal(unloadDecision({ dirty: false, leaving: false }), 'allow');
+});
+
+test('P16a P3: while saving, text inputs are read-only (focus and Enter stay put) and selects are disabled', () => {
+  assert.deepEqual(controlLock(true, 'number'), { readOnly: true, disabled: false });
+  assert.deepEqual(controlLock(true, 'text'), { readOnly: true, disabled: false });
+  assert.deepEqual(controlLock(true, 'unit'), { readOnly: false, disabled: true });
+  assert.deepEqual(controlLock(true, 'font'), { readOnly: false, disabled: true });
+  assert.deepEqual(controlLock(false, 'unit'), { readOnly: false, disabled: false });
+  assert.deepEqual(controlLock(false, 'number'), { readOnly: false, disabled: false });
+});
+
+test('P16a P2: the sign-in link opens in a new tab so the page with its edits stays open', () => {
   const source = readFileSync(new URL('../src/client/tokens-editor.ts', import.meta.url), 'utf8');
-  assert.match(source, /window\.addEventListener\('beforeunload', onBeforeUnload\)/);
-  assert.match(source, /document\.addEventListener\('click', onClick, true\)/);
-  assert.match(source, /window\.confirm\(LEAVE_COPY\)/);
   assert.match(source, /target: '_blank', rel: 'noopener'/);
 });
 

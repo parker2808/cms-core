@@ -324,6 +324,61 @@ export function applySaveReply(prev: EditorMemory, sent: string, reply: SaveRepl
   return { ...prev, stale: prev.stale || reply.stale, status: '', problem: reply.message, signIn: reply.signIn };
 }
 
+/** The click fields the leave guard reads. Copied from a MouseEvent and an anchor so the decision is testable. */
+export type LinkClick = {
+  button: number;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+  defaultPrevented: boolean;
+  /** The anchor's target attribute, or '' when none. */
+  target: string;
+  /** The anchor's resolved href. */
+  href: string;
+};
+
+export type LeaveState = { dirty: boolean; leaving: boolean; pageHref: string };
+
+/**
+ * Whether a click on a link should ask before the page is left. Only a plain primary click that will navigate
+ * this tab is asked about. Modified clicks (Cmd, Ctrl, Shift, Alt), non-primary buttons, new-tab links and clicks
+ * another handler already prevented open elsewhere or do nothing, so they never ask and never set the flag.
+ */
+export function linkClickDecision(click: LinkClick, state: LeaveState): 'ignore' | 'prompt' {
+  if (!state.dirty || state.leaving || click.defaultPrevented) return 'ignore';
+  if (click.button !== 0 || click.metaKey || click.ctrlKey || click.shiftKey || click.altKey) return 'ignore';
+  if (click.target !== '' && click.target !== '_self') return 'ignore';
+  const to = new URL(click.href, state.pageHref);
+  const here = new URL(state.pageHref);
+  // Same page (a hash or the same query): the browser does not leave it, so nothing is lost.
+  if (to.origin === here.origin && to.pathname === here.pathname && to.search === here.search) return 'ignore';
+  return 'prompt';
+}
+
+/** Whether a reload or close should be blocked. Once the user has confirmed leaving, it is not blocked again. */
+export function unloadDecision(state: { dirty: boolean; leaving: boolean }): 'block' | 'allow' {
+  return state.dirty && !state.leaving ? 'block' : 'allow';
+}
+
+/**
+ * The leave flag after an event. Confirming a leave sets it, so the prompt is not repeated while the page goes
+ * away. Any field edit clears it: the user is staying, so the next leave asks again.
+ */
+export function leaveFlagAfter(event: 'leave-confirmed' | 'field-edited'): boolean {
+  return event === 'leave-confirmed' ? true : false;
+}
+
+/**
+ * Lock for one control while a save is pending. Text and number inputs are read-only (not disabled), so they keep
+ * focus and an Enter press in them still submits the form without losing focus. Selects are disabled, since a
+ * read-only select does not exist.
+ */
+export function controlLock(pending: boolean, kind: FieldSpec['kind']): { readOnly: boolean; disabled: boolean } {
+  if (!pending) return { readOnly: false, disabled: false };
+  return kind === 'unit' || kind === 'font' ? { readOnly: false, disabled: true } : { readOnly: true, disabled: false };
+}
+
 export function draftPath(scope: string): string {
   return scope === 'shared' ? DRAFT_PATH_SHARED : `/api/studio/drafts/tokens/${encodeURIComponent(scope)}/default`;
 }

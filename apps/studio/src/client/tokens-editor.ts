@@ -20,15 +20,19 @@ import {
   cellKey,
   type Cells,
   cellsFromTokens,
+  controlLock,
   draftPath,
   type EditorMemory,
   type EditorMode,
   type EditorToken,
   fieldsFor,
   type FieldSpec,
+  leaveFlagAfter,
+  linkClickDecision,
   readSaveReply,
   revisionText,
   serializeCells,
+  unloadDecision,
 } from './tokens-editor-model.ts';
 
 const TARGET_STYLE = { minHeight: '44px', minWidth: '44px' } as const;
@@ -70,13 +74,14 @@ function control(
   fonts: readonly string[],
   describedBy: string | undefined,
   onChange: (text: string) => void,
-  disabled: boolean,
+  pending: boolean,
 ): ReactNode {
+  const lock = controlLock(pending, field.kind);
   const common = {
     'aria-label': `${name} ${mode} ${field.label}`,
     'aria-describedby': describedBy,
     'aria-invalid': describedBy === undefined ? undefined : 'true',
-    disabled,
+    disabled: lock.disabled,
     style: INPUT_STYLE,
   };
   const value = cell[field.id] ?? '';
@@ -105,6 +110,7 @@ function control(
     inputMode: field.kind === 'number' ? 'decimal' : 'text',
     spellCheck: false,
     autoComplete: 'off',
+    readOnly: lock.readOnly,
     value,
     onChange: onSelect,
   });
@@ -141,20 +147,29 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
   // first. Both are off once the user confirms leaving, so the prompt is not repeated.
   useEffect(() => {
     function onBeforeUnload(event: BeforeUnloadEvent): void {
-      if (!dirtyRef.current || leavingRef.current) return;
+      if (unloadDecision({ dirty: dirtyRef.current, leaving: leavingRef.current }) === 'allow') return;
       event.preventDefault();
       event.returnValue = '';
     }
     function onClick(event: MouseEvent): void {
-      if (!dirtyRef.current || leavingRef.current || event.defaultPrevented) return;
       const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
       if (!(link instanceof HTMLAnchorElement)) return;
-      if (link.target !== '' && link.target !== '_self') return;
-      const to = new URL(link.href, window.location.href);
-      const here = new URL(window.location.href);
-      if (to.origin === here.origin && to.pathname === here.pathname && to.search === here.search) return;
+      const decision = linkClickDecision(
+        {
+          button: event.button,
+          metaKey: event.metaKey,
+          ctrlKey: event.ctrlKey,
+          shiftKey: event.shiftKey,
+          altKey: event.altKey,
+          defaultPrevented: event.defaultPrevented,
+          target: link.target,
+          href: link.href,
+        },
+        { dirty: dirtyRef.current, leaving: leavingRef.current, pageHref: window.location.href },
+      );
+      if (decision === 'ignore') return;
       if (window.confirm(LEAVE_COPY)) {
-        leavingRef.current = true;
+        leavingRef.current = leaveFlagAfter('leave-confirmed');
         return;
       }
       event.preventDefault();
@@ -173,6 +188,8 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
   }
 
   function setField(name: string, mode: EditorMode, fieldId: string, text: string): void {
+    // The user is editing, so they are staying: the next leave asks again.
+    leavingRef.current = leaveFlagAfter('field-edited');
     const key = cellKey(name, mode);
     setCells((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [fieldId]: text } }));
     setErrors((prev) => {
