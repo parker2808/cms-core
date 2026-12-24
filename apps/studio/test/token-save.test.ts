@@ -11,12 +11,13 @@ import { noReleases } from '../src/server/projects/project-resource.ts';
 import { StudioHandlerError } from '../src/server/projects/service-error.ts';
 import { saveTokens } from '../src/server/tokens/save-tokens.ts';
 
-// Save service rows (S4 P7). The fake keeps a transaction snapshot, so a throw restores every draft row,
-// and it records each read and write. It has no auditLog delegate: any audit write would throw here.
+// Save service rows (S4 P7). Like TiDB, a plain read (draft.findUnique) sees the transaction-start snapshot,
+// while the locking reads (lockProject, lockDraft) see the live rows. A throw restores our writes, not other
+// writers' commits, and every read and write is recorded. It has no auditLog delegate: any audit write would throw here.
 
 type Row = Record<string, unknown>;
 type Where = Record<string, unknown>;
-type Read = { table: 'project' | 'draft'; op: 'findUnique' | 'lockProject'; where: unknown };
+type Read = { table: 'project' | 'draft'; op: 'findUnique' | 'lockProject' | 'lockDraft'; where: unknown };
 type Write = { op: 'create' | 'updateMany'; where?: Where; data: Row };
 
 type ProjectRow = { id: string; key: string; name: string; status: 'active' | 'archived'; archivedAt: Date | null };
@@ -28,6 +29,9 @@ type FakeOptions = {
   // Makes create fail with a unique violation (a concurrent first save of the same scope).
   createP2002?: boolean;
   drafts?: DraftRow[];
+  // Another writer's commit to one row lands once, before this transaction's first read. The save then
+  // began before that commit: its plain reads still see the old row, and its locking reads see the new one.
+  commitBeforeFirstRead?: { id: string; doc: TokenSetDoc };
 };
 
 const SHARED_DOC: TokenSetDoc = { schemaVersion: 1, values: { 'builder-text': { light: '#101010' } } };
@@ -106,47 +110,77 @@ function fakeStudio(options: FakeOptions = {}) {
   const reads: Read[] = [];
   const writes: Write[] = [];
   let bumped = false;
-  // The row id another writer bumped. Re-applied after our rollback: its write is not ours to roll back.
-  let externalBumpId: string | null = null;
+  // Other writers' commits, in order. Re-applied after our rollback: they are not ours to roll back.
+  const elsewhere: Array<{ id: string; doc?: TokenSetDoc }> = [];
+  let firstReadSeen = false;
 
-  const tx = {
-    lockProject: async (key: string) => {
-      reads.push({ table: 'project', op: 'lockProject', where: { key } });
-      const project = projects.find((row) => keyEq(row.key, key));
-      if (project === undefined) return null;
-      return { project: { ...project }, channels: [] };
-    },
-    draft: {
-      findUnique: async (args: { where: Where; select: Record<string, boolean> }) => {
-        reads.push({ table: 'draft', op: 'findUnique', where: structuredClone(args.where) });
-        const row = drafts.find((draft) => matchDraft(draft, args.where));
+  function applyCommit(commit: { id: string; doc?: TokenSetDoc }): void {
+    const target = drafts.find((draft) => draft.id === commit.id);
+    if (target === undefined) return;
+    target.revision += 1;
+    if (commit.doc !== undefined) target.doc = structuredClone(commit.doc);
+  }
+
+  function commitElsewhere(commit: { id: string; doc?: TokenSetDoc }): void {
+    applyCommit(commit);
+    elsewhere.push(commit);
+  }
+
+  // The configured commit lands before our first read of this transaction, once.
+  function beforeFirstRead(): void {
+    if (firstReadSeen) return;
+    firstReadSeen = true;
+    if (options.commitBeforeFirstRead) commitElsewhere(options.commitBeforeFirstRead);
+  }
+
+  // `start` is the transaction-start snapshot: plain reads see it. Locking reads and writes see the live rows.
+  function makeTx(start: DraftRow[]): StudioTx {
+    return {
+      lockProject: async (key: string) => {
+        reads.push({ table: 'project', op: 'lockProject', where: { key } });
+        beforeFirstRead();
+        const project = projects.find((row) => keyEq(row.key, key));
+        if (project === undefined) return null;
+        return { project: { ...project }, channels: [] };
+      },
+      lockDraft: async (key: { kind: string; scope: string; key: string }) => {
+        reads.push({ table: 'draft', op: 'lockDraft', where: { kind_scope_key: structuredClone(key) } });
+        beforeFirstRead();
+        const row = drafts.find((draft) => matchDraft(draft, { kind_scope_key: key }));
         if (row === undefined) return null;
         return { id: row.id, doc: structuredClone(row.doc), revision: row.revision };
       },
-      create: async (args: { data: Row }) => {
-        writes.push({ op: 'create', data: structuredClone(args.data) });
-        if (options.createP2002) throw Object.assign(new Error('unique violation'), { code: 'P2002' });
-        const data = args.data as Omit<DraftRow, 'id'>;
-        drafts.push({ id: `d-${drafts.length + 1}`, ...data, doc: structuredClone(data.doc) });
-        return { id: `d-${drafts.length}` };
+      draft: {
+        findUnique: async (args: { where: Where; select: Record<string, boolean> }) => {
+          reads.push({ table: 'draft', op: 'findUnique', where: structuredClone(args.where) });
+          beforeFirstRead();
+          const row = start.find((draft) => matchDraft(draft, args.where));
+          if (row === undefined) return null;
+          return { id: row.id, doc: structuredClone(row.doc), revision: row.revision };
+        },
+        create: async (args: { data: Row }) => {
+          writes.push({ op: 'create', data: structuredClone(args.data) });
+          if (options.createP2002) throw Object.assign(new Error('unique violation'), { code: 'P2002' });
+          const data = args.data as Omit<DraftRow, 'id'>;
+          drafts.push({ id: `d-${drafts.length + 1}`, ...data, doc: structuredClone(data.doc) });
+          return { id: `d-${drafts.length}` };
+        },
+        updateMany: async (args: { where: Where; data: Row }) => {
+          writes.push({ op: 'updateMany', where: structuredClone(args.where), data: structuredClone(args.data) });
+          if (options.bumpBeforeUpdate && !bumped) {
+            bumped = true;
+            commitElsewhere({ id: String(args.where.id) });
+          }
+          const matched = drafts.filter((draft) => matchDraft(draft, args.where));
+          for (const row of matched) {
+            const data = args.data as Partial<DraftRow>;
+            Object.assign(row, { ...data, doc: structuredClone(data.doc ?? row.doc) });
+          }
+          return { count: matched.length };
+        },
       },
-      updateMany: async (args: { where: Where; data: Row }) => {
-        writes.push({ op: 'updateMany', where: structuredClone(args.where), data: structuredClone(args.data) });
-        if (options.bumpBeforeUpdate && !bumped) {
-          bumped = true;
-          externalBumpId = String(args.where.id);
-          const target = drafts.find((draft) => draft.id === externalBumpId);
-          if (target) target.revision += 1;
-        }
-        const matched = drafts.filter((draft) => matchDraft(draft, args.where));
-        for (const row of matched) {
-          const data = args.data as Partial<DraftRow>;
-          Object.assign(row, { ...data, doc: structuredClone(data.doc ?? row.doc) });
-        }
-        return { count: matched.length };
-      },
-    },
-  } as unknown as StudioTx;
+    } as unknown as StudioTx;
+  }
 
   const db = {
     project: {
@@ -158,15 +192,12 @@ function fakeStudio(options: FakeOptions = {}) {
       },
     },
     $transaction: async <R>(fn: (t: StudioTx) => Promise<R>) => {
-      const snapshot = copyDrafts(drafts);
+      const start = copyDrafts(drafts);
       try {
-        return await fn(tx);
+        return await fn(makeTx(start));
       } catch (error) {
-        drafts = snapshot;
-        if (externalBumpId !== null) {
-          const target = drafts.find((draft) => draft.id === externalBumpId);
-          if (target) target.revision += 1;
-        }
+        drafts = copyDrafts(start);
+        for (const commit of elsewhere) applyCommit(commit);
         throw error;
       }
     },
@@ -456,4 +487,84 @@ test('an owner save is allowed on an active project and bumps its revision by on
   });
 
   assert.deepEqual(result, { scope: 'beta', revision: 4, changed: true });
+});
+
+// S4 P7 fix. The stored row is at revision 4 (ALPHA_DOC) when this save's first read happens. A save that
+// began before that commit sends the old document at the old revision. A plain read sees the snapshot
+// (revision 3, BETA_DOC, equal to the sent document) and would return "no change"; the locking read sees 4.
+test('a save that began before the lock holder committed: the old document at the old revision is 409 stale', async () => {
+  const studio = fakeStudio({
+    drafts: [{ ...BETA_SEED, doc: BETA_DOC, revision: 3 }],
+    commitBeforeFirstRead: { id: 'd-beta', doc: ALPHA_DOC },
+  });
+  const error = await errorOf(
+    saveTokens(ctxFor(member, studio), { scope: 'project', key: 'beta' }, { expectedRevision: 3, doc: BETA_DOC }),
+  );
+
+  assert.equal(error.code, 'CONFLICT');
+  assert.equal(error.reason, 'stale', 'not a no-change return');
+  assert.equal(studio.writes.length, 0);
+  const stored = studio.draftRows().find((row) => row.scope === 'beta');
+  assert.equal(stored?.revision, 4, 'the other writer’s revision stands');
+  assert.deepEqual(stored?.doc, ALPHA_DOC, 'the stale save wrote no content');
+});
+
+test('a shared save that began before another commit: the old document at the old revision is 409 stale', async () => {
+  const studio = fakeStudio({ commitBeforeFirstRead: { id: 'd-shared', doc: BETA_DOC } });
+  const error = await errorOf(
+    saveTokens(ctxFor(owner, studio), { scope: 'shared' }, { expectedRevision: 4, doc: SHARED_DOC }),
+  );
+
+  assert.equal(error.code, 'CONFLICT');
+  assert.equal(error.reason, 'stale', 'not a no-change return');
+  assert.equal(studio.writes.length, 0);
+  const stored = studio.draftRows().find((row) => row.scope === 'shared');
+  assert.equal(stored?.revision, 5);
+  assert.deepEqual(stored?.doc, BETA_DOC);
+});
+
+test('a save at the current revision after another commit still writes, pinned to that revision', async () => {
+  const studio = fakeStudio({
+    drafts: [{ ...BETA_SEED, doc: BETA_DOC, revision: 3 }],
+    commitBeforeFirstRead: { id: 'd-beta', doc: ALPHA_DOC },
+  });
+  const result = await saveTokens(ctxFor(member, studio), { scope: 'project', key: 'beta' }, {
+    expectedRevision: 4,
+    doc: BETA_DOC,
+  });
+
+  assert.deepEqual(result, { scope: 'beta', revision: 5, changed: true });
+  assert.deepEqual(studio.writes[0]?.where, { id: 'd-beta', revision: 4 });
+  assert.deepEqual(studio.draftRows().find((row) => row.scope === 'beta')?.doc, BETA_DOC);
+});
+
+test('an unchanged document at the current revision is a no-change return at that revision, with no write', async () => {
+  const studio = fakeStudio({
+    drafts: [{ ...BETA_SEED, doc: BETA_DOC, revision: 3 }],
+    commitBeforeFirstRead: { id: 'd-beta', doc: ALPHA_DOC },
+  });
+  const result = await saveTokens(ctxFor(member, studio), { scope: 'project', key: 'beta' }, {
+    expectedRevision: 4,
+    doc: ALPHA_DOC,
+  });
+
+  assert.deepEqual(result, { scope: 'beta', revision: 4, changed: false });
+  assert.equal(studio.writes.length, 0);
+});
+
+test('lock order: the project row, then the draft row, both as current reads; shared locks only the draft row', async () => {
+  const project = fakeStudio();
+  await saveTokens(ctxFor(owner, project), { scope: 'project', key: 'beta' }, { expectedRevision: 3, doc: ALPHA_DOC });
+  assert.deepEqual(
+    project.reads.map((read) => [read.table, read.op]),
+    [
+      ['project', 'findUnique'],
+      ['project', 'lockProject'],
+      ['draft', 'lockDraft'],
+    ],
+  );
+
+  const shared = fakeStudio();
+  await saveTokens(ctxFor(owner, shared), { scope: 'shared' }, { expectedRevision: 4, doc: SHARED_DOC });
+  assert.deepEqual(shared.reads.map((read) => [read.table, read.op]), [['draft', 'lockDraft']]);
 });

@@ -14,8 +14,9 @@ import { SHARED_SCOPE, TOKEN_DRAFT_KEY, TOKEN_DRAFT_KIND } from './read-tokens.t
 // that typed doc and replaces the whole stored document, so orphans and invalid stored names are dropped.
 //
 // Order: permission per scope (after resolving only the project id), then one transaction. For a
-// project the project row is locked first; archived is refused; the read revision is compared with
-// expectedRevision before any "no change" return; the write is a compare-and-swap on {id, revision}.
+// project the project row is locked first; archived is refused; the draft row is locked and read
+// (a current read, not a snapshot read); the read revision is compared with expectedRevision before
+// any "no change" return; the write is a compare-and-swap on {id, revision}.
 // Plain saves are not audited (design D7); only draft.import is (S4 P10/P11).
 
 const TX_OPTIONS = { maxWait: 5000, timeout: 10000 } as const;
@@ -75,7 +76,7 @@ async function authorize(ctx: ServiceCtx, target: TokenSaveTarget): Promise<void
  * Saves the whole token document for the shared layer or one project (S4 P7). One transaction:
  * - project scope: lock the project row (unknown key = NOT_FOUND, archived = 409 project_archived),
  *   and use the stored key as the draft scope, not the caller's casing;
- * - read the draft row (none = revision 0 and an empty document);
+ * - lock the draft row with a current read, FOR UPDATE (none = revision 0 and an empty document);
  * - a read revision different from expectedRevision is 409 stale, even when the content is unchanged;
  * - an unchanged stored document writes nothing;
  * - otherwise create (revision 1; a unique violation is 409 stale) or a compare-and-swap update on
@@ -104,11 +105,9 @@ export async function saveTokens(
       scope = locked.project.key;
     }
 
-    const where = { kind_scope_key: { kind: TOKEN_DRAFT_KIND, scope, key: TOKEN_DRAFT_KEY } };
-    const row: StoredRow | null = await tx.draft.findUnique({
-      where,
-      select: { id: true, doc: true, revision: true },
-    });
+    // A current read, not tx.draft.findUnique: on TiDB a plain read sees the transaction-start snapshot,
+    // so a save that began before the lock holder committed would compare against the old revision.
+    const row: StoredRow | null = await tx.lockDraft({ kind: TOKEN_DRAFT_KIND, scope, key: TOKEN_DRAFT_KEY });
     const readRevision = row?.revision ?? 0;
     if (readRevision !== input.expectedRevision) {
       throw stale();
@@ -141,6 +140,9 @@ export async function saveTokens(
       return { scope, revision: 1, changed: true };
     }
 
+    // Prisma 7 runs this as a SELECT of ids on {id, revision} and then UPDATE ... WHERE id IN (ids): the
+    // UPDATE has no revision predicate. The guard is the draft row lock held since lockDraft above, which
+    // every writer of this row takes first (save and import apply). The count check is a backstop only.
     const updated = await tx.draft.updateMany({
       where: { id: row.id, revision: row.revision },
       data: {

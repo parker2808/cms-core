@@ -1,4 +1,5 @@
 import type { PrismaClient } from '../../generated/prisma/client.ts';
+import type { DraftLockKey, LockedDraft } from './draft-lock.ts';
 import type { MovedLatestChannel } from './move-latest-rows.ts';
 import type { ProjectLock } from './project-lock.ts';
 
@@ -73,6 +74,8 @@ export type StudioTx = {
   lockOwnerRows: (options?: OwnerLockReadOptions) => Promise<LockedOwnerRow[]>;
   /** Project row, then its channel rows, both FOR UPDATE (S3 P2b). Transaction-bound only: not on StudioDb. */
   lockProject: (key: string) => Promise<ProjectLock | null>;
+  /** Draft row FOR UPDATE, a current read for the token save and import revision check (S4 P7, P11). Transaction-bound only. */
+  lockDraft: (key: DraftLockKey) => Promise<LockedDraft | null>;
   /** Points every active latest channel not on releaseId at it (S3 P16b). Transaction-bound only: not on StudioDb. */
   moveLatestChannels: (releaseId: string) => Promise<MovedLatestChannel[]>;
   /** Sole supported member delete path (P2-R16). */
