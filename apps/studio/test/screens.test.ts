@@ -30,7 +30,7 @@ import {
 } from '../src/client/members-table.ts';
 import { PERMISSION_LABELS, PermissionMatrixSection, toMatrixView } from '../src/client/permission-matrix.ts';
 import { deviceLabel, SessionsTable } from '../src/client/sessions-table.ts';
-import { signOutFormFields, startSignOut, StudioShell } from '../src/client/studio-shell.ts';
+import { isCurrentNavPath, signOutFormFields, startSignOut, StudioNav, StudioShell } from '../src/client/studio-shell.ts';
 import { NoAssignmentPanel, TokensScreen, type TokensScreenView } from '../src/client/tokens-table.ts';
 import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
 import type { MemberRow } from '../src/server/auth/member-queries.ts';
@@ -1262,6 +1262,65 @@ test('tokens loading.tsx and error.tsx use the theme tokens copy and wire Next r
 test('StudioShell nav links to My sessions with a 44 px target', () => {
   const html = renderToStaticMarkup(createElement(StudioShell, { login: 'octo-login' }));
   assert.match(html, /<a href="\/settings\/members\/sessions"[^>]*min-height:44px[^>]*>My sessions<\/a>/);
+});
+
+test('S4 P15: StudioShell nav lists Studio home, Theme tokens and My sessions, each a 44 px link', () => {
+  const html = renderToStaticMarkup(createElement(StudioShell, { login: 'octo-login' }));
+  assert.match(html, /<a href="\/"[^>]*min-height:44px[^>]*>Studio home<\/a>/);
+  assert.match(html, /<a href="\/tokens"[^>]*min-height:44px[^>]*>Theme tokens<\/a>/);
+  assert.match(html, /<a href="\/settings\/members\/sessions"[^>]*min-height:44px[^>]*>My sessions<\/a>/);
+});
+
+test('S4 P15: StudioNav marks only the current item with aria-current and bold underline, not colour alone', () => {
+  const html = renderToStaticMarkup(createElement(StudioNav, { pathname: '/tokens' }));
+  assert.match(html, /<a href="\/tokens"[^>]*aria-current="page"[^>]*font-weight:700[^>]*text-decoration:underline/);
+  assert.equal(html.match(/aria-current=/g)?.length, 1);
+  assert.doesNotMatch(html, /<a href="\/"[^>]*aria-current/);
+  assert.doesNotMatch(html, /<a href="\/settings\/members\/sessions"[^>]*aria-current/);
+  assert.doesNotMatch(html, /<a href="\/"[^>]*text-decoration/);
+});
+
+test('S4 P15: isCurrentNavPath matches the exact path or a child path, "/" only the home page, null nothing', () => {
+  assert.equal(isCurrentNavPath('/', '/'), true);
+  assert.equal(isCurrentNavPath('/', '/tokens'), false);
+  assert.equal(isCurrentNavPath('/tokens', '/'), false);
+  assert.equal(isCurrentNavPath('/tokens', '/tokens'), true);
+  assert.equal(isCurrentNavPath('/tokens/x', '/tokens'), true);
+  assert.equal(isCurrentNavPath('/tokensx', '/tokens'), false);
+  assert.equal(isCurrentNavPath('/settings/members/sessions', '/settings/members/sessions'), true);
+  assert.equal(isCurrentNavPath(null, '/tokens'), false);
+  assert.equal(isCurrentNavPath(null, '/'), false);
+});
+
+test('S4 P15: StudioShell marks no item without a pathname, and marks the one it is given', () => {
+  const without = renderToStaticMarkup(createElement(StudioShell, { login: 'octo-login' }));
+  assert.ok(!without.includes('aria-current'));
+  const withPath = renderToStaticMarkup(createElement(StudioShell, { login: 'octo-login', pathname: '/tokens' }));
+  assert.equal(withPath.match(/aria-current="page"/g)?.length, 1);
+  assert.match(withPath, /<a href="\/tokens"[^>]*aria-current="page"/);
+});
+
+test('S4 P15: StudioNav wraps on a narrow screen and keeps every item at a 44 px target', () => {
+  const html = renderToStaticMarkup(createElement(StudioNav, { pathname: '/' }));
+  assert.match(html, /<nav aria-label="Studio" style="[^"]*flex-wrap:wrap/);
+  assert.equal(html.match(/min-height:44px/g)?.length, 3);
+});
+
+test('S4 P15: studio-shell.ts imports no next/* module; the route wrapper reads the path and the layout renders it', () => {
+  const shell = readFileSync(new URL('../src/client/studio-shell.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(shell, /from 'next\//, 'the tested client module imports no next/* module');
+  assert.doesNotMatch(shell, /from '\.\.\/server\//);
+
+  const wrapper = readFileSync(new URL('../app/(studio)/route-studio-shell.tsx', import.meta.url), 'utf8');
+  assert.match(wrapper, /^'use client';/);
+  assert.match(wrapper, /import \{ usePathname \} from 'next\/navigation';/);
+  assert.match(wrapper, /const pathname = usePathname\(\);/);
+  assert.match(wrapper, /<StudioShell login=\{login\} pathname=\{pathname\}>/);
+
+  const layout = readFileSync(new URL('../app/(studio)/layout.tsx', import.meta.url), 'utf8');
+  assert.match(layout, /import \{ RouteStudioShell \} from '\.\/route-studio-shell\.tsx';/);
+  assert.match(layout, /<RouteStudioShell login=\{session\.user\.login \?\? null\}>/);
+  assert.doesNotMatch(layout, /<StudioShell\b/);
 });
 
 // S4 P13a: theme tokens read screen. The view is built from the real readTokens and listProjects, over a

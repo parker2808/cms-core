@@ -21,7 +21,8 @@ import { buildTokensScreenView, decideTokensRequest, parseTokenGroup } from '../
  * panel and the 404s before any token row is read. readTokens checks visibility again (can() before any
  * token row). Any scope the actor may not see, an unknown key, and any malformed or repeated scope, calls
  * notFound. Because tokens/loading.tsx streams this page, the response has already started with HTTP 200,
- * so the not-found UI is sent with 200 and noindex, not a 404 status. The API routes still return 404.
+ * so the not-found UI is sent with 200 and noindex, not a 404 status. The API routes return a real 404 for an
+ * unknown or unseen scope, and 422 for a malformed one (refused before authorization).
  * Documented in docs/plans/studio-v2/04-theme-tokens.md (S4 P14).
  */
 type TokensSearchParams = Record<string, string | string[] | undefined>;

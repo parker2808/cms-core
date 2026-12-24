@@ -9,6 +9,43 @@ const CSRF_TOKEN_SHAPE = /^[\x21-\x7e]{1,512}$/;
 const SIGN_OUT_TIMEOUT_MS = 10_000;
 
 const CONTROL_STYLE = { display: 'inline-flex', alignItems: 'center', minHeight: '44px' } as const;
+const NAV_STYLE = { display: 'flex', flexWrap: 'wrap', gap: '8px 16px' } as const;
+// Bold and underlined, so the current item is not marked by colour alone (aria-current is the semantic mark).
+const CURRENT_NAV_STYLE = { fontWeight: 700, textDecoration: 'underline', textUnderlineOffset: '4px' } as const;
+
+const NAV_ITEMS = [
+  { href: '/', label: 'Studio home' },
+  { href: '/tokens', label: 'Theme tokens' },
+  { href: '/settings/members/sessions', label: 'My sessions' },
+] as const;
+
+/** True when pathname is the item's href or a path under it. "/" matches only the home page; null matches nothing. */
+export function isCurrentNavPath(pathname: string | null, href: string): boolean {
+  if (pathname === null) return false;
+  if (href === '/') return pathname === '/';
+  return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+/** The Studio nav: one link per item, the current one with aria-current="page". Wraps on a narrow screen. */
+export function StudioNav({ pathname }: { pathname: string | null }): ReactNode {
+  return createElement(
+    'nav',
+    { 'aria-label': 'Studio', style: NAV_STYLE },
+    ...NAV_ITEMS.map((item) => {
+      const current = isCurrentNavPath(pathname, item.href);
+      return createElement(
+        'a',
+        {
+          key: item.href,
+          href: item.href,
+          'aria-current': current ? 'page' : undefined,
+          style: current ? { ...CONTROL_STYLE, ...CURRENT_NAV_STYLE } : CONTROL_STYLE,
+        },
+        item.label,
+      );
+    }),
+  );
+}
 
 /**
  * Form fields for the Auth.js sign-out POST. The token comes from GET /api/auth/csrf and must be
@@ -63,13 +100,15 @@ export async function startSignOut(): Promise<boolean> {
   }
 }
 
-export type StudioShellProps = { login: string | null; children?: ReactNode };
+export type StudioShellProps = { login: string | null; pathname?: string | null; children?: ReactNode };
 
 /**
  * Authenticated shell (F3): skip link, nav, the signed-in login name and Sign out. The login name is
  * rendered as text only; it never goes into a URL or a log. Pages render their own h1 inside the main landmark.
+ * `pathname` marks the current nav item (S4 P15). The route wrapper reads it with usePathname, so this module
+ * imports no next/* module. Without it, no item is marked.
  */
-export function StudioShell({ login, children }: StudioShellProps): ReactNode {
+export function StudioShell({ login, pathname = null, children }: StudioShellProps): ReactNode {
   const [phase, setPhase] = useState<'idle' | 'signing-out' | 'failed'>('idle');
 
   const signOut = (): void => {
@@ -86,12 +125,7 @@ export function StudioShell({ login, children }: StudioShellProps): ReactNode {
     createElement(
       'header',
       null,
-      createElement(
-        'nav',
-        { 'aria-label': 'Studio' },
-        createElement('a', { href: '/', style: CONTROL_STYLE }, 'Studio home'),
-        createElement('a', { href: '/settings/members/sessions', style: CONTROL_STYLE }, 'My sessions'),
-      ),
+      createElement(StudioNav, { pathname }),
       login === null ? null : createElement('p', null, `Signed in as ${login}`),
       createElement(
         'button',
