@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, execSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -96,6 +96,7 @@ function runResultDecision(env) {
 
 function assertStudioGateTidbStructure(source) {
   assert.match(source, /pingcap\/tidb:v8\.5\.[0-9]+@sha256:[0-9a-f]{64}/);
+  assert.match(jobSection(source, 'gate'), /pingcap\/tidb:v8\.5\.[0-9]+@sha256:[0-9a-f]{64}/);
   assert.match(source, /docker run/);
   assert.doesNotMatch(source, /^services:\s*$/m);
   const gateSectionForServices =
@@ -218,12 +219,12 @@ function assertStudioGateWorkflowStructure(source, pkgText = packageSource) {
   assert.ok(resultTimeout, 'studio-gate-result job timeout');
   assert.equal(resultTimeout[1], '10');
 
-  assert.match(source, /studio-gate-result:[\s\S]*?needs: \[changes, gate\]/m);
-  assert.match(source, /studio-gate-result:[\s\S]*?if: always\(\)/m);
-  assert.match(source, /^\s{2}gate:\n[\s\S]*?if: needs\.changes\.outputs\.studio == 'true'/m);
+  assert.match(jobSection(source, 'studio-gate-result'), /^ {4}needs: \[changes, gate, e2e\]$/m);
+  assert.match(jobSection(source, 'studio-gate-result'), /^ {4}if: always\(\)$/m);
+  assert.match(jobSection(source, 'gate'), /^ {4}if: needs\.changes\.outputs\.studio == 'true'$/m);
 
   const checkoutUses = [...source.matchAll(/actions\/checkout@[0-9a-f]{40}[^\n]*/g)];
-  assert.equal(checkoutUses.length, 2, 'expected two checkout steps');
+  assert.equal(checkoutUses.length, 3, 'expected three checkout steps');
   for (const match of checkoutUses) {
     const slice = source.slice(match.index, match.index + 400);
     assert.match(slice, /persist-credentials: false/);
@@ -354,6 +355,9 @@ const studioTruePaths = [
   ['pnpm-lock.yaml', 'pnpm-lock.yaml'],
   ['pnpm-workspace.yaml', 'pnpm-workspace.yaml'],
   ['.github/workflows/studio-gate.yml', '.github/workflows'],
+  ['prisma.config.ts', 'prisma.config.ts'],
+  ['tsup.config.ts', 'tsup.config.ts'],
+  ['tsconfig.json', 'tsconfig.json'],
 ];
 
 for (const [relativePath, label] of studioTruePaths) {
@@ -372,23 +376,25 @@ for (const [relativePath, label] of studioTruePaths) {
   });
 }
 
-test('studio-gate-result passes when changes ok, studio=false, gate skipped', () => {
+test('studio-gate-result passes when changes ok, studio=false, gate and e2e skipped', () => {
   assert.equal(
     runResultDecision({
       CHANGES_OUTCOME: 'success',
       STUDIO_FLAG: 'false',
       GATE_OUTCOME: 'skipped',
+      E2E_OUTCOME: 'skipped',
     }),
     0,
   );
 });
 
-test('studio-gate-result passes when studio=true and gate succeeded', () => {
+test('studio-gate-result passes when studio=true, gate and e2e succeeded', () => {
   assert.equal(
     runResultDecision({
       CHANGES_OUTCOME: 'success',
       STUDIO_FLAG: 'true',
       GATE_OUTCOME: 'success',
+      E2E_OUTCOME: 'success',
     }),
     0,
   );
@@ -401,6 +407,21 @@ for (const gateOutcome of ['failure', 'cancelled', 'skipped']) {
         CHANGES_OUTCOME: 'success',
         STUDIO_FLAG: 'true',
         GATE_OUTCOME: gateOutcome,
+        E2E_OUTCOME: 'success',
+      }),
+      0,
+    );
+  });
+}
+
+for (const e2eOutcome of ['failure', 'cancelled', 'skipped', '']) {
+  test(`studio-gate-result fails when studio=true, gate succeeded and e2e=${e2eOutcome || 'empty'}`, () => {
+    assert.notEqual(
+      runResultDecision({
+        CHANGES_OUTCOME: 'success',
+        STUDIO_FLAG: 'true',
+        GATE_OUTCOME: 'success',
+        E2E_OUTCOME: e2eOutcome,
       }),
       0,
     );
@@ -450,7 +471,7 @@ const structureMutations = [
     'studio-gate-result missing always()',
     (s) => s.replace(/(^\s{2}studio-gate-result:\n[\s\S]*?)if: always\(\)/m, '$1if: success()'),
   ],
-  ['studio-gate-result needs wrong', (s) => s.replace('needs: [changes, gate]', 'needs: [changes]')],
+  ['studio-gate-result needs wrong', (s) => s.replace('needs: [changes, gate, e2e]', 'needs: [changes]')],
   ['gate missing studio if', (s) => s.replace("if: needs.changes.outputs.studio == 'true'", 'if: true')],
   ['checkout persist-credentials missing', (s) => s.replace(/persist-credentials: false\n/g, '')],
   ['TiDB image digest removed', (s) => s.replace(/@sha256:[0-9a-f]{64}/, '')],
@@ -596,3 +617,369 @@ test('P10-R7 standalone release-gate workflow file is not modified in tree', () 
   }
   assert.equal(diff.trim(), '');
 });
+
+// ---- E2 browser harness: job, result wiring, and specs (S4 design Revision 1) ----
+
+const studioRoot = join(root, 'apps/studio');
+const e2eFileNames = readdirSync(join(studioRoot, 'e2e')).sort();
+const e2eSpecSource = readFileSync(join(studioRoot, 'e2e/smoke.spec.ts'), 'utf8');
+const e2eSetupSource = readFileSync(join(studioRoot, 'e2e/global-setup.ts'), 'utf8');
+const e2eConfigSource = readFileSync(join(studioRoot, 'playwright.config.ts'), 'utf8');
+const studioPackageSource = readFileSync(join(studioRoot, 'package.json'), 'utf8');
+
+const E2E_RUN_COMMAND = 'pnpm --filter @parker2808/cms-studio --fail-if-no-match test:e2e';
+const E2E_TITLES = [
+  'login page has no axe violations',
+  'members page has no axe violations',
+  'wrong session token returns to login as expired',
+  'axe helper rejects an unlabeled control',
+];
+const FORBIDDEN_E2E_TOKENS = [
+  '.skip',
+  '.only',
+  '.fixme',
+  'test.fail',
+  'disableRules',
+  'withRules',
+  '.options(',
+  '.exclude(',
+  '.include(',
+  'grep',
+  'testIgnore',
+  'passWithNoTests',
+  'shard',
+];
+
+/** Body text of one job (header line through the line before the next job header, or end of file). */
+function jobSection(source, name) {
+  const lines = source.split('\n');
+  const start = lines.indexOf(`  ${name}:`);
+  assert.notEqual(start, -1, `missing job ${name}`);
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (/^ {2}[A-Za-z0-9_-]+:\s*$/.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(start, end).join('\n');
+}
+
+function jobNames(source) {
+  const jobs = source.slice(source.indexOf('\njobs:'));
+  return jobs
+    .split('\n')
+    .filter((line) => /^ {2}[A-Za-z0-9_-]+:\s*$/.test(line))
+    .map((line) => line.trim().replace(/:$/, ''));
+}
+
+/** Lines of one step, found by its exact quoted name. */
+function stepBlock(jobText, name) {
+  const lines = jobText.split('\n');
+  const start = lines.indexOf(`      - name: "${name}"`);
+  assert.notEqual(start, -1, `missing step ${name}`);
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (/^ {6}- /.test(lines[i])) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(start, end).join('\n');
+}
+
+/** Trimmed, non-empty lines of a step's run block (`run: |` form only). */
+function runBody(stepText) {
+  const lines = stepText.split('\n');
+  const start = lines.indexOf('        run: |');
+  assert.notEqual(start, -1, 'step uses a run block');
+  const body = [];
+  for (const line of lines.slice(start + 1)) {
+    if (line.trim() === '') continue;
+    if (!/^ {10}/.test(line)) break;
+    body.push(line.trim());
+  }
+  return body;
+}
+
+function titlesOf(spec) {
+  return [...spec.matchAll(/^test\('([^']+)'/gm)].map((match) => match[1]);
+}
+
+function assertE2eJobStructure(source) {
+  assert.equal(jobNames(source).at(-1), 'e2e', 'e2e is the last job');
+  const job = jobSection(source, 'e2e');
+  assert.match(job, /^ {4}needs: changes$/m, 'e2e needs changes only');
+  assert.match(job, /^ {4}if: needs\.changes\.outputs\.studio == 'true'$/m, 'e2e studio if');
+  assert.match(job, /^ {4}runs-on: ubuntu-latest$/m, 'e2e runs on a standard runner');
+  assert.match(job, /^ {4}timeout-minutes: 20$/m, 'e2e job timeout 20');
+  assert.doesNotMatch(job, /^ {4}permissions:/m, 'e2e has no job-level permissions');
+  assert.doesNotMatch(job, /continue-on-error/, 'e2e has no continue-on-error');
+  for (const name of ['changes', 'gate', 'studio-gate-result', 'e2e']) {
+    assert.doesNotMatch(jobSection(source, name), /continue-on-error/, `${name} has no continue-on-error`);
+  }
+  assert.doesNotMatch(source, /pull_request_target/, 'the workflow never runs on pull_request_target');
+  assert.doesNotMatch(job, /^\s*shell:/m, 'e2e sets no shell override');
+  assert.doesNotMatch(job, /^ {4}defaults:/m, 'e2e sets no job defaults');
+  assert.doesNotMatch(job, /secrets\./, 'e2e reads no secrets');
+  assert.doesNotMatch(job, /upload-artifact|actions\/cache@/, 'e2e uploads and caches nothing');
+  assert.deepEqual(
+    job.split('\n').filter((line) => /^ {8}if:/.test(line)),
+    ['        if: always()'],
+    'only the TiDB cleanup step has a step-level if',
+  );
+  assert.match(job, /- name: "E2E: Stop TiDB container"\n {8}if: always\(\)/, 'cleanup runs always');
+  for (const line of job.split('\n')) {
+    const named = line.match(/^ {6}- name: (.+)$/);
+    if (named && named[1].includes(':')) {
+      assert.match(named[1], /^".*"$/, `step name with a colon must be quoted: ${named[1]}`);
+    }
+  }
+  for (const line of source.split('\n')) {
+    if (/^\s*(- )?uses:/.test(line)) {
+      assert.match(line, /uses: [^@\s]+@[0-9a-f]{40}( |$)/, `uses must be a full commit SHA: ${line.trim()}`);
+    }
+  }
+  const allNames = [...source.matchAll(/^ {6}- name: ("?)(.+?)\1$/gm)].map((match) => match[2]);
+  assert.equal(new Set(allNames).size, allNames.length, 'step names are distinct');
+
+  assert.match(
+    job,
+    /- uses: actions\/checkout@[0-9a-f]{40} # actions\/checkout@v4\n {8}with:\n {10}persist-credentials: false\n/,
+    'e2e checkout keeps no credentials',
+  );
+  assert.match(job, /# studio-e2e-tidb-start-begin/);
+  assert.match(job, /# studio-e2e-tidb-start-end/);
+  assert.match(job, /# studio-e2e-tidb-stop-begin/);
+  assert.match(job, /# studio-e2e-tidb-stop-end/);
+  assert.match(job, /-p "127\.0\.0\.1:0:4000"/, 'e2e TiDB publishes loopback only');
+  assert.match(job, /STUDIO_TIDB_CONTAINER_NAME: cms-core-studio-e2e-tidb-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}/);
+  const digest = (text) => text.match(/pingcap\/tidb:v8\.5\.[0-9]+@sha256:[0-9a-f]{64}/)?.[0];
+  assert.ok(digest(job), 'e2e TiDB image is pinned by digest');
+  assert.equal(digest(job), digest(jobSection(source, 'gate')), 'e2e TiDB digest equals gate digest');
+
+  const install = runBody(stepBlock(job, 'E2E: Install Chromium'));
+  assert.deepEqual(install.slice(0, 1), ['set -euo pipefail']);
+  assert.ok(install.includes('pnpm --filter @parker2808/cms-studio --fail-if-no-match exec playwright install --with-deps --only-shell chromium'));
+
+  for (const chunk of job.split(/\n(?= {6}- )/).slice(1)) {
+    if (!/^ {8}run:/m.test(chunk)) continue;
+    assert.match(chunk, /^ {8}run: \|$/m, `e2e run must be a block: ${chunk.split('\n')[0]}`);
+    const body = runBody(chunk).join('\n');
+    assert.ok(body.startsWith('set -euo pipefail\n') || body === 'set -euo pipefail', `run starts with set -euo pipefail: ${chunk.split('\n')[0]}`);
+    assert.doesNotMatch(body, /set \+e|set -x|continue-on-error|\bexit 0\b/, 'run block never disables failure, prints or exits 0');
+  }
+
+  const specStep = stepBlock(job, 'E2E: Run browser specs');
+  assert.match(specStep, /^ {8}timeout-minutes: 8$/m, 'spec step timeout 8');
+  assert.match(specStep, /^ {10}AUTH_GITHUB_ID: ci-dummy$/m);
+  assert.match(specStep, /^ {10}AUTH_GITHUB_SECRET: ci-dummy$/m);
+  assert.match(specStep, /^ {10}STUDIO_ORIGIN: http:\/\/127\.0\.0\.1:3000$/m);
+  assert.match(specStep, /AUTH_SECRET="\$\(openssl rand -hex 32\)"/);
+  const specBody = runBody(specStep);
+  assert.deepEqual(
+    specBody.slice(0, 3),
+    ['set -euo pipefail', 'AUTH_SECRET="$(openssl rand -hex 32)"', 'export AUTH_SECRET'],
+    'nothing before the test command exits, branches or changes shell',
+  );
+  assert.equal(specBody.length, 4, 'the test command is the only line after setup');
+  assert.equal(specBody.at(-1), E2E_RUN_COMMAND, 'the test command is the last line of the run block');
+
+  const resultJob = jobSection(source, 'studio-gate-result');
+  assert.match(resultJob, /^ {4}needs: \[changes, gate, e2e\]$/m, 'result needs e2e');
+  assert.match(resultJob, /^ {10}E2E_OUTCOME: \$\{\{ needs\.e2e\.result \}\}$/m, 'result reads e2e outcome');
+}
+
+function assertE2eSources({ spec, setup, config }) {
+  for (const [label, text] of [['smoke.spec.ts', spec], ['global-setup.ts', setup], ['playwright.config.ts', config]]) {
+    for (const token of FORBIDDEN_E2E_TOKENS) {
+      assert.ok(!text.includes(token), `${label} must not contain ${token}`);
+    }
+  }
+  assert.ok(spec.includes("const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];"), 'five WCAG tags pinned');
+  assert.match(spec, /withTags\(WCAG_TAGS\)/);
+  assert.ok(spec.includes("  expect(found, 'axe violations (rule id and selector)').toEqual([]);\n"), 'helper asserts no violations');
+  assert.ok(spec.includes("  expect(results.passes.length, 'axe passing checks').toBeGreaterThan(0);\n"), 'helper asserts passing checks');
+  assert.ok(spec.includes("  expect(overflow, 'horizontal overflow at 430 px').toBeLessThanOrEqual(0);\n"), 'helper asserts no horizontal overflow');
+  assert.match(spec, /document\.documentElement\.scrollWidth - document\.documentElement\.clientWidth/);
+  assert.match(spec, /const SESSION_COOKIE = 'studio\.session';/);
+  assert.deepEqual(titlesOf(spec), E2E_TITLES, 'exact smoke test titles');
+  assert.match(config, /forbidOnly: true,/);
+  assert.match(config, /retries: 0,/);
+  assert.match(config, /workers: 1,/);
+  assert.match(config, /viewport: \{ width: 430, height: 932 \}/);
+  assert.match(config, /globalSetup: '\.\/e2e\/global-setup\.ts'/);
+  assert.match(config, /reuseExistingServer: false,/, 'the harness never reuses a running server');
+  assert.doesNotMatch(config, /reuseExistingServer: true/);
+  assert.match(setup, /loopbackHostOf\(databaseUrl\)/);
+  assert.match(setup, /export const E2E_DATABASE_NAME = 'studio_gate_e2e';/);
+  assert.match(setup, /timezone: 'Z'/);
+  assertE2eSpecBodies(spec);
+}
+
+function replaceLast(text, search, replacement) {
+  const at = text.lastIndexOf(search);
+  assert.notEqual(at, -1, `mutant anchor present: ${search}`);
+  return text.slice(0, at) + replacement + text.slice(at + search.length);
+}
+
+const e2eStructureMutations = [
+  ['e2e dropped from result needs', (s) => s.replace('needs: [changes, gate, e2e]', 'needs: [changes, gate]')],
+  ['result ignores e2e outcome', (s) => s.replace('          E2E_OUTCOME: ${{ needs.e2e.result }}\n', '')],
+  ['e2e job continue-on-error', (s) => replaceLast(s, 'timeout-minutes: 20\n    steps:', 'timeout-minutes: 20\n    continue-on-error: true\n    steps:')],
+  ['e2e job-level permissions', (s) => replaceLast(s, 'timeout-minutes: 20\n    steps:', 'timeout-minutes: 20\n    permissions:\n      contents: write\n    steps:')],
+  ['e2e job timeout wrong', (s) => replaceLast(s, 'timeout-minutes: 20', 'timeout-minutes: 99')],
+  ['e2e job if removed', (s) => replaceLast(s, "    if: needs.changes.outputs.studio == 'true'", '    if: true')],
+  ['e2e reads a secret', (s) => replaceLast(s, 'AUTH_SECRET="$(openssl rand -hex 32)"', 'AUTH_SECRET="${{ secrets.AUTH_SECRET }}"')],
+  ['e2e action unpinned', (s) => replaceLast(s, 'pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1', 'pnpm/action-setup@v4')],
+  ['e2e TiDB digest drift', (s) => replaceLast(s, '@sha256:df168c764bf2dfdb166dc37a5c3b0e210d29d5f3ab2d33317fd0fdf7b32037f5', `@sha256:${'0'.repeat(64)}`)],
+  ['e2e TiDB publish all interfaces', (s) => replaceLast(s, '-p "127.0.0.1:0:4000"', '-p 0:4000')],
+  ['e2e step name with colon unquoted', (s) => replaceLast(s, '- name: "E2E: Run browser specs"', '- name: E2E: Run browser specs')],
+  ['e2e run without pipefail', (s) => replaceLast(s, '          set -euo pipefail\n          AUTH_SECRET=', '          AUTH_SECRET=')],
+  ['e2e test command suffixed || true', (s) => replaceLast(s, E2E_RUN_COMMAND, `${E2E_RUN_COMMAND} || true`)],
+  ['e2e test command not last', (s) => replaceLast(s, `${E2E_RUN_COMMAND}\n`, `${E2E_RUN_COMMAND}\n          echo done\n`)],
+  ['e2e cleanup not always', (s) => replaceLast(s, 'if: always()', 'if: success()')],
+  ['e2e extra step if', (s) => replaceLast(s, '      - name: "E2E: Studio production build"\n', '      - name: "E2E: Studio production build"\n        if: always()\n')],
+  ['e2e checkout credentials persisted', (s) => replaceLast(s, 'persist-credentials: false', '')],
+];
+
+for (const [label, mutator] of e2eStructureMutations) {
+  test(`E2 structural rule detects mutation: ${label}`, () => {
+    assert.throws(() => assertE2eJobStructure(mutator(workflowSource)));
+  });
+}
+
+const e2eSourceMutations = [
+  ['WCAG wcag22aa tag dropped', (spec) => spec.replace(", 'wcag22aa'", ''), 'spec'],
+  ['axe include scope added', (spec) => spec.replace('new AxeBuilder({ page }).withTags(WCAG_TAGS)', "new AxeBuilder({ page }).include('main').withTags(WCAG_TAGS)"), 'spec'],
+  ['test skipped', (spec) => spec.replace("test('login page", "test.skip('login page"), 'spec'],
+  ['smoke title renamed', (spec) => spec.replace('axe helper rejects an unlabeled control', 'axe helper accepts controls'), 'spec'],
+  ['session cookie renamed', (spec) => spec.replace("const SESSION_COOKIE = 'studio.session';", "const SESSION_COOKIE = 'session';"), 'spec'],
+  ['retries raised', (_, __, config) => config.replace('retries: 0,', 'retries: 2,'), 'config'],
+  ['viewport wider', (_, __, config) => config.replace('width: 430', 'width: 1280'), 'config'],
+  ['grep filter added', (_, __, config) => config.replace('forbidOnly: true,', 'forbidOnly: true,\n  grep: /smoke/,'), 'config'],
+  ['loopback guard removed', (_, setup) => setup.replace('loopbackHostOf(databaseUrl)', 'databaseUrl'), 'setup'],
+];
+
+for (const [label, mutator, target] of e2eSourceMutations) {
+  test(`E2 source rule detects mutation: ${label}`, () => {
+    const sources = { spec: e2eSpecSource, setup: e2eSetupSource, config: e2eConfigSource };
+    const mutated = mutator(sources.spec, sources.setup, sources.config);
+    const next = { ...sources, [target]: mutated };
+    assert.notEqual(mutated, sources[target], `mutation applied: ${label}`);
+    assert.throws(() => assertE2eSources(next));
+  });
+}
+
+test('E2 spec files are exactly smoke.spec.ts plus global setup', () => {
+  assert.deepEqual(e2eFileNames, ['global-setup.ts', 'smoke.spec.ts']);
+});
+
+test('apps/studio test:e2e is exactly playwright test and no root script name contains e2e', () => {
+  assert.equal(JSON.parse(studioPackageSource).scripts['test:e2e'], 'playwright test');
+  const rootScripts = Object.keys(JSON.parse(packageSource).scripts);
+  assert.deepEqual(rootScripts.filter((name) => name.includes('e2e')), []);
+});
+
+test('E2 sources satisfy the harness rules', () => {
+  assertE2eSources({ spec: e2eSpecSource, setup: e2eSetupSource, config: e2eConfigSource });
+});
+
+test('studio-gate.yml satisfies the E2 job rules', () => {
+  assertE2eJobStructure(workflowSource);
+});
+
+// Each smoke test body must keep its scan and its assertions, and must not return early.
+const E2E_REQUIRED_BODY = {
+  'login page has no axe violations': ['await openLogin(page);', 'await expectAccessible(page);'],
+  'members page has no axe violations': [
+    'await useSessionCookie(context);',
+    "await page.goto('/settings/members');",
+    'await expect(page).toHaveURL(/\\/settings\\/members$/);',
+    "await expect(page.getByRole('heading', { name: 'Members and permissions' })).toBeVisible();",
+    'await expect(table).toContainText(E2E_OWNER_LOGIN);',
+    'await expect(table).toContainText(E2E_DISABLED_LOGIN);',
+    'await expectAccessible(page);',
+  ],
+  'wrong session token returns to login as expired': [
+    "await page.goto('/settings/members');",
+    'await expect(page).toHaveURL(/\\/login\\?reason=expired$/);',
+  ],
+  'axe helper rejects an unlabeled control': [
+    'await openLogin(page);',
+    'await waitForHydration(page);',
+    "expect(results.violations.map((violation) => violation.id)).toEqual(['label']);",
+    'await expect(expectAccessible(page)).rejects.toThrow();',
+  ],
+};
+
+/** Trimmed lines of one smoke test body: from its test( line to the closing column-0 brace. */
+function specTestLines(spec, title) {
+  const lines = spec.split('\n');
+  const start = lines.findIndex((line) => line.startsWith(`test('${title}'`));
+  assert.notEqual(start, -1, `missing test ${title}`);
+  const end = lines.indexOf('});', start);
+  assert.notEqual(end, -1, `unterminated test ${title}`);
+  return lines.slice(start + 1, end).map((line) => line.trim());
+}
+
+function assertE2eSpecBodies(spec) {
+  for (const [title, required] of Object.entries(E2E_REQUIRED_BODY)) {
+    const lines = specTestLines(spec, title);
+    for (const line of required) {
+      assert.ok(lines.includes(line), `${title}: body must contain ${line}`);
+    }
+    assert.ok(!lines.some((line) => /^return\b/.test(line)), `${title}: no early return`);
+  }
+}
+
+const e2eBodyMutations = [
+  ['login: expectAccessible deleted', (s) => s.replace('  await openLogin(page);\n  await expectAccessible(page);\n', '  await openLogin(page);\n')],
+  ['login: early return', (s) => s.replace("test('login page has no axe violations', async ({ page }) => {\n", "test('login page has no axe violations', async ({ page }) => {\n  return;\n")],
+  ['members: expectAccessible deleted', (s) => s.replace('  await expect(table).toContainText(E2E_DISABLED_LOGIN);\n  await expectAccessible(page);\n', '  await expect(table).toContainText(E2E_DISABLED_LOGIN);\n')],
+  ['members: URL assert deleted', (s) => s.replace('  await expect(page).toHaveURL(/\\/settings\\/members$/);\n', '')],
+  ['members: heading assert deleted', (s) => s.replace("  await expect(page.getByRole('heading', { name: 'Members and permissions' })).toBeVisible();\n", '')],
+  ['members: owner login assert deleted', (s) => s.replace('  await expect(table).toContainText(E2E_OWNER_LOGIN);\n', '')],
+  ['members: early return', (s) => s.replace("test('members page has no axe violations', async ({ context, page }) => {\n", "test('members page has no axe violations', async ({ context, page }) => {\n  return;\n")],
+  ['wrong token: URL assert deleted', (s) => s.replace('  await expect(page).toHaveURL(/\\/login\\?reason=expired$/);\n', '')],
+  ['wrong token: early return', (s) => s.replace("test('wrong session token returns to login as expired', async ({ context, page }) => {\n", "test('wrong session token returns to login as expired', async ({ context, page }) => {\n  return;\n")],
+  ['negative: rejects assert deleted', (s) => s.replace('  await expect(expectAccessible(page)).rejects.toThrow();\n', '')],
+  ['negative: label expectation deleted', (s) => s.replace("  expect(results.violations.map((violation) => violation.id)).toEqual(['label']);\n", '')],
+  ['negative: early return', (s) => s.replace("test('axe helper rejects an unlabeled control', async ({ page }) => {\n", "test('axe helper rejects an unlabeled control', async ({ page }) => {\n  return;\n")],
+  ['helper: passing-check assert deleted', (s) => s.replace("  expect(results.passes.length, 'axe passing checks').toBeGreaterThan(0);\n", '')],
+  ['helper: overflow assert deleted', (s) => s.replace("  expect(overflow, 'horizontal overflow at 430 px').toBeLessThanOrEqual(0);\n", '')],
+  ['helper: overflow threshold loosened', (s) => s.replace("expect(overflow, 'horizontal overflow at 430 px').toBeLessThanOrEqual(0);", "expect(overflow, 'horizontal overflow at 430 px').toBeLessThanOrEqual(999);")],
+];
+
+for (const [label, mutator] of e2eBodyMutations) {
+  test(`E2 test body rule detects mutation: ${label}`, () => {
+    const mutated = mutator(e2eSpecSource);
+    assert.notEqual(mutated, e2eSpecSource, `mutation applied: ${label}`);
+    assert.throws(() => assertE2eSources({ spec: mutated, setup: e2eSetupSource, config: e2eConfigSource }));
+  });
+}
+
+test('E2 config never reuses a running server', () => {
+  const mutated = e2eConfigSource.replace('reuseExistingServer: false,', 'reuseExistingServer: true,');
+  assert.notEqual(mutated, e2eConfigSource);
+  assert.throws(() => assertE2eSources({ spec: e2eSpecSource, setup: e2eSetupSource, config: mutated }));
+});
+
+const e2eProcessMutations = [
+  ['e2e spec step shell override', (s) => replaceLast(s, 'timeout-minutes: 8\n', 'timeout-minutes: 8\n        shell: sh\n')],
+  ['e2e job defaults override', (s) => replaceLast(s, 'timeout-minutes: 20\n    steps:', 'timeout-minutes: 20\n    defaults:\n      run:\n        shell: bash\n    steps:')],
+  ['exit 0 before the test command', (s) => replaceLast(s, '          export AUTH_SECRET\n', '          export AUTH_SECRET\n          exit 0\n')],
+  ['exit 0 before the install', (s) => replaceLast(s, 'pnpm install --frozen-lockfile', 'exit 0\n          pnpm install --frozen-lockfile')],
+  ['gate continue-on-error', (s) => s.replace('    timeout-minutes: 30\n    steps:', '    timeout-minutes: 30\n    continue-on-error: true\n    steps:')],
+  ['result continue-on-error', (s) => s.replace('    needs: [changes, gate, e2e]\n    if: always()\n', '    needs: [changes, gate, e2e]\n    if: always()\n    continue-on-error: true\n')],
+  ['changes continue-on-error', (s) => s.replace('    timeout-minutes: 10\n    outputs:', '    timeout-minutes: 10\n    continue-on-error: true\n    outputs:')],
+  ['pull_request_target trigger added', (s) => s.replace('on:\n  pull_request:', 'on:\n  pull_request_target:\n  pull_request:')],
+];
+
+for (const [label, mutator] of e2eProcessMutations) {
+  test(`E2 process rule detects mutation: ${label}`, () => {
+    const mutated = mutator(workflowSource);
+    assert.notEqual(mutated, workflowSource, `mutation applied: ${label}`);
+    assert.throws(() => assertE2eJobStructure(mutated));
+  });
+}
