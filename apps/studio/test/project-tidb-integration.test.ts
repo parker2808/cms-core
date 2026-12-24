@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 
+import { canonicalStringify, type TokenSetDoc } from '@parker2808/cms-core/release';
+
 import type { AuthenticatedActor } from '../src/server/auth/policy.ts';
 import { createDb } from '../src/server/db/index.ts';
 import type { StudioDb, StudioTx } from '../src/server/db/studio-db-types.ts';
@@ -13,6 +15,7 @@ import { moveLatestForPublish } from '../src/server/projects/move-latest.ts';
 import type { ReleasePort } from '../src/server/projects/project-resource.ts';
 import { StudioHandlerError } from '../src/server/projects/service-error.ts';
 import { archiveProject } from '../src/server/projects/update-project.ts';
+import { saveTokens, type TokenSaveTarget } from '../src/server/tokens/save-tokens.ts';
 import type { IntegrationPrismaClient } from './studio-integration-db-access.ts';
 import { integrationPrisma } from './studio-integration-prisma.ts';
 
@@ -353,6 +356,7 @@ async function channelState(prisma: IntegrationPrismaClient, projectId: string, 
 async function dropTestProject(prisma: IntegrationPrismaClient, key: string): Promise<void> {
   const project = await prisma.project.findUnique({ where: { key }, select: { id: true } });
   await prisma.channelMove.deleteMany({ where: { projectKey: key } }).catch(() => undefined);
+  await prisma.draft.deleteMany({ where: { kind: 'tokens', scope: key } }).catch(() => undefined);
   if (project) {
     await prisma.auditLog.deleteMany({ where: { projectId: project.id } }).catch(() => undefined);
     await prisma.channel.deleteMany({ where: { projectId: project.id } }).catch(() => undefined);
@@ -363,7 +367,7 @@ async function dropTestProject(prisma: IntegrationPrismaClient, key: string): Pr
 type KeyedRun = { db: StudioDb; prisma: IntegrationPrismaClient; newKey: () => string };
 
 // Runs one row against a fresh db handle; every key it creates is dropped afterwards.
-function keyedRow(prefix: 't2' | 't3', name: string, body: (run: KeyedRun) => Promise<void>): void {
+function keyedRow(prefix: 't2' | 't3' | 't19', name: string, body: (run: KeyedRun) => Promise<void>): void {
   test(name, { timeout: TIMEOUT_MS }, async (t) => {
     if (!tidbUrl) {
       if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
@@ -764,4 +768,233 @@ t3Row(`T3 two publishes at once, ${T3_CONCURRENT_RUNS} runs: no deadlock, both s
     assert.equal(publishes.filter((row) => row.channelName === 'staging').length, 2, `run ${run}`);
     await dropTestProject(prisma, key);
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// S4 P19: token save races on TiDB (S4 P7, saveTokens). Interleavings use the gates and hooks above.
+// The draft row is read with a plain findUnique, which on TiDB reads at the transaction-start
+// snapshot (project-lock.ts), then written by a compare-and-swap on {id, revision}. The shared
+// scope takes no row lock, so there the update filter is the only guard. Every row asserts the
+// correct outcome; none is weakened to match the current code.
+// ---------------------------------------------------------------------------------------------
+
+const P19_OLD_DOC: TokenSetDoc = { schemaVersion: 1, values: { 'builder-text': { light: '#101010' } } };
+const P19_NEW_DOC: TokenSetDoc = { schemaVersion: 1, values: { 'builder-text': { light: '#202020' } } };
+const P19_OTHER_DOC: TokenSetDoc = { schemaVersion: 1, values: { 'builder-text': { light: '#303030' } } };
+const P19_OWNER: AuthenticatedActor = { memberId: 'm-p19-owner', role: 'owner', projects: {} };
+const P19_SHARED: TokenSaveTarget = { scope: 'shared' };
+
+function p19Ctx(db: StudioDb): ServiceCtx {
+  return { db, actor: P19_OWNER, requestId: 'req-p19', clientIp: null, releases: t2Releases };
+}
+
+function p19Project(key: string): TokenSaveTarget {
+  return { scope: 'project', key };
+}
+
+async function seedDraft(prisma: IntegrationPrismaClient, scope: string, doc: TokenSetDoc, revision: number): Promise<void> {
+  await prisma.draft.create({
+    data: {
+      kind: 'tokens',
+      scope,
+      key: 'default',
+      doc: doc as never,
+      checksum: 'p19-seed',
+      revision,
+      updatedById: P19_OWNER.memberId,
+    },
+  });
+}
+
+async function draftState(prisma: IntegrationPrismaClient, scope: string): Promise<{ revision: number; doc: string } | null> {
+  const row = await prisma.draft.findUnique({
+    where: { kind_scope_key: { kind: 'tokens', scope, key: 'default' } },
+    select: { revision: true, doc: true },
+  });
+  return row === null ? null : { revision: row.revision, doc: canonicalStringify(row.doc as unknown as TokenSetDoc) };
+}
+
+async function clearSharedDraft(prisma: IntegrationPrismaClient): Promise<void> {
+  await prisma.draft.deleteMany({ where: { kind: 'tokens', scope: 'shared' } });
+}
+
+type DraftHooks = {
+  /** Runs inside the transaction after each draft findUnique returned its row (or null). */
+  afterRead: () => Promise<void>;
+};
+
+// The real wrapped db; every transaction's draft findUnique is followed by the hook.
+function withDraftHooks(db: StudioDb, hooks: DraftHooks): StudioDb {
+  const transaction = db.$transaction.bind(db) as unknown as (
+    fn: (tx: StudioTx) => Promise<unknown>,
+    options: unknown,
+  ) => Promise<unknown>;
+  return overlay(db, {
+    $transaction: (fn: (tx: StudioTx) => Promise<unknown>, options: unknown) =>
+      transaction((tx) => {
+        const draft = tx.draft;
+        const findUnique = async (args: unknown) => {
+          const row = await draft.findUnique(args as never);
+          await hooks.afterRead();
+          return row;
+        };
+        return fn(overlay(tx, { draft: overlay(draft, { findUnique }) }));
+      }, options),
+  });
+}
+
+const t19Row = (name: string, body: (run: KeyedRun) => Promise<void>): void => keyedRow('t19', name, body);
+
+t19Row('T19 two saves at one revision, project scope: the lock holder wins, the other is 409 stale', async ({ db, prisma, newKey }) => {
+  const key = newKey();
+  await seedProject(prisma, key, []);
+  await seedDraft(prisma, key, P19_OLD_DOC, 1);
+
+  const held = gate();
+  const release = gate();
+  const holder = withHooks(db, {
+    afterLock: async () => {
+      held.open();
+      await release.wait;
+    },
+  });
+  const first = settle(saveTokens(p19Ctx(holder), p19Project(key), { expectedRevision: 1, doc: P19_NEW_DOC }));
+  await held.wait;
+  const second = settle(saveTokens(p19Ctx(db), p19Project(key), { expectedRevision: 1, doc: P19_OTHER_DOC }));
+  assert.equal(await untilBlocked(prisma, second), 'blocked', 'the second save must wait on the project row lock');
+  release.open();
+
+  const a = await first;
+  const b = await second;
+  assert.equal(a.ok, true, 'the lock holder must save');
+  assert.deepEqual(a.ok ? a.value : null, { scope: key, revision: 2, changed: true });
+  if (b.ok) assert.fail(`the second save at revision 1 must not succeed: ${JSON.stringify(b.value)}`);
+  assertRefusal(b.error, 'CONFLICT', 'stale');
+  assert.deepEqual(await draftState(prisma, key), { revision: 2, doc: canonicalStringify(P19_NEW_DOC) });
+});
+
+t19Row('T19 concurrent first create, shared scope: both read no row, one create wins, the other is 409 stale', async ({ db, prisma }) => {
+  await clearSharedDraft(prisma);
+  try {
+    let arrived = 0;
+    const bothRead = gate();
+    // Each save pauses after its draft read until the other has also read, so both saw no row.
+    const afterRead = async () => {
+      arrived += 1;
+      if (arrived === 2) bothRead.open();
+      await bothRead.wait;
+    };
+    const a = settle(saveTokens(p19Ctx(withDraftHooks(db, { afterRead })), P19_SHARED, { expectedRevision: 0, doc: P19_NEW_DOC }));
+    const b = settle(saveTokens(p19Ctx(withDraftHooks(db, { afterRead })), P19_SHARED, { expectedRevision: 0, doc: P19_OTHER_DOC }));
+    const [ra, rb] = [await a, await b];
+
+    assert.equal(arrived, 2, 'both saves must read the row before either one creates it');
+    const winners = [ra, rb].filter((outcome) => outcome.ok);
+    assert.equal(winners.length, 1, 'exactly one create must win');
+    const loser = ra.ok ? rb : ra;
+    if (loser.ok) assert.fail('the loser of the first-create race must be refused');
+    assertRefusal(loser.error, 'CONFLICT', 'stale');
+    const winnerDoc = ra.ok ? P19_NEW_DOC : P19_OTHER_DOC;
+    assert.deepEqual(await draftState(prisma, 'shared'), { revision: 1, doc: canonicalStringify(winnerDoc) });
+  } finally {
+    await clearSharedDraft(prisma);
+  }
+});
+
+// Project scope: the second first-create waits on the project row lock. Its read may be the start
+// snapshot (no row), so its create hits the unique key (P2002); if the read is current it sees revision 1.
+// Either way the correct outcome is 409 stale.
+t19Row('T19 concurrent first create, project scope: the second waits on the lock, then is 409 stale', async ({ db, prisma, newKey }) => {
+  const key = newKey();
+  await seedProject(prisma, key, []);
+
+  const held = gate();
+  const release = gate();
+  const holder = withHooks(db, {
+    afterLock: async () => {
+      held.open();
+      await release.wait;
+    },
+  });
+  const first = settle(saveTokens(p19Ctx(holder), p19Project(key), { expectedRevision: 0, doc: P19_NEW_DOC }));
+  await held.wait;
+  const second = settle(saveTokens(p19Ctx(db), p19Project(key), { expectedRevision: 0, doc: P19_OTHER_DOC }));
+  assert.equal(await untilBlocked(prisma, second), 'blocked', 'the second first-create must wait on the project row lock');
+  release.open();
+
+  const a = await first;
+  const b = await second;
+  assert.equal(a.ok, true, 'the lock holder must create revision 1');
+  assert.deepEqual(a.ok ? a.value : null, { scope: key, revision: 1, changed: true });
+  if (b.ok) assert.fail(`the second first-create must not succeed: ${JSON.stringify(b.value)}`);
+  assertRefusal(b.error, 'CONFLICT', 'stale');
+  assert.deepEqual(await draftState(prisma, key), { revision: 1, doc: canonicalStringify(P19_NEW_DOC) });
+});
+
+// Shared scope takes no row lock. Both saves read revision 1 before either writes, so the loser's
+// refusal can only come from the compare-and-swap matching zero rows: the {id, revision} filter guards.
+t19Row('T19 shared scope has no row lock: two saves read revision 1, the {id, revision} filter lets exactly one write', async ({ db, prisma }) => {
+  await clearSharedDraft(prisma);
+  try {
+    await seedDraft(prisma, 'shared', P19_OLD_DOC, 1);
+    let arrived = 0;
+    const bothRead = gate();
+    const afterRead = async () => {
+      arrived += 1;
+      if (arrived === 2) bothRead.open();
+      await bothRead.wait;
+    };
+    const a = settle(saveTokens(p19Ctx(withDraftHooks(db, { afterRead })), P19_SHARED, { expectedRevision: 1, doc: P19_NEW_DOC }));
+    const b = settle(saveTokens(p19Ctx(withDraftHooks(db, { afterRead })), P19_SHARED, { expectedRevision: 1, doc: P19_OTHER_DOC }));
+    const [ra, rb] = [await a, await b];
+
+    assert.equal(arrived, 2, 'both saves must read revision 1 before either one writes');
+    const winners = [ra, rb].filter((outcome) => outcome.ok);
+    assert.equal(winners.length, 1, 'exactly one save at revision 1 must win');
+    const loser = ra.ok ? rb : ra;
+    if (loser.ok) assert.fail('the loser at revision 1 must not succeed after the other save wrote revision 2');
+    assertRefusal(loser.error, 'CONFLICT', 'stale');
+    const winnerDoc = ra.ok ? P19_NEW_DOC : P19_OTHER_DOC;
+    assert.deepEqual(await draftState(prisma, 'shared'), { revision: 2, doc: canonicalStringify(winnerDoc) });
+  } finally {
+    await clearSharedDraft(prisma);
+  }
+});
+
+// P7 review finding. A save that starts (BEGIN) while the lock holder still holds the project row
+// lock reads the draft at its start snapshot, which predates the holder's commit. The old document
+// with the old expectedRevision then matches that stale snapshot. If the save returns "no change"
+// before it compares with the latest revision, it succeeds with changed:false and revision 1, while
+// the stored row is at revision 2. The correct outcome is 409 stale. This row asserts that outcome.
+t19Row('T19 save that began before the lock holder committed: the old document at the old revision is 409 stale, not no change', async ({ db, prisma, newKey }) => {
+  const key = newKey();
+  await seedProject(prisma, key, []);
+  await seedDraft(prisma, key, P19_OLD_DOC, 1);
+
+  const held = gate();
+  const release = gate();
+  const holder = withHooks(db, {
+    afterLock: async () => {
+      held.open();
+      await release.wait;
+    },
+  });
+  const first = settle(saveTokens(p19Ctx(holder), p19Project(key), { expectedRevision: 1, doc: P19_NEW_DOC }));
+  await held.wait;
+  // Started while the holder holds the lock: its transaction is open and waiting on the project row.
+  const second = settle(saveTokens(p19Ctx(db), p19Project(key), { expectedRevision: 1, doc: P19_OLD_DOC }));
+  assert.equal(await untilBlocked(prisma, second), 'blocked', 'the late save must wait on the project row lock');
+  release.open();
+
+  const a = await first;
+  const b = await second;
+  assert.equal(a.ok, true, 'the lock holder must save revision 2');
+  assert.deepEqual(a.ok ? a.value : null, { scope: key, revision: 2, changed: true });
+  if (b.ok) {
+    assert.fail(
+      `the old document at revision 1 must be 409 stale (the row is at revision 2), got ${JSON.stringify(b.value)}`,
+    );
+  }
+  assertRefusal(b.error, 'CONFLICT', 'stale');
+  assert.deepEqual(await draftState(prisma, key), { revision: 2, doc: canonicalStringify(P19_NEW_DOC) });
 });
