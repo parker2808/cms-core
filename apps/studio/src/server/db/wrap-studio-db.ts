@@ -4,6 +4,14 @@ import { lockDraftOnTransaction } from './draft-lock.ts';
 import { moveLatestRowsOnTransaction } from './move-latest-rows.ts';
 import { lockOwnerRowsOnTransaction } from './owner-lock.ts';
 import { lockProjectOnTransaction } from './project-lock.ts';
+import { lockAllDraftsOnTransaction, lockAllProjectsOnTransaction, lockLatestChannelsOnTransaction } from './publish-lock.ts';
+import {
+  advanceReleaseHeadOnTransaction,
+  lockReleaseByIdempotencyKeyOnTransaction,
+  lockReleaseByIdOnTransaction,
+  lockReleaseHeadOnTransaction,
+  lockReleaseItemsOnTransaction,
+} from './release-lock.ts';
 import { removeMemberRowsOnTransaction } from './remove-member-rows.ts';
 import type { StudioDb, StudioTx } from './studio-db-types.ts';
 
@@ -269,6 +277,27 @@ function asStudioTx(tx: PrismaTx): StudioTx {
     lockDraft: (key) => lockDraftOnTransaction(tx, key),
     moveLatestChannels: (releaseId, actorId) => moveLatestRowsOnTransaction(tx, releaseId, actorId),
     removeMemberRows: (memberId) => removeMemberRowsOnTransaction(tx, memberId),
+    release: {
+      create: guard(tx.release.create.bind(tx.release)),
+    },
+    // ItemBlob.doc is Json, the only non-scalar field a createMany row may carry (S5 P5, R1.4).
+    itemBlob: {
+      createMany: guardCreateMany(tx.itemBlob.createMany.bind(tx.itemBlob), ['doc']),
+    },
+    releaseItem: {
+      createMany: guardCreateMany(tx.releaseItem.createMany.bind(tx.releaseItem)),
+    },
+    releaseProjectChecksum: {
+      createMany: guardCreateMany(tx.releaseProjectChecksum.createMany.bind(tx.releaseProjectChecksum)),
+    },
+    lockReleaseHead: () => lockReleaseHeadOnTransaction(tx),
+    advanceReleaseHead: (releaseId, seq) => advanceReleaseHeadOnTransaction(tx, releaseId, seq),
+    lockReleaseById: (id) => lockReleaseByIdOnTransaction(tx, id),
+    lockReleaseByIdempotencyKey: (idempotencyKey) => lockReleaseByIdempotencyKeyOnTransaction(tx, idempotencyKey),
+    lockReleaseItems: (releaseId, itemCount) => lockReleaseItemsOnTransaction(tx, releaseId, itemCount),
+    lockAllProjects: () => lockAllProjectsOnTransaction(tx),
+    lockLatestChannels: () => lockLatestChannelsOnTransaction(tx),
+    lockAllDrafts: () => lockAllDraftsOnTransaction(tx),
   };
 }
 

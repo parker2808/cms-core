@@ -472,7 +472,7 @@ const SCOPED_STDIO_RULES = {
 };
 
 const PRIVILEGED_DB_SRC =
-  '(^|/)db/((capability-handles|wrap-studio-db|studio-db-internal|remove-member-rows|move-latest-rows)([.](ts|tsx|js|mjs))?$|testing(/|$))';
+  '(^|/)db/((capability-handles|wrap-studio-db|studio-db-internal|remove-member-rows|move-latest-rows|release-lock|publish-lock)([.](ts|tsx|js|mjs))?$|testing(/|$))';
 const PRISMA_GENERATED_SRC = '(^|/)generated/prisma(/|$)';
 
 const AUTHJS_MESSAGE = 'Import Auth.js only via src/server/auth (ADR-13).';
@@ -657,6 +657,67 @@ const MOVE_LATEST_ROWS_GUARDS = [
   ...NARROW_RAW_SQL_SYNTAX,
 ];
 
+// S5 P5: the release head and release-row helper (tagged $queryRaw and tagged $executeRaw on `tx` only; the head
+// insert and update are the only writes). Its own block: the head helper's raw forms are not shared with other files.
+const RELEASE_LOCK_FILE = 'src/server/db/release-lock.ts';
+const RELEASE_LOCK_RAW_SQL = [
+  ...RAW_SQL_ALL.filter(
+    (guard) =>
+      guard.selector !== 'TaggedTemplateExpression[tag.property.name="$queryRaw"]' &&
+      guard.selector !== 'TaggedTemplateExpression[tag.property.name="$executeRaw"]',
+  ),
+  {
+    selector: 'TaggedTemplateExpression[tag.property.name="$queryRaw"]:not([tag.object.name="tx"])',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'TaggedTemplateExpression[tag.property.name="$executeRaw"]:not([tag.object.name="tx"])',
+    message: RAW_SQL_MESSAGE,
+  },
+  // Assignment-aliased raw methods (`q = tx.$executeRaw`); the declarator form is in RAW_SQL_ALL.
+  {
+    selector:
+      'AssignmentExpression > MemberExpression[property.name=/^(\\$executeRaw|\\$queryRaw|\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+];
+const RELEASE_LOCK_GUARDS = [
+  ...STDIO_SYNTAX_SELECTORS,
+  ...STUDIO_DB_MUTATION_GUARDS,
+  ...TYPE_SAFETY_GUARDS,
+  ...BOUNDARY_GUARDS,
+  ...DYNAMIC_PRIVILEGED_GUARDS,
+  ...RELEASE_LOCK_RAW_SQL,
+  ...NARROW_RAW_SQL_SYNTAX,
+];
+
+// S5 P5: the publish locking reads (projects, latest channels, drafts). Tagged $queryRaw on `tx` only, no write form.
+const PUBLISH_LOCK_FILE = 'src/server/db/publish-lock.ts';
+const PUBLISH_LOCK_RAW_SQL = [
+  ...RAW_SQL_ALL.filter(
+    (guard) => guard.selector !== 'TaggedTemplateExpression[tag.property.name="$queryRaw"]',
+  ),
+  {
+    selector: 'TaggedTemplateExpression[tag.property.name="$queryRaw"]:not([tag.object.name="tx"])',
+    message: RAW_SQL_MESSAGE,
+  },
+  // Assignment-aliased raw methods (`q = tx.$queryRaw`); the declarator form is in RAW_SQL_ALL.
+  {
+    selector:
+      'AssignmentExpression > MemberExpression[property.name=/^(\\$executeRaw|\\$queryRaw|\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+];
+const PUBLISH_LOCK_GUARDS = [
+  ...STDIO_SYNTAX_SELECTORS,
+  ...STUDIO_DB_MUTATION_GUARDS,
+  ...TYPE_SAFETY_GUARDS,
+  ...BOUNDARY_GUARDS,
+  ...DYNAMIC_PRIVILEGED_GUARDS,
+  ...PUBLISH_LOCK_RAW_SQL,
+  ...NARROW_RAW_SQL_SYNTAX,
+];
+
 const STDIO_PATHS = [
   'node:console',
   'console',
@@ -771,6 +832,8 @@ export default tseslint.config(
       PROJECT_LOCK_FILE,
       MOVE_LATEST_ROWS_FILE,
       DRAFT_LOCK_FILE,
+      RELEASE_LOCK_FILE,
+      PUBLISH_LOCK_FILE,
     ],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
@@ -800,6 +863,22 @@ export default tseslint.config(
     rules: {
       ...SCOPED_STDIO_RULES,
       'no-restricted-syntax': ['error', ...MOVE_LATEST_ROWS_GUARDS],
+    },
+  },
+  {
+    files: [RELEASE_LOCK_FILE],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...RELEASE_LOCK_GUARDS],
+    },
+  },
+  {
+    files: [PUBLISH_LOCK_FILE],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...PUBLISH_LOCK_GUARDS],
     },
   },
   {

@@ -21,8 +21,8 @@ type Models = Record<string, Record<string, unknown>>;
 const calls: Call[] = [];
 
 const MODELS = [
-  'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'member', 'project', 'rateLimitBucket', 'session',
-  'user',
+  'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'itemBlob', 'member', 'project', 'rateLimitBucket',
+  'release', 'releaseItem', 'releaseProjectChecksum', 'session', 'user',
 ];
 const ALL_OPS = [
   'count', 'create', 'createMany', 'delete', 'deleteMany', 'findFirst', 'findMany', 'findUnique', 'update', 'updateMany',
@@ -35,8 +35,10 @@ const DB_TOP = [
   'project', 'rateLimitBucket', 'session', 'user',
 ];
 const TX_TOP = [
-  'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'lockDraft', 'lockOwnerRows', 'lockProject',
-  'member', 'moveLatestChannels', 'project', 'rateLimitBucket', 'removeMemberRows', 'session', 'user',
+  'account', 'advanceReleaseHead', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'itemBlob', 'lockAllDrafts',
+  'lockAllProjects', 'lockDraft', 'lockLatestChannels', 'lockOwnerRows', 'lockProject', 'lockReleaseById',
+  'lockReleaseByIdempotencyKey', 'lockReleaseHead', 'lockReleaseItems', 'member', 'moveLatestChannels', 'project',
+  'rateLimitBucket', 'release', 'releaseItem', 'releaseProjectChecksum', 'removeMemberRows', 'session', 'user',
 ];
 const DB_DELEGATES: Record<string, string[]> = {
   account: ['create', 'findFirst'],
@@ -58,6 +60,11 @@ const TX_DELEGATES: Record<string, string[]> = {
   draft: ['create', 'findMany', 'findUnique', 'updateMany'],
   member: ['create', 'findMany', 'findUnique', 'update', 'updateMany'],
   project: ['create', 'findMany', 'findUnique', 'update'],
+  // S5 P5: create-only release rows, createMany for the batches; no update, delete or read delegate.
+  itemBlob: ['createMany'],
+  release: ['create'],
+  releaseItem: ['createMany'],
+  releaseProjectChecksum: ['createMany'],
 };
 
 function sortedKeys(value: object): string[] {
@@ -141,6 +148,12 @@ test('db and tx expose exactly the allow-listed delegate ops and no $parent', as
     assert.equal(typeof tx.lockDraft, 'function');
     assert.equal(typeof tx.moveLatestChannels, 'function');
     assert.equal(typeof tx.removeMemberRows, 'function');
+    for (const name of [
+      'lockReleaseHead', 'advanceReleaseHead', 'lockReleaseById', 'lockReleaseByIdempotencyKey', 'lockReleaseItems',
+      'lockAllProjects', 'lockLatestChannels', 'lockAllDrafts',
+    ] as const) {
+      assert.equal(typeof tx[name], 'function', name);
+    }
   });
   assert.equal('moveLatestChannels' in db, false, 'StudioDb must not expose moveLatestChannels');
 });
@@ -209,6 +222,39 @@ test('tx.channelMove.createMany passes checked rows through and refuses every ot
   });
 });
 
+test('release rows: create and createMany pass checked rows through; Json doc is exempt on itemBlob only (S5 P5)', async () => {
+  const { fakeClient, txModels } = makeFakeClient();
+  const db = wrapPrismaClientAsStudioDb(fakeClient as never);
+  const doc = { schemaVersion: 1, values: { 'builder-accent': { light: '#1d4fb8' } } };
+  const blob = { checksum: 'c'.repeat(64), doc, sizeBytes: 60 };
+  const item = { releaseId: 'r1', kind: 'tokens', scope: 'shared', key: 'default', blobChecksum: 'c'.repeat(64) };
+  const checksum = { releaseId: 'r1', projectKey: 'shared', checksum: 'd'.repeat(64) };
+  await db.$transaction(async (tx) => {
+    const blobs: unknown = tx.itemBlob.createMany({ data: [blob], skipDuplicates: true } as never);
+    assertCall(blobs, { fake: 'tx', model: 'itemBlob', op: 'createMany', raw: txModels });
+    assert.deepStrictEqual((blobs as Call).args, { data: [blob], skipDuplicates: true });
+
+    const items: unknown = tx.releaseItem.createMany({ data: [item] } as never);
+    assertCall(items, { fake: 'tx', model: 'releaseItem', op: 'createMany', raw: txModels });
+    const sums: unknown = tx.releaseProjectChecksum.createMany({ data: [checksum] } as never);
+    assertCall(sums, { fake: 'tx', model: 'releaseProjectChecksum', op: 'createMany', raw: txModels });
+    const created: unknown = tx.release.create({ data: { id: 'r1', seq: 1, notes: null } } as never);
+    assertCall(created, { fake: 'tx', model: 'release', op: 'create', raw: txModels });
+
+    calls.length = 0;
+    const refused: Array<[() => unknown, RegExp]> = [
+      [() => tx.itemBlob.createMany({ data: [{ ...blob, other: { a: 1 } }] } as never), /nested write not allowed: other$/],
+      [() => tx.releaseItem.createMany({ data: [{ ...item, doc }] } as never), /nested write not allowed: doc$/],
+      [() => tx.releaseProjectChecksum.createMany({ data: [{ ...checksum, rel: {} }] } as never), /nested write not allowed: rel$/],
+      [() => tx.release.create({ data: { seq: { increment: 1 } } } as never), /nested write not allowed: seq$/],
+    ];
+    for (const [run, pattern] of refused) {
+      assert.throws(run, pattern);
+    }
+    assert.equal(calls.length, 0, 'refused release writes must not reach the raw op');
+  });
+});
+
 test('tx.lockProject runs its reads on the transaction handle, never on the client (S3 P2b)', async () => {
   const seen: string[] = [];
   const rawQuery = (handle: string) => async (...args: unknown[]) => {
@@ -241,10 +287,10 @@ test('every exposed op runs on its own delegate on the matching fake', async () 
     for (const [model, ops] of Object.entries(TX_DELEGATES)) {
       for (const op of ops) {
         // draft.updateMany refuses a where that is not pinned (S4 P4), so it gets a pinned one.
-        // channelMove.createMany needs a data array (S5 P4); an empty one is valid.
+        // Every createMany needs a data array (S5 P4, P5); an empty one is valid.
         const args =
           model === 'draft' && op === 'updateMany' ? { where: { id: 'd1', revision: 0 }, data: {} }
-          : model === 'channelMove' && op === 'createMany' ? { data: [] }
+          : op === 'createMany' ? { data: [] }
           : {};
         const result = opOf(tx, model, op)(args);
         assertCall(result, { fake: 'tx', model, op, raw: txModels });
@@ -307,6 +353,7 @@ const TX_WRITE_OPS: Array<[string, string]> = [
   ['channel', 'create'], ['channel', 'deleteMany'], ['channel', 'updateMany'],
   ['channelMove', 'create'],
   ['draft', 'create'],
+  ['release', 'create'],
 ];
 // draft.updateMany is not in the lists above: its `where` pin check runs before the nested check (see the draft tests).
 const NESTED = { a: 'x', rel: { deleteMany: {} } };
