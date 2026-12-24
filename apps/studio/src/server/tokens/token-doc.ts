@@ -48,7 +48,8 @@ export type TokenSaveParse =
   | { ok: true; expectedRevision: number; doc: TokenSetDoc }
   | { ok: false; code: 'invalid' | 'duplicate_name' };
 
-const DOCUMENT_INVALID = '(document)';
+/** Marks a malformed stored document in `invalid` (S5 P3 reads it too). */
+export const DOCUMENT_INVALID = '(document)';
 
 function emptyDoc(): TokenSetDoc {
   return { schemaVersion: 1, values: {} };
