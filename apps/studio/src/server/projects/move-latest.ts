@@ -16,10 +16,11 @@ export type MoveLatestForPublishInput = {
 
 /**
  * Points every active `latest` channel not already on `releaseId` at it (P16b, under the project and
- * channel locks), then writes one `ChannelMove` history row per moved channel: reason `publish`,
- * from the channel's previous release, to `releaseId`, carrying `actorId`, `auditId` and `at`.
- * Returns the number of channels moved; zero writes no history rows. The helper has no runtime
- * check, so the three ids are validated first: a bad value throws before any read, lock or write.
+ * channel locks; S5 P4 stamps `updatedById` with `actorId`), then writes the `ChannelMove` history in one
+ * createMany: one row per moved channel, reason `publish`, from the channel's previous release, to
+ * `releaseId`, carrying `actorId`, `auditId` and `at`. Returns the number of channels moved; zero moves
+ * write no history rows and make no createMany call. The helper has no runtime check, so the three ids
+ * are validated first: a bad value throws before any read, lock or write.
  */
 export async function moveLatestForPublish(
   tx: StudioTx,
@@ -29,10 +30,10 @@ export async function moveLatestForPublish(
   const actorId = nonEmptyIdSchema.parse(input.actorId);
   const auditId = nonEmptyIdSchema.parse(input.auditId);
 
-  const moved = await tx.moveLatestChannels(releaseId);
-  for (const row of moved) {
-    await tx.channelMove.create({
-      data: {
+  const moved = await tx.moveLatestChannels(releaseId, actorId);
+  if (moved.length > 0) {
+    await tx.channelMove.createMany({
+      data: moved.map((row) => ({
         projectKey: row.projectKey,
         channelName: row.channelName,
         fromRelease: row.fromRelease,
@@ -41,7 +42,7 @@ export async function moveLatestForPublish(
         actorId,
         auditId,
         at: input.at,
-      },
+      })),
     });
   }
   return moved.length;

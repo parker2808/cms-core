@@ -526,7 +526,8 @@ const HEALTH_PROBE_GUARDS = [
 // banned, including $queryRaw on any other handle. This is a guard against accidents, not a
 // barrier against a deliberate bypass.
 const PROJECT_LOCK_FILE = 'src/server/db/project-lock.ts';
-// S3 P16a: the move-latest helper uses the same narrow raw-SQL block (tagged $queryRaw on `tx` only).
+// S3 P16a: the move-latest helper has its own narrow raw-SQL block (S5 P4): tagged $queryRaw and tagged
+// $executeRaw on `tx` only. It is not added to PROJECT_LOCK_GUARDS, which project-lock.ts and draft-lock.ts share.
 const MOVE_LATEST_ROWS_FILE = 'src/server/db/move-latest-rows.ts';
 // S4 P7 fix: the draft lock helper, the same narrow block (tagged $queryRaw on `tx` only; no other raw form).
 const DRAFT_LOCK_FILE = 'src/server/db/draft-lock.ts';
@@ -553,13 +554,8 @@ const PROJECT_LOCK_RAW_SQL = [
     message: RAW_SQL_MESSAGE,
   },
 ];
-const PROJECT_LOCK_GUARDS = [
-  ...STDIO_SYNTAX_SELECTORS,
-  ...STUDIO_DB_MUTATION_GUARDS,
-  ...TYPE_SAFETY_GUARDS,
-  ...BOUNDARY_GUARDS,
-  ...DYNAMIC_PRIVILEGED_GUARDS,
-  ...PROJECT_LOCK_RAW_SQL,
+// Syntax rules shared by the narrow raw-SQL blocks (project lock, draft lock, move-latest rows).
+const NARROW_RAW_SQL_SYNTAX = [
   {
     selector: 'ImportDeclaration:not([importKind="type"])',
     message: PROJECT_LOCK_VALUE_IMPORT_MESSAGE,
@@ -591,6 +587,57 @@ const PROJECT_LOCK_GUARDS = [
     selector: 'ExportAllDeclaration',
     message: PROJECT_LOCK_MODULE_GRAPH_MESSAGE,
   },
+];
+const PROJECT_LOCK_GUARDS = [
+  ...STDIO_SYNTAX_SELECTORS,
+  ...STUDIO_DB_MUTATION_GUARDS,
+  ...TYPE_SAFETY_GUARDS,
+  ...BOUNDARY_GUARDS,
+  ...DYNAMIC_PRIVILEGED_GUARDS,
+  ...PROJECT_LOCK_RAW_SQL,
+  ...NARROW_RAW_SQL_SYNTAX,
+];
+
+// S5 P4 (design R1.1): the move-latest helper runs one tagged $executeRaw UPDATE, on `tx` only. Every other raw
+// form stays banned, and the Unsafe tagged forms are banned on every handle (no existing selector covers them).
+const MOVE_LATEST_ROWS_RAW_SQL = [
+  ...RAW_SQL_ALL.filter(
+    (guard) =>
+      guard.selector !== 'TaggedTemplateExpression[tag.property.name="$queryRaw"]' &&
+      guard.selector !== 'TaggedTemplateExpression[tag.property.name="$executeRaw"]',
+  ),
+  {
+    selector: 'TaggedTemplateExpression[tag.property.name="$queryRaw"]:not([tag.object.name="tx"])',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'TaggedTemplateExpression[tag.property.name="$executeRaw"]:not([tag.object.name="tx"])',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'TaggedTemplateExpression[tag.property.name=/^(\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'TaggedTemplateExpression[tag.name=/^(\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  // Assignment-aliased raw methods (`q = tx.$executeRaw`); the declarator form is in RAW_SQL_ALL.
+  {
+    selector:
+      'AssignmentExpression > MemberExpression[property.name=/^(\\$executeRaw|\\$queryRaw|\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+];
+const MOVE_LATEST_ROWS_GUARDS = [
+  ...STDIO_SYNTAX_SELECTORS,
+  ...STUDIO_DB_MUTATION_GUARDS,
+  ...TYPE_SAFETY_GUARDS,
+  ...BOUNDARY_GUARDS,
+  ...DYNAMIC_PRIVILEGED_GUARDS,
+  ...MOVE_LATEST_ROWS_RAW_SQL,
+  ...NARROW_RAW_SQL_SYNTAX,
 ];
 
 const STDIO_PATHS = [
@@ -723,11 +770,19 @@ export default tseslint.config(
     },
   },
   {
-    files: [PROJECT_LOCK_FILE, MOVE_LATEST_ROWS_FILE, DRAFT_LOCK_FILE],
+    files: [PROJECT_LOCK_FILE, DRAFT_LOCK_FILE],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
       'no-restricted-syntax': ['error', ...PROJECT_LOCK_GUARDS],
+    },
+  },
+  {
+    files: [MOVE_LATEST_ROWS_FILE],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...MOVE_LATEST_ROWS_GUARDS],
     },
   },
   {
