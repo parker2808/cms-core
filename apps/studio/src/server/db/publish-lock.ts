@@ -1,6 +1,6 @@
 import type { Prisma } from '../../generated/prisma/client.ts';
 
-export type LockedPublishProject = { id: string; key: string; status: string };
+export type LockedPublishProject = { id: string; key: string; status: string; packageVersion: string | null };
 
 export type LockedPublishChannel = { projectKey: string; channelName: string; releaseId: string | null };
 
@@ -22,11 +22,12 @@ const LATEST_POLICY = 'latest';
  * Locks every Project row, archived ones included, in id order (S5 design 3). Publish locks all of them
  * so that an archive or a restore cannot change a project's status while the publish runs. Current
  * read: a project created after this transaction began is not visible to a plain read, so the caller
- * takes the status from these rows only.
+ * takes the status from these rows only. packageVersion is read here too, so review and publish run
+ * the release checks on the same full list (S5 P9a).
  */
 export async function lockAllProjectsOnTransaction(tx: PublishLockTx): Promise<LockedPublishProject[]> {
   return tx.$queryRaw<LockedPublishProject[]>`
-    SELECT \`id\`, \`key\`, \`status\`
+    SELECT \`id\`, \`key\`, \`status\`, \`packageVersion\`
     FROM \`Project\`
     ORDER BY \`id\`
     FOR UPDATE`;

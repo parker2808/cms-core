@@ -47,6 +47,22 @@ export async function lockReleaseHeadOnTransaction(tx: ReleaseLockTx): Promise<L
 }
 
 /**
+ * Locking read of the head with no insert (S5 P9a review, design 2.6). Review must write nothing, so it
+ * cannot use the insert-then-lock helper above. A missing row is the empty head: no release, seq 0. The
+ * read takes the same FOR UPDATE lock on the same row, in the same order (head first), so review sees the
+ * state publish would lock.
+ */
+export async function lockExistingReleaseHeadOnTransaction(tx: ReleaseLockTx): Promise<LockedReleaseHead> {
+  const rows = await tx.$queryRaw<LockedReleaseHead[]>`
+    SELECT \`releaseId\`, \`seq\`
+    FROM \`ReleaseHead\`
+    WHERE \`id\` = ${HEAD_ID}
+    FOR UPDATE`;
+  const head = rows[0];
+  return head === undefined ? { releaseId: null, seq: 0 } : { releaseId: head.releaseId, seq: head.seq };
+}
+
+/**
  * Points the locked head at a new release. Only a raw UPDATE, with the affected-row count checked: a
  * Prisma update would select the row from the transaction snapshot first. `seq` always changes on a
  * publish, so the changed-row count equals the matched-row count whatever the driver's found-rows flag.

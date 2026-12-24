@@ -10,6 +10,7 @@ import {
 } from '../src/server/db/publish-lock.ts';
 import {
   advanceReleaseHeadOnTransaction,
+  lockExistingReleaseHeadOnTransaction,
   lockReleaseByIdempotencyKeyOnTransaction,
   lockReleaseByIdOnTransaction,
   lockReleaseHeadOnTransaction,
@@ -136,13 +137,14 @@ const HEAD_INSERT =
   'INSERT INTO `ReleaseHead` (`id`, `seq`) VALUES (?, 0) ON DUPLICATE KEY UPDATE `id` = `id`';
 const HEAD_SELECT = 'SELECT `releaseId`, `seq` FROM `ReleaseHead` WHERE `id` = ? FOR UPDATE';
 const HEAD_UPDATE = 'UPDATE `ReleaseHead` SET `releaseId` = ?, `seq` = ? WHERE `id` = ?';
+const HEAD_EXISTING_SELECT = 'SELECT `releaseId`, `seq` FROM `ReleaseHead` WHERE `id` = ? FOR UPDATE';
 const ITEMS_SQL =
   'SELECT `ReleaseItem`.`kind`, `ReleaseItem`.`scope`, `ReleaseItem`.`key`, `ReleaseItem`.`blobChecksum`, CAST(`ItemBlob`.`doc` AS CHAR) AS `doc` FROM `ReleaseItem` INNER JOIN `ItemBlob` ON `ItemBlob`.`checksum` = `ReleaseItem`.`blobChecksum` WHERE `ReleaseItem`.`releaseId` = ? ORDER BY `ReleaseItem`.`kind`, `ReleaseItem`.`scope`, `ReleaseItem`.`key` FOR UPDATE';
 const RELEASE_BY_ID_SQL =
   'SELECT `id`, `seq`, `checksum`, `idempotencyKey`, `bodyHash`, `itemCount`, `sizeBytes` FROM `Release` WHERE `id` = ? FOR UPDATE';
 const RELEASE_BY_KEY_SQL =
   'SELECT `id`, `seq`, `checksum`, `idempotencyKey`, `bodyHash`, `itemCount`, `sizeBytes` FROM `Release` WHERE `idempotencyKey` = ? FOR UPDATE';
-const PROJECTS_SQL = 'SELECT `id`, `key`, `status` FROM `Project` ORDER BY `id` FOR UPDATE';
+const PROJECTS_SQL = 'SELECT `id`, `key`, `status`, `packageVersion` FROM `Project` ORDER BY `id` FOR UPDATE';
 const CHANNELS_SQL =
   'SELECT `Project`.`key` AS `projectKey`, `Channel`.`name` AS `channelName`, `Channel`.`releaseId` AS `releaseId` FROM `Channel` INNER JOIN `Project` ON `Project`.`id` = `Channel`.`projectId` WHERE `Project`.`status` = ? AND `Channel`.`policy` = ? ORDER BY `Channel`.`id` FOR UPDATE';
 const DRAFTS_SQL =
@@ -223,11 +225,29 @@ test('row R4: an item row count that differs from itemCount throws the fixed mes
 });
 
 test('row P1: all projects, archived included, are one FOR UPDATE read in id order', async () => {
-  const committed = [{ id: 'p1', key: 'alpha', status: 'archived' }, { id: 'p2', key: 'beta', status: 'active' }];
+  const committed = [
+    { id: 'p1', key: 'alpha', status: 'archived', packageVersion: '0.1.0' },
+    { id: 'p2', key: 'beta', status: 'active', packageVersion: null },
+  ];
   const { tx, recorded } = makeTx(lockingOnly(committed, []));
   const projects = await lockAllProjectsOnTransaction(tx as never);
   assert.deepEqual(recorded.map((c) => [c.sql, c.values]), [[PROJECTS_SQL, []]]);
-  assert.deepEqual(projects, committed, 'the archived project is returned, not filtered out');
+  assert.deepEqual(projects, committed, 'the archived project is returned, not filtered out, with its packageVersion');
+});
+
+// S5 P9a: the review's head read locks an existing row and never inserts; a missing row is the empty head.
+test('row H5: the review head read is one FOR UPDATE select with no insert or update; a missing row is seq 0', async () => {
+  const { tx, recorded } = makeTx(lockingOnly([], []));
+  const head = await lockExistingReleaseHeadOnTransaction(tx as never);
+  assert.deepEqual(head, { releaseId: null, seq: 0 });
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0]!.kind, 'query');
+  assert.equal(recorded[0]!.sql, HEAD_EXISTING_SELECT);
+  // FOR UPDATE is a locking read, so the statement must start with SELECT; no statement may start with a write.
+  assert.ok(recorded.every((c) => /^SELECT\b/.test(c.sql)), 'the read is a SELECT and writes nothing');
+
+  const present = makeTx(lockingOnly([{ releaseId: 'rel-2', seq: 2 }], [{ releaseId: 'rel-1', seq: 1 }]));
+  assert.deepEqual(await lockExistingReleaseHeadOnTransaction(present.tx as never), { releaseId: 'rel-2', seq: 2 });
 });
 
 test('row P2: latest channels of active projects are one FOR UPDATE read with status and policy bound', async () => {

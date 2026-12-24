@@ -103,6 +103,9 @@ const ROWS: Row[] = [
   { dir: 'studio/tokens/[scope]/import', method: 'POST', action: 'draft.edit', url: '/api/studio/tokens/gamma/import', params: { scope: 'gamma' }, body: { css: '.cms-core { --builder-text: #101010 }' }, status: [401, 404, 404, 404, 404, 404] },
   // A key that fails projectKeySchema is 422 for every signed-in actor (ALPHA is not a project key).
   { dir: 'studio/tokens/[scope]/import', method: 'POST', action: 'draft.edit', url: '/api/studio/tokens/ALPHA/import', params: { scope: 'ALPHA' }, body: { css: '.cms-core { --builder-text: #101010 }' }, status: [401, 422, 422, 422, 422, 422] },
+  // S5 P9a release review (design section 4): owner only, so every other signed-in actor is 403 with no data read.
+  // The owner's answer is 200 with the review body (the fake storage has no drafts, so no change and no publish).
+  { dir: 'studio/review', method: 'GET', action: 'release.publish', url: '/api/studio/review', params: {}, status: [401, 403, 403, 403, 200, 403] },
 ];
 
 const API_DIR = fileURLToPath(new URL('../app/api/', import.meta.url));
@@ -288,6 +291,17 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     if (row === undefined) return null;
     return { project: { ...row }, channels: world.channels.filter((c) => c.projectId === row.id).map((c) => ({ ...c })) };
   };
+  // S5 P9a: the owner's review reads through the publish lock helpers. The fake has no releases, so the head is
+  // empty and the review reads the in-memory projects and drafts.
+  const reviewLocks = {
+    lockExistingReleaseHead: async () => ({ releaseId: null, seq: 0 }),
+    lockAllProjects: async () =>
+      world.projects.map((p) => ({ id: String(p.id), key: String(p.key), status: String(p.status), packageVersion: (p.packageVersion as string | null) ?? null })),
+    lockLatestChannels: async () => [],
+    lockAllDrafts: async () => [],
+    lockReleaseById: async () => null,
+    lockReleaseItems: async () => [],
+  };
   const authTransaction = auth.$transaction.bind(auth);
   return Object.assign(auth, {
     project,
@@ -296,7 +310,7 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     draft,
     $transaction: (fn: (tx: object) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) =>
       authTransaction((tx) =>
-        fn(Object.assign(tx, { project, channel, channelMove, draft, lockProject, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
+        fn(Object.assign(tx, { project, channel, channelMove, draft, lockProject, ...reviewLocks, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
         options),
   }) as unknown as StudioDb;
 }
@@ -376,5 +390,24 @@ test('P18 matrix: each (route, method) x actor has the literal status; a non-2xx
     }
     world = freshWorld();
     assert.deepEqual(mismatches, []);
+  });
+});
+
+// S5 P9a: the owner's review is an authenticated JSON body, so it is no-store, and the review writes nothing.
+test('S5 P9a review: the owner GET is no-store JSON with an empty release and nothing written', async () => {
+  await withMatrix(async ({ auth, sessions, modules }) => {
+    world = freshWorld();
+    const before = snapshot(auth);
+    const row = ROWS.find((r) => r.dir === 'studio/review')!;
+    const handler = modules.get(row.dir)![row.method] as Handler;
+    const response = await handler(requestFor(sessions.owner, row) as never, { params: Promise.resolve(row.params) });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const body = (await response.json()) as { head: Json; changes: unknown[]; canPublish: boolean };
+    assert.deepEqual(body.head, { seq: 0, releaseId: null });
+    assert.deepEqual(body.changes, []);
+    assert.equal(body.canPublish, false, 'no change means nothing to publish');
+    assert.equal(snapshot(auth), before, 'the review writes no state');
+    world = freshWorld();
   });
 });
