@@ -77,6 +77,26 @@ import {
   undroppedEntries,
   valueFromCell,
 } from '../src/client/tokens-editor-model.ts';
+import {
+  canRedoHistory,
+  canUndoHistory,
+  cellEditLabel,
+  createHistory,
+  dropLabel,
+  HISTORY_LIMIT,
+  type HistoryKey,
+  historyShortcut,
+  type HistorySnapshot,
+  isNativeTextTarget,
+  recordEdit,
+  redoHistory,
+  redoNote,
+  rowActionLabel,
+  shortcutDecision,
+  type TokensHistory,
+  undoHistory,
+  undoNote,
+} from '../src/client/tokens-history.ts';
 import { NoAssignmentPanel, TokensScreen, type TokensScreenView } from '../src/client/tokens-table.ts';
 import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
 import type { MemberRow } from '../src/server/auth/member-queries.ts';
@@ -2707,4 +2727,183 @@ test('P16b review P3f: an expired session during Keep or Discard asks for sign-i
   const good = readLoadReply({ ok: true, data: { revision: 5, shared: { schemaVersion: 1, values: {} }, orphans: [], invalid: [] } }, 'shared');
   assert.equal(good.ok, true);
   if (good.ok) assert.equal(good.snapshot.revision, 5);
+});
+
+// S4 P20: undo and redo of local unsaved edits (src/client/tokens-history.ts). The rules are pure functions, tested by
+// behaviour. The editor's wiring is checked on its rendered markup and its source.
+const P20_BASE = cellsFromTokens(EDITOR_TOKENS);
+const ACCENT_LIGHT = cellKey('builder-accent', 'light');
+const ACCENT_LABEL = cellEditLabel('builder-accent', 'light');
+const ACCENT_TOKEN = EDITOR_TOKENS.find((token) => token.name === 'builder-accent');
+const START: TokensHistory = createHistory({ cells: P20_BASE, dropped: [] });
+const dirtyAt = (history: TokensHistory): boolean =>
+  isDirty(EDITOR_TOKENS, history.present.snapshot.cells, P20_BASE, history.present.snapshot.dropped);
+function editAccent(text: string): (snapshot: HistorySnapshot) => HistorySnapshot {
+  return (snapshot) => ({ ...snapshot, cells: { ...snapshot.cells, [ACCENT_LIGHT]: { v: text } } });
+}
+function step(history: TokensHistory, change: (snapshot: HistorySnapshot) => HistorySnapshot, key: string | null, label: string): TokensHistory {
+  return recordEdit(history, EDITOR_TOKENS, change(history.present.snapshot), { key, label });
+}
+
+test('P20: one edit is one undo step; undo returns to the saved state, redo re-applies it, and a new edit clears redo', () => {
+  const edited = step(START, editAccent('#111111'), ACCENT_LIGHT, ACCENT_LABEL);
+  assert.equal(canUndoHistory(edited), true);
+  assert.equal(canRedoHistory(edited), false);
+  const undone = undoHistory(edited);
+  assert.deepEqual(undone.present.snapshot.cells, P20_BASE);
+  assert.equal(canRedoHistory(undone), true);
+  assert.equal(undoNote(edited.present.label), 'Undid builder-accent light edit. Draft not saved.');
+  const redone = redoHistory(undone);
+  assert.equal(redone.present.snapshot.cells[ACCENT_LIGHT]?.v, '#111111');
+  assert.equal(redoNote(redone.present.label), 'Redid builder-accent light edit. Draft not saved.');
+  const branched = step(undone, editAccent('#222222'), ACCENT_LIGHT, ACCENT_LABEL);
+  assert.equal(canRedoHistory(branched), false, 'a new edit after an undo clears redo');
+  assert.equal(undoHistory(undoHistory(branched)).present.snapshot.cells[ACCENT_LIGHT]?.v, P20_BASE[ACCENT_LIGHT]?.v);
+});
+
+test('P20: undo and redo with nothing to step return the same history, so no status or leave flag changes', () => {
+  assert.equal(undoHistory(START), START);
+  assert.equal(redoHistory(START), START);
+  const edited = step(START, editAccent('#111111'), ACCENT_LIGHT, ACCENT_LABEL);
+  const redone = redoHistory(undoHistory(edited));
+  assert.equal(redoHistory(redone), redone, 'nothing undone to redo');
+});
+
+test('P20: consecutive edits to one cell are one step (one undo reverts the typing); another cell starts a new step', () => {
+  const typed = step(step(step(START, editAccent('#1'), ACCENT_LIGHT, ACCENT_LABEL), editAccent('#12'), ACCENT_LIGHT, ACCENT_LABEL), editAccent('#123'), ACCENT_LIGHT, ACCENT_LABEL);
+  assert.equal(typed.past.length, 1, 'three keystrokes in one cell are one step');
+  assert.deepEqual(undoHistory(typed).present.snapshot.cells, P20_BASE);
+  const textKey = cellKey('builder-text', 'light');
+  const other = step(typed, (snapshot) => ({ ...snapshot, cells: { ...snapshot.cells, [textKey]: { v: '#000000' } } }), textKey, cellEditLabel('builder-text', 'light'));
+  assert.equal(other.past.length, 2, 'a different cell is a new step');
+  assert.equal(undoHistory(other).present.snapshot.cells[ACCENT_LIGHT]?.v, '#123');
+  const separate = step(step(START, editAccent('#1'), null, 'reset-like'), editAccent('#2'), null, 'reset-like');
+  assert.equal(separate.past.length, 2, 'row actions (no key) never merge');
+});
+
+test('P20: an edit that leaves the saved text unchanged is no step (a unit change on a blank cell)', () => {
+  const textKey = cellKey('builder-text', 'light');
+  const unitOnly = step(START, (snapshot) => ({ ...snapshot, cells: { ...snapshot.cells, [textKey]: { v: '', u: 'rem' } } }), textKey, 'x');
+  assert.equal(unitOnly, START, 'the same history object: nothing to undo, nothing to report');
+  assert.equal(dirtyAt(unitOnly), false);
+});
+
+test('P20: the history keeps at most HISTORY_LIMIT steps, and drops the oldest', () => {
+  let history = START;
+  for (let index = 0; index < HISTORY_LIMIT + 20; index += 1) history = step(history, editAccent(`#${index}`), null, 'edit');
+  assert.equal(history.past.length, HISTORY_LIMIT);
+  let undos = 0;
+  while (canUndoHistory(history)) {
+    history = undoHistory(history);
+    undos += 1;
+  }
+  assert.equal(undos, HISTORY_LIMIT, 'the oldest steps are the ones that fall off');
+});
+
+test('P20: a save or a 409 load starts a new history, so undo never restores a value the saved layer does not have', () => {
+  const edited = step(START, editAccent('#111111'), ACCENT_LIGHT, ACCENT_LABEL);
+  const afterSave = createHistory({ cells: edited.present.snapshot.cells, dropped: [] });
+  assert.equal(canUndoHistory(afterSave), false);
+  assert.equal(afterSave.present.snapshot.cells[ACCENT_LIGHT]?.v, '#111111', 'the saved value stays');
+  const afterLoad = createHistory({ cells: cellsFromValues(EDITOR_TOKENS, SERVER_NEWER.values), dropped: [] });
+  assert.equal(canUndoHistory(afterLoad), false);
+  assert.equal(canRedoHistory(afterLoad), false);
+});
+
+test('P20: dirty follows every step against the saved layer, and undo back to the saved state is clean', () => {
+  const edited = step(START, editAccent('#111111'), ACCENT_LIGHT, ACCENT_LABEL);
+  assert.equal(dirtyAt(START), false);
+  assert.equal(dirtyAt(edited), true);
+  assert.equal(dirtyAt(undoHistory(edited)), false, 'undo to the saved state clears the flag');
+  assert.equal(dirtyAt(redoHistory(undoHistory(edited))), true, 'redo sets it again');
+  const dropped = step(START, (snapshot) => ({ ...snapshot, dropped: ['builder-retired'] }), null, dropLabel('builder-retired'));
+  assert.equal(dirtyAt(dropped), true, 'a stored-entry drop alone is a change');
+  assert.deepEqual(undoHistory(dropped).present.snapshot.dropped, []);
+  assert.equal(dirtyAt(undoHistory(dropped)), false);
+});
+
+test('P20: undo of a Reset restores the stored value exactly, and says which step it undid', () => {
+  assert.ok(ACCENT_TOKEN);
+  const token = ACCENT_TOKEN;
+  const reset = step(START, (snapshot) => ({ ...snapshot, cells: clearedCells(snapshot.cells, token) }), null, rowActionLabel('reset', token.name));
+  assert.equal(dirtyAt(reset), true);
+  const back = undoHistory(reset);
+  assert.deepEqual(back.present.snapshot.cells, P20_BASE, 'the stored value comes back in both modes');
+  assert.equal(undoNote(reset.present.label), 'Undid builder-accent reset. Draft not saved.');
+  assert.equal(rowActionLabel('drop-override', token.name), 'builder-accent override dropped');
+  assert.equal(rowActionLabel('override', token.name), 'builder-accent override');
+});
+
+test('P20 keys: Ctrl or Cmd with Z undoes, Shift with Z or Ctrl+Y redoes; Alt, plain keys and Cmd+Y do nothing', () => {
+  const press = (key: string, modifiers: Partial<HistoryKey> = {}): HistoryKey => ({
+    key,
+    ctrlKey: false,
+    metaKey: false,
+    shiftKey: false,
+    altKey: false,
+    ...modifiers,
+  });
+  assert.equal(historyShortcut(press('z', { ctrlKey: true })), 'undo');
+  assert.equal(historyShortcut(press('z', { metaKey: true })), 'undo');
+  assert.equal(historyShortcut(press('Z', { ctrlKey: true, shiftKey: true })), 'redo');
+  assert.equal(historyShortcut(press('z', { metaKey: true, shiftKey: true })), 'redo');
+  assert.equal(historyShortcut(press('y', { ctrlKey: true })), 'redo');
+  assert.equal(historyShortcut(press('y', { metaKey: true })), null);
+  assert.equal(historyShortcut(press('z')), null);
+  assert.equal(historyShortcut(press('z', { ctrlKey: true, altKey: true })), null);
+});
+
+test('P20 keys: a focused text field keeps the browser undo; buttons, selects and the table take the editor undo; busy does nothing', () => {
+  const undo = { key: 'z', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false };
+  assert.equal(isNativeTextTarget({ tagName: 'INPUT', type: 'text', isContentEditable: false }), true);
+  assert.equal(isNativeTextTarget({ tagName: 'INPUT', type: '', isContentEditable: false }), true);
+  assert.equal(isNativeTextTarget({ tagName: 'TEXTAREA', type: '', isContentEditable: false }), true);
+  assert.equal(isNativeTextTarget({ tagName: 'DIV', type: '', isContentEditable: true }), true);
+  assert.equal(isNativeTextTarget({ tagName: 'INPUT', type: 'checkbox', isContentEditable: false }), false);
+  assert.equal(isNativeTextTarget({ tagName: 'SELECT', type: '', isContentEditable: false }), false);
+  assert.equal(shortcutDecision(undo, { tagName: 'INPUT', type: 'text', isContentEditable: false }, false), 'ignore');
+  assert.equal(shortcutDecision(undo, { tagName: 'SELECT', type: '', isContentEditable: false }, false), 'undo');
+  assert.equal(shortcutDecision(undo, { tagName: 'BUTTON', type: 'submit', isContentEditable: false }, false), 'undo');
+  assert.equal(shortcutDecision(undo, { tagName: 'BUTTON', type: '', isContentEditable: false }, true), 'ignore', 'a save or load is pending');
+});
+
+test('P20: the editor renders Undo and Redo as 44 px buttons that stay focusable when nothing can be undone', () => {
+  const html = renderEditor();
+  for (const label of ['Undo', 'Redo']) {
+    const tag = html.match(new RegExp(`<button[^>]*>${label}</button>`));
+    assert.ok(tag, `${label} button rendered`);
+    assert.match(tag[0], /^<button type="button" aria-disabled="true"/, 'aria-disabled keeps focus; no disabled attribute');
+    assert.match(tag[0], /min-height:44px/);
+  }
+});
+
+test('P20 wiring: every local change is a history step, keys go through shortcutDecision, and the history module is pure', () => {
+  const source = readFileSync(new URL('../src/client/tokens-editor.ts', import.meta.url), 'utf8');
+  assert.match(source, /section',\s*\{\s*'aria-labelledby': 'tokens-editor-heading', onKeyDown: onEditorKeyDown/);
+  assert.match(source, /shortcutDecision\(\s*event,/);
+  assert.match(source, /const canUndo = !busy && canUndoHistory\(history\);/);
+  assert.doesNotMatch(source, /setCells\(|setDropped\(/, 'no state change bypasses the history');
+  const history = readFileSync(new URL('../src/client/tokens-history.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(history, /from '(next[/'\w]*|react[/'\w-]*)/, 'no next or react import: pure rules');
+  assert.doesNotMatch(history, /@parker2808\/cms-core\/release|node:crypto/, 'no ./release entry');
+  assert.doesNotMatch(history, /'use client'/, 'a pure module, not a client component');
+});
+
+test('P20 fix: when the package dark equals the package light, an override starts with light only, so a light-only edit moves both modes', () => {
+  const defaults = readPackageTokenDefaults(TOKEN_SCHEMA);
+  const same = Object.keys(defaults).filter((name) => JSON.stringify(defaults[name]?.light) === JSON.stringify(defaults[name]?.dark));
+  const differ = Object.keys(defaults).filter((name) => !same.includes(name));
+  assert.ok(same.length > 0 && differ.length > 0, 'the package has both kinds of token');
+  const inherited = inheritedFromShared({}, defaults);
+  for (const name of same) assert.equal('dark' in (inherited[name] ?? {}), false, `${name} omits dark`);
+  for (const name of differ) assert.notEqual(inherited[name]?.dark, undefined, `${name} keeps the package dark`);
+  const sample = same[0];
+  const token = EDITOR_TOKENS.find((item) => item.name === sample);
+  assert.ok(token && sample !== undefined);
+  const start = inheritedCells(cellsFromTokens(EDITOR_TOKENS), token, inherited[sample] ?? { light: undefined });
+  const built = buildSaveBody(EDITOR_TOKENS, start, 3, FONTS);
+  assert.ok(built.ok);
+  const saved = built.body.tokens.find((item) => item.name === sample);
+  assert.ok(saved, 'the override carries the token');
+  assert.equal('dark' in saved, false, 'no stored dark that a later light-only edit would leave behind');
 });

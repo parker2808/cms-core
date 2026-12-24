@@ -487,10 +487,19 @@ export function rowActionNote(action: RowAction, name: string): string {
   return `${name} override started from the shared value. Edit it, then save.`;
 }
 
+/** Stable text of a stored value (object keys sorted), so equal values compare equal whatever their key order. */
+function valueText(value: unknown): string | undefined {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    isRecord(item) ? Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]])) : item,
+  );
+}
+
 /**
  * The values a project override starts from, per token, from the shared document alone (the page passes its
  * sanitized values and the package defaults). Shared sets light only: copy light, and dark follows it. Shared sets
- * nothing: copy the package light and dark. Shared sets dark: copy shared dark with the light it has (or the package's).
+ * nothing: copy the package light and dark, but omit dark when the package dark equals the package light (so a later
+ * light-only edit moves both modes, as the package does). Shared sets dark: copy shared dark with the light it has
+ * (or the package's).
  */
 export function inheritedFromShared(
   shared: Readonly<Record<string, { light?: unknown; dark?: unknown } | undefined>>,
@@ -501,8 +510,9 @@ export function inheritedFromShared(
     const base = defaults[name];
     if (base === undefined) continue;
     const own = shared[name];
-    if (own?.light === undefined && own?.dark === undefined) out[name] = { light: base.light, dark: base.dark };
-    else if (own?.dark === undefined) out[name] = { light: own?.light ?? base.light };
+    if (own?.light === undefined && own?.dark === undefined) {
+      out[name] = valueText(base.dark) === valueText(base.light) ? { light: base.light } : { light: base.light, dark: base.dark };
+    } else if (own?.dark === undefined) out[name] = { light: own?.light ?? base.light };
     else out[name] = { light: own.light ?? base.light, dark: own.dark };
   }
   return out;

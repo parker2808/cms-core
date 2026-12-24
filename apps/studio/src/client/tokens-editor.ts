@@ -11,6 +11,10 @@
  * P16b: Reset (shared), Override and Drop override (project) change only their token's cells. Stored orphans and
  * invalid values each need an explicit Drop before Save. After a 409 the user keeps their changes on the newer
  * draft (their changed tokens win, the rest take the saved values) or discards them; nothing is sent until Save.
+ *
+ * P20: Undo and Redo (buttons, and Ctrl or Cmd with Z, Shift+Z or Ctrl+Y outside a text field) step through local
+ * unsaved edits only: cells, Reset, Override, Drop override and stored-entry drops. A save or a 409 load starts a new
+ * history from the state shown (tokens-history.ts), so undo never restores a value the saved layer does not have.
  */
 
 import { createElement, type ReactNode, useEffect, useRef, useState } from 'react';
@@ -53,6 +57,23 @@ import {
   undroppedEntries,
   unloadDecision,
 } from './tokens-editor-model.ts';
+import {
+  canRedoHistory,
+  canUndoHistory,
+  cellEditLabel,
+  createHistory,
+  dropLabel,
+  type HistoryKey,
+  type HistorySnapshot,
+  recordEdit,
+  redoHistory,
+  redoNote,
+  rowActionLabel,
+  shortcutDecision,
+  type TokensHistory,
+  undoHistory,
+  undoNote,
+} from './tokens-history.ts';
 
 const TARGET_STYLE = { minHeight: '44px', minWidth: '44px' } as const;
 const INPUT_STYLE = { minHeight: '44px', minWidth: '7rem', maxWidth: '100%', boxSizing: 'border-box' } as const;
@@ -197,7 +218,11 @@ function storedSection(
 /** The typed editor for one group. Renders no control at all when `locked` is set. */
 export function TokensEditor(props: TokenEditorProps): ReactNode {
   const { locked, scope, layerLabel, groupLabel, tokens, groupNames, fonts, inherited } = props;
-  const [cells, setCells] = useState<Cells>(() => cellsFromTokens(tokens));
+  // P20: the local state (the cells shown and the stored-entry drops) is the present step of one history, so undo
+  // and redo move both together. Every edit goes through commitEdit; a save or a load starts a new history.
+  const [history, setHistory] = useState<TokensHistory>(() => createHistory({ cells: cellsFromTokens(tokens), dropped: [] }));
+  const cells = history.present.snapshot.cells;
+  const dropped = history.present.snapshot.dropped;
   // `saved` is the cells of the last draft this editor saved or loaded. Dirty means the cells or the stored-entry
   // drops differ from it. Keep and reload move it to the server state.
   const [saved, setSaved] = useState<Cells>(() => cellsFromTokens(tokens));
@@ -207,7 +232,6 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
     // A stored invalid entry whose light value survived the read loses only its dark value on save.
     lightKept: tokens.filter((token) => props.invalid.includes(token.name) && token.light !== undefined).map((token) => token.name),
   }));
-  const [dropped, setDropped] = useState<string[]>([]);
   // After an action the focus goes to its control when it still exists, else to the fallback (the row or the list).
   const [focusIds, setFocusIds] = useState<[string, string] | null>(null);
   const [memory, setMemory] = useState<EditorMemory>(() => ({
@@ -232,6 +256,8 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
   const dirty = isDirty(tokens, cells, saved, dropped);
   const busy = pending || loading;
   const canSave = saveAvailable({ busy, dirty, stale: memory.stale, undropped: undropped.length });
+  const canUndo = !busy && canUndoHistory(history);
+  const canRedo = !busy && canRedoHistory(history);
 
   useEffect(() => {
     dirtyRef.current = dirty;
@@ -288,11 +314,22 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
     return createElement('section', { 'aria-label': heading }, createElement('p', { role: 'status' }, locked));
   }
 
-  function setField(name: string, mode: EditorMode, fieldId: string, text: string): void {
+  /**
+   * One local change, as a step of the history (P20). The change is applied to the latest state inside the update, so
+   * two edits in a row cannot lose each other. A change that leaves the state as it was is not a step.
+   */
+  function commitEdit(label: string, key: string | null, change: (snapshot: HistorySnapshot) => HistorySnapshot): void {
     // The user is editing, so they are staying: the next leave asks again.
     leavingRef.current = leaveFlagAfter('field-edited');
+    setHistory((prev) => recordEdit(prev, tokens, change(prev.present.snapshot), { key, label }));
+  }
+
+  function setField(name: string, mode: EditorMode, fieldId: string, text: string): void {
     const key = cellKey(name, mode);
-    setCells((prev) => ({ ...prev, [key]: { ...(prev[key] ?? {}), [fieldId]: text } }));
+    commitEdit(cellEditLabel(name, mode), key, (snapshot) => ({
+      ...snapshot,
+      cells: { ...snapshot.cells, [key]: { ...(snapshot.cells[key] ?? {}), [fieldId]: text } },
+    }));
     setErrors((prev) => {
       if (!(key in prev)) return prev;
       const next = { ...prev };
@@ -324,8 +361,9 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
     if (reply.ok) {
       // Controls are locked while the save is pending, so the cells sent are the cells now shown.
       setSaved(sentCells);
+      // A save moves the baseline: undo starts again from the saved state, so no step can restore an unsaved value.
+      setHistory(createHistory({ cells: sentCells, dropped: [] }));
       setStored({ orphans: [], invalid: [], lightKept: [] });
-      setDropped([]);
       setErrors({});
       props.onSaved();
     }
@@ -354,9 +392,9 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
     const { snapshot } = reply;
     const outcome = applyLoad(choice, { tokens, cells, saved, dropped, snapshot });
     const names = (list: string[]) => list.join(', ');
-    setCells(outcome.cells);
     setSaved(outcome.saved);
-    setDropped(outcome.dropped);
+    // The loaded state is the new baseline: undo does not go back past it (see createHistory).
+    setHistory(createHistory({ cells: outcome.cells, dropped: outcome.dropped }));
     setStored({ orphans: snapshot.orphans, invalid: snapshot.invalid, lightKept: lightKeptNames(snapshot.invalid, snapshot.values) });
     setErrors({});
     setMemory({
@@ -380,8 +418,7 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
    */
   function runRowAction(action: RowAction, name: string, clickDetail: number, next: (current: Cells) => Cells): void {
     if (rowActionDecision(clickDetail) === 'ignore') return;
-    leavingRef.current = leaveFlagAfter('field-edited');
-    setCells((prev) => next(prev));
+    commitEdit(rowActionLabel(action, name), null, (snapshot) => ({ ...snapshot, cells: next(snapshot.cells) }));
     setErrors({});
     setMemory((prev) => ({ ...prev, status: rowActionNote(action, name), problem: null, signIn: false }));
     setFocusIds([actionButtonId(name), rowHeadId(name)]);
@@ -389,10 +426,45 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
 
   function dropEntry(name: string, clickDetail: number): void {
     if (rowActionDecision(clickDetail) === 'ignore') return;
-    leavingRef.current = leaveFlagAfter('field-edited');
-    setDropped((prev) => (prev.includes(name) ? prev : [...prev, name]));
+    commitEdit(dropLabel(name), null, (snapshot) => ({
+      ...snapshot,
+      dropped: snapshot.dropped.includes(name) ? snapshot.dropped : [...snapshot.dropped, name],
+    }));
     setMemory((prev) => ({ ...prev, status: `${name} dropped. Saving removes it.`, problem: null, signIn: false }));
     setFocusIds([droppedId(name), STORED_HEADING_ID]);
+  }
+
+  /**
+   * Undo or redo of the local state (P20). Nothing is sent. Busy (saving or loading) does nothing, and so does a step
+   * that does not exist. The status names the step, so the change is announced as well as shown.
+   */
+  function moveHistory(direction: 'undo' | 'redo'): void {
+    if (busy) return;
+    const moved = direction === 'undo' ? undoHistory(history) : redoHistory(history);
+    if (moved === history) return;
+    leavingRef.current = leaveFlagAfter('field-edited');
+    setHistory(moved);
+    setErrors({});
+    setMemory((prev) => ({
+      ...prev,
+      status: direction === 'undo' ? undoNote(history.present.label) : redoNote(moved.present.label),
+      problem: null,
+      signIn: false,
+    }));
+  }
+
+  /** Ctrl or Cmd with Z, or Ctrl+Y, outside a text field (a text field keeps the browser's own undo). */
+  function onEditorKeyDown(event: HistoryKey & { target: EventTarget | null; preventDefault: () => void }): void {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    const decision = shortcutDecision(
+      event,
+      { tagName: target.tagName, type: target instanceof HTMLInputElement ? target.type : '', isContentEditable: target.isContentEditable },
+      busy,
+    );
+    if (decision === 'ignore') return;
+    event.preventDefault();
+    moveHistory(decision);
   }
 
   /** The row's layer state as text, and the one action it offers: Reset (shared), Override or Drop override (project). */
@@ -436,7 +508,7 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
 
   return createElement(
     'section',
-    { 'aria-labelledby': 'tokens-editor-heading' },
+    { 'aria-labelledby': 'tokens-editor-heading', onKeyDown: onEditorKeyDown },
     createElement('h2', { id: 'tokens-editor-heading', style: HEADING_STYLE }, heading),
     createElement('p', null, 'Blank means this layer sets no value for the token. Both modes blank removes it from this layer.'),
     storedSection(stored, dropped, storedTotal, undropped.length, busy, dropEntry),
@@ -519,6 +591,26 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
             style: { ...TARGET_STYLE, padding: '0 16px', opacity: canSave ? 1 : 0.6 },
           },
           'Save draft',
+        ),
+        createElement(
+          'button',
+          {
+            type: 'button',
+            'aria-disabled': canUndo ? undefined : 'true',
+            style: { ...TARGET_STYLE, padding: '0 16px', opacity: canUndo ? 1 : 0.6 },
+            onClick: () => moveHistory('undo'),
+          },
+          'Undo',
+        ),
+        createElement(
+          'button',
+          {
+            type: 'button',
+            'aria-disabled': canRedo ? undefined : 'true',
+            style: { ...TARGET_STYLE, padding: '0 16px', opacity: canRedo ? 1 : 0.6 },
+            onClick: () => moveHistory('redo'),
+          },
+          'Redo',
         ),
         createElement('span', { role: 'status', 'aria-live': 'polite' }, pending ? 'Saving...' : memory.status),
         !dirty && !pending ? createElement('span', null, 'No changes to save.') : null,
