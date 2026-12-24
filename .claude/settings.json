@@ -179,7 +179,14 @@
       "Bash(launchctl*)",
       "Bash(pnpm * test:e2e*)",
       "Bash(pnpm exec playwright*)",
-      "Bash(pnpm * exec playwright*)"
+      "Bash(pnpm * exec playwright*)",
+      "Bash(pnpm test:e2e*)",
+      "Bash(pnpm playwright*)",
+      "Bash(pnpm * playwright*)",
+      "Bash(npx playwright*)",
+      "Bash(npm * test:e2e*)",
+      "Bash(playwright*)",
+      "Bash(*node_modules/.bin/playwright*)"
     ]
   }
 }
