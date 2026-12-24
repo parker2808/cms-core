@@ -27,7 +27,7 @@ process.env.DATABASE_URL = DB_URL;
 process.env.STUDIO_ORIGIN = HTTP_TEST_ORIGIN;
 
 type Json = Record<string, unknown>;
-type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type Actor = 'anonymous' | 'unassigned' | 'viewer' | 'editor' | 'owner' | 'other';
 type Statuses = readonly [number, number, number, number, number, number];
 type Handler = (request: never, context: { params: Promise<Record<string, string>> }) => Promise<Response>;
@@ -85,6 +85,9 @@ const ROWS: Row[] = [
   { dir: 'studio/tokens', method: 'GET', action: 'project.read', url: '/api/studio/tokens?scope=gamma', params: {}, status: [401, 404, 404, 404, 404, 404] },
   // A key that fails projectKeySchema is 422 for every signed-in actor (validation runs before authorization).
   { dir: 'studio/tokens', method: 'GET', action: 'project.read', url: '/api/studio/tokens?scope=ALPHA', params: {}, status: [401, 422, 422, 422, 422, 422] },
+  // S4 P9a shared token save. Owner only (draft.edit.shared; P2-R63 pins 403 for a member with no assignment, and every assigned member 403).
+  // The body is valid in every cell, so the answer comes from authorization.
+  { dir: 'studio/drafts/tokens/shared/default', method: 'PUT', action: 'draft.edit.shared', url: '/api/studio/drafts/tokens/shared/default', params: {}, body: { expectedRevision: 0, tokens: [{ name: 'builder-text', light: '#101010' }] }, status: [401, 403, 403, 403, 200, 403] },
 ];
 
 const API_DIR = fileURLToPath(new URL('../app/api/', import.meta.url));
@@ -239,6 +242,22 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
         .filter((d) => d.kind === where.kind && d.key === where.key && where.scope.in.includes(String(d.scope)))
         .map((d) => pick(d, select));
     },
+    // S4 P9a: the shared save reads one row by its unique key, then creates it or compares and swaps by {id, revision}.
+    async findUnique({ where, select }: { where: { kind_scope_key: { kind: string; scope: string; key: string } }; select?: Record<string, boolean> }) {
+      const key = where.kind_scope_key;
+      const row = world.drafts.find((d) => d.kind === key.kind && d.scope === key.scope && d.key === key.key);
+      return row ? pick(row, select) : null;
+    },
+    async create({ data }: { data: Json }) {
+      seq += 1;
+      world.drafts.push({ id: `d-new-${seq}`, ...data });
+      return { id: `d-new-${seq}` };
+    },
+    async updateMany({ where, data }: { where: { id: string; revision: number }; data: Json }) {
+      const hit = world.drafts.filter((d) => d.id === where.id && d.revision === where.revision);
+      for (const row of hit) Object.assign(row, data);
+      return { count: hit.length };
+    },
   };
   const channelMove = {
     async findMany({ where, select }: { where: { projectKey: string }; select?: Record<string, boolean> }) {
@@ -261,7 +280,7 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     channelMove,
     draft,
     $transaction: (fn: (tx: object) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) =>
-      authTransaction((tx) => fn(Object.assign(tx, { project, channel, channelMove, lockProject })), options),
+      authTransaction((tx) => fn(Object.assign(tx, { project, channel, channelMove, draft, lockProject })), options),
   }) as unknown as StudioDb;
 }
 
