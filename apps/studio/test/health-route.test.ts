@@ -12,6 +12,7 @@ const APPLIED = [
   '20261210000000_s2d_auth_ops_initial',
   '20261223000000_s3b_project_channel',
   '20261224000000_s4_draft',
+  '20261225000000_s5_release',
 ];
 const EXPECTED_SQL = [
   'SELECT 1',
