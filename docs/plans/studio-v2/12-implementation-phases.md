@@ -39,8 +39,8 @@ If the repo is private again on GitHub Free, required checks are not enforced. T
 | B1, B2 | Builder package (core, then UI) | S1 for B2 | 1 | merge each |
 | S2 | Studio shell, auth, CI, free-tier spikes | S0, S1 | 1, 2, 10 | merge; create Vercel project, GitHub OAuth App, TiDB cluster, env values; branch rule |
 | S3 | Projects and channels | S2 | 3 | merge; first expand migration on Production |
-| S4 | Tokens screen | S3 | 4 | merge |
-| S5 | Draft, Review, publish, rollback, preview | S4 | 8 | merge; migration with Release and the Channel FK |
+| S4 | Tokens screen, `Draft` table | S3 | 4 | merge; `Draft` expand migration on Production |
+| S5 | Review, publish, rollback, preview (`Draft` moved to S4) | S4 | 8 | merge; migration with Release and the Channel FK |
 | S6 | Delivery API, read tokens, webhook, Outbox | S5 | 9 | merge; `WEBHOOK_KEY_*` values |
 | S7 | Components screen | S6 | 5 | merge |
 | S8 | Pages screen, builder B5 | S7, B2 | 7, 1 | merge |
@@ -121,7 +121,7 @@ If the repo is private again on GitHub Free, required checks are not enforced. T
 ### S4: Tokens screen
 
 - Scope: Part 4 Studio side (package side is S1).
-- Deliverables: shared and project token drafts, import preview `POST /api/studio/tokens/:scope/import`, contrast per active project, WF-4.1 and WF-4.2.
+- Deliverables: `Draft` table as one expand migration (`prisma/migrations/20261224000000_s4_draft`, CREATE TABLE only; moved from S5 by owner decision D1, 24 Dec 2026); shared and project token drafts, import preview `POST /api/studio/tokens/:scope/import`, contrast per active project, WF-4.1 and WF-4.2.
 - Acceptance: Part 4 section 10 tests; editor cannot write shared; import ignores unknown names, `url()` and `@import`; 64 KiB cap; screens pass axe at 430 px.
 - Writer must load: `design-system-tokens`, `web-interface-review`, `ui-worst-case-data`.
 - Reviewer must load: `review-rubric`, `ui-change-review-rubric`, `web-quality-audit`, `design-system-tokens`.
@@ -130,7 +130,7 @@ If the repo is private again on GitHub Free, required checks are not enforced. T
 ### S5: Draft, Review, publish, rollback, preview
 
 - Scope: Part 8.
-- Deliverables: `Draft`, `ItemBlob`, `Release` (with `idempotencyKey` and `bodyHash`), `ReleaseItem`, `ReleaseProjectChecksum` and the Channel to Release foreign key in one migration (`-- fk-check: empty`, all `releaseId` null); the publish transaction in Part 8 section 5; Review (owner only); history; channel rollback; restore to draft; preview iframe with the handshake (P8-R17); WF-8.1 to WF-8.3.
+- Deliverables: `ItemBlob`, `Release` (with `idempotencyKey` and `bodyHash`), `ReleaseItem`, `ReleaseProjectChecksum` and the Channel to Release foreign key in one migration (`-- fk-check: empty`, all `releaseId` null); the publish transaction in Part 8 section 5; Review (owner only); history; channel rollback; restore to draft; preview iframe with the handshake (P8-R17); WF-8.1 to WF-8.3.
 - Acceptance: all-or-nothing publish; one release from two concurrent publishes; idempotent retry and 422 on a changed body; P8-R24 two-project test; a navigated preview frame gets no draft data; publish of 200 items measured against the S2 duration limit (P8-K1).
 - Writer must load: `prisma-best-practices`, `db-migration-safety`, `postgres-schema-design`, `web-api-security-review`.
 - Reviewer must load: `review-rubric`, `web-api-security-review`, `db-migration-safety`, `test-coverage-review`.

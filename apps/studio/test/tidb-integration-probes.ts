@@ -23,6 +23,7 @@ const EXPECTED_TABLES = [
   'AuditLog',
   'Channel',
   'ChannelMove',
+  'Draft',
   'Member',
   'OpsCounter',
   'OpsError',
@@ -33,7 +34,10 @@ const EXPECTED_TABLES = [
   'User',
 ];
 
-/** Part 3 section 6 indexes on the S3b tables: 2 unique, 5 secondary. Primary keys excluded. */
+/**
+ * Part 3 section 6 indexes on the S3b tables and the Part 4 section 4 Draft table (S4): 3 unique,
+ * 6 secondary. Primary keys excluded.
+ */
 const EXPECTED_PROJECT_CHANNEL_INDEXES: Record<string, { unique: boolean; columns: string[] }> = {
   'Project.Project_key_key': { unique: true, columns: ['key'] },
   'Project.Project_status_idx': { unique: false, columns: ['status'] },
@@ -45,6 +49,8 @@ const EXPECTED_PROJECT_CHANNEL_INDEXES: Record<string, { unique: boolean; column
     columns: ['projectKey', 'channelName', 'at'],
   },
   'ChannelMove.ChannelMove_toRelease_idx': { unique: false, columns: ['toRelease'] },
+  'Draft.Draft_kind_scope_key_key': { unique: true, columns: ['kind', 'scope', 'key'] },
+  'Draft.Draft_scope_idx': { unique: false, columns: ['scope'] },
 };
 
 const PROJECT_CHANNEL_TEST_KEYS = ['demo-site', 'demo-site-b'];
@@ -149,7 +155,7 @@ async function assertProjectChannelSchemaAndRows(client: IntegrationPrismaClient
     SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, COLUMN_NAME
     FROM information_schema.STATISTICS
     WHERE TABLE_SCHEMA = DATABASE()
-      AND TABLE_NAME IN ('Project', 'Channel', 'ChannelMove')
+      AND TABLE_NAME IN ('Project', 'Channel', 'ChannelMove', 'Draft')
       AND INDEX_NAME <> 'PRIMARY'
     ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX
   `;
