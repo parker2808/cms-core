@@ -45,7 +45,7 @@ import {
 import type { ServiceCtx } from '../src/server/projects/create-project.ts';
 import { noReleases } from '../src/server/projects/project-resource.ts';
 import { listProjects } from '../src/server/projects/read-projects.ts';
-import { readTokens, type TokenReadTarget } from '../src/server/tokens/read-tokens.ts';
+import { readTokenProjectMeta, readTokens, type TokenReadTarget } from '../src/server/tokens/read-tokens.ts';
 import {
   buildTokensScreenView,
   contrastLines,
@@ -1348,7 +1348,7 @@ function tokenStudio(projects: StubProject[], drafts: StubDraft[]) {
       },
       async findUnique(args: { where: { key: string } }) {
         const row = projects.find((project) => project.key === args.where.key);
-        return row === undefined ? null : { id: row.id, key: row.key };
+        return row === undefined ? null : { id: row.id, key: row.key, name: row.name, status: row.status };
       },
     },
     draft: {
@@ -1363,26 +1363,31 @@ const TOKEN_OWNER: AuthenticatedActor = { memberId: 'm-owner', role: 'owner', pr
 const TOKEN_ASSIGNED: AuthenticatedActor = { memberId: 'm-viewer', role: 'member', projects: { 'p-lil': 'viewer' } };
 const TOKEN_UNASSIGNED: AuthenticatedActor = { memberId: 'm-none', role: 'member', projects: {} };
 
-function tokenCtx(actor: AuthenticatedActor, drafts: StubDraft[]): ServiceCtx {
-  const db = tokenStudio(TOKEN_PROJECTS, drafts);
+function tokenCtx(actor: AuthenticatedActor, drafts: StubDraft[], projects: StubProject[] = TOKEN_PROJECTS): ServiceCtx {
+  const db = tokenStudio(projects, drafts);
   return { db, actor, requestId: 'req-token-test', clientIp: null, releases: noReleases } as unknown as ServiceCtx;
 }
 
+// Builds the screen the way the page does: readTokens, then the project metadata, then listProjects.
 async function tokenScreen(
   actor: AuthenticatedActor,
   drafts: StubDraft[],
   target: TokenReadTarget,
   group = 'color',
+  projects: StubProject[] = TOKEN_PROJECTS,
 ): Promise<TokensScreenView> {
-  const ctx = tokenCtx(actor, drafts);
+  const ctx = tokenCtx(actor, drafts, projects);
   const view = await readTokens(ctx, target);
-  const projects = await listProjects(ctx, { status: 'active' });
+  const project = target.scope === 'project' ? await readTokenProjectMeta(ctx, view.scope) : null;
+  const listed = await listProjects(ctx, { status: 'active' });
   return buildTokensScreenView({
     view,
     group: parseTokenGroup(group),
-    projects: projects.projects,
-    projectsTruncated: projects.nextCursor !== null,
+    projects: listed.projects,
+    projectsTruncated: listed.nextCursor !== null,
     pairs: CONTRAST_PAIRS,
+    isOwner: actor.role === 'owner',
+    project,
   });
 }
 
@@ -1548,6 +1553,8 @@ test('tokens: a truncated project list says so in text', async () => {
     projects: [],
     projectsTruncated: true,
     pairs: CONTRAST_PAIRS,
+    isOwner: true,
+    project: null,
   });
   assert.equal(model.tabsNotice, 'Only the first 25 projects are listed as tabs.');
 });
@@ -1612,6 +1619,177 @@ test('tokens: parseTokenGroup keeps known groups and falls back to color for any
   assert.equal(parseTokenGroup(['spacing']), 'color');
   assert.equal(parseTokenGroup(undefined), 'color');
   assert.equal(parseTokenGroup('constructor'), 'color');
+});
+
+// S4 P13b: orphan, locked (viewer and editor), archived, and the disabled Review button. Rows use the same
+// stub as P13a. A layer that holds only orphan or invalid values must not read "No changes".
+
+const TOKEN_EDITOR: AuthenticatedActor = { memberId: 'm-editor', role: 'member', projects: { 'p-lil': 'editor' } };
+const HOSTILE_ORPHAN = '<img src=x onerror=alert(1)>';
+const LATE_PROJECTS: StubProject[] = [
+  ...Array.from({ length: 25 }, (_, index): StubProject => {
+    const key = `p${String(index + 1).padStart(2, '0')}`;
+    return { id: `id-${key}`, key, name: `Project ${key}`, status: 'active' };
+  }),
+  { id: 'id-p26', key: 'p26', name: 'Late project', status: 'active' },
+];
+
+function reviewButtonPattern(note: string): RegExp {
+  return new RegExp(
+    `<button type="button" disabled="" aria-describedby="review-note" style="[^"]*">Review &amp; publish</button>` +
+      `<span id="review-note" style="[^"]*">${note}</span>`,
+  );
+}
+
+test('tokens: a shared layer holding only an orphan name says so and never reads "No changes"', async () => {
+  const drafts: StubDraft[] = [
+    { scope: 'shared', revision: 4, doc: { schemaVersion: 1, values: { 'builder-gone': { light: '#123456' } } } },
+  ];
+  const model = await tokenScreen(TOKEN_OWNER, drafts, { scope: 'shared' });
+  assert.equal(
+    model.noChanges,
+    'Nothing here is used. This layer holds only stored values that are not released: 1 orphan name. Every token follows the package defaults.',
+  );
+  assert.doesNotMatch(model.noChanges ?? '', /^No changes/);
+  assert.deepEqual(model.orphanNames, ['builder-gone']);
+});
+
+test('tokens: a shared layer holding only an invalid value says so, and its row says the value is not used', async () => {
+  const drafts: StubDraft[] = [
+    { scope: 'shared', revision: 5, doc: { schemaVersion: 1, values: { 'builder-accent': { light: 'not-a-colour' } } } },
+  ];
+  const model = await tokenScreen(TOKEN_OWNER, drafts, { scope: 'shared' });
+  assert.equal(
+    model.noChanges,
+    'Nothing here is used. This layer holds only stored values that are not released: 1 invalid value. Every token follows the package defaults.',
+  );
+  const accent = model.rows.find((row) => row.name === 'builder-accent');
+  assert.equal(accent?.source, 'Light: package. Dark: package. Stored value is not valid, so it is not used.');
+});
+
+test('tokens: a malformed shared document reads as unused stored data, not "No changes"', async () => {
+  const drafts: StubDraft[] = [{ scope: 'shared', revision: 6, doc: 'not a document' }];
+  const model = await tokenScreen(TOKEN_OWNER, drafts, { scope: 'shared' });
+  assert.match(model.noChanges ?? '', /^Nothing here is used\. This layer holds only stored values/);
+  assert.match(model.noChanges ?? '', /The stored document is malformed\./);
+  assert.doesNotMatch(model.noChanges ?? '', /No changes/);
+});
+
+test('tokens: a project override holding only an orphan name names it, and the shared fallback is stated', async () => {
+  const drafts: StubDraft[] = [
+    { scope: 'lil-p', revision: 2, doc: { schemaVersion: 1, values: { 'builder-old': { light: '#222222' } } } },
+  ];
+  const model = await tokenScreen(TOKEN_OWNER, drafts, { scope: 'project', key: 'lil-p' });
+  assert.equal(
+    model.noChanges,
+    'Nothing here is used. This layer holds only stored values that are not released: 1 orphan name. The shared values, or the package defaults where shared has none, apply.',
+  );
+  assert.deepEqual(model.orphanNames, ['builder-old']);
+});
+
+test('tokens: a layer with valid values and an orphan shows its values, not the notice, and lists the orphan', async () => {
+  const drafts: StubDraft[] = [
+    {
+      scope: 'shared',
+      revision: 7,
+      doc: { schemaVersion: 1, values: { 'builder-text': { light: '#111111' }, 'builder-gone': { light: '#222222' } } },
+    },
+  ];
+  const model = await tokenScreen(TOKEN_OWNER, drafts, { scope: 'shared' });
+  assert.equal(model.noChanges, null);
+  assert.deepEqual(model.orphanNames, ['builder-gone']);
+  const html = renderToStaticMarkup(createElement(TokensScreen, { view: model }));
+  assert.ok(!html.includes('role="status">Nothing here is used'));
+});
+
+test('tokens: the orphan section names each orphan as escaped text, greyed and labelled "Not released"', async () => {
+  const drafts: StubDraft[] = [
+    { scope: 'shared', revision: 8, doc: { schemaVersion: 1, values: { [HOSTILE_ORPHAN]: { light: '#123456' } } } },
+  ];
+  const model = await tokenScreen(TOKEN_OWNER, drafts, { scope: 'shared' });
+  const html = renderToStaticMarkup(createElement(TokensScreen, { view: model }));
+  assert.match(html, /<h2 id="orphan-heading">Orphan tokens<\/h2>/);
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'), 'orphan name escaped');
+  assert.doesNotMatch(html, /<img/);
+  assert.ok(html.includes('Not released. Not in this package.'));
+  assert.ok(html.includes('var(--builder-muted)'), 'greyed with the theme muted colour');
+});
+
+test('tokens: no orphan section when the layer has no orphan names', async () => {
+  const model = await tokenScreen(TOKEN_OWNER, [], { scope: 'shared' });
+  assert.deepEqual(model.orphanNames, []);
+  const html = renderToStaticMarkup(createElement(TokensScreen, { view: model }));
+  assert.ok(!html.includes('orphan-heading'));
+});
+
+test('tokens: a viewer on a project reads the lock reason as text and a disabled Review button "owner only"', async () => {
+  const model = await tokenScreen(TOKEN_ASSIGNED, [], { scope: 'project', key: 'lil-p' });
+  assert.equal(model.lock, 'Locked. Needs editor permission.');
+  assert.equal(model.reviewNote, 'owner only');
+  const html = renderToStaticMarkup(createElement(TokensScreen, { view: model }));
+  assert.ok(html.includes('<p role="status">Locked. Needs editor permission.</p>'));
+  assert.match(html, reviewButtonPattern('owner only'));
+});
+
+test('tokens: an editor on the shared view is locked with "Needs owner permission"', async () => {
+  const model = await tokenScreen(TOKEN_EDITOR, [], { scope: 'shared' });
+  assert.equal(model.lock, 'Locked. Needs owner permission.');
+  assert.equal(model.reviewNote, 'owner only');
+  const html = renderToStaticMarkup(createElement(TokensScreen, { view: model }));
+  assert.ok(html.includes('<p role="status">Locked. Needs owner permission.</p>'));
+});
+
+test('tokens: an editor on their own project is not locked', async () => {
+  const model = await tokenScreen(TOKEN_EDITOR, [], { scope: 'project', key: 'lil-p' });
+  assert.equal(model.lock, null);
+  assert.equal(model.reviewNote, 'owner only');
+});
+
+test('tokens: the owner is not locked, and Review reads "arrives with publishing" and stays disabled', async () => {
+  const project = await tokenScreen(TOKEN_OWNER, [], { scope: 'project', key: 'lil-p' });
+  const shared = await tokenScreen(TOKEN_OWNER, [], { scope: 'shared' });
+  assert.equal(project.lock, null);
+  assert.equal(shared.lock, null);
+  assert.equal(shared.reviewNote, 'arrives with publishing');
+  const html = renderToStaticMarkup(createElement(TokensScreen, { view: shared }));
+  assert.match(html, reviewButtonPattern('arrives with publishing'));
+});
+
+test('tokens: an archived project opened by URL shows its name, not its key, and reads "Archived" as text', async () => {
+  const model = await tokenScreen(TOKEN_OWNER, [], { scope: 'project', key: 'old' });
+  assert.equal(model.tableName, 'Color tokens, Old project');
+  assert.equal(model.lock, 'Archived. Overrides are read only.');
+  const current = model.tabs.find((tab) => tab.current);
+  assert.equal(current?.key, 'old');
+  assert.equal(current?.label, 'Old project');
+});
+
+test('tokens: a project past the first 25 opened by URL shows its name, not its key', async () => {
+  const model = await tokenScreen(TOKEN_OWNER, [], { scope: 'project', key: 'p26' }, 'color', LATE_PROJECTS);
+  assert.equal(model.tabsNotice, 'Only the first 25 projects are listed as tabs.');
+  assert.equal(model.tableName, 'Color tokens, Late project');
+  const current = model.tabs.find((tab) => tab.current);
+  assert.equal(current?.label, 'Late project');
+  assert.equal(model.lock, null);
+});
+
+test('tokens: readTokenProjectMeta gives name, archived and canEdit, and refuses an unassigned member with NOT_FOUND', async () => {
+  assert.deepEqual(await readTokenProjectMeta(tokenCtx(TOKEN_ASSIGNED, []), 'lil-p'), {
+    name: 'lil.p',
+    archived: false,
+    canEdit: false,
+  });
+  assert.deepEqual(await readTokenProjectMeta(tokenCtx(TOKEN_EDITOR, []), 'lil-p'), {
+    name: 'lil.p',
+    archived: false,
+    canEdit: true,
+  });
+  assert.deepEqual(await readTokenProjectMeta(tokenCtx(TOKEN_OWNER, []), 'old'), {
+    name: 'Old project',
+    archived: true,
+    canEdit: true,
+  });
+  await assert.rejects(readTokenProjectMeta(tokenCtx(TOKEN_UNASSIGNED, []), 'lil-p'), { code: 'NOT_FOUND' });
 });
 
 test('tokens-table.ts imports no ./release entry and no next/* module (the release entry is server only)', () => {
@@ -1692,6 +1870,9 @@ test('tokens: an 80-character project name cannot widen the page: the tab item, 
   const view = {
     tableName: 'Color tokens, Shared',
     noChanges: null,
+    lock: null,
+    reviewNote: 'owner only',
+    orphanNames: [],
     tabs: [{ key: 'long', label: longName, href: '/tokens?scope=long', current: false }],
     tabsNotice: null,
     groups: [],

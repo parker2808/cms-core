@@ -1,5 +1,6 @@
 /**
- * Theme tokens read screen (S4 P13a; WF-4.1 shared and WF-4.2 project override). Pure markup: no next/*,
+ * Theme tokens read screen (S4 P13a; WF-4.1 shared and WF-4.2 project override; P13b adds the lock reason,
+ * the disabled Review and publish button with its written reason, and the orphan section). Pure markup: no next/*,
  * no hooks, and no import of the ./release entry (it uses node:crypto and is server only). The server
  * builds every string (src/server/tokens/tokens-screen.ts), so this file only lays them out and escapes
  * them as text. Read only: no input, save, import, reset or publish here (P16 onward).
@@ -48,8 +49,14 @@ export type TokenRowView = {
 export type TokensScreenView = {
   /** Table name, used as the caption and the region label, for example "Color tokens, Shared". */
   tableName: string;
-  /** Notice for a layer with no values, or null when the layer has values. */
+  /** Notice for a layer with no values, or null when the layer has values. Never "No changes" for a layer with orphan or invalid values. */
   noChanges: string | null;
+  /** Why this layer cannot be changed here, as text ("Locked. Needs owner permission."), or null. */
+  lock: string | null;
+  /** Written note beside the disabled Review and publish button: "owner only" or "arrives with publishing". */
+  reviewNote: string;
+  /** Stored names that are not in this package. Shown greyed under the table, never released. */
+  orphanNames: readonly string[];
   tabs: readonly TokenScopeTabView[];
   /** Notice when the tab list is cut short, or null. */
   tabsNotice: string | null;
@@ -89,9 +96,23 @@ const DOT_STYLE = {
   flexShrink: 0,
 } as const;
 const CAPTION_STYLE = { overflowWrap: 'anywhere', textAlign: 'left', padding: '0 0 8px' } as const;
+// Review and publish: a native disabled button (44 px) with its written reason beside it.
+const ACTION_ROW_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', margin: '0 0 12px' } as const;
+const BUTTON_STYLE = { minHeight: '44px', padding: '0 16px', maxWidth: '100%' } as const;
+const NOTE_STYLE = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  minHeight: '44px',
+  padding: '0 8px',
+  border: '1px solid currentColor',
+  maxWidth: '100%',
+  overflowWrap: 'anywhere',
+} as const;
 const HEAD_STYLE = { padding: '8px', textAlign: 'left', verticalAlign: 'top' } as const;
 const CELL_STYLE = { padding: '8px', textAlign: 'left', verticalAlign: 'top', overflowWrap: 'break-word' } as const;
 const NAME_STYLE = { padding: '8px', textAlign: 'left', verticalAlign: 'top', whiteSpace: 'nowrap' } as const;
+// Orphan names are greyed with the theme's muted colour and italic, so they do not rely on colour alone.
+const ORPHAN_NAME_STYLE = { ...NAME_STYLE, fontStyle: 'italic', color: 'var(--builder-muted)' } as const;
 
 function scopeNav(tabs: readonly TokenScopeTabView[], notice: string | null): ReactNode {
   return createElement(
@@ -182,9 +203,52 @@ function tokenRow(row: TokenRowView, showShared: boolean): ReactNode {
   );
 }
 
+/** Orphan names: stored names this package does not have. Greyed, italic and labelled "Not released". */
+function orphanSection(names: readonly string[]): ReactNode {
+  if (names.length === 0) return null;
+  return createElement(
+    'section',
+    { 'aria-labelledby': 'orphan-heading' },
+    createElement('h2', { id: 'orphan-heading' }, 'Orphan tokens'),
+    createElement('p', null, 'These stored names are not in this package. They are not released.'),
+    createElement(
+      'div',
+      { className: 'studio-table-frame', role: 'region', tabIndex: 0, 'aria-label': 'Orphan tokens' },
+      createElement(
+        'table',
+        null,
+        createElement('caption', { style: CAPTION_STYLE }, 'Orphan tokens'),
+        createElement(
+          'thead',
+          null,
+          createElement(
+            'tr',
+            null,
+            createElement('th', { scope: 'col', style: HEAD_STYLE }, 'Token'),
+            createElement('th', { scope: 'col', style: HEAD_STYLE }, 'Status'),
+          ),
+        ),
+        createElement(
+          'tbody',
+          null,
+          ...names.map((name) =>
+            createElement(
+              'tr',
+              { key: name },
+              createElement('th', { scope: 'row', style: ORPHAN_NAME_STYLE }, name),
+              createElement('td', { style: CELL_STYLE }, 'Not released. Not in this package.'),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 /**
- * The tokens screen body: heading, scope tabs, group chips, the no-changes notice when the layer has
- * no values, and the table for one group. The shell provides the main landmark.
+ * The tokens screen body: heading, the lock reason as text, the disabled Review and publish button with
+ * its written reason, scope tabs, group chips, the no-changes notice when the layer has no values, the
+ * table for one group, and the orphan section. The shell provides the main landmark.
  */
 export function TokensScreen({ view }: { view: TokensScreenView }): ReactNode {
   const headers = ['Token', ...(view.showShared ? ['Shared'] : []), 'Light', 'Dark', 'Source', 'Contrast'];
@@ -196,6 +260,17 @@ export function TokensScreen({ view }: { view: TokensScreenView }): ReactNode {
       'p',
       null,
       'Read only. Shared values apply to every project. A project tab shows that project merged with the shared values.',
+    ),
+    view.lock === null ? null : createElement('p', { role: 'status' }, view.lock),
+    createElement(
+      'div',
+      { style: ACTION_ROW_STYLE },
+      createElement(
+        'button',
+        { type: 'button', disabled: true, 'aria-describedby': 'review-note', style: BUTTON_STYLE },
+        'Review & publish',
+      ),
+      createElement('span', { id: 'review-note', style: NOTE_STYLE }, view.reviewNote),
     ),
     scopeNav(view.tabs, view.tabsNotice),
     groupNav(view.groups),
@@ -219,6 +294,7 @@ export function TokensScreen({ view }: { view: TokensScreenView }): ReactNode {
         createElement('tbody', null, ...view.rows.map((row) => tokenRow(row, view.showShared))),
       ),
     ),
+    orphanSection(view.orphanNames),
   );
 }
 
