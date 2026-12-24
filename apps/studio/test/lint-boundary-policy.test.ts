@@ -258,6 +258,7 @@ for (const rel of [
   'src/server/db/project-lock.ts',
   'src/server/db/draft-lock.ts',
   'src/server/db/move-latest-rows.ts',
+  'src/server/db/owner-lock.ts',
   'src/server/projects/move-latest.ts',
 ]) {
   for (const line of UNSAFE_TAGGED_LINES) {
@@ -269,3 +270,46 @@ for (const rel of [
     });
   }
 }
+
+// S5 P4 review, round 2: every .ts and .tsx file under apps/studio/src (generated Prisma client excluded) must refuse
+// each appended Unsafe raw call with a no-restricted-syntax error on that line. Four probes per file: tagged and
+// call form, for $executeRawUnsafe and $queryRawUnsafe. One pass over the whole tree, so a file whose lint block
+// omits the raw-SQL rules fails by name.
+const UNSAFE_PROBE_LINES = [
+  'export const __probe = (tx: { $executeRawUnsafe: (s: TemplateStringsArray) => unknown }) => tx.$executeRawUnsafe`DELETE FROM Channel`;',
+  'export const __probe = (tx: { $queryRawUnsafe: (s: TemplateStringsArray) => unknown }) => tx.$queryRawUnsafe`SELECT 1`;',
+  'export const __probe = (tx: { $executeRawUnsafe: (q: string) => unknown }) => tx.$executeRawUnsafe("DELETE FROM Channel");',
+  'export const __probe = (tx: { $queryRawUnsafe: (q: string) => unknown }) => tx.$queryRawUnsafe("SELECT 1");',
+];
+
+function allStudioSourceFiles(): string[] {
+  return readdirSync(join(studioRoot, 'src'), { recursive: true })
+    .map((entry) => String(entry).replace(/\\/g, '/'))
+    .filter((rel) => /\.(ts|tsx)$/.test(rel) && !rel.startsWith('generated/'))
+    .map((rel) => `src/${rel}`)
+    .sort();
+}
+
+test('every apps/studio/src source file refuses an appended Unsafe raw call (tagged and call, both methods)', async () => {
+  const files = allStudioSourceFiles();
+  assert.ok(files.length > 50, `expected the whole src tree, found ${files.length} files`);
+  const misses: string[] = [];
+  for (const rel of files) {
+    const real = readFileSync(join(studioRoot, rel), 'utf8');
+    const base = real.endsWith('\n') ? real : `${real}\n`;
+    // The appended line is the one after the last newline in `base`.
+    const lineNo = base.split('\n').length;
+    for (const probe of UNSAFE_PROBE_LINES) {
+      const { status, output } = await linter.lintText(`${base}${probe}\n`, rel);
+      const flagged =
+        status === 1 &&
+        new RegExp(`^\\s+${lineNo}:\\d+\\s+error\\s.*no-restricted-syntax`, 'm').test(output);
+      if (!flagged) misses.push(`${rel}:${lineNo} ${probe.slice(0, 70)}`);
+    }
+  }
+  assert.deepEqual(
+    misses,
+    [],
+    `${misses.length} of ${files.length * UNSAFE_PROBE_LINES.length} probes were accepted:\n${misses.join('\n')}`,
+  );
+});

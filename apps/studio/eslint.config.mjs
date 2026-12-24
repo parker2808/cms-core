@@ -631,6 +631,22 @@ const MOVE_LATEST_ROWS_RAW_SQL = [
     message: RAW_SQL_MESSAGE,
   },
 ];
+// S5 P4 review, round 2: owner-lock.ts had no raw-SQL rules at all. Its one legitimate form is the tagged $queryRaw
+// read on `tx`; every other raw form, the Unsafe tagged and call forms included, is refused by RAW_SQL_ALL.
+const OWNER_LOCK_RAW_SQL = [
+  ...RAW_SQL_ALL.filter(
+    (guard) => guard.selector !== 'TaggedTemplateExpression[tag.property.name="$queryRaw"]',
+  ),
+  {
+    selector: 'TaggedTemplateExpression[tag.property.name="$queryRaw"]:not([tag.object.name="tx"])',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector:
+      'AssignmentExpression > MemberExpression[property.name=/^(\\$executeRaw|\\$queryRaw|\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+];
 const MOVE_LATEST_ROWS_GUARDS = [
   ...STDIO_SYNTAX_SELECTORS,
   ...STUDIO_DB_MUTATION_GUARDS,
@@ -804,6 +820,7 @@ export default tseslint.config(
         ...STDIO_SYNTAX_SELECTORS,
         ...STUDIO_DB_MUTATION_GUARDS,
         ...BOUNDARY_GUARDS,
+        ...OWNER_LOCK_RAW_SQL,
       ],
     },
   },
