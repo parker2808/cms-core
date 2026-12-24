@@ -441,8 +441,8 @@ test('check-routes real app tree', () => {
   const r = checkRoutes({ studioRoot, allowlist: ROUTE_ALLOWLIST });
   const sa = checkServerActions({ studioRoot });
   assert.equal(sa.ok, true, sa.errors.join('\n'));
-  assert.equal(sa.counts.actionFiles, 0);
-  assert.equal(sa.counts.actions, 0);
+  assert.equal(sa.counts.actionFiles, 1);
+  assert.equal(sa.counts.actions, 2);
   assert.ok(sa.scanned.length > 0);
   assert.ok(sa.scanned.includes('app/layout.tsx'));
   assert.ok(sa.scanned.includes('src/server/http/define-action.ts'));

@@ -146,6 +146,6 @@ This section adds:
 - Vercel cron schedule and `vercel.json`: S9. The daily housekeeping route exists (`apps/studio/app/api/cron/housekeeping/route.ts`), but nothing calls it.
 - Six-hour health workflow (P10-R22): S9.
 - `WEBHOOK_KEY_<n>` and `WEBHOOK_KEY_CURRENT`: Part 9, S9.
-- Client IP header check (P2-R54, checklist row I1): the header name is unverified until the owner runs row I1 on Production (checklist, I1 procedure). Production callers now pass the client IP for sign-in events, `csrf.reject` and `csrf.refresh` (S2x-B2 and B3). `AuditIp` rows are written only when the Production pepper is valid; treat them as untrusted until I1 passes. The member status and removal writers have no production caller, so they write no `AuditIp` row and stay unwired.
+- Client IP header check (P2-R54, checklist row I1): the header name is unverified until the owner runs row I1 on Production (checklist, I1 procedure). Production callers now pass the client IP for sign-in events, `csrf.reject` and `csrf.refresh` (S2x-B2 and B3). `AuditIp` rows are written only when the Production pepper is valid; treat them as untrusted until I1 passes. The member disable and enable actions (S2g PR10) pass the client IP and request id to `setMemberStatus`, so their audit rows get an `AuditIp` row when the Production pepper is valid. The member removal writer (`removeMember`) has no production caller and stays unwired.
 - Preview sign-in-off check (P10-T1, P2-T9): not in code. See section 2.
 - Serverless HTTP database adapter: deferred by the S2h design. The TCP adapter stays.
