@@ -1,0 +1,257 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+
+import {
+  lockAllDraftsOnTransaction,
+  lockAllProjectsOnTransaction,
+  lockLatestChannelsOnTransaction,
+} from '../src/server/db/publish-lock.ts';
+import {
+  advanceReleaseHeadOnTransaction,
+  lockReleaseByIdempotencyKeyOnTransaction,
+  lockReleaseByIdOnTransaction,
+  lockReleaseHeadOnTransaction,
+  lockReleaseItemsOnTransaction,
+} from '../src/server/db/release-lock.ts';
+import { createSandboxLinter, createStudioLintSandbox, studioRoot } from './auth-temp-sandbox.ts';
+
+// S5 P5: the release head lock and the publish locking reads. Each helper is a narrow raw-SQL block: tagged
+// $queryRaw on `tx` only, and tagged $executeRaw on `tx` only in release-lock.ts (the head insert and update).
+// The fake transaction answers a locking read (FOR UPDATE) from the committed rows and any plain read from a
+// snapshot, so a helper that dropped FOR UPDATE would return the snapshot and fail these rows.
+
+const RELEASE_FILE = 'src/server/db/release-lock.ts';
+const PUBLISH_FILE = 'src/server/db/publish-lock.ts';
+const releaseSource = readFileSync(join(studioRoot, RELEASE_FILE), 'utf8');
+const publishSource = readFileSync(join(studioRoot, PUBLISH_FILE), 'utf8');
+
+const sandbox = createStudioLintSandbox();
+after(() => sandbox.cleanup());
+const linter = await createSandboxLinter(sandbox);
+
+const RESTRICTED = /error .*no-restricted-syntax/;
+
+test('row lint: the real release-lock.ts lints clean under its narrow block', async () => {
+  const { status, output } = await linter.lintText(releaseSource, RELEASE_FILE);
+  assert.equal(status, 0, output);
+});
+
+test('row lint: the real publish-lock.ts lints clean under its narrow block', async () => {
+  const { status, output } = await linter.lintText(publishSource, PUBLISH_FILE);
+  assert.equal(status, 0, output);
+});
+
+const RELEASE_RED: Array<[string, string]> = [
+  [
+    'tagged $executeRawUnsafe on tx',
+    'export const m = (tx: { $executeRawUnsafe: (s: TemplateStringsArray) => unknown }) => tx.$executeRawUnsafe`DELETE FROM ReleaseHead`;',
+  ],
+  [
+    'tagged $executeRaw on another handle',
+    'export const m = (client: { $executeRaw: (s: TemplateStringsArray) => unknown }) => client.$executeRaw`DELETE FROM ReleaseHead`;',
+  ],
+  [
+    'tagged $queryRaw on another handle',
+    'export const m = (client: { $queryRaw: (s: TemplateStringsArray) => unknown }) => client.$queryRaw`SELECT 1`;',
+  ],
+  [
+    'a call inside a tagged interpolation',
+    'export const m = (tx: { $executeRaw: (s: TemplateStringsArray, ...v: unknown[]) => unknown }, x: string) => tx.$executeRaw`UPDATE ReleaseHead SET seq = ${String(x)}`;',
+  ],
+  [
+    'a Prisma.join reference',
+    'export const m = () => Prisma.join;',
+  ],
+  [
+    'a value import',
+    "import { Prisma } from '../../generated/prisma/client.ts';\nexport const m = () => Prisma;",
+  ],
+];
+
+for (const [name, line] of RELEASE_RED) {
+  test(`row lint red: ${name} fails lint in release-lock.ts`, async () => {
+    const { status, output } = await linter.lintText(`${releaseSource}\n${line}\n`, RELEASE_FILE);
+    assert.equal(status, 1, output);
+    assert.match(output, RESTRICTED);
+  });
+}
+
+// Publish locks are reads only: a tagged $executeRaw on tx is refused in this file, unlike in release-lock.ts.
+const PUBLISH_RED: Array<[string, string]> = [
+  [
+    'tagged $executeRaw on tx',
+    'export const m = (tx: { $executeRaw: (s: TemplateStringsArray) => unknown }) => tx.$executeRaw`DELETE FROM Draft`;',
+  ],
+  [
+    'tagged $queryRaw on another handle',
+    'export const m = (client: { $queryRaw: (s: TemplateStringsArray) => unknown }) => client.$queryRaw`SELECT 1`;',
+  ],
+  [
+    'tagged $executeRawUnsafe on tx',
+    'export const m = (tx: { $executeRawUnsafe: (s: TemplateStringsArray) => unknown }) => tx.$executeRawUnsafe`DELETE FROM Draft`;',
+  ],
+];
+
+for (const [name, line] of PUBLISH_RED) {
+  test(`row lint red: ${name} fails lint in publish-lock.ts`, async () => {
+    const { status, output } = await linter.lintText(`${publishSource}\n${line}\n`, PUBLISH_FILE);
+    assert.equal(status, 1, output);
+    assert.match(output, RESTRICTED);
+  });
+}
+
+type Row = Record<string, unknown>;
+type Recorded = { kind: 'query' | 'exec'; sql: string; values: unknown[] };
+
+/**
+ * Fake transaction handle. `route` answers each tagged read from its SQL text; `exec` answers each tagged write
+ * with an affected-row count. Only tagged templates are offered, so string concatenation cannot reach the fake.
+ */
+function makeTx(route: (sql: string, values: unknown[]) => Row[], exec: (sql: string, values: unknown[]) => number = () => 1) {
+  const recorded: Recorded[] = [];
+  const tx = {
+    $queryRaw(strings: TemplateStringsArray, ...values: unknown[]): Promise<Row[]> {
+      const sql = strings.join('?').replace(/\s+/g, ' ').trim();
+      recorded.push({ kind: 'query', sql, values });
+      return Promise.resolve(route(sql, values));
+    },
+    $executeRaw(strings: TemplateStringsArray, ...values: unknown[]): Promise<number> {
+      const sql = strings.join('?').replace(/\s+/g, ' ').trim();
+      recorded.push({ kind: 'exec', sql, values });
+      return Promise.resolve(exec(sql, values));
+    },
+  };
+  return { tx, recorded };
+}
+
+/** A locking read sees the committed rows; a plain read would see the snapshot. */
+function lockingOnly(committed: Row[], snapshot: Row[]) {
+  return (sql: string) => (sql.includes('FOR UPDATE') ? committed : snapshot);
+}
+
+const HEAD_INSERT =
+  'INSERT INTO `ReleaseHead` (`id`, `seq`) VALUES (?, 0) ON DUPLICATE KEY UPDATE `id` = `id`';
+const HEAD_SELECT = 'SELECT `releaseId`, `seq` FROM `ReleaseHead` WHERE `id` = ? FOR UPDATE';
+const HEAD_UPDATE = 'UPDATE `ReleaseHead` SET `releaseId` = ?, `seq` = ? WHERE `id` = ?';
+const ITEMS_SQL =
+  'SELECT `ReleaseItem`.`kind`, `ReleaseItem`.`scope`, `ReleaseItem`.`key`, `ReleaseItem`.`blobChecksum`, CAST(`ItemBlob`.`doc` AS CHAR) AS `doc` FROM `ReleaseItem` INNER JOIN `ItemBlob` ON `ItemBlob`.`checksum` = `ReleaseItem`.`blobChecksum` WHERE `ReleaseItem`.`releaseId` = ? ORDER BY `ReleaseItem`.`kind`, `ReleaseItem`.`scope`, `ReleaseItem`.`key` FOR UPDATE';
+const RELEASE_BY_ID_SQL =
+  'SELECT `id`, `seq`, `checksum`, `idempotencyKey`, `bodyHash`, `itemCount`, `sizeBytes` FROM `Release` WHERE `id` = ? FOR UPDATE';
+const RELEASE_BY_KEY_SQL =
+  'SELECT `id`, `seq`, `checksum`, `idempotencyKey`, `bodyHash`, `itemCount`, `sizeBytes` FROM `Release` WHERE `idempotencyKey` = ? FOR UPDATE';
+const PROJECTS_SQL = 'SELECT `id`, `key`, `status` FROM `Project` ORDER BY `id` FOR UPDATE';
+const CHANNELS_SQL =
+  'SELECT `Project`.`key` AS `projectKey`, `Channel`.`name` AS `channelName`, `Channel`.`releaseId` AS `releaseId` FROM `Channel` INNER JOIN `Project` ON `Project`.`id` = `Channel`.`projectId` WHERE `Project`.`status` = ? AND `Channel`.`policy` = ? ORDER BY `Channel`.`id` FOR UPDATE';
+const DRAFTS_SQL =
+  'SELECT `id`, `kind`, `scope`, `key`, CAST(`doc` AS CHAR) AS `doc`, `revision` FROM `Draft` ORDER BY `id` FOR UPDATE';
+const HEAD_MISMATCH = 'release head: update did not change exactly one row';
+const ITEM_MISMATCH = 'release items: row count differs from itemCount';
+
+test('row H1: head lock inserts with ON DUPLICATE KEY UPDATE, then locks the row; no select-then-insert', async () => {
+  const { tx, recorded } = makeTx(lockingOnly([{ releaseId: 'rel-1', seq: 4 }], [{ releaseId: 'rel-0', seq: 3 }]));
+  const head = await lockReleaseHeadOnTransaction(tx as never);
+  assert.deepEqual(
+    recorded.map((c) => [c.kind, c.sql, c.values]),
+    [
+      ['exec', HEAD_INSERT, ['head']],
+      ['query', HEAD_SELECT, ['head']],
+    ],
+  );
+  assert.deepEqual(head, { releaseId: 'rel-1', seq: 4 }, 'the locking read, not the snapshot');
+});
+
+test('row H2: a head row missing after the insert throws the fixed head message', async () => {
+  const { tx } = makeTx(() => []);
+  await assert.rejects(lockReleaseHeadOnTransaction(tx as never), (error: unknown) => error instanceof Error && error.message === HEAD_MISMATCH);
+});
+
+test('row H3: advanceReleaseHead is one raw UPDATE with releaseId, seq and the head id bound', async () => {
+  const { tx, recorded } = makeTx(() => [], () => 1);
+  await advanceReleaseHeadOnTransaction(tx as never, 'rel-2', 5);
+  assert.deepEqual(recorded.map((c) => [c.kind, c.sql, c.values]), [['exec', HEAD_UPDATE, ['rel-2', 5, 'head']]]);
+});
+
+for (const changed of [0, 2]) {
+  test(`row H4: ${changed} changed rows for the head update throws the fixed message`, async () => {
+    const { tx } = makeTx(() => [], () => changed);
+    await assert.rejects(
+      advanceReleaseHeadOnTransaction(tx as never, 'rel-2', 5),
+      (error: unknown) => error instanceof Error && error.message === HEAD_MISMATCH,
+    );
+  });
+}
+
+test('row R1: release by id is one FOR UPDATE read, id bound, and returns the committed row', async () => {
+  const committed = [{ id: 'rel-2', seq: 2, checksum: 'a', idempotencyKey: 'k', bodyHash: 'b', itemCount: 1, sizeBytes: 9 }];
+  const { tx, recorded } = makeTx(lockingOnly(committed, []));
+  const row = await lockReleaseByIdOnTransaction(tx as never, 'rel-2');
+  assert.deepEqual(recorded.map((c) => [c.sql, c.values]), [[RELEASE_BY_ID_SQL, ['rel-2']]]);
+  assert.deepEqual(row, committed[0]);
+});
+
+test('row R2: release by idempotency key returns null when no release carries the key', async () => {
+  const { tx, recorded } = makeTx(lockingOnly([], [{ id: 'rel-old' }]));
+  const row = await lockReleaseByIdempotencyKeyOnTransaction(tx as never, 'key-1');
+  assert.deepEqual(recorded.map((c) => [c.sql, c.values]), [[RELEASE_BY_KEY_SQL, ['key-1']]]);
+  assert.equal(row, null, 'a snapshot row must not answer for a locking read');
+});
+
+test('row R3: items are one FOR UPDATE read joined through ReleaseItem, ordered by identity, docs parsed from text', async () => {
+  const committed = [
+    { kind: 'tokens', scope: 'alpha', key: 'default', blobChecksum: 'c1', doc: '{"schemaVersion":1,"values":{}}' },
+    { kind: 'tokens', scope: 'shared', key: 'default', blobChecksum: 'c2', doc: '{"schemaVersion":1,"values":{"x":{"light":"#000"}}}' },
+  ];
+  const { tx, recorded } = makeTx(lockingOnly(committed, []));
+  const items = await lockReleaseItemsOnTransaction(tx as never, 'rel-2', 2);
+  assert.deepEqual(recorded.map((c) => [c.sql, c.values]), [[ITEMS_SQL, ['rel-2']]]);
+  assert.deepEqual(items.map((item) => item.doc), [
+    { schemaVersion: 1, values: {} },
+    { schemaVersion: 1, values: { x: { light: '#000' } } },
+  ]);
+});
+
+test('row R4: an item row count that differs from itemCount throws the fixed message (a blob row is missing)', async () => {
+  const committed = [{ kind: 'tokens', scope: 'alpha', key: 'default', blobChecksum: 'c1', doc: '{}' }];
+  const { tx } = makeTx(lockingOnly(committed, []));
+  await assert.rejects(
+    lockReleaseItemsOnTransaction(tx as never, 'rel-2', 2),
+    (error: unknown) => error instanceof Error && error.message === ITEM_MISMATCH,
+  );
+});
+
+test('row P1: all projects, archived included, are one FOR UPDATE read in id order', async () => {
+  const committed = [{ id: 'p1', key: 'alpha', status: 'archived' }, { id: 'p2', key: 'beta', status: 'active' }];
+  const { tx, recorded } = makeTx(lockingOnly(committed, []));
+  const projects = await lockAllProjectsOnTransaction(tx as never);
+  assert.deepEqual(recorded.map((c) => [c.sql, c.values]), [[PROJECTS_SQL, []]]);
+  assert.deepEqual(projects, committed, 'the archived project is returned, not filtered out');
+});
+
+test('row P2: latest channels of active projects are one FOR UPDATE read with status and policy bound', async () => {
+  const committed = [{ projectKey: 'beta', channelName: 'production', releaseId: null }];
+  const { tx, recorded } = makeTx(lockingOnly(committed, []));
+  const channels = await lockLatestChannelsOnTransaction(tx as never);
+  assert.deepEqual(recorded.map((c) => [c.sql, c.values]), [[CHANNELS_SQL, ['active', 'latest']]]);
+  assert.deepEqual(channels, committed);
+});
+
+test('row P3: every draft is one FOR UPDATE read in id order, with the doc parsed from CAST text', async () => {
+  const committed = [
+    { id: 'd1', kind: 'tokens', scope: 'alpha', key: 'default', doc: '{"schemaVersion":1,"values":{}}', revision: 7 },
+  ];
+  const { tx, recorded } = makeTx(lockingOnly(committed, []));
+  const drafts = await lockAllDraftsOnTransaction(tx as never);
+  assert.deepEqual(recorded.map((c) => [c.sql, c.values]), [[DRAFTS_SQL, []]]);
+  assert.deepEqual(drafts, [{ id: 'd1', kind: 'tokens', scope: 'alpha', key: 'default', doc: { schemaVersion: 1, values: {} }, revision: 7 }]);
+});
+
+test('row P4: publish reads never fall back to a plain delegate: the helpers issue only tagged raw calls', async () => {
+  const { tx, recorded } = makeTx(lockingOnly([], []));
+  await lockAllProjectsOnTransaction(tx as never);
+  await lockLatestChannelsOnTransaction(tx as never);
+  await lockAllDraftsOnTransaction(tx as never);
+  assert.equal(recorded.length, 3);
+  assert.ok(recorded.every((c) => c.kind === 'query' && c.sql.includes('FOR UPDATE')));
+});

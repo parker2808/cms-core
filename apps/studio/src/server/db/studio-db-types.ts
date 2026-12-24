@@ -2,6 +2,8 @@ import type { PrismaClient } from '../../generated/prisma/client.ts';
 import type { DraftLockKey, LockedDraft } from './draft-lock.ts';
 import type { MovedLatestChannel } from './move-latest-rows.ts';
 import type { ProjectLock } from './project-lock.ts';
+import type { LockedPublishChannel, LockedPublishDraft, LockedPublishProject } from './publish-lock.ts';
+import type { LockedRelease, LockedReleaseHead, LockedReleaseItem } from './release-lock.ts';
 
 type ModelDelegate<K extends keyof PrismaClient> = PrismaClient[K];
 
@@ -48,6 +50,15 @@ export type StudioDraft = PickOps<'draft', 'findUnique' | 'findMany'>;
 
 export type StudioTxDraft = PickOps<'draft', 'findUnique' | 'findMany' | 'create' | 'updateMany'>;
 
+/** Publish rows (S5 P5): create and createMany only, on StudioTx. No update, delete or read delegate: reads are locking raw reads. */
+export type StudioTxRelease = PickOps<'release', 'create'>;
+
+export type StudioTxItemBlob = PickOps<'itemBlob', 'createMany'>;
+
+export type StudioTxReleaseItem = PickOps<'releaseItem', 'createMany'>;
+
+export type StudioTxReleaseProjectChecksum = PickOps<'releaseProjectChecksum', 'createMany'>;
+
 export type LockedOwnerRow = {
   id: string;
   role: string;
@@ -84,6 +95,24 @@ export type StudioTx = {
   moveLatestChannels: (releaseId: string, actorId: string) => Promise<MovedLatestChannel[]>;
   /** Sole supported member delete path (P2-R16). */
   removeMemberRows: (memberId: string) => Promise<void>;
+  /** Release rows for a publish (S5 P5). Transaction-bound only: not on StudioDb. */
+  release: StudioTxRelease;
+  itemBlob: StudioTxItemBlob;
+  releaseItem: StudioTxReleaseItem;
+  releaseProjectChecksum: StudioTxReleaseProjectChecksum;
+  /** Creates the ReleaseHead row if missing, then locks it FOR UPDATE (S5 P5, design R1.2). */
+  lockReleaseHead: () => Promise<LockedReleaseHead>;
+  /** Raw UPDATE of the locked head to a new release; the affected-row count must be exactly 1. */
+  advanceReleaseHead: (releaseId: string, seq: number) => Promise<void>;
+  /** Current reads of one release by id, or by its idempotency key (FOR UPDATE). */
+  lockReleaseById: (id: string) => Promise<LockedRelease | null>;
+  lockReleaseByIdempotencyKey: (idempotencyKey: string) => Promise<LockedRelease | null>;
+  /** Items of one release joined to their blobs; throws when the row count differs from itemCount. */
+  lockReleaseItems: (releaseId: string, itemCount: number) => Promise<LockedReleaseItem[]>;
+  /** Publish locks: all projects (archived included), the latest channels of active projects, all drafts. */
+  lockAllProjects: () => Promise<LockedPublishProject[]>;
+  lockLatestChannels: () => Promise<LockedPublishChannel[]>;
+  lockAllDrafts: () => Promise<LockedPublishDraft[]>;
 };
 
 export type StudioDb = {

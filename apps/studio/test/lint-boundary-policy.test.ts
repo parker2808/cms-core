@@ -207,7 +207,7 @@ const MUTANTS: Mutant[] = [
   { id: 'authsession authjs off (F4)', from: 'rules: importBans({ stdio: true, authjs: true, prisma: true, internals: true }),', to: 'rules: importBans({ stdio: true, prisma: true, internals: true }),', probe: 'http', source: imp('next-auth') },
   { id: 'auth internals off (F4)', from: 'rules: importBans({ stdio: true, prisma: true, internals: true }),', to: 'rules: importBans({ stdio: true, prisma: true }),', probe: 'auth', source: imp('../db/capability-handles.ts') },
   { id: 'node:fs/promises path (P3)', from: "  'node:fs/promises',\n  'fs/promises',\n", to: '', probe: 'http', source: imp('node:fs/promises') },
-  { id: 'static privileged DB regex (F3/F5)', from: "const PRIVILEGED_DB_SRC =\n  '(^|/)db/((capability-handles|wrap-studio-db|studio-db-internal|remove-member-rows|move-latest-rows)([.](ts|tsx|js|mjs))?$|testing(/|$))';", to: "const PRIVILEGED_DB_SRC =\n  '(?!)';", probe: 'http', source: imp('../db/capability-handles.ts') },
+  { id: 'static privileged DB regex (F3/F5)', from: "const PRIVILEGED_DB_SRC =\n  '(^|/)db/((capability-handles|wrap-studio-db|studio-db-internal|remove-member-rows|move-latest-rows|release-lock|publish-lock)([.](ts|tsx|js|mjs))?$|testing(/|$))';", to: "const PRIVILEGED_DB_SRC =\n  '(?!)';", probe: 'http', source: imp('../db/capability-handles.ts') },
   { id: 'prisma generated regex (F1)', from: "const PRISMA_GENERATED_SRC = '(^|/)generated/prisma(/|$)';", to: "const PRISMA_GENERATED_SRC = '(?!)';", probe: 'app', source: imp('../../generated/prisma/client.ts') },
   // I-b: remove each BOUNDARY_GUARDS entry (one line each); its probe is caught only by that entry.
   ...[
@@ -259,6 +259,8 @@ for (const rel of [
   'src/server/db/draft-lock.ts',
   'src/server/db/move-latest-rows.ts',
   'src/server/db/owner-lock.ts',
+  'src/server/db/release-lock.ts',
+  'src/server/db/publish-lock.ts',
   'src/server/projects/move-latest.ts',
 ]) {
   for (const line of UNSAFE_TAGGED_LINES) {
