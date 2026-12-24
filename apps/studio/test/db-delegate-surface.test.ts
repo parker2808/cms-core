@@ -523,3 +523,40 @@ test('a toJSON hook on args, where, data or a Json doc is refused before the raw
     }
   });
 });
+
+test('plainCopy refuses array subclasses, prototype-less arrays, arrays with extra own keys or holes, a __proto__ key and Prisma null sentinels', async () => {
+  const { fakeClient } = makeFakeClient();
+  const db = wrapPrismaClientAsStudioDb(fakeClient as never);
+  class Tagged extends Array<string> {}
+  // Prisma's DbNull and JsonNull are runtime class instances; a stand-in instance hits the same prototype check.
+  class NullSentinel {}
+  const holed = ['a', 'b', 'c'];
+  delete (holed as Partial<string[]>)[1];
+  const cases: Array<[unknown, RegExp]> = [
+    [{ where: { tags: Object.setPrototypeOf(['a'], null) } }, /unsupported value: where\.tags$/],
+    [{ where: { tags: Tagged.from(['a']) } }, /unsupported value: where\.tags$/],
+    [{ where: { tags: Object.assign(['a'], { toJSON: () => ({}) }) } }, /unsupported value: where\.tags$/],
+    [{ where: { tags: holed } }, /unsupported value: where\.tags$/],
+    [{ where: JSON.parse('{"__proto__": {"x": 1}}') }, /unsupported value: where\.__proto__$/],
+    [{ where: { key: new NullSentinel() } }, /unsupported value: where\.key$/],
+  ];
+  for (const [args, pattern] of cases) {
+    calls.length = 0;
+    assert.throws(() => db.project.findMany(args as never), pattern);
+    assert.equal(calls.length, 0, 'a refused read must not reach the raw op');
+  }
+  await db.$transaction(async (tx) => {
+    calls.length = 0;
+    assert.throws(
+      () => tx.draft.updateMany(JSON.parse('{"where": {"id": "d1", "revision": 0, "__proto__": {}}, "data": {}}') as never),
+      /draft updateMany where takes only id and revision: __proto__$/,
+    );
+    assert.equal(calls.length, 0);
+    calls.length = 0;
+    assert.throws(
+      () => tx.draft.create({ data: { kind: 'tokens', doc: new NullSentinel() } } as never),
+      /unsupported value: data\.doc$/,
+    );
+    assert.equal(calls.length, 0);
+  });
+});

@@ -58,14 +58,23 @@ function plainCopy(value: unknown, path: string): unknown {
   const kind = typeof value;
   if (kind === 'string' || kind === 'number' || kind === 'boolean' || kind === 'bigint') return value;
   if (value instanceof Date) return new Date(value.getTime());
-  if (Array.isArray(value)) return value.map((item, index) => plainCopy(item, `${path}[${index}]`));
+  if (Array.isArray(value)) {
+    // Only a plain Array with index keys: no subclass, no extra own key such as toJSON, no holes.
+    if (Object.getPrototypeOf(value) !== Array.prototype) throw new Error(`unsupported value: ${path}`);
+    if (Object.keys(value).length !== value.length) throw new Error(`unsupported value: ${path}`);
+    const list: unknown[] = [];
+    for (let index = 0; index < value.length; index += 1) {
+      list.push(plainCopy(value[index], `${path}[${index}]`));
+    }
+    return list;
+  }
   if (kind !== 'object') throw new Error(`unsupported value: ${path}`);
   const proto: unknown = Object.getPrototypeOf(value);
   if (proto !== Object.prototype && proto !== null) throw new Error(`unsupported value: ${path}`);
   const out: Record<string, unknown> = {};
   for (const [key, field] of Object.entries(value)) {
     const at = path === '' ? key : `${path}.${key}`;
-    if (key === 'toJSON') throw new Error(`unsupported value: ${at}`);
+    if (key === 'toJSON' || key === '__proto__') throw new Error(`unsupported value: ${at}`);
     out[key] = plainCopy(field, at);
   }
   return out;
