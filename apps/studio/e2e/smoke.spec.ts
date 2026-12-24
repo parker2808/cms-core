@@ -3,7 +3,14 @@ import { randomBytes } from 'node:crypto';
 import AxeBuilder from '@axe-core/playwright';
 import { type BrowserContext, expect, type Page, test } from '@playwright/test';
 
-import { E2E_DISABLED_LOGIN, E2E_OWNER_LOGIN, E2E_TOKEN_ENV } from './global-setup.ts';
+import {
+  E2E_ACCENT_OVERRIDE,
+  E2E_DISABLED_LOGIN,
+  E2E_OWNER_LOGIN,
+  E2E_PROJECT_KEY,
+  E2E_PROJECT_NAME,
+  E2E_TOKEN_ENV,
+} from './global-setup.ts';
 
 /** The only rule set the harness scans with. Changing it is a gate change, not a test change. */
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
@@ -68,6 +75,20 @@ test('members page has no axe violations', async ({ context, page }) => {
   const table = page.getByRole('table', { name: 'Workspace members' });
   await expect(table).toContainText(E2E_OWNER_LOGIN);
   await expect(table).toContainText(E2E_DISABLED_LOGIN);
+  await expectAccessible(page);
+});
+
+test('tokens screen has no axe violations in shared and project views', async ({ context, page }) => {
+  await useSessionCookie(context);
+  await page.goto('/tokens');
+  await expect(page).toHaveURL(/\/tokens$/);
+  await expect(page.getByRole('heading', { name: 'Theme tokens' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Token scope' })).toContainText(E2E_PROJECT_NAME);
+  await expectAccessible(page);
+  await page.goto(`/tokens?scope=${E2E_PROJECT_KEY}`);
+  await expect(page).toHaveURL(/\/tokens\?scope=e2e-tokens$/);
+  const table = page.getByRole('table', { name: `Color tokens, ${E2E_PROJECT_NAME}` });
+  await expect(table).toContainText(E2E_ACCENT_OVERRIDE);
   await expectAccessible(page);
 });
 
