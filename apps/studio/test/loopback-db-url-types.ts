@@ -1,6 +1,9 @@
 // Typecheck-only consumer of scripts/loopback-db-url.mjs. It is not a test: nothing runs it. Each
-// annotation below fails `tsc` if the .d.mts sidecar drifts from the implementation, and an untyped
-// import of the .mjs fails under `strict` if the sidecar is missing.
+// annotation below fails `tsc` if the .d.mts sidecar's declarations stop matching these annotations.
+// tsc does NOT read the .mjs (allowJs is false), so it does not check the declarations against the
+// implementation; that mirror is written by hand. The export names are pinned at runtime by
+// test/db-script-loopback.test.mjs. An untyped import of the .mjs fails under `strict` if the
+// sidecar is missing.
 import {
   LOOPBACK_DB_HOSTS,
   loopbackHostOf,
