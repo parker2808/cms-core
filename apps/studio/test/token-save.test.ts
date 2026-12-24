@@ -7,7 +7,7 @@ import { canonicalStringify, type TokenSetDoc } from '@parker2808/cms-core/relea
 import type { AuthenticatedActor } from '../src/server/auth/policy.ts';
 import type { StudioDb, StudioTx } from '../src/server/db/studio-db-types.ts';
 import type { ServiceCtx } from '../src/server/projects/create-project.ts';
-import { noReleases } from '../src/server/projects/project-resource.ts';
+import { releasePort } from '../src/server/projects/project-resource.ts';
 import { StudioHandlerError } from '../src/server/projects/service-error.ts';
 import { saveTokens } from '../src/server/tokens/save-tokens.ts';
 
@@ -214,7 +214,7 @@ function fakeStudio(options: FakeOptions = {}) {
 type FakeStudio = ReturnType<typeof fakeStudio>;
 
 function ctxFor(actor: AuthenticatedActor, studio: FakeStudio): ServiceCtx {
-  return { db: studio.db, actor, requestId: 'req-1', clientIp: null, releases: noReleases };
+  return { db: studio.db, actor, requestId: 'req-1', clientIp: null, releases: releasePort };
 }
 
 const owner: AuthenticatedActor = { memberId: 'm-owner', role: 'owner', projects: {} };

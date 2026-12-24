@@ -88,7 +88,8 @@ function fakeStudio(options: FakeOptions = {}) {
   };
 
   const releases: ReleasePort = {
-    newestId: async (tx) => {
+    lockNewest: async (tx) => {
+      reads.push('releases.lockNewest');
       newestTxs.push(tx);
       return newest;
     },
@@ -208,6 +209,8 @@ test('C3: with a release, the channel points at it and one history row carries t
   assert.equal(channel?.data.releaseId, 'r-1');
   assert.equal(studio.newestTxs.length, 1);
   assert.equal(studio.newestTxs[0], studio.txHandles[0]);
+  // The release head is the first statement of the transaction (S5 P6), before the key read.
+  assert.deepEqual(studio.reads.slice(0, 2), ['releases.lockNewest', 'tx.project.findUnique']);
 });
 
 test('C4: an active or archived key, or a duplicate-key race (P2002), gives 409 key_taken and writes nothing', async () => {

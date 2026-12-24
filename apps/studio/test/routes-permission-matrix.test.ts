@@ -74,7 +74,7 @@ const ROWS: Row[] = [
   { dir: 'studio/projects/[key]/channels', method: 'POST', action: 'channel.manage', url: '/api/studio/projects/alpha/channels', params: { key: 'alpha' }, body: { name: 'hotfix', policy: 'latest' }, status: [401, 404, 403, 403, 200, 404] },
   { dir: 'studio/projects/[key]/channels/[name]', method: 'PATCH', action: 'channel.manage', url: '/api/studio/projects/alpha/channels/staging', params: { key: 'alpha', name: 'staging' }, body: { policy: 'latest', expectedRevision: 1 }, status: [401, 404, 403, 403, 200, 404] },
   { dir: 'studio/projects/[key]/channels/[name]', method: 'DELETE', action: 'channel.manage', url: '/api/studio/projects/alpha/channels/staging', params: { key: 'alpha', name: 'staging' }, body: { confirmName: 'staging' }, status: [401, 404, 403, 403, 200, 404] },
-  // Owner is allowed; noReleases answers 422 release_not_found, so the owner cell is 422 with that reason.
+  // Owner is allowed; the test store has no release row, so releasePort finds none and the owner cell is 422 release_not_found.
   { dir: 'studio/projects/[key]/channels/[name]/move', method: 'POST', action: 'channel.move', url: '/api/studio/projects/alpha/channels/staging/move', params: { key: 'alpha', name: 'staging' }, body: { toReleaseId: 'rel-1', reason: 'manual', expectedRevision: 1 }, status: [401, 404, 403, 403, 422, 404], ownerReason: 'release_not_found' },
   // The rollback reason is checked against release.rollback inside the service; same answers for owner.
   { dir: 'studio/projects/[key]/channels/[name]/move', method: 'POST', action: 'release.rollback', url: '/api/studio/projects/alpha/channels/staging/move', params: { key: 'alpha', name: 'staging' }, body: { toReleaseId: 'rel-1', reason: 'rollback', expectedRevision: 1 }, status: [401, 404, 403, 403, 422, 404], ownerReason: 'release_not_found' },
@@ -288,6 +288,9 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     if (row === undefined) return null;
     return { project: { ...row }, channels: world.channels.filter((c) => c.projectId === row.id).map((c) => ({ ...c })) };
   };
+  // The release store is empty (S5 P6): an empty head (no newest release) and no release row for any id.
+  const lockReleaseHead = async () => ({ releaseId: null, seq: 0 });
+  const lockReleaseById = async () => null;
   const authTransaction = auth.$transaction.bind(auth);
   return Object.assign(auth, {
     project,
@@ -296,7 +299,7 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     draft,
     $transaction: (fn: (tx: object) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) =>
       authTransaction((tx) =>
-        fn(Object.assign(tx, { project, channel, channelMove, draft, lockProject, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
+        fn(Object.assign(tx, { project, channel, channelMove, draft, lockProject, lockReleaseHead, lockReleaseById, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
         options),
   }) as unknown as StudioDb;
 }

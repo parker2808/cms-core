@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { getClientIp } from '../../../../../../../src/server/audit/client-ip.ts';
 import { defineRoute } from '../../../../../../../src/server/http/define-route.ts';
 import { studioRouteInputSchema } from '../../../../../../../src/server/http/route-structured-input.ts';
-import { noReleases, resolveProjectResource } from '../../../../../../../src/server/projects/project-resource.ts';
+import { releasePort, resolveProjectResource } from '../../../../../../../src/server/projects/project-resource.ts';
 import { projectKeySchema } from '../../../../../../../src/server/projects/project-validation.ts';
 import { saveTokens } from '../../../../../../../src/server/tokens/save-tokens.ts';
 import { parseTokenSaveBody } from '../../../../../../../src/server/tokens/token-doc.ts';
@@ -31,7 +31,7 @@ export const PUT = defineRoute({
       throw new Error('studio.token_body_unparsed');
     }
     return saveTokens(
-      { db, actor, requestId, clientIp: getClientIp(request), releases: noReleases },
+      { db, actor, requestId, clientIp: getClientIp(request), releases: releasePort },
       { scope: 'project', key: input.params.scope },
       { expectedRevision: parsed.expectedRevision, doc: parsed.doc },
     );

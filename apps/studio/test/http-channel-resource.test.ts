@@ -15,7 +15,8 @@ import {
 
 // ---- S3 P14: channel routes -------------------------------------------------
 // Same harness as the P12/P13 project rows: the auth fixture plus overlaid project and channel
-// delegates. The real services and the real noReleases port run; only the storage is fake.
+// delegates. The real services and the real releasePort run; only the storage is fake. The fake store
+// has no Release rows: the head is empty (no newest release) and every release id is unknown.
 
 const CHANNEL_DB_URL = 'mysql://studio-channel-routes-test';
 
@@ -94,13 +95,18 @@ function channelTables(auth: AuthDb, state: { projects: ProjectRow[]; channels: 
       channels: state.channels.filter((c) => c.projectId === row.id).map((c) => ({ ...c })),
     };
   };
+  // The fake store has no release rows: an empty head (no newest release) and no release id that exists (S5 P6).
+  const lockReleaseHead = async () => ({ releaseId: null, seq: 0 });
+  const lockReleaseById = async () => null;
   const authTransaction = auth.$transaction.bind(auth);
   return Object.assign(auth, {
     project,
     channel,
     channelMove,
     $transaction: (fn: (tx: object) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) =>
-      authTransaction((tx) => fn(Object.assign(tx, { project, channel, channelMove, lockProject })), options),
+      authTransaction((tx) =>
+        fn(Object.assign(tx, { project, channel, channelMove, lockProject, lockReleaseHead, lockReleaseById })),
+      options),
   }) as unknown as StudioDb;
 }
 
@@ -349,8 +355,8 @@ test('P14-X7: service outcomes reach the wire: create, duplicate, stale, policy 
 
 // ---- S3 P15: move route -----------------------------------------------------
 // Declares channel.move; moveChannel enforces the reason's own action (owner-only both ways).
-// The production port is noReleases, so every move to any release answers 422 release_not_found
-// until S5. These rows check the gate and the fail-closed answer, not a successful move.
+// The fake store holds no Release rows, so releasePort finds no release and every move answers 422
+// release_not_found. These rows check the gate and that fail-closed answer, not a successful move.
 
 const MOVE_BODY = { toReleaseId: 'rel-1', reason: 'manual', expectedRevision: 1 } as const;
 const MOVE_STAGING = '/api/studio/projects/alpha/channels/staging/move';
