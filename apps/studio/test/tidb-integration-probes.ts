@@ -24,19 +24,24 @@ const EXPECTED_TABLES = [
   'Channel',
   'ChannelMove',
   'Draft',
+  'ItemBlob',
   'Member',
   'OpsCounter',
   'OpsError',
   'Project',
   'ProjectMember',
   'RateLimitBucket',
+  'Release',
+  'ReleaseHead',
+  'ReleaseItem',
+  'ReleaseProjectChecksum',
   'Session',
   'User',
 ];
 
 /**
- * Part 3 section 6 indexes on the S3b tables and the Part 8 section 5 Draft table (S4): 3 unique,
- * 6 secondary. Primary keys excluded.
+ * Part 3 section 6 indexes on the S3b tables, the Part 8 section 5 Draft table (S4) and the S5
+ * publish tables: 5 unique, 7 secondary. Primary keys excluded.
  */
 const EXPECTED_PROJECT_CHANNEL_INDEXES: Record<string, { unique: boolean; columns: string[] }> = {
   'Project.Project_key_key': { unique: true, columns: ['key'] },
@@ -51,6 +56,9 @@ const EXPECTED_PROJECT_CHANNEL_INDEXES: Record<string, { unique: boolean; column
   'ChannelMove.ChannelMove_toRelease_idx': { unique: false, columns: ['toRelease'] },
   'Draft.Draft_kind_scope_key_key': { unique: true, columns: ['kind', 'scope', 'key'] },
   'Draft.Draft_scope_idx': { unique: false, columns: ['scope'] },
+  'Release.Release_seq_key': { unique: true, columns: ['seq'] },
+  'Release.Release_idempotencyKey_key': { unique: true, columns: ['idempotencyKey'] },
+  'ReleaseItem.ReleaseItem_blobChecksum_idx': { unique: false, columns: ['blobChecksum'] },
 };
 
 const PROJECT_CHANNEL_TEST_KEYS = ['demo-site', 'demo-site-b'];
@@ -155,7 +163,10 @@ async function assertProjectChannelSchemaAndRows(client: IntegrationPrismaClient
     SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, COLUMN_NAME
     FROM information_schema.STATISTICS
     WHERE TABLE_SCHEMA = DATABASE()
-      AND TABLE_NAME IN ('Project', 'Channel', 'ChannelMove', 'Draft')
+      AND TABLE_NAME IN (
+        'Project', 'Channel', 'ChannelMove', 'Draft',
+        'ItemBlob', 'Release', 'ReleaseHead', 'ReleaseItem', 'ReleaseProjectChecksum'
+      )
       AND INDEX_NAME <> 'PRIMARY'
     ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX
   `;

@@ -13,12 +13,17 @@ const EXPECTED_MODELS = [
   'Channel',
   'ChannelMove',
   'Draft',
+  'ItemBlob',
   'Member',
   'OpsCounter',
   'OpsError',
   'Project',
   'ProjectMember',
   'RateLimitBucket',
+  'Release',
+  'ReleaseHead',
+  'ReleaseItem',
+  'ReleaseProjectChecksum',
   'Session',
   'User',
 ];
@@ -89,4 +94,65 @@ test('P2-R17 P2-R19 P2-R21 P2-R26 P2-R46 P2-R51 P10-R3: auth and ops schema shap
   assert.match(draftBlock, /updatedAt\s+DateTime\s+@updatedAt/);
   assert.match(draftBlock, /doc\s+Json\s*\n/);
   assert.doesNotMatch(draftBlock, /@relation/, 'Draft has no relations (relationMode prisma)');
+
+  // S5 P1 publish tables (Part 8 section 1): exact column attributes, no relations.
+  const block = (model: string) => source.match(new RegExp(`model ${model} \\{[\\s\\S]*?\\n\\}`))?.[0] ?? '';
+  const itemBlobBlock = block('ItemBlob');
+  assert.match(itemBlobBlock, /checksum\s+String\s+@id @db\.VarChar\(64\)/);
+  assert.match(itemBlobBlock, /doc\s+Json\s*\n/);
+  assert.match(itemBlobBlock, /sizeBytes\s+Int\s*\n/);
+  assert.match(itemBlobBlock, /createdAt\s+DateTime\s+@default\(now\(\)\)/);
+
+  const releaseBlock = block('Release');
+  assert.match(releaseBlock, /id\s+String\s+@id @default\(cuid\(\)\)/);
+  assert.match(releaseBlock, /seq\s+Int\s+@unique/, 'Release.seq is unique');
+  assert.match(releaseBlock, /checksum\s+String\s+@db\.VarChar\(64\)/);
+  assert.match(releaseBlock, /notes\s+String\?\s+@db\.VarChar\(2000\)/);
+  assert.match(releaseBlock, /minPackage\s+String\s+@db\.VarChar\(20\)/);
+  assert.match(releaseBlock, /itemCount\s+Int\s*\n/);
+  assert.match(releaseBlock, /sizeBytes\s+Int\s*\n/);
+  assert.match(
+    releaseBlock,
+    /idempotencyKey\s+String\s+@unique @db\.VarChar\(64\)/,
+    'Release.idempotencyKey is unique',
+  );
+  assert.match(releaseBlock, /bodyHash\s+String\s+@db\.VarChar\(64\)/);
+  assert.match(releaseBlock, /createdById\s+String\s*\n/, 'createdById is required, no length');
+  assert.match(releaseBlock, /createdAt\s+DateTime\s+@default\(now\(\)\)/);
+
+  const releaseItemBlock = block('ReleaseItem');
+  assert.match(releaseItemBlock, /releaseId\s+String\s*\n/, 'releaseId has no length (VARCHAR 191)');
+  assert.match(releaseItemBlock, /kind\s+String\s+@db\.VarChar\(16\)/);
+  assert.match(releaseItemBlock, /scope\s+String\s+@db\.VarChar\(40\)/);
+  assert.match(releaseItemBlock, /key\s+String\s+@db\.VarChar\(64\)/);
+  assert.match(releaseItemBlock, /blobChecksum\s+String\s+@db\.VarChar\(64\)/);
+  assert.match(releaseItemBlock, /@@id\(\[releaseId, kind, scope, key\]\)/);
+  assert.match(releaseItemBlock, /@@index\(\[blobChecksum\]\)/);
+
+  const releaseProjectChecksumBlock = block('ReleaseProjectChecksum');
+  assert.match(releaseProjectChecksumBlock, /releaseId\s+String\s*\n/);
+  assert.match(releaseProjectChecksumBlock, /projectKey\s+String\s+@db\.VarChar\(40\)/);
+  assert.match(releaseProjectChecksumBlock, /checksum\s+String\s+@db\.VarChar\(64\)/);
+  assert.match(releaseProjectChecksumBlock, /@@id\(\[releaseId, projectKey\]\)/);
+
+  const releaseHeadBlock = block('ReleaseHead');
+  assert.match(releaseHeadBlock, /id\s+String\s+@id @db\.VarChar\(16\)/);
+  assert.match(releaseHeadBlock, /releaseId\s+String\?\s*\n/);
+  assert.match(releaseHeadBlock, /seq\s+Int\s+@default\(0\)/);
+
+  const publishBlocks = [
+    itemBlobBlock,
+    releaseBlock,
+    releaseItemBlock,
+    releaseProjectChecksumBlock,
+    releaseHeadBlock,
+  ];
+  for (const publishBlock of publishBlocks) {
+    assert.notEqual(publishBlock, '', 'publish model present in schema');
+    assert.doesNotMatch(
+      publishBlock,
+      /@relation/,
+      'publish tables have no relations (relationMode prisma)',
+    );
+  }
 });
