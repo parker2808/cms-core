@@ -33,6 +33,9 @@
 - Deploys (`vercel --prod`, `render deploy`, `launchctl kickstart/restart/...`) are
   denied; other `vercel`, `render` and `launchctl` use, browser e2e
   (`test:e2e`, `playwright`), edits to `.claude/**` and edits to `.agents/**` ask first.
+  The Playwright and e2e ask rules (`pnpm test:e2e*`, `pnpm playwright*`, `pnpm * playwright*`,
+  `npx playwright*`, `npm * test:e2e*`, `playwright*`, `*node_modules/.bin/playwright*`) are
+  best-effort globs that match command text; they do not catch every way to run Playwright.
 - Trade-off: `Read(~/.t3/userdata/**)` also blocks T3 chat attachments in
   `~/.t3/userdata/attachments`. Deny wins over allow, so there is no carve-out; paste
   the needed content or copy it into the worktree instead.
