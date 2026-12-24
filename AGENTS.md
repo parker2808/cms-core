@@ -18,14 +18,45 @@ authority. Shared rules, including merge and production gates, are in
 
 ## Checks and handoff
 
-- Use Node.js 22 and pnpm 10.34.9. The full local gate mirrors the relevant CI
-  workflows: `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`,
+- Green CI replaces the heavy local gate (Parker t1024u). cms-core is a Full-CI
+  repo; the definitions of green, the light pre-push check and the evidence are
+  in
+  [COMMON_RULES §3, Full-CI repos](https://github.com/parker2808/ai-memory/blob/main/rules/COMMON_RULES.md#3-merging-absolute).
+  This grants no new merge authority.
+  - Merge condition: green `release-gate.yml` and `studio-gate.yml`
+    `pull_request` runs on the exact PR head SHA after the last base change
+    (success, or skipped only by the workflow's own path filter; a job skipped for
+    any other reason, or any other failing or pending check on that head, is not
+    green), a light pre-push check for that SHA recorded as a gate log ending
+    `EXIT 0`, a fresh independent review of that head with no open P0–P2, and
+    `gh pr merge --squash --match-head-commit <sha>`. Never merge on red or
+    pending.
+  - Light pre-push check (local): gitleaks, the secrets and personal-information
+    scan, `git diff --check`, and a scoped typecheck and lint. Browser, e2e and
+    anything else CI does not run stay local, and stay required when the change
+    needs them.
+  - `studio-gate.yml` skips its `gate` job for a change to `prisma.config.ts` or
+    `tsup.config.ts`, so that green does not cover either file. Before merge, run
+    these locally and record them in the light-check log. For `prisma.config.ts`:
+    `pnpm studio:prisma:validate`, `pnpm studio:typecheck` and
+    `pnpm studio:gate:tidb-workflow` (needs Docker; disposable database only).
+    For `tsup.config.ts`: `pnpm builder:typecheck`, `pnpm builder:test`,
+    `pnpm builder:build`, `pnpm studio:typecheck`, `pnpm studio:test` and
+    `pnpm studio:build`. Run each heavy command as
+    `lockf -k -t 900 ~/ai-tools/state/heavy-gate.lock <command>`. If one cannot
+    run, do not merge.
+  - A pull request that changes anything under `.github/` also needs the full
+    local gate and its log.
+- Use Node.js 22 and pnpm 10.34.9. The full local gate mirrors the root CI
+  workflow: `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`,
   `pnpm check:deps`, `pnpm test` (which builds and checks the packed exports),
-  and `pnpm build` for an explicit build result. Run `git diff --check` and a
-  secrets/personal-information scan of the diff. Report each command's result.
-- Pull requests run `.github/workflows/release-gate.yml` (root package only). The
-  optional Gitleaks retained-history job needs full `fetch-depth: 0` and is
-  often skipped locally; report it NOT RUN with reason when applicable.
+  and `pnpm build` for an explicit build result, plus `git diff --check` and the
+  secrets/personal-information scan. Report each command's result.
+- Pull requests and `main` run `.github/workflows/release-gate.yml` (`standalone`,
+  root package) and `.github/workflows/studio-gate.yml` (`studio-gate-result`;
+  its `gate` job runs only for Studio-related paths). Both scan the retained Git
+  history with Gitleaks when their jobs run; when you do not run that full scan
+  locally, report it NOT RUN with the reason.
 - Commit with a conventional message. Before a pull request or handoff,
   verify a clean worktree and report the branch, commit, checks, environment,
   thread, provider/model, and next step with the current ICT time.
@@ -43,7 +74,7 @@ authority. Shared rules, including merge and production gates, are in
 
 | Skill | When |
 | --- | --- |
-| `cms-local-gate` | Before PR or handoff: frozen install, typecheck, lint, deps, test, build |
+| `cms-local-gate` | Before push, PR or handoff: light pre-push check; full local gate when `.github/` changes |
 | `cms-packed-exports` | Changing `package.json` exports, tsup config, or packed tarball assertions |
 | `cms-stack-conventions` | Work in `src/`; which shared core skill names to load for library APIs |
 
