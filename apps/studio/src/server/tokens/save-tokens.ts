@@ -140,6 +140,9 @@ export async function saveTokens(
       return { scope, revision: 1, changed: true };
     }
 
+    // Prisma 7 runs this as a SELECT of ids on {id, revision} and then UPDATE ... WHERE id IN (ids): the
+    // UPDATE has no revision predicate. The guard is the draft row lock held since lockDraft above, which
+    // every writer of this row takes first (save and import apply). The count check is a backstop only.
     const updated = await tx.draft.updateMany({
       where: { id: row.id, revision: row.revision },
       data: {

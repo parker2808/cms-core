@@ -246,6 +246,8 @@ export async function applyTokenImport(
         throw error;
       }
     } else {
+      // Same write as save-tokens.ts: the guard is the draft row lock held since lockDraft; the
+      // revision filter is a snapshot SELECT inside Prisma's updateMany, not a guard on its own.
       const updated = await tx.draft.updateMany({
         where: { id: row.id, revision: row.revision },
         data: { doc: plan.doc, checksum, revision: row.revision + 1, updatedById: ctx.actor.memberId },
