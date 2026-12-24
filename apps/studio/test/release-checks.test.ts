@@ -204,30 +204,90 @@ test('T15: a document over 256 KiB blocks; exactly 256 KiB does not (mutant: >=)
   assert.ok(over.blocking.some((issue) => issue.code === 'size_doc' && issue.limit === DOC_MAX_BYTES));
 });
 
-test('T16: a release over 1 MiB blocks and names its three largest items; exactly 1 MiB does not', () => {
-  const four = ['a', 'b', 'c', 'd'].map((key) => item(key, DOC_MAX_BYTES));
-  const exact = runReleaseChecks({ snapshot: snapshotWith(four, RELEASE_MAX_BYTES), projects: [project('alpha')] });
-  assert.equal(has(exact.blocking, 'size_release'), false);
+test('T16: a release over 1 MiB blocks and names its three largest items by size; exactly 1 MiB does not', () => {
+  // Distinct sizes, given out of order: the largest must be picked by size, not by input order or key.
+  const exact = [
+    item('d', 262141),
+    item('b', 262144),
+    item('e', 6),
+    item('a', 262142),
+    item('c', 262143),
+  ]; // sums to exactly RELEASE_MAX_BYTES
+  const atLimit = runReleaseChecks({
+    snapshot: snapshotWith(exact, RELEASE_MAX_BYTES),
+    projects: [project('alpha')],
+  });
+  assert.equal(has(atLimit.blocking, 'size_release'), false);
 
-  const extra = item('e', 1);
   const over = runReleaseChecks({
-    snapshot: snapshotWith([...four, extra], RELEASE_MAX_BYTES + 1),
+    snapshot: snapshotWith([...exact, item('f', 1)], RELEASE_MAX_BYTES + 1),
     projects: [project('alpha')],
   });
   const release = over.blocking.find((issue) => issue.code === 'size_release');
   assert.ok(release && release.code === 'size_release');
   assert.deepEqual(
     release.largest.map((largest) => largest.key),
-    ['a', 'b', 'c'],
+    ['b', 'c', 'a'],
   );
 });
 
-test('T17: a project below MIN_PACKAGE, or with no declared version, warns; 0.10.0 and 0.2.0 do not (mutant: string compare, or >=)', () => {
+test('T17: min_package reads semver: v-prefix, prerelease below release, unparseable below (mutants: string compare, >=, prefix as 0)', () => {
+  const cases: [string | null, boolean][] = [
+    ['0.2.0', false],
+    ['v0.2.0', false],
+    ['v1.0.0', false],
+    ['0.10.0', false],
+    ['0.2.1-rc.1', false],
+    ['0.1.9', true],
+    ['v0.1.9', true],
+    ['0.2.0-rc.1', true],
+    ['v0.2.0-beta', true],
+    ['latest', true],
+    ['0.2', true],
+    [null, true],
+  ];
+  for (const [declared, below] of cases) {
+    const report = checkDrafts([draft('d-shared', 'shared', BASE_SHARED)], [project('alpha', 'active', declared)]);
+    assert.deepEqual(report.blocking, [], `blocking for ${declared}`);
+    assert.equal(
+      report.warnings.some((issue) => issue.code === 'min_package'),
+      below,
+      `min_package warning for ${declared}`,
+    );
+  }
+});
+
+test('T18: a shared failure blocks even when every active project overrides it (mutant: shared checked only with no active project)', () => {
   const report = checkDrafts(
-    [draft('d-shared', 'shared', BASE_SHARED)],
-    [project('alpha', 'active', '0.1.9'), project('beta', 'active', '0.10.0'), project('gamma', 'active', null), project('delta', 'active', '0.2.0')],
+    [
+      draft('d-shared', 'shared', textDoc('#787878', DARK_OK)),
+      draft('d-alpha', 'alpha', textDoc('#1b2738', DARK_OK)),
+      draft('d-beta', 'beta', textDoc('#1b2738', DARK_OK)),
+    ],
+    [project('alpha'), project('beta')],
   );
-  assert.deepEqual(report.blocking, []);
-  const warned = report.warnings.flatMap((issue) => (issue.code === 'min_package' ? [issue.projectKey] : []));
-  assert.deepEqual(warned, ['alpha', 'gamma']);
+  assert.ok(contrastBlock(report, 'shared', 'light'), 'shared block expected');
+  assert.equal(contrastBlock(report, 'alpha', 'light'), undefined);
+  assert.equal(contrastBlock(report, 'beta', 'light'), undefined);
+});
+
+test('T19: a token item with a key other than default blocks as unknown_item (fail closed)', () => {
+  const otherKey: DraftRow = { id: 'd-other', kind: 'tokens', scope: 'alpha', key: 'other', doc: BASE_SHARED, revision: 1 };
+  const report = checkDrafts([draft('d-shared', 'shared', BASE_SHARED), otherKey], [project('alpha')]);
+  assert.ok(
+    report.blocking.some(
+      (issue) => issue.code === 'unknown_item' && issue.scope === 'alpha' && issue.key === 'other' && issue.kind === 'tokens',
+    ),
+  );
+});
+
+test('T20: a programming error is rethrown, not recorded as render_failed (mutant: catch all)', () => {
+  const brokenDoc = {
+    schemaVersion: 1,
+    get values(): never {
+      throw new TypeError('broken getter');
+    },
+  };
+  const snapshot = snapshotWith([{ ...item('default', 40), doc: brokenDoc }], 40);
+  assert.throws(() => runReleaseChecks({ snapshot, projects: [project('alpha')] }), TypeError);
 });
