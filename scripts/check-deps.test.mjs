@@ -208,6 +208,86 @@ test('live workspace boundary includes packages/builder and apps/studio', () => 
   assert.deepEqual(checkAllDependencyBoundaries(root), []);
 });
 
+test('studio allows Playwright and axe packages only under e2e/', () => {
+  const studioRoot = '/tmp/studio-e2e-boundary';
+  const e2eFile = join(studioRoot, 'e2e', 'smoke.spec.ts');
+  const srcFile = join(studioRoot, 'src', 'app', 'page.tsx');
+  const testFile = join(studioRoot, 'test', 'page.test.ts');
+  for (const specifier of [
+    '@playwright/test',
+    '@axe-core/playwright',
+    '@playwright/test/reporter',
+  ]) {
+    assert.equal(checkStudioSpecifier(specifier, e2eFile, studioRoot), null, specifier);
+    assert.match(
+      checkStudioSpecifier(specifier, srcFile, studioRoot) ?? '',
+      /host or external-package import/,
+      specifier,
+    );
+    assert.notEqual(checkStudioSpecifier(specifier, testFile, studioRoot), null, specifier);
+  }
+  for (const specifier of ['playwright-core', 'playwright', '@playwright/test-utils', '@axe-core/react']) {
+    assert.notEqual(checkStudioSpecifier(specifier, e2eFile, studioRoot), null, specifier);
+  }
+});
+
+test('studio tree scan covers e2e/ and rejects Playwright imports outside it', () => {
+  const studioRoot = mkdtempSync(join(tmpdir(), 'cms-studio-e2e-'));
+  mkdirSync(join(studioRoot, 'e2e'), { recursive: true });
+  mkdirSync(join(studioRoot, 'src'), { recursive: true });
+  writeFileSync(
+    join(studioRoot, 'package.json'),
+    JSON.stringify({
+      name: '@parker2808/cms-studio',
+      devDependencies: { '@playwright/test': '1.65.2', '@axe-core/playwright': '4.14.1' },
+    }),
+  );
+  writeFileSync(
+    join(studioRoot, 'e2e', 'smoke.spec.ts'),
+    "import { test } from '@playwright/test';\nimport AxeBuilder from '@axe-core/playwright';\nexport { test, AxeBuilder };",
+  );
+  assert.deepEqual(checkDependencies(studioRoot, 'studio'), []);
+  writeFileSync(join(studioRoot, 'e2e', 'leak.ts'), "import x from 'playwright-core';\nexport { x };");
+  assert.ok(
+    checkDependencies(studioRoot, 'studio').some((line) => line.includes('leak.ts')),
+    'e2e/ must be scanned',
+  );
+  writeFileSync(join(studioRoot, 'e2e', 'leak.ts'), 'export {};');
+  writeFileSync(join(studioRoot, 'src', 'page.ts'), "import { test } from '@playwright/test';\nexport { test };");
+  assert.ok(
+    checkDependencies(studioRoot, 'studio').some((line) => line.includes(join('src', 'page.ts'))),
+    'src/ must still reject Playwright',
+  );
+});
+
+test('studio pins Playwright and axe devDependencies exactly with a test:e2e script', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const studio = JSON.parse(readFileSync(join(root, 'apps', 'studio', 'package.json'), 'utf8'));
+  assert.equal(studio.devDependencies['@playwright/test'], '1.65.2');
+  assert.equal(studio.devDependencies['@axe-core/playwright'], '4.14.1');
+  assert.equal(studio.scripts['test:e2e'], 'playwright test');
+  const rootManifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  for (const name of Object.keys(rootManifest.scripts ?? {})) {
+    assert.ok(!name.includes('e2e'), `no root script may match the e2e ask rule: ${name}`);
+  }
+});
+
+test('lockfile resolves one playwright-core and the pinned Playwright and axe packages', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const lock = readFileSync(join(root, 'pnpm-lock.yaml'), 'utf8');
+  const versionsOf = (name) =>
+    [
+      ...new Set(
+        [...lock.matchAll(new RegExp(`^  '?${name}@([^':(]+)'?:$`, 'gm'))].map((match) => match[1]),
+      ),
+    ].sort();
+  assert.deepEqual(versionsOf('playwright-core'), ['1.65.2']);
+  assert.deepEqual(versionsOf('playwright'), ['1.65.2']);
+  assert.deepEqual(versionsOf('@playwright/test'), ['1.65.2']);
+  assert.deepEqual(versionsOf('@axe-core/playwright'), ['4.14.1']);
+  assert.deepEqual(versionsOf('axe-core'), ['4.14.1']);
+});
+
 test('live studio tree has no Auth.js imports outside src/server/auth (ADR-13)', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const studioRoot = join(root, 'apps', 'studio');
