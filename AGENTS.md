@@ -36,8 +36,10 @@ authority. Shared rules, including merge and production gates, are in
     anything else CI does not run stay local, and stay required when the change
     needs them.
   - `studio-gate.yml` skips its `gate` job for a change to `prisma.config.ts` or
-    `tsup.config.ts`, so that green does not cover either file. Before merge, run
-    these locally and record them in the light-check log. For `prisma.config.ts`:
+    `tsup.config.ts`, so that green does not cover Studio or builder for that file.
+    The root `release-gate.yml` still runs `pnpm test` (build and packed-export
+    checks) on every pull request. Before merge, run these locally and record them
+    in the light-check log. For `prisma.config.ts`:
     `pnpm studio:prisma:validate`, `pnpm studio:typecheck` and
     `pnpm studio:gate:tidb-workflow` (needs Docker; disposable database only).
     For `tsup.config.ts`: `pnpm builder:typecheck`, `pnpm builder:build`,
@@ -46,14 +48,20 @@ authority. Shared rules, including merge and production gates, are in
     path. Never run the whole `pnpm builder:test` or `pnpm studio:test` suite
     locally. Run each heavy command as
     `lockf -k -t 900 ~/ai-tools/state/heavy-gate.lock <command>`. If one cannot
-    run, do not merge. Coverage gap for the owner: `studio-gate.yml` skips its
-    `gate` job for this file, so these local checks are the only coverage it has.
+    run, do not merge. Coverage gap for the owner: with `studio-gate.yml`'s `gate`
+    job skipped, no CI job typechecks, builds or tests the builder or Studio for
+    this file, so the local checks above are their only coverage.
   - A pull request that changes anything under `.github/` runs the affected
-    checks only: the light pre-push check, `actionlint` when installed, and the
-    scoped commands for anything the changed workflow invokes. Its own CI runs on
-    the PR head are the evidence that the workflow runs. Coverage gap for the
-    owner: a local run cannot execute the workflow's jobs, so a broken step is
-    found by CI, not before push.
+    checks only: the light pre-push check, `actionlint` when installed
+    (`studio-gate.yml` runs it over all workflows), `zizmor` on `studio-gate.yml`,
+    and the changed-only tests that read the changed workflow:
+    `test/studio-gate-workflow.test.mjs` for `studio-gate.yml`, and
+    `apps/studio/test/check-test-wiring.test.mjs` for workflow-to-script wiring.
+    Run each named file alone, never the whole suite. The CI runs on the PR head
+    are the evidence that a `pull_request` workflow runs. Coverage gap for the
+    owner: a local run cannot execute a workflow's jobs. `release-asset.yml` is
+    `workflow_dispatch` only, so no PR run executes a change to it; only actionlint
+    checks it, and only in `studio-gate`'s `gate` job, which a `.github/` change runs.
 - Use Node.js 22 and pnpm 10.34.9. Local tests cover only what the worktree
   changed (Parker standing rule t1035u, 24 Dec 2026): run the changed-only or
   related tests, and `pnpm --filter` on the touched packages only. Never run a

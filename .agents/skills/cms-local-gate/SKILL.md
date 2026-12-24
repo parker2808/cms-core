@@ -44,12 +44,18 @@ changed. Do not run the full local gate, `pnpm test`, `pnpm builder:test`,
 change, run only:
 
 - the light pre-push check above;
-- `actionlint` (and `zizmor`) when installed;
-- the scoped command for anything the changed workflow invokes, such as
-  `pnpm --filter <package> <script>` or one changed-only test file.
+- `actionlint` when installed (`studio-gate.yml` runs it over all workflows) and
+  `zizmor` on `studio-gate.yml`;
+- the changed-only tests that read the changed workflow:
+  `test/studio-gate-workflow.test.mjs` for `studio-gate.yml`, and
+  `apps/studio/test/check-test-wiring.test.mjs` for workflow-to-script wiring. Run
+  each named file alone, never the whole suite.
 
-Coverage gap for the owner: a local run cannot execute the workflow's jobs. A
-broken step is found only when CI runs the workflow on the PR head.
+Coverage gap for the owner: a local run cannot execute a workflow's jobs. The CI
+runs on the PR head are the evidence that a `pull_request` workflow runs.
+`release-asset.yml` is `workflow_dispatch` only, so no PR run executes a change to
+it; only actionlint checks it, and only in `studio-gate`'s `gate` job, which a
+`.github/` change runs.
 
 `pnpm test` and the other whole-suite scripts stay documented in the README and
 `package.json`; this skill does not run them locally.

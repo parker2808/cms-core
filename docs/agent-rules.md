@@ -41,8 +41,8 @@ The script accepts an optional migrations root path
 Root `pnpm test` stays root-only and is run by CI (`release-gate.yml`), not locally.
 Locally, for a builder change run only the scoped checks: `pnpm builder:lint`,
 `pnpm builder:typecheck`, and `pnpm builder:build` when build output changes (those
-root scripts invoke `pnpm build` first), plus the one builder test file the change
-touches; never the whole `pnpm builder:test`. `pnpm builder:build` runs
+root scripts invoke `pnpm build` first), plus the changed-only or related builder test
+files (a source-only change still needs its related tests); never the whole `pnpm builder:test`. `pnpm builder:build` runs
 `packages/builder/scripts/measure-builder.mjs` on `./core`, `./react`, and `./react/styles.css`
 gzip sizes (P1-N4 caps on core, react ESM/CJS, and CSS); root
 `measure-cms-core.mjs` caps stay root-only. `pnpm builder:measure` matches `pnpm builder:build` and runs the builder measure after tsup. CI
@@ -50,14 +50,14 @@ gzip sizes (P1-N4 caps on core, react ESM/CJS, and CSS); root
 Studio-related paths change. `apps/studio` is a private Next.js workspace app (not in the root
 tarball). Auth.js (`next-auth` v5) imports are allowed only under `apps/studio/src/server/auth`
 (enforced by `check:deps` and ESLint `no-restricted-imports`). Run `pnpm studio:prisma:generate` after a clean checkout (output under
-`apps/studio/src/generated/`, gitignored). Then `pnpm studio:lint`, `pnpm studio:typecheck`,
+`apps/studio/src/generated/`, gitignored).
 Locally, for a Studio change run only the scoped checks for what changed:
-`pnpm studio:lint` and `pnpm studio:typecheck`, the one Studio test file the change
-touches, and `pnpm studio:prisma:validate` when the Prisma schema or config changes
-(`studio:*` scripts invoke generate and `pnpm build` first where applicable). Do not
-run the whole-suite scripts (`pnpm studio:test`, `pnpm studio:test:integration`,
-`pnpm studio:check-routes`) or `pnpm studio:vercel-build`; CI's `studio-gate` runs them
-when Studio paths change. `pnpm studio:build` stays a local check only where AGENTS.md
+`pnpm studio:lint` and `pnpm studio:typecheck`, the changed-only or related Studio test
+files (a source-only change still needs its related tests), and `pnpm studio:prisma:validate`
+when the Prisma schema or config changes. `pnpm studio:check-routes` and
+`pnpm studio:vercel-build` are not test suites: run each when the change needs it.
+Do not run the whole-suite scripts (`pnpm studio:test`, `pnpm studio:test:integration`);
+CI's `studio-gate` runs them when Studio paths change. `pnpm studio:build` stays a local check only where AGENTS.md
 names it (`tsup.config.ts`). `apps/studio` `vercel-build` runs `prisma generate` and
 `next build`; only when `VERCEL_ENV=production` and `VERCEL_GIT_COMMIT_REF=main` it runs
 `scripts/check-migrations.mjs` then `prisma migrate deploy` (requires Production `DATABASE_URL`).
