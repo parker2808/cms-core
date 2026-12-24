@@ -78,6 +78,13 @@ const ROWS: Row[] = [
   { dir: 'studio/projects/[key]/channels/[name]/move', method: 'POST', action: 'channel.move', url: '/api/studio/projects/alpha/channels/staging/move', params: { key: 'alpha', name: 'staging' }, body: { toReleaseId: 'rel-1', reason: 'manual', expectedRevision: 1 }, status: [401, 404, 403, 403, 422, 404], ownerReason: 'release_not_found' },
   // The rollback reason is checked against release.rollback inside the service; same answers for owner.
   { dir: 'studio/projects/[key]/channels/[name]/move', method: 'POST', action: 'release.rollback', url: '/api/studio/projects/alpha/channels/staging/move', params: { key: 'alpha', name: 'staging' }, body: { toReleaseId: 'rel-1', reason: 'rollback', expectedRevision: 1 }, status: [401, 404, 403, 403, 422, 404], ownerReason: 'release_not_found' },
+  // S4 P8 token read. The shared view needs any assignment, so an unassigned member gets 404 and every assigned member 200.
+  { dir: 'studio/tokens', method: 'GET', action: 'project.read', url: '/api/studio/tokens?scope=shared', params: {}, status: [401, 404, 200, 200, 200, 200] },
+  // Project view: an assignment to alpha is needed. "other" is assigned only to beta, and gamma is no project, so both are 404 like unassigned.
+  { dir: 'studio/tokens', method: 'GET', action: 'project.read', url: '/api/studio/tokens?scope=alpha', params: {}, status: [401, 404, 200, 200, 200, 404] },
+  { dir: 'studio/tokens', method: 'GET', action: 'project.read', url: '/api/studio/tokens?scope=gamma', params: {}, status: [401, 404, 404, 404, 404, 404] },
+  // A key that fails projectKeySchema is 422 for every signed-in actor (validation runs before authorization).
+  { dir: 'studio/tokens', method: 'GET', action: 'project.read', url: '/api/studio/tokens?scope=ALPHA', params: {}, status: [401, 422, 422, 422, 422, 422] },
 ];
 
 const API_DIR = fileURLToPath(new URL('../app/api/', import.meta.url));
@@ -147,7 +154,7 @@ test('P18 discovery: every route file under app/api is a table directory or excl
 
 // ---- in-memory storage ------------------------------------------------------
 
-type World = { projects: Json[]; channels: Json[]; moves: Json[] };
+type World = { projects: Json[]; channels: Json[]; moves: Json[]; drafts: Json[] };
 let world: World = freshWorld();
 let seq = 0;
 
@@ -162,6 +169,7 @@ function freshWorld(archived = false): World {
       { id: 'c-alpha-stg', projectId: 'p-alpha', name: 'staging', policy: 'pinned', releaseId: null, revision: 1 },
     ],
     moves: [],
+    drafts: [],
   };
 }
 
@@ -219,6 +227,19 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
       return { count: before - world.channels.length };
     },
   };
+  const draft = {
+    async findMany({
+      where,
+      select,
+    }: {
+      where: { kind: string; key: string; scope: { in: string[] } };
+      select?: Record<string, boolean>;
+    }) {
+      return world.drafts
+        .filter((d) => d.kind === where.kind && d.key === where.key && where.scope.in.includes(String(d.scope)))
+        .map((d) => pick(d, select));
+    },
+  };
   const channelMove = {
     async findMany({ where, select }: { where: { projectKey: string }; select?: Record<string, boolean> }) {
       return world.moves.filter((m) => m.projectKey === where.projectKey).map((m) => pick(m, select));
@@ -238,6 +259,7 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     project,
     channel,
     channelMove,
+    draft,
     $transaction: (fn: (tx: object) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) =>
       authTransaction((tx) => fn(Object.assign(tx, { project, channel, channelMove, lockProject })), options),
   }) as unknown as StudioDb;
