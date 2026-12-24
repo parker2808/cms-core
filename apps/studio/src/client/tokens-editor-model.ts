@@ -85,6 +85,7 @@ export const COPY = {
   archived:
     'Not saved. This project was archived after this page loaded. Your edits are still here and were not sent. Reload to see the current state.',
   busy: 'Not saved. Another save of this draft is running. Your edits are still here. Try again in a moment.',
+  loadFailed: 'Could not load the saved draft. Your edits are still here and were not sent.',
   unknown:
     'Could not confirm whether this save worked. Your edits are still here. Reload to see the saved draft before you save again.',
 } as const;
@@ -190,7 +191,15 @@ export function storedEntriesNotice(undropped: number, total: number): string | 
 
 /** Canonical text of the cells, in token order, so dirty checks do not depend on object key order. */
 export function serializeCells(tokens: readonly EditorToken[], cells: Cells): string {
-  return JSON.stringify(tokens.flatMap((token) => EDITOR_MODES.map((mode) => cells[cellKey(token.name, mode)] ?? {})));
+  // A blank cell serializes as null whatever its units, so a unit change on a blank cell is not a change.
+  return JSON.stringify(
+    tokens.flatMap((token) =>
+      EDITOR_MODES.map((mode) => {
+        const cell = cells[cellKey(token.name, mode)] ?? {};
+        return isBlank(cell, token.type) ? null : fieldsFor(token.type).map((field) => cell[field.id] ?? '');
+      }),
+    ),
+  );
 }
 
 type Parsed = { ok: true; value: unknown } | { ok: false; message: string };
@@ -371,10 +380,6 @@ export function layerSnapshotFrom(data: unknown, scope: string): LayerSnapshot |
   };
 }
 
-export function readSnapshotReply(result: StudioClientResult<unknown>, scope: string): LayerSnapshot | null {
-  return result.ok ? layerSnapshotFrom(result.data, scope) : null;
-}
-
 /** Cells for every token of the layer, filled from the given stored values (schema order). */
 export function cellsFromValues(tokens: readonly EditorToken[], values: LayerSnapshot['values']): Cells {
   const cells: Cells = {};
@@ -386,31 +391,132 @@ export function cellsFromValues(tokens: readonly EditorToken[], values: LayerSna
   return cells;
 }
 
+/** Two cells hold the same value. Blank cells are the same whatever their unit: a unit alone on a blank cell is no edit. */
 function sameCell(type: string, a: Cell | undefined, b: Cell | undefined): boolean {
+  if (isBlank(a ?? {}, type) && isBlank(b ?? {}, type)) return true;
   return fieldsFor(type).every((field) => (a?.[field.id] ?? '') === (b?.[field.id] ?? ''));
 }
 
 export type Rebase = { cells: Cells; conflicts: string[]; kept: string[] };
 
 /**
- * The editor's cells after loading the newer saved draft (Keep my edits). A token the user changed keeps the user's
- * cells; any other token takes the saved value, so the other writer's changes are not lost by the next save. A
- * token both sides changed is reported as a conflict (the user's value wins only once they save). A saved change
- * to a token the user did not touch is reported as kept.
+ * The editor's cells after loading the newer saved draft (Keep my edits), decided mode by mode. A cell the user
+ * changed keeps the user's value; any other cell takes the saved value, so the other writer's change in the other
+ * mode is not lost by the next save. A cell both sides changed is a conflict (named once per token; the user's value
+ * wins only once they save). A saved change the user did not touch is kept and named.
  */
 export function rebaseCells(tokens: readonly EditorToken[], local: Cells, base: Cells, saved: Cells): Rebase {
   const cells: Cells = {};
   const conflicts: string[] = [];
   const kept: string[] = [];
   for (const token of tokens) {
-    const modes = EDITOR_MODES.map((mode) => cellKey(token.name, mode));
-    const userChanged = modes.some((key) => !sameCell(token.type, local[key], base[key]));
-    const savedChanged = modes.some((key) => !sameCell(token.type, saved[key], base[key]));
-    for (const key of modes) cells[key] = userChanged ? (local[key] ?? {}) : (saved[key] ?? {});
-    if (userChanged && savedChanged) conflicts.push(token.name);
-    else if (!userChanged && savedChanged) kept.push(token.name);
+    let conflict = false;
+    let keptHere = false;
+    for (const mode of EDITOR_MODES) {
+      const key = cellKey(token.name, mode);
+      const userChanged = !sameCell(token.type, local[key], base[key]);
+      const savedChanged = !sameCell(token.type, saved[key], base[key]);
+      cells[key] = userChanged ? (local[key] ?? {}) : (saved[key] ?? {});
+      if (userChanged && savedChanged) conflict = true;
+      else if (!userChanged && savedChanged) keptHere = true;
+    }
+    if (conflict) conflicts.push(token.name);
+    if (keptHere) kept.push(token.name);
   }
   return { cells, conflicts, kept };
+}
+
+export type LoadChoice = 'keep' | 'discard';
+export type LoadOutcome = { cells: Cells; saved: Cells; dropped: string[]; conflicts: string[]; kept: string[] };
+
+/**
+ * The editor state after loading the saved layer. Discard takes the saved layer and forgets every local edit,
+ * including pending entry drops. Keep rebases the edits (see rebaseCells) and keeps only the drops whose entry is
+ * still stored. Both move the saved baseline to the server state.
+ */
+export function applyLoad(
+  choice: LoadChoice,
+  input: { tokens: readonly EditorToken[]; cells: Cells; saved: Cells; dropped: readonly string[]; snapshot: LayerSnapshot },
+): LoadOutcome {
+  const serverCells = cellsFromValues(input.tokens, input.snapshot.values);
+  if (choice === 'discard') return { cells: serverCells, saved: serverCells, dropped: [], conflicts: [], kept: [] };
+  const stillStored = (name: string) => input.snapshot.orphans.includes(name) || input.snapshot.invalid.includes(name);
+  const merged = rebaseCells(input.tokens, input.cells, input.saved, serverCells);
+  return {
+    cells: merged.cells,
+    saved: serverCells,
+    dropped: input.dropped.filter(stillStored),
+    conflicts: merged.conflicts,
+    kept: merged.kept,
+  };
+}
+
+export type LoadReply = { ok: true; snapshot: LayerSnapshot } | { ok: false; message: string; signIn: boolean };
+
+/** Reads the GET reply for Keep or Discard. An expired session asks for sign-in; any other failure keeps the choice open. */
+export function readLoadReply(result: StudioClientResult<unknown>, scope: string): LoadReply {
+  if (!result.ok) {
+    if (result.error.code === 'UNAUTHORIZED') return { ok: false, message: COPY.unauthorized, signIn: true };
+    return { ok: false, message: COPY.loadFailed, signIn: false };
+  }
+  const snapshot = layerSnapshotFrom(result.data, scope);
+  return snapshot === null ? { ok: false, message: COPY.loadFailed, signIn: false } : { ok: true, snapshot };
+}
+
+/** Whether any cell or any stored-entry drop differs from the saved state. A unit-only change on a blank cell is not one. */
+export function isDirty(tokens: readonly EditorToken[], cells: Cells, saved: Cells, dropped: readonly string[]): boolean {
+  return serializeCells(tokens, cells) !== serializeCells(tokens, saved) || dropped.length > 0;
+}
+
+/** Save is offered only when idle, changed, not stale, and every stored entry is dropped. */
+export function saveAvailable(state: { busy: boolean; dirty: boolean; stale: boolean; undropped: number }): boolean {
+  return !state.busy && state.dirty && !state.stale && state.undropped === 0;
+}
+
+/** A second click of a double click (detail 2 or more) is ignored, so Drop override cannot become Override and copy back. */
+export function rowActionDecision(clickDetail: number): 'run' | 'ignore' {
+  return clickDetail > 1 ? 'ignore' : 'run';
+}
+
+export type RowAction = 'reset' | 'drop-override' | 'override';
+
+/** The text announced after a row action, so the change is not only visible. */
+export function rowActionNote(action: RowAction, name: string): string {
+  if (action === 'reset') return `${name} reset. It follows the package default when you save.`;
+  if (action === 'drop-override') return `${name} override dropped. It follows shared when you save.`;
+  return `${name} override started from the shared value. Edit it, then save.`;
+}
+
+/**
+ * The values a project override starts from, per token, from the shared document alone (the page passes its
+ * sanitized values and the package defaults). Shared sets light only: copy light, and dark follows it. Shared sets
+ * nothing: copy the package light and dark. Shared sets dark: copy shared dark with the light it has (or the package's).
+ */
+export function inheritedFromShared(
+  shared: Readonly<Record<string, { light?: unknown; dark?: unknown } | undefined>>,
+  defaults: Readonly<Record<string, { light: unknown; dark: unknown } | undefined>>,
+): Record<string, { light: unknown; dark?: unknown }> {
+  const out: Record<string, { light: unknown; dark?: unknown }> = {};
+  for (const name of Object.keys(defaults)) {
+    const base = defaults[name];
+    if (base === undefined) continue;
+    const own = shared[name];
+    if (own?.light === undefined && own?.dark === undefined) out[name] = { light: base.light, dark: base.dark };
+    else if (own?.dark === undefined) out[name] = { light: own?.light ?? base.light };
+    else out[name] = { light: own.light ?? base.light, dark: own.dark };
+  }
+  return out;
+}
+
+/** The names of stored invalid entries whose light value survived the read (only the dark value is lost). */
+export function lightKeptNames(invalid: readonly string[], values: Readonly<Record<string, { light?: unknown } | undefined>>): string[] {
+  return invalid.filter((name) => values[name]?.light !== undefined);
+}
+
+/** What saving loses for one stored invalid entry: the dark value only, or the whole token value. */
+export function invalidEntryText(name: string, lightKept: boolean): string {
+  if (name === '(document)') return 'The stored document is invalid. Saving replaces it.';
+  return lightKept ? 'Stored dark value is invalid. Saving removes only that dark value.' : 'Stored value is invalid. Saving removes the whole token value.';
 }
 
 /** Both modes of one token blank: the save omits the token, so it follows the layer below. */
@@ -423,7 +529,7 @@ export function clearedCells(cells: Cells, token: EditorToken): Cells {
 }
 
 /** Both modes of one token copied from the inherited (shared) values, so an override starts from what is shown. */
-export function inheritedCells(cells: Cells, token: EditorToken, inherited: { light: unknown; dark: unknown }): Cells {
+export function inheritedCells(cells: Cells, token: EditorToken, inherited: { light: unknown; dark?: unknown }): Cells {
   return {
     ...cells,
     [cellKey(token.name, 'light')]: cellFromValue(token.type, inherited.light),

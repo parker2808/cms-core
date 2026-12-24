@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   colorValueSchema,
   CONTRAST_PAIRS,
+  readPackageTokenDefaults,
   shadowValueSchema,
   TOKEN_SCHEMA,
   validatorForEntry,
@@ -42,6 +43,7 @@ import { isCurrentNavPath, signOutFormFields, startSignOut, StudioNav, StudioShe
 import { TokensEditor } from '../src/client/tokens-editor.ts';
 import { controlLock, leaveFlagAfter, linkClickDecision, unloadDecision } from '../src/client/tokens-editor-model.ts';
 import {
+  applyLoad,
   applySaveReply,
   buildSaveBody,
   cellFromValue,
@@ -50,17 +52,26 @@ import {
   cellsFromTokens,
   cellsFromValues,
   clearedCells,
+  COPY,
   draftPath,
   type EditorMemory,
   type EditorToken,
   editorTokensFrom,
   hasOwnValue,
   inheritedCells,
+  inheritedFromShared,
+  invalidEntryText,
+  isDirty,
   type LayerSnapshot,
   layerSnapshotFrom,
+  lightKeptNames,
+  readLoadReply,
   readPath,
   readSaveReply,
   rebaseCells,
+  rowActionDecision,
+  rowActionNote,
+  saveAvailable,
   serializeCells,
   storedEntriesNotice,
   undroppedEntries,
@@ -2587,4 +2598,110 @@ test('P16b: stored orphans are listed with their own Drop, and Save is held unti
   const hostile = renderEditor({ orphans: ['<img src=x>'] });
   assert.doesNotMatch(hostile, /<img /);
   assert.ok(hostile.includes('&lt;img src=x&gt;'));
+});
+
+// P16b review round 1. Each rule is a pure function, tested by behaviour.
+const SERVER_RETIRED_STILL_STORED: LayerSnapshot = { ...SERVER_NEWER, orphans: ['builder-retired'], invalid: [] };
+
+test('P16b review P2-1: Discard forgets pending entry drops; Keep keeps only the drops whose entry is still stored', () => {
+  const base = cellsFromTokens(editorTokensFrom(TOKEN_SCHEMA, SAVED_VALUES));
+  const local: Cells = { ...base, [cellKey('builder-accent', 'light')]: { v: '#111111' } };
+  const discarded = applyLoad('discard', { tokens: EDITOR_TOKENS, cells: local, saved: base, dropped: ['builder-retired'], snapshot: SERVER_RETIRED_STILL_STORED });
+  assert.deepEqual(discarded.dropped, [], 'the drop is gone even though the entry is still stored');
+  assert.equal(discarded.cells[cellKey('builder-accent', 'light')]?.v, '#222222', 'discard takes the saved value');
+  assert.deepEqual(discarded.saved, discarded.cells, 'the saved state is the server state');
+  const kept = applyLoad('keep', { tokens: EDITOR_TOKENS, cells: local, saved: base, dropped: ['builder-retired', 'builder-gone'], snapshot: SERVER_RETIRED_STILL_STORED });
+  assert.deepEqual(kept.dropped, ['builder-retired'], 'a drop of an entry no longer stored is forgotten');
+});
+
+test('P16b review P2-2: Override starts from the shared document and the package defaults, not a value shared never set', () => {
+  const defaults = readPackageTokenDefaults(TOKEN_SCHEMA);
+  // The shape the page passes: view.shared.values (sanitized, may be empty) and view.packageDefaults.
+  const sharedValues = { 'builder-accent': { light: '#255cce' }, 'builder-shadow': { light: { offsetX: { value: 0, unit: 'px' }, offsetY: { value: 20, unit: 'px' }, blur: { value: 55, unit: 'px' }, spread: { value: 0, unit: 'px' }, color: '#e8e9ec' } } };
+  const inherited = inheritedFromShared(sharedValues, defaults);
+  assert.equal(inherited['builder-accent']?.light, '#255cce');
+  assert.equal(inherited['builder-accent']?.dark, undefined, 'shared sets light only: no dark is copied, dark follows the copied light');
+  assert.deepEqual(inherited['builder-text'], { light: defaults['builder-text']?.light, dark: defaults['builder-text']?.dark }, 'shared sets nothing: the package light and dark');
+  const accent = EDITOR_TOKENS.find((token) => token.name === 'builder-accent');
+  assert.ok(accent);
+  const built = buildSaveBody(EDITOR_TOKENS, inheritedCells(cellsFromTokens(EDITOR_TOKENS), accent, inherited['builder-accent'] ?? { light: undefined }), 3, FONTS);
+  assert.ok(built.ok);
+  assert.deepEqual(built.body.tokens.find((token) => token.name === 'builder-accent'), { name: 'builder-accent', light: '#255cce' }, 'no dark value is invented');
+  const withDark = inheritedFromShared({ 'builder-accent': { light: '#255cce', dark: '#98b8ff' } }, defaults);
+  assert.equal(withDark['builder-accent']?.dark, '#98b8ff', 'shared dark is copied when shared sets it');
+});
+
+test('P16b review P3a: Keep merges per mode, so the other writer dark value survives when the user edited only light', () => {
+  const base = cellsFromTokens(editorTokensFrom(TOKEN_SCHEMA, SAVED_VALUES));
+  const local: Cells = { ...base, [cellKey('builder-accent', 'light')]: { v: '#111111' } };
+  const server = cellsFromValues(EDITOR_TOKENS, { 'builder-accent': { light: '#255cce', dark: '#001122' } });
+  const merged = rebaseCells(EDITOR_TOKENS, local, base, server);
+  assert.equal(merged.cells[cellKey('builder-accent', 'light')]?.v, '#111111', 'the user light value');
+  assert.equal(merged.cells[cellKey('builder-accent', 'dark')]?.v, '#001122', 'the other writer dark value is kept');
+  assert.deepEqual(merged.conflicts, [], 'different modes are not a conflict');
+  assert.deepEqual(merged.kept, ['builder-accent'], 'the saved dark change is named as kept');
+});
+
+test('P16b review P3b: a unit change on a blank cell is not an edit, and does not make the layer dirty', () => {
+  const cells = cellsFromTokens(EDITOR_TOKENS);
+  const text = EDITOR_TOKENS.find((token) => token.name === 'builder-text');
+  assert.ok(text);
+  const unitOnly: Cells = { ...cells, [cellKey('builder-text', 'light')]: { v: '', u: 'rem' } };
+  assert.equal(isDirty(EDITOR_TOKENS, unitOnly, cells, []), false, 'blank cell with a different unit is not dirty');
+  const real: Cells = { ...cells, [cellKey('builder-text', 'light')]: { v: '#000000', u: 'px' } };
+  assert.equal(isDirty(EDITOR_TOKENS, real, cells, []), true);
+  const server = cellsFromValues(EDITOR_TOKENS, { 'builder-text': { light: '#000000' } });
+  const merged = rebaseCells(EDITOR_TOKENS, unitOnly, cells, server);
+  assert.equal(merged.cells[cellKey('builder-text', 'light')]?.v, '#000000', 'the unit-only change did not block the saved value');
+  assert.deepEqual(merged.conflicts, []);
+});
+
+test('P16b review P3c: the second click of a double click is ignored, and each row action has a status note', () => {
+  assert.equal(rowActionDecision(0), 'run', 'keyboard activation');
+  assert.equal(rowActionDecision(1), 'run', 'a single click');
+  assert.equal(rowActionDecision(2), 'ignore', 'the second click of a double click');
+  assert.equal(rowActionDecision(3), 'ignore');
+  assert.match(rowActionNote('reset', 'builder-accent'), /builder-accent reset/);
+  assert.match(rowActionNote('drop-override', 'builder-accent'), /override dropped/);
+  assert.match(rowActionNote('override', 'builder-accent'), /override started from the shared value/);
+});
+
+test('P16b review P3d: an invalid dark value is described as the dark value only; a whole invalid token as the whole token', () => {
+  assert.match(invalidEntryText('builder-accent', true), /removes only that dark value/);
+  assert.doesNotMatch(invalidEntryText('builder-accent', true), /whole/);
+  assert.match(invalidEntryText('builder-accent', false), /removes the whole token value/);
+  assert.match(invalidEntryText('(document)', false), /document is invalid/);
+  assert.deepEqual(lightKeptNames(['builder-accent', 'builder-text'], { 'builder-accent': { light: '#000000' }, 'builder-text': { dark: '#000000' } }), ['builder-accent']);
+  const html = renderEditor({ invalid: ['builder-accent'] });
+  assert.match(html, /Stored dark value is invalid\. Saving removes only that dark value\./, 'the render uses the light-kept rule from the real token values');
+});
+
+test('P16b review P3e: Save is held for an edited layer with an undropped entry, and released by the drop', () => {
+  const base = cellsFromTokens(EDITOR_TOKENS);
+  const edited: Cells = { ...base, [cellKey('builder-accent', 'light')]: { v: '#111111' } };
+  assert.equal(isDirty(EDITOR_TOKENS, edited, base, []), true, 'the layer is changed');
+  const held = saveAvailable({ busy: false, dirty: true, stale: false, undropped: undroppedEntries([], ['builder-accent'], []).length });
+  assert.equal(held, false, 'changed, but the stored entry is not dropped: Save is held');
+  const released = saveAvailable({ busy: false, dirty: true, stale: false, undropped: undroppedEntries([], ['builder-accent'], ['builder-accent']).length });
+  assert.equal(released, true, 'after the drop: Save is available');
+  assert.equal(saveAvailable({ busy: false, dirty: true, stale: true, undropped: 0 }), false, 'stale stops Save');
+  assert.equal(saveAvailable({ busy: true, dirty: true, stale: false, undropped: 0 }), false, 'busy stops Save');
+  assert.equal(isDirty(EDITOR_TOKENS, base, base, ['builder-accent']), true, 'a drop alone is a change');
+});
+
+test('P16b review P3f: an expired session during Keep or Discard asks for sign-in; other failures keep the choice open', () => {
+  const expired = readLoadReply({ ok: false, error: { code: 'UNAUTHORIZED' } }, 'shared');
+  assert.equal(expired.ok, false);
+  if (!expired.ok) {
+    assert.equal(expired.signIn, true);
+    assert.equal(expired.message, COPY.unauthorized);
+  }
+  const down = readLoadReply({ ok: false, error: { code: 'UNAVAILABLE' } }, 'shared');
+  assert.equal(down.ok ? true : down.signIn, false);
+  assert.equal(down.ok ? '' : down.message, COPY.loadFailed);
+  const unreadable = readLoadReply({ ok: true, data: { revision: 'x' } }, 'shared');
+  assert.equal(unreadable.ok, false);
+  const good = readLoadReply({ ok: true, data: { revision: 5, shared: { schemaVersion: 1, values: {} }, orphans: [], invalid: [] } }, 'shared');
+  assert.equal(good.ok, true);
+  if (good.ok) assert.equal(good.snapshot.revision, 5);
 });
