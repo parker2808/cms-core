@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { URL } from 'node:url';
 
 import {
+  colorValueSchema,
   ComponentConfigError,
   computeReleaseChecksum,
   CONTRAST_PAIRS,
@@ -20,6 +21,7 @@ import {
   renderTokenCss,
   resolveNodeProps,
   resolveTokens,
+  shadowValueSchema,
   TOKEN_SCHEMA,
   TokenCssSafetyError,
   UNSAFE_PATTERNS,
@@ -191,6 +193,80 @@ test('P4-R4 every TOKEN_SCHEMA key has a package default and builder-shadow roun
   const resolved = resolveTokens(shared);
   const css = renderTokenCss(resolved);
   assert.match(css, /--builder-shadow:/);
+});
+
+// S4 P2 (owner-approved D2): strict colour strings and shadow bounds.
+const colorAccepted = (value) => colorValueSchema.safeParse(value).success;
+
+test('S4 P2 V1 refuses oklch strings outside the strict grammar and colours over 64 characters', () => {
+  const refused = [
+    'oklch(. . .)',
+    'oklch(0.5\n0.1 120)',
+    'oklch(0.5 0.1 120deg)',
+    'oklch(-0.1 0.1 120)',
+    'oklch(1.5 0.1 120)',
+    'oklch(100.1% 0.1 120)',
+    'oklch(0.5 0.51 120)',
+    'oklch(0.5 0.1 360.1)',
+    `oklch(${' '.repeat(47)}0.5 0.1 120)`,
+  ];
+  for (const value of refused) {
+    assert.equal(colorAccepted(value), false, JSON.stringify(value));
+  }
+});
+
+test('S4 P2 V1 accepts oklch edges and a 64 character colour', () => {
+  const accepted = [
+    'oklch(0 0 0)',
+    'oklch(1 0.5 360)',
+    'oklch(100% 0.5 360)',
+    'oklch(0.5% 0.1 120)',
+    'oklch(.5 .1 120)',
+    `oklch(${' '.repeat(46)}0.5 0.1 120)`,
+    '#AABBCC',
+  ];
+  for (const value of accepted) {
+    assert.equal(colorAccepted(value), true, JSON.stringify(value));
+  }
+});
+
+test('S4 P2 V2 package defaults pass the strict values and render shadows', () => {
+  const defaults = readPackageTokenDefaults();
+  assert.deepEqual(defaults['builder-shadow'].light.blur, { value: 55, unit: 'px' });
+  assert.deepEqual(defaults['builder-shadow'].dark.blur, { value: 65, unit: 'px' });
+  assert.ok(shadowValueSchema.safeParse(defaults['builder-shadow'].light).success);
+  assert.ok(shadowValueSchema.safeParse(defaults['builder-shadow'].dark).success);
+  assert.match(renderTokenCss(defaults), /--builder-shadow:0px 20px 55px 0px #e8e9ec/);
+});
+
+const shadowBase = readPackageTokenDefaults()['builder-shadow'].light;
+const shadowWith = (field, value) => ({ ...shadowBase, [field]: value });
+const px = (value) => ({ value, unit: 'px' });
+const rem = (value) => ({ value, unit: 'rem' });
+
+test('S4 P2 V3 shadow offsets and spread accept -100..100 px and -6.25..6.25 rem, edges included', () => {
+  for (const field of ['offsetX', 'offsetY', 'spread']) {
+    for (const length of [px(-100), px(100), px(0), rem(-6.25), rem(6.25)]) {
+      assert.equal(shadowValueSchema.safeParse(shadowWith(field, length)).success, true, `${field} ${JSON.stringify(length)}`);
+    }
+    for (const length of [px(-100.01), px(100.01), rem(-6.26), rem(6.26)]) {
+      assert.equal(shadowValueSchema.safeParse(shadowWith(field, length)).success, false, `${field} ${JSON.stringify(length)}`);
+    }
+  }
+});
+
+test('S4 P2 V3 shadow blur accepts 0..200 px and 0..12.5 rem, edges included', () => {
+  for (const length of [px(0), px(200), rem(0), rem(12.5)]) {
+    assert.equal(shadowValueSchema.safeParse(shadowWith('blur', length)).success, true, JSON.stringify(length));
+  }
+  for (const length of [px(-0.01), px(200.01), rem(-0.01), rem(12.51)]) {
+    assert.equal(shadowValueSchema.safeParse(shadowWith('blur', length)).success, false, JSON.stringify(length));
+  }
+});
+
+test('S4 P2 V3 shadow colour follows the strict colour rules', () => {
+  assert.equal(shadowValueSchema.safeParse(shadowWith('color', 'rgba(0,0,0,0.2)')).success, false);
+  assert.equal(shadowValueSchema.safeParse(shadowWith('color', 'oklch(. . .)')).success, false);
 });
 
 test('P4-T3 and P4.4 contrastReport blocks body text under 4.5:1 and warns ui under 3:1', () => {
