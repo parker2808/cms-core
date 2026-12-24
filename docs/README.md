@@ -12,6 +12,7 @@ Long-form agent, package and permission detail moved out of the root README and 
 | Studio v2 open questions with defaults | [plans/studio-v2/11-cau-hoi-can-chot.md](./plans/studio-v2/11-cau-hoi-can-chot.md) |
 | Studio v2 phased implementation plan (proposal) | [plans/studio-v2/12-implementation-phases.md](./plans/studio-v2/12-implementation-phases.md) |
 | Studio S2h spike checklist (unfilled; owner runs it) | [runbooks/studio-s2h-spike-checklist.md](./runbooks/studio-s2h-spike-checklist.md) |
+| Studio S2h run sheet (owner order and exact commands) | [runbooks/studio-s2h-run.md](./runbooks/studio-s2h-run.md) |
 | Studio owner setup runbook (owner runs it; names only) | [runbooks/studio-owner-setup.md](./runbooks/studio-owner-setup.md) |
 | Archived Goal B admin architecture (historical) | [archive/plans/admin-site.md](./archive/plans/admin-site.md) |
 | Archived Page rollout runbook (historical) | [archive/runbooks/admin-site-rollout.md](./archive/runbooks/admin-site-rollout.md) |
