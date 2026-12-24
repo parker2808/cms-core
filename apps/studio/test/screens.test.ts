@@ -27,6 +27,7 @@ import {
   MembersTable,
   OwnerOnlyPanel,
 } from '../src/client/members-table.ts';
+import { deviceLabel, SessionsTable } from '../src/client/sessions-table.ts';
 import { signOutFormFields, startSignOut, StudioShell } from '../src/client/studio-shell.ts';
 import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
 import type { MemberRow } from '../src/server/auth/member-queries.ts';
@@ -911,4 +912,104 @@ test('outcomeFor closes the dialog only on a confirmed status and words the noti
 test('the saving line is Saving... and the dialog title wraps long logins', () => {
   assert.equal(SAVING_COPY, 'Saving...');
   assert.match(renderControl(MEMBER_ACTIVE), /<h2[^>]*style="overflow-wrap:anywhere"/);
+});
+
+const SESSION_ROW_A = {
+  id: 'sess-row-a',
+  createdAt: new Date('2026-12-01T08:00:00.000Z'),
+  lastSeenAt: new Date('2026-12-24T09:30:00.000Z'),
+  expires: new Date('2027-01-31T00:00:00.000Z'),
+  uaLabel: 'Browser on macOS',
+};
+const SESSION_ROW_HOSTILE = {
+  id: 'sess-row-b',
+  createdAt: new Date('2026-12-02T08:00:00.000Z'),
+  lastSeenAt: new Date('2026-12-03T08:00:00.000Z'),
+  expires: new Date('2027-01-31T00:00:00.000Z'),
+  uaLabel: `<img src=x onerror=alert(1)>${'d'.repeat(120)}`,
+};
+
+test('SessionsTable: one h1, no main, scoped headers, row headers, named focusable frame and caption', () => {
+  const html = renderToStaticMarkup(
+    createElement(SessionsTable, { rows: [SESSION_ROW_A], capped: false }),
+  );
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.ok(html.includes('My sessions'));
+  assert.equal(html.match(/<main/g), null);
+  assert.equal(html.match(/scope="col"/g)?.length, 3);
+  assert.ok(html.includes('<th scope="col">Device</th>'));
+  assert.ok(html.includes('<th scope="col">Started</th>'));
+  assert.ok(html.includes('<th scope="col">Last used</th>'));
+  assert.ok(html.includes('<th scope="row" style="overflow-wrap:anywhere">Browser on macOS</th>'));
+  assert.ok(html.includes('class="studio-table-frame"'));
+  assert.ok(html.includes('role="region"'));
+  assert.ok(html.includes('tabindex="0"'));
+  assert.ok(html.includes('aria-label="My sessions table"'));
+  assert.ok(html.includes('<caption>Your active sessions</caption>'));
+});
+
+test('SessionsTable shows started and last used as UTC times with a machine-readable time element', () => {
+  const html = renderToStaticMarkup(
+    createElement(SessionsTable, { rows: [SESSION_ROW_A], capped: false }),
+  );
+  assert.ok(html.includes('<time dateTime="2026-12-01T08:00:00.000Z">2026-12-01 08:00 UTC</time>'));
+  assert.ok(html.includes('<time dateTime="2026-12-24T09:30:00.000Z">2026-12-24 09:30 UTC</time>'));
+});
+
+test('SessionsTable has no revoke control, no sign-out-other-devices control and no id, token, hash or IP', () => {
+  const html = renderToStaticMarkup(
+    createElement(SessionsTable, { rows: [SESSION_ROW_A, SESSION_ROW_HOSTILE], capped: true }),
+  );
+  assert.doesNotMatch(html, /revoke/i);
+  assert.doesNotMatch(html, /<button/);
+  assert.doesNotMatch(html, /sign out other/i);
+  assert.doesNotMatch(html, /sess-row-/);
+  assert.doesNotMatch(html, /token|hash|csrf|\bip\b|github/i);
+  assert.equal(html.match(/<tr/g)?.length, 3, 'header row plus one row per session');
+});
+
+test('SessionsTable escapes a hostile device label as text and keeps it inside the frame', () => {
+  const html = renderToStaticMarkup(
+    createElement(SessionsTable, { rows: [SESSION_ROW_HOSTILE], capped: false }),
+  );
+  assert.ok(!html.includes('<img'), 'a device label is never markup');
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
+  assert.ok(html.includes('overflow-wrap:anywhere'));
+});
+
+test('SessionsTable says the list is capped only when the caller says so', () => {
+  const capped = renderToStaticMarkup(
+    createElement(SessionsTable, { rows: [SESSION_ROW_A], capped: true }),
+  );
+  const notCapped = renderToStaticMarkup(
+    createElement(SessionsTable, { rows: [SESSION_ROW_A], capped: false }),
+  );
+  assert.ok(capped.includes('Only the 50 most recent sessions are listed. Older sessions are not shown.'));
+  assert.ok(capped.includes('role="status"'));
+  assert.ok(!notCapped.includes('Only the 50 most recent sessions'));
+});
+
+test('SessionsTable empty state: fixed copy, no table, one h1, home link', () => {
+  const html = renderToStaticMarkup(createElement(SessionsTable, { rows: [], capped: false }));
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.ok(html.includes('No active sessions.'));
+  assert.ok(!html.includes('<table'));
+  assert.ok(!html.includes('<main'));
+  assert.ok(html.includes('href="/"'));
+});
+
+test('deviceLabel maps null and blank labels to "Unknown device" and keeps other labels as given', () => {
+  assert.equal(deviceLabel(null), 'Unknown device');
+  assert.equal(deviceLabel('   '), 'Unknown device');
+  assert.equal(deviceLabel('Browser on macOS'), 'Browser on macOS');
+});
+
+test('my-sessions page reads no request input, shows no revoke control and uses the same redirect targets', () => {
+  const source = readFileSync(new URL('../app/(studio)/settings/members/sessions/page.tsx', import.meta.url), 'utf8');
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.doesNotMatch(code, /searchParams|params\b/, 'no request input');
+  assert.doesNotMatch(code, /revoke/i);
+  assert.match(code, /'\/login\?reason=expired' : '\/login'/, 'same redirect targets as the layout');
+  assert.match(code, /listMySessions\(\{ db, actor \}\)/, 'query filters to the session actor');
+  assert.doesNotMatch(code, /can\(/, 'every member may list their own sessions');
 });

@@ -132,7 +132,8 @@ export async function listMembers(ctx: MemberQueryCtx): Promise<MemberListPage> 
 
 /**
  * Active sessions of the signed-in member only. The user id comes from the actor's own member row,
- * never from input. No `can()` check: every authenticated member may list their own sessions.
+ * never from input. No `can()` check: every authenticated active member may list their own sessions.
+ * A disabled or unknown member, or one with no linked user, gets an empty list and no session query runs.
  * Expired rows are not returned.
  */
 export async function listMySessions(ctx: MemberQueryCtx, now: Date = new Date()): Promise<MySessionRow[]> {
@@ -141,9 +142,9 @@ export async function listMySessions(ctx: MemberQueryCtx, now: Date = new Date()
   }
   const member = await ctx.db.member.findUnique({
     where: { id: ctx.actor.memberId },
-    select: { userId: true },
+    select: { userId: true, status: true },
   });
-  if (!member?.userId) {
+  if (member?.status !== 'active' || !member.userId) {
     return [];
   }
   return ctx.db.session.findMany({

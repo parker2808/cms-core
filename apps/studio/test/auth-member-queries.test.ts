@@ -302,13 +302,47 @@ test('listMySessions: returns only the actor\'s active sessions, never another u
   assert.deepEqual((sessionCall?.args.where as Row).userId, 'u-owner', 'the query must filter to the actor user id');
 });
 
-test('listMySessions: a member sees only their own session, not the owner\'s', async () => {
-  const { db } = makeDb();
+test('listMySessions: an active member sees only their own session, not the owner\'s', async () => {
+  const activeMember: Row = {
+    id: 'm-active',
+    login: 'active-login',
+    role: 'member',
+    status: 'active',
+    lastLoginAt: NOW,
+    userId: 'u-active',
+    githubId: 'FIXTURE-GH-ACTIVE',
+    projects: [],
+  };
+  const activeSession: Row = {
+    id: 's-active',
+    userId: 'u-active',
+    createdAt: PAST,
+    lastSeenAt: NOW,
+    expires: FUTURE,
+    uaLabel: 'Active browser',
+    tokenHash: 'FIXTURE-TOKEN-HASH-ACTIVE',
+    csrfHash: 'FIXTURE-CSRF-HASH-ACTIVE',
+  };
+  MEMBERS.push(activeMember);
+  SESSIONS.push(activeSession);
+  try {
+    const { db } = makeDb();
+    const rows = await listMySessions(ctxFor({ memberId: 'm-active', role: 'member', projects: {} }, db), NOW);
+    assert.deepEqual(
+      rows.map((row) => row.id),
+      ['s-active'],
+    );
+  } finally {
+    MEMBERS.pop();
+    SESSIONS.pop();
+  }
+});
+
+test('listMySessions: a disabled member gets an empty list and no session query runs', async () => {
+  const { db, calls } = makeDb();
   const rows = await listMySessions(ctxFor(MEMBER, db), NOW);
-  assert.deepEqual(
-    rows.map((row) => row.id),
-    ['s-other'],
-  );
+  assert.deepEqual(rows, []);
+  assert.equal(calls.some((call) => call.op === 'session.findMany'), false);
 });
 
 test('listMySessions: no token or hash field in any select or returned object', async () => {
