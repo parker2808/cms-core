@@ -6,11 +6,11 @@
  * preview showed. The server parses the paste and computes every count; the client only displays them.
  *
  * Client rules: Apply is offered only for the exact text that was previewed (a stale preview is never applied to
- * different text), never while the layer has unsaved editor edits, and never when nothing was accepted. While an apply
- * is pending the dialog stays open (Escape reopens it) and the editor is hidden. After a successful apply the editor
- * is shown again only when the page reads the imported revision (importEditorState), so it never shows the old draft
- * and never remounts over unsaved edits. Ignored entries can contain pasted text, so they render as text only.
- * Pure helpers sit beside the component so tests call them directly. No next/* and no ./release import.
+ * different text), never while the layer has unsaved editor edits, and never when nothing was accepted. The apply
+ * outcome is a state machine (ApplyPhase, applyPhaseAfter): the editor is hidden, not unmounted, while an apply is
+ * pending or its result is waiting for the page to read the server draft, so undo history survives a refused apply.
+ * Ignored entries can contain pasted text, so they render as text only. Pure helpers sit beside the component so
+ * tests call them directly. No next/* and no ./release import.
  */
 
 import { createElement, type ReactNode, useEffect, useId, useRef, useState } from 'react';
@@ -70,7 +70,12 @@ export const IMPORT_COPY = {
   changedText: 'The pasted text changed after the preview. Preview again before applying.',
   nothingAccepted: 'No accepted token names, so there is nothing to apply.',
   empty: 'Paste some CSS first.',
-  loadingDraft: 'The editor is hidden until the saved draft loads.',
+  busyApply: 'An import is running. Wait for it to finish.',
+  loadingApply: 'The imported draft is loading. Import again after it loads.',
+  editorHiddenApplying: 'Importing. The editor is hidden until the import finishes.',
+  editorHiddenLoading: 'The editor is hidden until the saved draft loads.',
+  staleEdits:
+    'A newer saved draft is on the server. It is not shown yet, because you have unsaved edits. Save or discard them to load it.',
 } as const;
 
 export type ImportPreviewData = {
@@ -139,24 +144,80 @@ export function closeDecision(pending: boolean): 'reopen' | 'close' {
   return pending ? 'reopen' : 'close';
 }
 
-/**
- * What the wrapper shows for the editor. `applying`: hidden while an apply is pending. `pendingRevision` set means an
- * apply succeeded and the page has not yet read that revision: the editor stays hidden until it has. Unsaved edits
- * keep the editor mounted with a warning, and it is never remounted while dirty (the remount would drop them).
- */
-export type ImportEditorState = { mount: 'editor' | 'none'; stale: boolean; remount: boolean };
+// ---- Apply state machine (P18 review round 2) -------------------------------------------------------------------
+//
+// idle --start--> applying{base}
+// applying --refused--> idle                  (a clear refusal: nothing was written; no refresh)
+// applying --unknown--> unknown{base}         (outcome not known; the page refreshes; no revision is assumed)
+// applying --applied(r)--> applied{r}         (success; the page must read a revision >= r before the editor shows)
+// applied|unknown --remounted--> idle         (the editor was remounted on the server draft)
+// Any other event leaves the phase as it is. Escape while applying reopens the dialog and changes nothing here.
+// A scope change unmounts the whole route (page.tsx keys it by scope); the result of an in-flight request is dropped.
 
-export function importEditorState(input: {
-  applying: boolean;
-  pendingRevision: number | null;
-  propsRevision: number;
-  dirty: boolean;
-}): ImportEditorState {
-  if (input.applying) return { mount: 'none', stale: false, remount: false };
-  if (input.pendingRevision === null) return { mount: 'editor', stale: false, remount: false };
-  if (input.dirty) return { mount: 'editor', stale: true, remount: false };
-  if (input.propsRevision >= input.pendingRevision) return { mount: 'none', stale: false, remount: true };
-  return { mount: 'none', stale: false, remount: false };
+export type ApplyPhase =
+  | { kind: 'idle' }
+  | { kind: 'applying'; baseRevision: number }
+  | { kind: 'applied'; revision: number }
+  | { kind: 'unknown'; baseRevision: number };
+
+export type ApplyEvent =
+  | { type: 'start'; baseRevision: number }
+  | { type: 'refused' }
+  | { type: 'unknown' }
+  | { type: 'applied'; revision: number }
+  | { type: 'remounted' };
+
+export function applyPhaseAfter(phase: ApplyPhase, event: ApplyEvent): ApplyPhase {
+  switch (event.type) {
+    case 'start':
+      return phase.kind === 'applying' ? phase : { kind: 'applying', baseRevision: event.baseRevision };
+    case 'refused':
+      return phase.kind === 'applying' ? { kind: 'idle' } : phase;
+    case 'unknown':
+      return phase.kind === 'applying' ? { kind: 'unknown', baseRevision: phase.baseRevision } : phase;
+    case 'applied':
+      return phase.kind === 'applying' ? { kind: 'applied', revision: event.revision } : phase;
+    case 'remounted':
+      return phase.kind === 'applied' || phase.kind === 'unknown' ? { kind: 'idle' } : phase;
+  }
+}
+
+/**
+ * What the editor shows for a phase. `hidden`: the editor stays mounted but hidden (out of the tab order and the
+ * accessibility tree), so its undo history survives. `stale`: the server draft is newer and the user has unsaved
+ * edits, so the editor keeps its own state and says so. `remount`: the server draft has been read and nothing is
+ * unsaved, so the editor is remounted on it. An unknown outcome with no revision movement (nothing was written)
+ * leaves the editor visible and right.
+ */
+export type ImportEditorState = { hidden: boolean; stale: boolean; remount: boolean };
+
+export function importEditorState(input: { phase: ApplyPhase; propsRevision: number; dirty: boolean }): ImportEditorState {
+  const { phase, propsRevision, dirty } = input;
+  if (phase.kind === 'idle') return { hidden: false, stale: false, remount: false };
+  if (phase.kind === 'applying') return { hidden: true, stale: false, remount: false };
+  // applied: wait for the read to reach the imported revision (hidden, whatever the edits: none can exist while it waits).
+  // unknown: a revision above the base means a write happened; without one the editor stays visible and right.
+  if (phase.kind === 'applied' && propsRevision < phase.revision) return { hidden: true, stale: false, remount: false };
+  const caughtUp = phase.kind === 'applied' ? true : propsRevision > phase.baseRevision;
+  if (!caughtUp) return { hidden: false, stale: false, remount: false };
+  if (dirty) return { hidden: false, stale: true, remount: false };
+  return { hidden: true, stale: false, remount: true };
+}
+
+/** Why the import control is refused: unsaved edits, an apply running, or an imported draft still loading. */
+export type ImportBlockReason = 'dirty' | 'busy' | 'loading';
+
+export function importBlockReason(input: { dirty: boolean; phase: ApplyPhase }): ImportBlockReason | null {
+  if (input.dirty) return 'dirty';
+  if (input.phase.kind === 'applying') return 'busy';
+  if (input.phase.kind === 'applied') return 'loading';
+  return null;
+}
+
+export function blockText(reason: ImportBlockReason): string {
+  if (reason === 'dirty') return IMPORT_COPY.dirty;
+  if (reason === 'busy') return IMPORT_COPY.busyApply;
+  return IMPORT_COPY.loadingApply;
 }
 
 function failure(message: string, options: { signIn?: boolean; stale?: boolean; unknown?: boolean } = {}): ImportFailure {
@@ -280,27 +341,31 @@ type DialogProps = {
   revision: number;
   orphans: readonly string[];
   invalid: readonly string[];
-  /** True while the layer has unsaved editor edits. Import is refused then, so those edits are never lost. */
+  /** True while the layer has unsaved editor edits. Apply is refused then, so those edits are never lost. */
   dirty: boolean;
-  /** Reported when an apply starts (true) and when it ends without a success (false). */
-  onApplying: (applying: boolean) => void;
-  /** Called after a successful apply with the revision the server saved; the page reads it before the editor shows. */
+  /** Why the trigger is refused (unsaved edits, an apply running, or an imported draft loading), or null. */
+  blockReason: ImportBlockReason | null;
+  /** An apply request is about to be sent. */
+  onApplyStart: () => void;
+  /** An apply was refused with a clear reason: nothing was written. */
+  onApplyRefused: () => void;
+  /** An apply's outcome is unknown: the page refreshes; the editor is shown again when the read moves or nothing changed. */
+  onApplyUnknown: () => void;
+  /** An apply succeeded with this revision: the page reads it before the editor is remounted on it. */
   onApplied: (revision: number) => void;
-  /** Called after an apply whose outcome is unknown: the page refreshes so the draft shown is the saved one. */
-  onUnknown: () => void;
 };
 
 /**
  * Trigger, modal dialog and status line for the CSS import (S4 P18). The trigger is aria-disabled, not disabled, while
- * the layer is dirty, so it keeps focus and the reason is in text beside it. Failures stay in the dialog (alert) and,
+ * an import is refused, so it keeps focus and the reason is in text beside it. Failures stay in the dialog (alert) and,
  * once the dialog is closed, in the status line outside it. A stale success message is cleared by the next attempt.
  */
 export function TokensImportDialog(props: DialogProps): ReactNode {
-  const { scope, scopeLabel, revision, orphans, invalid, dirty } = props;
+  const { scope, scopeLabel, revision, orphans, invalid, dirty, blockReason } = props;
   const titleId = useId();
   const hintId = useId();
   const textareaId = useId();
-  const dirtyId = useId();
+  const blockId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -336,7 +401,6 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
   const canApply = canApplyImport({ preview, css, dirty, busy: pending });
   const canPreview = !pending && !tooLong && css.trim() !== '';
   const previewRevision = preview?.revision ?? revision;
-  const describedBy = hintId;
 
   async function runPreview(): Promise<void> {
     if (!canPreview) return;
@@ -373,7 +437,7 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
     setProblem(null);
     setSignIn(false);
     setNotice('');
-    props.onApplying(true);
+    props.onApplyStart();
     let result: StudioClientResult<unknown>;
     try {
       result = (await apiFetch(importPath(scope), {
@@ -386,12 +450,12 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
     setPending(false);
     const reading = readApplyReply(result);
     if (!reading.ok) {
-      props.onApplying(false);
       // A stale or unknown outcome drops the preview: the next import needs a fresh preview of the current draft.
       if (reading.stale || reading.unknown) setPreview(null);
       setProblem(reading.message);
       setSignIn(reading.signIn);
-      if (reading.unknown) props.onUnknown();
+      if (reading.unknown) props.onApplyUnknown();
+      else props.onApplyRefused();
       return;
     }
     setNotice(appliedNotice(reading.result));
@@ -403,7 +467,7 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
   }
 
   function openDialog(): void {
-    if (dirty) return;
+    if (blockReason !== null) return;
     setProblem(null);
     setSignIn(false);
     setOpen(true);
@@ -419,14 +483,14 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
       {
         type: 'button',
         ref: triggerRef,
-        'aria-disabled': dirty ? 'true' : undefined,
-        'aria-describedby': dirty ? dirtyId : undefined,
+        'aria-disabled': blockReason === null ? undefined : 'true',
+        'aria-describedby': blockReason === null ? undefined : blockId,
         onClick: openDialog,
-        style: buttonStyle(!dirty),
+        style: buttonStyle(blockReason === null),
       },
       `Import CSS into ${scopeLabel}`,
     ),
-    dirty ? createElement('p', { id: dirtyId, style: TEXT_STYLE }, IMPORT_COPY.dirty) : null,
+    blockReason === null ? null : createElement('p', { id: blockId, style: TEXT_STYLE }, blockText(blockReason)),
     createElement('p', { role: 'status', 'aria-live': 'polite', style: TEXT_STYLE }, statusOutside),
     createElement(
       'dialog',
@@ -462,7 +526,7 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
         spellCheck: false,
         autoComplete: 'off',
         disabled: pending,
-        'aria-describedby': describedBy,
+        'aria-describedby': hintId,
         'aria-invalid': tooLong ? 'true' : undefined,
         onChange: (event: { target: { value: string } }) => setCss(event.target.value),
         style: TEXTAREA_STYLE,

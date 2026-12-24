@@ -111,10 +111,13 @@ import {
 import {
   appliedNotice,
   applyBlockedReason,
+  applyPhaseAfter,
+  blockText,
   buttonStyle,
   canApplyImport,
   closeDecision,
   IMPORT_CSS_LIMIT,
+  importBlockReason,
   importEditorState,
   importFailure,
   importPath,
@@ -3420,15 +3423,53 @@ test('P18 apply outcome: a network drop, a 5xx or any reply without a clear refu
   assert.match(preview.ok ? '' : preview.message, /Nothing was written/);
 });
 
-test('P18 editor state: hidden while applying; hidden until the page reads the imported revision; never remounted over unsaved edits', () => {
-  const base = { applying: false, pendingRevision: null, propsRevision: 3, dirty: false } as const;
-  assert.deepEqual(importEditorState(base), { mount: 'editor', stale: false, remount: false }, 'no import: shown');
-  assert.deepEqual(importEditorState({ ...base, applying: true, pendingRevision: 4 }), { mount: 'none', stale: false, remount: false });
-  assert.deepEqual(importEditorState({ ...base, pendingRevision: 4 }), { mount: 'none', stale: false, remount: false }, 'old props: stay hidden, never the old draft');
-  assert.deepEqual(importEditorState({ ...base, pendingRevision: 4, propsRevision: 4 }), { mount: 'none', stale: false, remount: true }, 'the read revision arrived: remount once');
-  assert.deepEqual(importEditorState({ ...base, pendingRevision: 4, propsRevision: 5 }), { mount: 'none', stale: false, remount: true }, 'a later read also counts');
-  assert.deepEqual(importEditorState({ ...base, pendingRevision: 4, dirty: true }), { mount: 'editor', stale: true, remount: false }, 'unsaved edits: keep it mounted, warn, no remount');
-  assert.deepEqual(importEditorState({ ...base, pendingRevision: 4, propsRevision: 4, dirty: true }), { mount: 'editor', stale: true, remount: false }, 'caught up but dirty: still no remount');
+// The apply state machine (round 2). Every row below is one transition or one visibility decision.
+test('P18 phases (table): start, refused, unknown, applied, remounted; escape and a second start change nothing', () => {
+  const idle = { kind: 'idle' } as const;
+  const applying = applyPhaseAfter(idle, { type: 'start', baseRevision: 3 });
+  assert.deepEqual(applying, { kind: 'applying', baseRevision: 3 }, 'success path: start');
+  assert.deepEqual(applyPhaseAfter(applying, { type: 'applied', revision: 4 }), { kind: 'applied', revision: 4 }, 'success');
+  assert.deepEqual(applyPhaseAfter(applying, { type: 'refused' }), idle, 'refused (stale, busy, archived, 413, 422, 401, 403, 404): nothing written');
+  assert.deepEqual(applyPhaseAfter(applying, { type: 'unknown' }), { kind: 'unknown', baseRevision: 3 }, 'unknown outcome keeps the base');
+  assert.deepEqual(applyPhaseAfter(applying, { type: 'start', baseRevision: 9 }), applying, 'a second start while applying keeps the first base');
+  assert.deepEqual(applyPhaseAfter(idle, { type: 'applied', revision: 4 }), idle, 'a result with no start is ignored');
+  assert.deepEqual(applyPhaseAfter(idle, { type: 'refused' }), idle);
+  assert.deepEqual(applyPhaseAfter(idle, { type: 'unknown' }), idle);
+  assert.deepEqual(applyPhaseAfter({ kind: 'applied', revision: 4 }, { type: 'remounted' }), idle, 'remounted after a read: idle');
+  assert.deepEqual(applyPhaseAfter({ kind: 'unknown', baseRevision: 3 }, { type: 'remounted' }), idle, 'remounted after an unknown outcome: idle');
+  assert.deepEqual(applyPhaseAfter(applying, { type: 'remounted' }), applying, 'nothing remounts during an apply');
+});
+
+test('P18 editor after a successful apply: hidden until the read reaches the imported revision, remounted once it has, never over edits', () => {
+  const applied = { kind: 'applied', revision: 4 } as const;
+  assert.deepEqual(importEditorState({ phase: applied, propsRevision: 3, dirty: false }), { hidden: true, stale: false, remount: false }, 'old props: hidden, never the old draft');
+  assert.deepEqual(importEditorState({ phase: applied, propsRevision: 4, dirty: false }), { hidden: true, stale: false, remount: true }, 'read reached 4: remount');
+  assert.deepEqual(importEditorState({ phase: applied, propsRevision: 5, dirty: false }), { hidden: true, stale: false, remount: true }, 'a later read also counts');
+  assert.deepEqual(importEditorState({ phase: applied, propsRevision: 4, dirty: true }), { hidden: false, stale: true, remount: false }, 'caught up with edits: keep mounted, warn, no remount');
+  assert.deepEqual(importEditorState({ phase: applied, propsRevision: 3, dirty: true }), { hidden: true, stale: false, remount: false }, 'not caught up: stays hidden even with edits');
+});
+
+test('P18 editor after an unknown outcome: moved, not moved, moved while dirty', () => {
+  const unknown = { kind: 'unknown', baseRevision: 3 } as const;
+  assert.deepEqual(importEditorState({ phase: unknown, propsRevision: 3, dirty: false }), { hidden: false, stale: false, remount: false }, 'not moved (nothing written): visible and right');
+  assert.deepEqual(importEditorState({ phase: unknown, propsRevision: 3, dirty: true }), { hidden: false, stale: false, remount: false }, 'not moved with edits: visible, nothing to warn about');
+  assert.deepEqual(importEditorState({ phase: unknown, propsRevision: 4, dirty: false }), { hidden: true, stale: false, remount: true }, 'moved (a write happened): remount on the read draft');
+  assert.deepEqual(importEditorState({ phase: unknown, propsRevision: 4, dirty: true }), { hidden: false, stale: true, remount: false }, 'moved while dirty: stale warning, no remount over the edits');
+});
+
+test('P18 editor during apply and after a refused apply: hidden while applying (still mounted), visible again when refused', () => {
+  assert.deepEqual(importEditorState({ phase: { kind: 'applying', baseRevision: 3 }, propsRevision: 3, dirty: false }), { hidden: true, stale: false, remount: false });
+  assert.deepEqual(importEditorState({ phase: { kind: 'idle' }, propsRevision: 3, dirty: false }), { hidden: false, stale: false, remount: false }, 'a refused apply returns to idle: undo history is untouched');
+});
+
+test('P18 block reasons: unsaved edits win, then a running apply, then a loading draft; otherwise the trigger is open', () => {
+  assert.equal(importBlockReason({ dirty: true, phase: { kind: 'applied', revision: 4 } }), 'dirty');
+  assert.equal(importBlockReason({ dirty: false, phase: { kind: 'applying', baseRevision: 3 } }), 'busy');
+  assert.equal(importBlockReason({ dirty: false, phase: { kind: 'applied', revision: 4 } }), 'loading');
+  assert.equal(importBlockReason({ dirty: false, phase: { kind: 'unknown', baseRevision: 3 } }), null, 'after an unknown outcome the user may import again');
+  assert.equal(importBlockReason({ dirty: false, phase: { kind: 'idle' } }), null);
+  assert.match(blockText('busy'), /Wait for it to finish/);
+  assert.match(blockText('loading'), /Import again after it loads/);
 });
 
 test('P18 status: a preview result reads as text, and a running preview says so', () => {
@@ -3455,9 +3496,11 @@ test('P18 overflow (e2e 430 px): the trigger wraps an 80-character unbroken proj
       orphans: [],
       invalid: [],
       dirty: false,
-      onApplying: () => {},
+      blockReason: null,
+      onApplyStart: () => {},
+      onApplyRefused: () => {},
+      onApplyUnknown: () => {},
       onApplied: () => {},
-      onUnknown: () => {},
     })),
   );
   const trigger = /<button type="button" style="([^"]*)">Import CSS into override for e2e-project-x+<\/button>/.exec(html);
@@ -3481,9 +3524,11 @@ test('P18 overflow (e2e 430 px): the closed dialog carries no display override, 
       orphans: [],
       invalid: [],
       dirty: false,
-      onApplying: () => {},
+      blockReason: null,
+      onApplyStart: () => {},
+      onApplyRefused: () => {},
+      onApplyUnknown: () => {},
       onApplied: () => {},
-      onUnknown: () => {},
     })),
   );
   const dialogStyle = /<dialog[^>]*style="([^"]*)"/.exec(html)?.[1] ?? '';
@@ -3512,10 +3557,10 @@ test('P18 notices: a changed apply names the new revision; an apply that changed
 
 test('P18 render: the trigger is aria-disabled with the reason in text while edits are unsaved, and a labelled textarea sits in the closed dialog', () => {
   const props = { scope: 'shared', scopeLabel: 'shared values', revision: 3, orphans: [], invalid: [] } as const;
-  const dirty = renderToStaticMarkup(createElement(CsrfProvider, { initialToken: 'tok' }, createElement(TokensImportDialog, { ...props, dirty: true, onApplying: () => {}, onApplied: () => {}, onUnknown: () => {} })));
+  const dirty = renderToStaticMarkup(createElement(CsrfProvider, { initialToken: 'tok' }, createElement(TokensImportDialog, { ...props, dirty: true, blockReason: 'dirty', onApplyStart: () => {}, onApplyRefused: () => {}, onApplyUnknown: () => {}, onApplied: () => {} })));
   assert.match(dirty, /<button type="button" aria-disabled="true" aria-describedby="[^"]+" style="[^"]*">Import CSS into shared values<\/button>/);
   assert.match(dirty, /Save or discard your unsaved token edits before importing/);
-  const clean = renderToStaticMarkup(createElement(CsrfProvider, { initialToken: 'tok' }, createElement(TokensImportDialog, { ...props, dirty: false, onApplying: () => {}, onApplied: () => {}, onUnknown: () => {} })));
+  const clean = renderToStaticMarkup(createElement(CsrfProvider, { initialToken: 'tok' }, createElement(TokensImportDialog, { ...props, dirty: false, blockReason: null, onApplyStart: () => {}, onApplyRefused: () => {}, onApplyUnknown: () => {}, onApplied: () => {} })));
   // The status line in the dialog is always mounted, so a preview result is announced without a remount.
   assert.match(clean, /<p role="status" aria-live="polite" style="[^"]*"><\/p>/);
   assert.match(clean, /<button type="button" style="[^"]*">Import CSS into shared values<\/button>/);
@@ -3546,11 +3591,18 @@ test('P18 wiring: the editor reports dirty state, and the route shows the import
   assert.match(editor, /onDirtyChange\?\.\(dirty\);/);
   const route = readFileSync(new URL('../app/(studio)/tokens/editor-route.tsx', import.meta.url), 'utf8');
   assert.match(route, /const importable = props\.locked === null;/);
-  assert.match(route, /onApplied: \(revision: number\) => \{\s*setApplying\(false\);\s*setPendingRevision\(revision\);/);
-  assert.match(route, /if \(!state\.remount\) return;\s*setPendingRevision\(null\);\s*setGeneration\(\(value\) => value \+ 1\);/);
+  assert.match(route, /onApplied: \(revision: number\) => \{\s*setPhase\(\(prev\) => applyPhaseAfter\(prev, \{ type: 'applied', revision \}\)\);\s*router\.refresh\(\);/);
+  assert.match(route, /onApplyUnknown: \(\) => \{\s*setPhase\(\(prev\) => applyPhaseAfter\(prev, \{ type: 'unknown' \}\)\);\s*router\.refresh\(\);/);
+  assert.match(route, /if \(!state\.remount\) return;\s*setGeneration\(\(value\) => value \+ 1\);\s*setPhase\(\(prev\) => applyPhaseAfter\(prev, \{ type: 'remounted' \}\)\);/);
   assert.match(route, /key: `editor:\$\{generation\}`,/);
-  assert.match(route, /importEditorState\(\{ applying, pendingRevision, propsRevision: props\.revision, dirty \}\)/);
+  assert.match(route, /importEditorState\(\{ phase, propsRevision: props\.revision, dirty \}\)/);
+  assert.match(route, /\{ key: 'editor', hidden: state\.hidden, inert: state\.hidden \}/, 'the editor stays mounted and is hidden, not unmounted');
+  assert.match(route, /blockReason: importBlockReason\(\{ dirty, phase \}\)/);
+  assert.doesNotMatch(route, /setApplying|pendingRevision/, 'the old two-flag state is gone');
   assert.match(route, /onDirtyChange: setDirty,/);
+  const dialog = readFileSync(new URL('../src/client/tokens-import.ts', import.meta.url), 'utf8');
+  assert.match(dialog, /if \(reading\.unknown\) props\.onApplyUnknown\(\);\s*else props\.onApplyRefused\(\);/, 'an unknown outcome is not reported as a refusal');
+  assert.match(dialog, /props\.onApplyStart\(\);/);
 });
 
 // S4 P21: "Export my edits as a JSON file" after a 409. The file is built by draftExport (pure) and tested by behaviour.
