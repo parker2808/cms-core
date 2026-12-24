@@ -40,7 +40,8 @@ export type StudioTxChannel = PickOps<'channel', 'findMany' | 'create' | 'update
 
 export type StudioChannelMove = PickOps<'channelMove', 'findMany'>;
 
-export type StudioTxChannelMove = PickOps<'channelMove', 'findMany' | 'create'>;
+/** ChannelMove history (S5 P4): createMany is the publish batch; create stays for the manual move path. */
+export type StudioTxChannelMove = PickOps<'channelMove', 'findMany' | 'create' | 'createMany'>;
 
 /** Part 8 section 5 Draft (S4 P4): reads on StudioDb; create and revision-pinned updateMany on StudioTx only. */
 export type StudioDraft = PickOps<'draft', 'findUnique' | 'findMany'>;
@@ -76,8 +77,11 @@ export type StudioTx = {
   lockProject: (key: string) => Promise<ProjectLock | null>;
   /** Draft row FOR UPDATE, a current read for the token save and import revision check (S4 P7, P11). Transaction-bound only. */
   lockDraft: (key: DraftLockKey) => Promise<LockedDraft | null>;
-  /** Points every active latest channel not on releaseId at it (S3 P16b). Transaction-bound only: not on StudioDb. */
-  moveLatestChannels: (releaseId: string) => Promise<MovedLatestChannel[]>;
+  /**
+   * Points every active latest channel not on releaseId at it and stamps updatedById with actorId (S3 P16b;
+   * S5 P4 raw predicate UPDATE). Transaction-bound only: not on StudioDb.
+   */
+  moveLatestChannels: (releaseId: string, actorId: string) => Promise<MovedLatestChannel[]>;
   /** Sole supported member delete path (P2-R16). */
   removeMemberRows: (memberId: string) => Promise<void>;
 };

@@ -25,7 +25,8 @@ const MODELS = [
   'user',
 ];
 const ALL_OPS = [
-  'count', 'create', 'delete', 'deleteMany', 'findFirst', 'findMany', 'findUnique', 'update', 'updateMany', 'upsert',
+  'count', 'create', 'createMany', 'delete', 'deleteMany', 'findFirst', 'findMany', 'findUnique', 'update', 'updateMany',
+  'upsert',
 ];
 
 // Literal expectations, sorted. Not derived from the source under test.
@@ -53,7 +54,7 @@ const DB_DELEGATES: Record<string, string[]> = {
 const TX_DELEGATES: Record<string, string[]> = {
   ...DB_DELEGATES,
   channel: ['create', 'deleteMany', 'findMany', 'updateMany'],
-  channelMove: ['create', 'findMany'],
+  channelMove: ['create', 'createMany', 'findMany'],
   draft: ['create', 'findMany', 'findUnique', 'updateMany'],
   member: ['create', 'findMany', 'findUnique', 'update', 'updateMany'],
   project: ['create', 'findMany', 'findUnique', 'update'],
@@ -158,13 +159,54 @@ test('tx.moveLatestChannels runs both locking reads on the transaction handle, n
       fn({ ...makeModels('tx'), $queryRaw: rawQuery('tx') }),
   };
   const db = wrapPrismaClientAsStudioDb(fakeClient as never);
-  const moved = await db.$transaction(async (tx) => tx.moveLatestChannels('rel-1'));
+  const moved = await db.$transaction(async (tx) => tx.moveLatestChannels('rel-1', 'member-a'));
   assert.deepEqual(moved, [], 'no matching rows gives an empty list');
   assert.deepEqual(
     seen,
     ['tx:active', 'tx:active,latest,rel-1'],
     'project lock then channel lock, both on the tx handle, with bound values',
   );
+});
+
+test('tx.channelMove.createMany passes checked rows through and refuses every other shape before the raw op (S5 P4)', async () => {
+  const { fakeClient, txModels } = makeFakeClient();
+  const db = wrapPrismaClientAsStudioDb(fakeClient as never);
+  const at = new Date(0);
+  const row = {
+    projectKey: 'alpha', channelName: 'staging', fromRelease: null, toRelease: 'rel-1',
+    reason: 'publish', actorId: 'm1', auditId: 'a1', at,
+  };
+  await db.$transaction(async (tx) => {
+    const ran: unknown = tx.channelMove.createMany({ data: [row] } as never);
+    assertCall(ran, { fake: 'tx', model: 'channelMove', op: 'createMany', raw: txModels });
+    const args = (ran as Call).args as { data: Array<Record<string, unknown>> };
+    assert.deepStrictEqual(args, { data: [row] });
+    assert.notEqual(args.data[0], row, 'each row is rebuilt, not passed by reference');
+
+    const withSkip: unknown = tx.channelMove.createMany({ data: [row], skipDuplicates: true } as never);
+    assert.deepStrictEqual((withSkip as Call).args, { data: [row], skipDuplicates: true });
+
+    const holed = [row, row];
+    delete (holed as Partial<typeof holed>)[0];
+    const refused: Array<[unknown, RegExp]> = [
+      [undefined, /createMany args must be a plain object$/],
+      [[row], /createMany args must be a plain object$/],
+      [{ data: row }, /createMany data must be an array$/],
+      [{}, /createMany data must be an array$/],
+      [{ data: [row], skipDuplicates: 'yes' }, /createMany skipDuplicates must be a boolean$/],
+      [{ data: [row], where: {} }, /createMany only accepts data and skipDuplicates: where$/],
+      [{ data: [{ ...row, rel: { deleteMany: {} } }] }, /nested write not allowed: rel$/],
+      [{ data: [{ ...row, toJSON: () => ({}) }] }, /unsupported value: data\[0\]\.toJSON$/],
+      [{ data: [row, 'x'] }, /write data must be a plain object$/],
+      [{ data: holed }, /unsupported value: data$/],
+      [{ data: Object.setPrototypeOf([row], null) }, /unsupported value: data$/],
+    ];
+    for (const [bad, pattern] of refused) {
+      calls.length = 0;
+      assert.throws(() => tx.channelMove.createMany(bad as never), pattern);
+      assert.equal(calls.length, 0, 'a refused createMany must not reach the raw op');
+    }
+  });
 });
 
 test('tx.lockProject runs its reads on the transaction handle, never on the client (S3 P2b)', async () => {
@@ -199,7 +241,11 @@ test('every exposed op runs on its own delegate on the matching fake', async () 
     for (const [model, ops] of Object.entries(TX_DELEGATES)) {
       for (const op of ops) {
         // draft.updateMany refuses a where that is not pinned (S4 P4), so it gets a pinned one.
-        const args = model === 'draft' && op === 'updateMany' ? { where: { id: 'd1', revision: 0 }, data: {} } : {};
+        // channelMove.createMany needs a data array (S5 P4); an empty one is valid.
+        const args =
+          model === 'draft' && op === 'updateMany' ? { where: { id: 'd1', revision: 0 }, data: {} }
+          : model === 'channelMove' && op === 'createMany' ? { data: [] }
+          : {};
         const result = opOf(tx, model, op)(args);
         assertCall(result, { fake: 'tx', model, op, raw: txModels });
       }
