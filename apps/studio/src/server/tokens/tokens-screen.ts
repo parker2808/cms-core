@@ -93,7 +93,8 @@ export function ratioText(ratio: number): string {
   return (Math.floor(ratio * 10) / 10).toFixed(1);
 }
 
-function verdictText(issue: ContrastIssue): string {
+/** Verdict text for one failing check (S4 P17 reuses it in the preview's contrast card). */
+export function verdictText(issue: ContrastIssue): string {
   return issue.severity === 'block' ? 'blocks publish (needs 4.5:1)' : 'UI warning (needs 3:1)';
 }
 
