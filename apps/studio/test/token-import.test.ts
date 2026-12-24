@@ -16,11 +16,12 @@ import {
 
 // Import service rows (S4 P11, design rows I1 to I5 and the revision rows). The fake keeps a transaction
 // snapshot (drafts and audit rows), so a throw restores both, and it records every read and write with
-// whether it ran inside a transaction. Preview must show no transaction and no write.
+// whether it ran inside a transaction. Preview must show no transaction and no write. As on TiDB, a plain
+// read inside the transaction sees its start snapshot, while lockProject and lockDraft see the live rows.
 
 type Row = Record<string, unknown>;
 type Where = Record<string, unknown>;
-type Read = { table: 'project' | 'draft'; op: 'findUnique' | 'lockProject'; where: unknown };
+type Read = { table: 'project' | 'draft'; op: 'findUnique' | 'lockProject' | 'lockDraft'; where: unknown };
 type Write = { table: 'draft' | 'auditLog' | 'auditIp'; op: 'create' | 'updateMany'; data: Row; inTx: boolean };
 
 type ProjectRow = { id: string; key: string; name: string; status: 'active' | 'archived'; archivedAt: Date | null };
@@ -34,6 +35,8 @@ type FakeOptions = {
   createP2002?: boolean;
   // Another writer bumps the row between the read and the compare-and-swap.
   bumpBeforeUpdate?: boolean;
+  // Another writer's commit to one row lands once, before this transaction's first read (the apply began before it).
+  commitBeforeFirstRead?: { id: string; doc: TokenSetDoc };
 };
 
 const SHARED_DOC: TokenSetDoc = { schemaVersion: 1, values: { 'builder-text': { light: '#101010' } } };
@@ -116,25 +119,62 @@ function fakeStudio(options: FakeOptions = {}) {
   let inTx = false;
   let ids = 0;
   let bumped = false;
-  // The row another writer bumped. Re-applied after our rollback: its write is not ours to roll back.
-  let externalBumpId: string | null = null;
+  // Other writers' commits, in order. Re-applied after our rollback: they are not ours to roll back.
+  const elsewhere: Array<{ id: string; doc?: TokenSetDoc }> = [];
+  let firstReadSeen = false;
+  // The transaction-start snapshot of the draft rows: what a plain read inside the transaction sees.
+  let txStart: DraftRow[] = [];
 
-  const draftFindUnique = async (args: { where: Where; select: Record<string, boolean> }) => {
-    reads.push({ table: 'draft', op: 'findUnique', where: structuredClone(args.where) });
-    const row = drafts.find((draft) => matchDraft(draft, args.where));
+  function applyCommit(commit: { id: string; doc?: TokenSetDoc }): void {
+    const target = drafts.find((draft) => draft.id === commit.id);
+    if (target === undefined) return;
+    target.revision += 1;
+    if (commit.doc !== undefined) target.doc = structuredClone(commit.doc);
+  }
+
+  function commitElsewhere(commit: { id: string; doc?: TokenSetDoc }): void {
+    applyCommit(commit);
+    elsewhere.push(commit);
+  }
+
+  // The configured commit lands before this transaction's first read, once.
+  function beforeFirstRead(): void {
+    if (firstReadSeen) return;
+    firstReadSeen = true;
+    if (options.commitBeforeFirstRead) commitElsewhere(options.commitBeforeFirstRead);
+  }
+
+  function readRow(rows: DraftRow[], args: { where: Where }) {
+    const row = rows.find((draft) => matchDraft(draft, args.where));
     if (row === undefined) return null;
     return { id: row.id, doc: structuredClone(row.doc), revision: row.revision };
+  }
+
+  // Outside a transaction (preview): the live rows.
+  const draftFindUnique = async (args: { where: Where; select: Record<string, boolean> }) => {
+    reads.push({ table: 'draft', op: 'findUnique', where: structuredClone(args.where) });
+    return readRow(drafts, args);
   };
 
   const tx = {
     lockProject: async (key: string) => {
       reads.push({ table: 'project', op: 'lockProject', where: { key } });
+      beforeFirstRead();
       const project = projects.find((row) => keyEq(row.key, key));
       if (project === undefined) return null;
       return { project: { ...project }, channels: [] };
     },
+    lockDraft: async (key: { kind: string; scope: string; key: string }) => {
+      reads.push({ table: 'draft', op: 'lockDraft', where: { kind_scope_key: structuredClone(key) } });
+      beforeFirstRead();
+      return readRow(drafts, { where: { kind_scope_key: key } });
+    },
     draft: {
-      findUnique: draftFindUnique,
+      findUnique: async (args: { where: Where; select: Record<string, boolean> }) => {
+        reads.push({ table: 'draft', op: 'findUnique', where: structuredClone(args.where) });
+        beforeFirstRead();
+        return readRow(txStart, args);
+      },
       create: async (args: { data: Row; select: Record<string, boolean> }) => {
         writes.push({ table: 'draft', op: 'create', data: structuredClone(args.data), inTx });
         if (options.createP2002) throw Object.assign(new Error('unique violation'), { code: 'P2002' });
@@ -148,9 +188,7 @@ function fakeStudio(options: FakeOptions = {}) {
         writes.push({ table: 'draft', op: 'updateMany', data: structuredClone(args.data), inTx });
         if (options.bumpBeforeUpdate && !bumped) {
           bumped = true;
-          externalBumpId = String(args.where.id);
-          const target = drafts.find((draft) => draft.id === externalBumpId);
-          if (target) target.revision += 1;
+          commitElsewhere({ id: String(args.where.id) });
         }
         const matched = drafts.filter((draft) => matchDraft(draft, args.where));
         for (const row of matched) {
@@ -192,6 +230,7 @@ function fakeStudio(options: FakeOptions = {}) {
     $transaction: async <R>(fn: (t: StudioTx) => Promise<R>) => {
       transactions += 1;
       const snapshot = { drafts: copyDrafts(drafts), auditRows: structuredClone(auditRows), auditIps: structuredClone(auditIps) };
+      txStart = copyDrafts(drafts);
       inTx = true;
       try {
         return await fn(tx);
@@ -199,10 +238,7 @@ function fakeStudio(options: FakeOptions = {}) {
         drafts = snapshot.drafts;
         auditRows = snapshot.auditRows;
         auditIps = snapshot.auditIps;
-        if (externalBumpId !== null) {
-          const target = drafts.find((draft) => draft.id === externalBumpId);
-          if (target) target.revision += 1;
-        }
+        for (const commit of elsewhere) applyCommit(commit);
         throw error;
       } finally {
         inTx = false;
@@ -609,4 +645,58 @@ test('the audit IP goes through the pepper and is linked to the audit row; reque
       else process.env[key] = value;
     });
   }
+});
+
+// S4 P7 fix, the same race as save-tokens.ts. The stored row is at revision 3 (BETA_DOC) when the apply
+// starts. Another writer commits OTHER_DOC at revision 4 before this apply's first read. A plain read sees
+// revision 3, and this paste adds nothing to BETA_DOC, so it would return "no change". The locking read sees 4.
+const OTHER_DOC: TokenSetDoc = { schemaVersion: 1, values: { 'builder-surface': { light: '#ffffff' } } };
+
+function betaAtRevision3(extra: Partial<FakeOptions> = {}): FakeOptions {
+  return {
+    drafts: [{ id: 'd-beta', kind: 'tokens', scope: 'beta', key: 'default', doc: BETA_DOC, checksum: 'seed', revision: 3 }],
+    ...extra,
+  };
+}
+
+test('an apply that began before another commit: the old paste at the old revision is 409 stale, not no change', async () => {
+  const studio = fakeStudio(betaAtRevision3({ commitBeforeFirstRead: { id: 'd-beta', doc: OTHER_DOC } }));
+  const error = await errorOf(
+    applyTokenImport(ctxFor(editor, studio), BETA_TARGET, { css: '.cms-core{--builder-text:#202020}', expectedRevision: 3 }),
+  );
+
+  assert.equal(error.code, 'CONFLICT');
+  assert.equal(error.reason, 'stale', 'not a no-change return');
+  assert.equal(studio.writes.length, 0);
+  assert.equal(studio.auditRows().length, 0);
+  assert.equal(draftOf(studio, 'beta')?.revision, 4, 'the other writer’s revision stands');
+  assert.deepEqual(draftOf(studio, 'beta')?.doc, OTHER_DOC);
+});
+
+test('an apply at the current revision after another commit still writes, pinned to that revision', async () => {
+  const studio = fakeStudio(betaAtRevision3({ commitBeforeFirstRead: { id: 'd-beta', doc: OTHER_DOC } }));
+  const result = await applyTokenImport(ctxFor(editor, studio), BETA_TARGET, {
+    css: '.cms-core{--builder-text:#111111}',
+    expectedRevision: 4,
+  });
+
+  assert.deepEqual(result, { ok: true, scope: 'beta', revision: 5, changed: true, acceptedCount: 1, ignoredCount: 0 });
+  assert.deepEqual(draftWrites(studio)[0]?.data.revision, 5);
+  assert.deepEqual(draftOf(studio, 'beta')?.doc, {
+    schemaVersion: 1,
+    values: { 'builder-surface': { light: '#ffffff' }, 'builder-text': { light: '#111111' } },
+  });
+});
+
+test('apply lock order: the project row, then the draft row, both as current reads', async () => {
+  const studio = fakeStudio(betaAtRevision3());
+  await applyTokenImport(ctxFor(editor, studio), BETA_TARGET, { css: '.cms-core{--builder-text:#111111}', expectedRevision: 3 });
+  assert.deepEqual(
+    studio.reads.map((read) => [read.table, read.op]),
+    [
+      ['project', 'findUnique'],
+      ['project', 'lockProject'],
+      ['draft', 'lockDraft'],
+    ],
+  );
 });

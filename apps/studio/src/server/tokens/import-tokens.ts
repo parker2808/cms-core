@@ -179,8 +179,8 @@ export async function previewTokenImport(
 
 /**
  * Applies a paste (S4 P11). One transaction: lock the project (unknown = NOT_FOUND, archived = 409),
- * read the draft row, refuse a stale revision (409, no write, no audit), merge, then write and audit
- * `draft.import` with the server's counts. Nothing is written when no name is accepted or the merged
+ * lock and read the draft row (current read), refuse a stale revision (409, no write, no audit), merge,
+ * then write and audit `draft.import` with the server's counts. Nothing is written when no name is accepted or the merged
  * document equals the stored one. The audit row carries no values and no CSS.
  */
 export async function applyTokenImport(
@@ -203,10 +203,8 @@ export async function applyTokenImport(
       projectId = locked.project.id;
     }
 
-    const row = await tx.draft.findUnique({
-      where: draftWhere(scope),
-      select: { id: true, doc: true, revision: true },
-    });
+    // A current read (FOR UPDATE), not a snapshot read: see save-tokens.ts. The plan merges this document.
+    const row = await tx.lockDraft({ kind: TOKEN_DRAFT_KIND, scope, key: TOKEN_DRAFT_KEY });
     const readRevision = row?.revision ?? 0;
     if (readRevision !== input.expectedRevision) throw stale();
 

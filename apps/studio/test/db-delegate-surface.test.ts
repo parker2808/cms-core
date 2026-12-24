@@ -34,8 +34,8 @@ const DB_TOP = [
   'project', 'rateLimitBucket', 'session', 'user',
 ];
 const TX_TOP = [
-  'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'lockOwnerRows', 'lockProject', 'member',
-  'moveLatestChannels', 'project', 'rateLimitBucket', 'removeMemberRows', 'session', 'user',
+  'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'lockDraft', 'lockOwnerRows', 'lockProject',
+  'member', 'moveLatestChannels', 'project', 'rateLimitBucket', 'removeMemberRows', 'session', 'user',
 ];
 const DB_DELEGATES: Record<string, string[]> = {
   account: ['create', 'findFirst'],
@@ -137,6 +137,7 @@ test('db and tx expose exactly the allow-listed delegate ops and no $parent', as
     assertSurface(tx, TX_TOP, TX_DELEGATES);
     assert.equal(typeof tx.lockOwnerRows, 'function');
     assert.equal(typeof tx.lockProject, 'function');
+    assert.equal(typeof tx.lockDraft, 'function');
     assert.equal(typeof tx.moveLatestChannels, 'function');
     assert.equal(typeof tx.removeMemberRows, 'function');
   });
