@@ -5,7 +5,7 @@ import { actorFromSessionUser } from '../../../../../src/client/members-table.ts
 import { SessionsTable } from '../../../../../src/client/sessions-table.ts';
 import { readStudioAuthEnv, sessionCookieName } from '../../../../../src/server/auth/auth-env.ts';
 import { getStudioSession } from '../../../../../src/server/auth/index.ts';
-import { listMySessions, MY_SESSION_LIMIT } from '../../../../../src/server/auth/member-queries.ts';
+import { listMySessions } from '../../../../../src/server/auth/member-queries.ts';
 import { getSharedStudioDb } from '../../../../../src/server/db/studio-db-singleton.ts';
 
 /**
@@ -22,6 +22,6 @@ export default async function MySessionsPage() {
     redirect(jar.has(sessionCookieName()) ? '/login?reason=expired' : '/login');
   }
   const db = getSharedStudioDb(readStudioAuthEnv().databaseUrl);
-  const rows = await listMySessions({ db, actor });
-  return <SessionsTable rows={rows} capped={rows.length >= MY_SESSION_LIMIT} />;
+  const page = await listMySessions({ db, actor });
+  return <SessionsTable rows={page.sessions} capped={page.truncated} />;
 }

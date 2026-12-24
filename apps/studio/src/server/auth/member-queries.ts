@@ -47,8 +47,14 @@ export type MemberListPage = {
   truncated: boolean;
 };
 
+/** One My sessions read. `truncated` is true only when a row beyond MY_SESSION_LIMIT exists. */
+export type MySessionPage = {
+  sessions: MySessionRow[];
+  truncated: boolean;
+};
+
+/** No row id is returned: the screen needs none, and ids must not reach the browser payload. */
 export type MySessionRow = {
-  id: string;
   createdAt: Date;
   lastSeenAt: Date;
   expires: Date;
@@ -73,7 +79,6 @@ const MEMBER_SELECT = {
 } as const;
 
 const SESSION_SELECT = {
-  id: true,
   createdAt: true,
   lastSeenAt: true,
   expires: true,
@@ -134,9 +139,10 @@ export async function listMembers(ctx: MemberQueryCtx): Promise<MemberListPage> 
  * Active sessions of the signed-in member only. The user id comes from the actor's own member row,
  * never from input. No `can()` check: every authenticated active member may list their own sessions.
  * A disabled or unknown member, or one with no linked user, gets an empty list and no session query runs.
- * Expired rows are not returned.
+ * Expired rows are not returned. One extra row is read so `truncated` is true only when more than
+ * MY_SESSION_LIMIT sessions exist, not when exactly that many do.
  */
-export async function listMySessions(ctx: MemberQueryCtx, now: Date = new Date()): Promise<MySessionRow[]> {
+export async function listMySessions(ctx: MemberQueryCtx, now: Date = new Date()): Promise<MySessionPage> {
   if (ctx.actor === null) {
     throw new MemberQueryForbiddenError();
   }
@@ -145,12 +151,16 @@ export async function listMySessions(ctx: MemberQueryCtx, now: Date = new Date()
     select: { userId: true, status: true },
   });
   if (member?.status !== 'active' || !member.userId) {
-    return [];
+    return { sessions: [], truncated: false };
   }
-  return ctx.db.session.findMany({
+  const rows = await ctx.db.session.findMany({
     where: { userId: member.userId, expires: { gt: now } },
     orderBy: [{ lastSeenAt: 'desc' }, { id: 'desc' }],
-    take: MY_SESSION_LIMIT,
+    take: MY_SESSION_LIMIT + 1,
     select: SESSION_SELECT,
   });
+  return {
+    sessions: rows.slice(0, MY_SESSION_LIMIT),
+    truncated: rows.length > MY_SESSION_LIMIT,
+  };
 }

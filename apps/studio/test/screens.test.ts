@@ -27,8 +27,8 @@ import {
   MembersTable,
   OwnerOnlyPanel,
 } from '../src/client/members-table.ts';
-import { deviceLabel, SessionsTable } from '../src/client/sessions-table.ts';
 import { PERMISSION_LABELS, PermissionMatrixSection, toMatrixView } from '../src/client/permission-matrix.ts';
+import { deviceLabel, SessionsTable } from '../src/client/sessions-table.ts';
 import { signOutFormFields, startSignOut, StudioShell } from '../src/client/studio-shell.ts';
 import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
 import type { MemberRow } from '../src/server/auth/member-queries.ts';
@@ -924,14 +924,12 @@ test('the saving line is Saving... and the dialog title wraps long logins', () =
 });
 
 const SESSION_ROW_A = {
-  id: 'sess-row-a',
   createdAt: new Date('2026-12-01T08:00:00.000Z'),
   lastSeenAt: new Date('2026-12-24T09:30:00.000Z'),
   expires: new Date('2027-01-31T00:00:00.000Z'),
   uaLabel: 'Browser on macOS',
 };
 const SESSION_ROW_HOSTILE = {
-  id: 'sess-row-b',
   createdAt: new Date('2026-12-02T08:00:00.000Z'),
   lastSeenAt: new Date('2026-12-03T08:00:00.000Z'),
   expires: new Date('2027-01-31T00:00:00.000Z'),
@@ -1105,4 +1103,86 @@ test('PR12: members page builds the matrix only after the owner-only return', ()
   assert.ok(ownerGate > 0, 'owner-only return exists');
   assert.ok(build > ownerGate, 'matrix is built after the owner-only return, so non-owners never get it');
   assert.match(source, /<PermissionMatrixSection rows=\{matrix\} \/>/);
+});
+
+/** Walks a React element tree and reports every key and every primitive prop value, at any depth. */
+function walkTree(node: unknown, visit: (value: unknown, where: string) => void, where = 'root'): void {
+  if (node === null || node === undefined || typeof node === 'boolean') return;
+  if (typeof node !== 'object') {
+    visit(node, where);
+    return;
+  }
+  if (Array.isArray(node)) {
+    node.forEach((child, index) => walkTree(child, visit, `${where}[${index}]`));
+    return;
+  }
+  const element = node as { key?: unknown; props?: Record<string, unknown> };
+  if (element.key !== null && element.key !== undefined) visit(element.key, `${where}.key`);
+  for (const [name, value] of Object.entries(element.props ?? {})) {
+    walkTree(value, visit, `${where}.${name}`);
+  }
+}
+
+test('SessionsTable element tree: no key or prop carries a database row id, even when a row has one', () => {
+  // Rows built with an id must not leak it: the table keys by position and the page returns no id.
+  const leaky = [
+    { ...SESSION_ROW_A, id: 'db-row-id-a-7f3' },
+    { ...SESSION_ROW_HOSTILE, id: 'db-row-id-b-9e1' },
+  ];
+  const tree = SessionsTable({ rows: leaky, capped: false });
+  const seen: Array<{ value: unknown; where: string }> = [];
+  walkTree(tree, (value, where) => seen.push({ value, where }));
+  assert.ok(seen.length > 10, 'the walk visited the table');
+  for (const { value, where } of seen) {
+    const text = String(value);
+    assert.equal(text.includes('db-row-id'), false, `no row id at ${where}`);
+  }
+  const keys = seen.filter((item) => item.where.endsWith('.key')).map((item) => item.value);
+  assert.deepEqual(keys, ['h1', 'intro', '0', '1'], 'row keys are positions (React stores keys as strings)');
+});
+
+test('MembersLoadingPanel takes the sessions heading and status copy, and never shows the members copy there', () => {
+  const html = renderToStaticMarkup(
+    createElement('div', null, MembersLoadingPanel({ heading: 'My sessions', loadingText: 'Loading sessions…' })),
+  );
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.ok(html.includes('>My sessions</h1>'));
+  assert.ok(html.includes('Loading sessions…'));
+  assert.ok(!html.includes('Members and permissions'));
+  assert.ok(!html.includes('Loading members'));
+});
+
+test('MembersErrorPanel takes the sessions heading and fixed copy, with one native Retry button', () => {
+  const html = renderToStaticMarkup(
+    createElement(MembersErrorPanel, {
+      onRetry: () => {},
+      heading: 'My sessions',
+      message: 'Sessions could not load right now.',
+    }),
+  );
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.ok(html.includes('>My sessions</h1>'));
+  assert.ok(html.includes('role="alert"'));
+  assert.ok(html.includes('Sessions could not load right now.'));
+  assert.ok(!html.includes('Members could not load'));
+  assert.equal(html.match(/<button/g)?.length, 1);
+});
+
+test('my-sessions loading.tsx and error.tsx use the sessions heading and wire Next retry, never reset or an error value', () => {
+  const loading = readFileSync(new URL('../app/(studio)/settings/members/sessions/loading.tsx', import.meta.url), 'utf8');
+  assert.match(loading, /heading="My sessions"/);
+  assert.match(loading, /loadingText="Loading sessions…"/);
+  const error = readFileSync(new URL('../app/(studio)/settings/members/sessions/error.tsx', import.meta.url), 'utf8');
+  const code = error.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(code, /export default function MySessionsError\(\{ retry \}/);
+  assert.match(code, /onRetry=\{retry\}/);
+  assert.match(code, /heading="My sessions"/);
+  assert.match(code, /message="Sessions could not load right now\."/);
+  assert.doesNotMatch(code, /\breset\b/);
+  assert.doesNotMatch(code, /\berror\.(message|digest|stack)\b/);
+});
+
+test('StudioShell nav links to My sessions with a 44 px target', () => {
+  const html = renderToStaticMarkup(createElement(StudioShell, { login: 'octo-login' }));
+  assert.match(html, /<a href="\/settings\/members\/sessions"[^>]*min-height:44px[^>]*>My sessions<\/a>/);
 });

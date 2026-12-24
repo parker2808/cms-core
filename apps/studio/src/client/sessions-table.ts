@@ -22,10 +22,11 @@ function timeCell(value: Date): ReactNode {
   return createElement('time', { dateTime: value.toISOString() }, formatLastSignIn(value));
 }
 
-function sessionRow(row: MySessionRow): ReactNode {
+/** Keyed by position: rows carry no id, so nothing from the database reaches a React key or prop. */
+function sessionRow(row: MySessionRow, index: number): ReactNode {
   return createElement(
     'tr',
-    { key: row.id },
+    { key: index },
     createElement('th', { scope: 'row', style: DEVICE_STYLE }, deviceLabel(row.uaLabel)),
     createElement('td', null, timeCell(row.createdAt)),
     createElement('td', null, timeCell(row.lastSeenAt)),
@@ -34,7 +35,7 @@ function sessionRow(row: MySessionRow): ReactNode {
 
 export type SessionsTableProps = {
   rows: MySessionRow[];
-  /** True when the query returned MY_SESSION_LIMIT rows, so older sessions may exist and are not listed. */
+  /** True only when more sessions exist than are listed (listMySessions reads one extra row to know). */
   capped: boolean;
 };
 
@@ -93,7 +94,7 @@ export function SessionsTable({ rows, capped }: SessionsTableProps): ReactNode {
             createElement('th', { scope: 'col' }, 'Last used'),
           ),
         ),
-        createElement('tbody', null, ...rows.map(sessionRow)),
+        createElement('tbody', null, ...rows.map((row, index) => sessionRow(row, index))),
       ),
     ),
   );
