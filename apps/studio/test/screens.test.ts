@@ -109,6 +109,27 @@ import {
   undoNote,
 } from '../src/client/tokens-history.ts';
 import {
+  appliedNotice,
+  applyBlockedReason,
+  applyPhaseAfter,
+  blockText,
+  buttonStyle,
+  canApplyImport,
+  closeDecision,
+  IMPORT_CSS_LIMIT,
+  importBlockReason,
+  importEditorState,
+  importFailure,
+  importPath,
+  type ImportPreview,
+  previewStatus,
+  readApplyReply,
+  readPreviewReply,
+  storedDropNotice,
+  TokensImportDialog,
+  tooLongCss,
+} from '../src/client/tokens-import.ts';
+import {
   ContrastCard,
   type ContrastCardView,
   PreviewFrame,
@@ -131,6 +152,7 @@ import {
 import type { ServiceCtx } from '../src/server/projects/create-project.ts';
 import { noReleases } from '../src/server/projects/project-resource.ts';
 import { listProjects } from '../src/server/projects/read-projects.ts';
+import { IMPORT_CSS_MAX_LENGTH } from '../src/server/tokens/import-css.ts';
 import { buildPreviewView, previewScopeKeys, scopeTokenCss } from '../src/server/tokens/preview-view.ts';
 import {
   readContrastScopeNames,
@@ -3308,6 +3330,279 @@ test('P20 wiring (round 2): blur ends a typing run, a save attempt ends it, and 
   assert.match(source, /historyAfterSave\(prev, reply\.ok,/);
   assert.match(source, /historyAfterLoad\(\{ cells: outcome\.cells, dropped: outcome\.dropped \}\)/);
   assert.match(source, /stepHistory\(history, direction, busy\)/);
+});
+
+// S4 P18: the CSS import dialog (src/client/tokens-import.ts). Pure helpers are called directly; the component is
+// rendered statically (its dialog is closed until a click) and its wiring is read from source.
+const IMPORT_PREVIEW: ImportPreview = {
+  scope: 'shared',
+  revision: 3,
+  acceptedCount: 2,
+  ignoredCount: 1,
+  accepted: ['builder-color-brand', 'builder-space-1'],
+  ignored: ['.x { color: red }'],
+  css: ':root { --builder-color-brand: #123456; }',
+};
+
+test('P18 paths: the shared route and a project route with the key encoded as one segment', () => {
+  assert.equal(importPath('shared'), '/api/studio/tokens/shared/import');
+  assert.equal(importPath('lil.p'), '/api/studio/tokens/lil.p/import');
+  assert.equal(importPath('a b/?'), '/api/studio/tokens/a%20b%2F%3F/import');
+});
+
+test('P18 limit: the client limit equals the server limit, and 60000 characters are allowed while 60001 are not', () => {
+  assert.equal(IMPORT_CSS_LIMIT, IMPORT_CSS_MAX_LENGTH);
+  assert.equal(IMPORT_CSS_LIMIT, 60000);
+  assert.equal(tooLongCss('x'.repeat(60000)), false);
+  assert.equal(tooLongCss('x'.repeat(60001)), true);
+});
+
+test('P18 apply: only the exact previewed text, with something accepted, no unsaved edits and nothing busy, can apply', () => {
+  const base = { preview: IMPORT_PREVIEW, css: IMPORT_PREVIEW.css, dirty: false, busy: false };
+  assert.equal(canApplyImport(base), true);
+  assert.equal(canApplyImport({ ...base, css: `${IMPORT_PREVIEW.css} ` }), false, 'one added space is a different paste');
+  assert.equal(canApplyImport({ ...base, dirty: true }), false, 'unsaved editor edits block an import');
+  assert.equal(canApplyImport({ ...base, busy: true }), false);
+  assert.equal(canApplyImport({ ...base, preview: null }), false);
+  assert.equal(canApplyImport({ ...base, preview: { ...IMPORT_PREVIEW, acceptedCount: 0 } }), false, 'nothing accepted, nothing to apply');
+  assert.equal(canApplyImport({ ...base, preview: { ...IMPORT_PREVIEW, css: 'x'.repeat(60001) }, css: 'x'.repeat(60001) }), false);
+});
+
+test('P18 apply reasons: unsaved edits, a changed paste and nothing accepted each say why, in text', () => {
+  assert.match(applyBlockedReason({ preview: IMPORT_PREVIEW, css: IMPORT_PREVIEW.css, dirty: true }) ?? '', /unsaved token edits/);
+  assert.match(applyBlockedReason({ preview: IMPORT_PREVIEW, css: 'changed', dirty: false }) ?? '', /Preview again/);
+  assert.match(applyBlockedReason({ preview: { ...IMPORT_PREVIEW, acceptedCount: 0 }, css: IMPORT_PREVIEW.css, dirty: false }) ?? '', /nothing to apply/);
+  assert.equal(applyBlockedReason({ preview: IMPORT_PREVIEW, css: IMPORT_PREVIEW.css, dirty: false }), null);
+  assert.equal(applyBlockedReason({ preview: null, css: 'x', dirty: false }), null);
+});
+
+test('P18 stored entries: apply drops orphans and invalid values, so the dialog says how many before apply; none means no note', () => {
+  assert.equal(storedDropNotice([], []), null);
+  assert.match(storedDropNotice(['builder-old'], []) ?? '', /drops 1 stored entry /);
+  assert.match(storedDropNotice(['builder-old'], ['builder-color-brand']) ?? '', /drops 2 stored entries /);
+  assert.match(storedDropNotice([], ['(document)']) ?? '', /drops 1 stored entry /);
+});
+
+test('P18 escape: while a request is pending, a close reopens the dialog; otherwise it closes', () => {
+  assert.equal(closeDecision(true), 'reopen');
+  assert.equal(closeDecision(false), 'close');
+});
+
+test('P18 failures: 409 stale, busy, archived, 413 too large, 422 and sign-in each read differently, and none echoes the paste', () => {
+  const stale = importFailure({ ok: false, error: { code: 'CONFLICT', status: 409, reason: 'stale' } }, 'apply');
+  const busy = importFailure({ ok: false, error: { code: 'CONFLICT', status: 409, reason: 'busy' } }, 'apply');
+  const archived = importFailure({ ok: false, error: { code: 'CONFLICT', status: 409, reason: 'project_archived' } }, 'apply');
+  const tooLarge = importFailure({ ok: false, error: { code: 'VALIDATION_ERROR', status: 413 } }, 'preview');
+  const invalid = importFailure({ ok: false, error: { code: 'VALIDATION_ERROR', status: 422 } }, 'preview');
+  const messages = [stale, busy, archived, tooLarge, invalid].map((reading) => reading.message);
+  assert.equal(new Set(messages).size, 5, 'each refusal has its own copy');
+  assert.equal(stale.stale, true, 'only a stale refusal makes the preview stale');
+  assert.equal(busy.stale, false);
+  assert.equal(archived.stale, false);
+  assert.equal(busy.unknown, false, 'a busy or stale refusal wrote nothing, so its outcome is known');
+  assert.match(tooLarge.message, /Too large/);
+  assert.match(tooLarge.message, /64 KiB/);
+  assert.match(invalid.message, /did not accept/);
+  assert.equal(importFailure({ ok: false, error: { code: 'UNAUTHORIZED' } }, 'apply').signIn, true);
+  assert.match(importFailure({ ok: false, error: { code: 'UNAVAILABLE' } }, 'preview').message, /Could not preview/);
+  for (const message of messages) assert.doesNotMatch(message, /<|value|--builder/, 'copy is fixed and never echoes the paste');
+});
+
+test('P18 apply outcome: a network drop, a 5xx or any reply without a clear refusal is UNKNOWN, never "Nothing was written"', () => {
+  for (const error of [{ code: 'UNAVAILABLE' }, { code: 'UNAVAILABLE', status: 502 }, { code: 'UNAVAILABLE', status: 504 }, { code: 'INTERNAL_ERROR', status: 500 }, { code: 'SOMETHING_ELSE', status: 500 }]) {
+    const reading = readApplyReply({ ok: false, error });
+    assert.equal(reading.ok, false);
+    if (reading.ok) continue;
+    assert.equal(reading.unknown, true, JSON.stringify(error));
+    assert.match(reading.message, /Could not confirm/, JSON.stringify(error));
+    assert.doesNotMatch(reading.message, /Nothing was written|Nothing imported/, JSON.stringify(error));
+  }
+  const preview = readPreviewReply({ ok: false, error: { code: 'UNAVAILABLE' } });
+  assert.equal(preview.ok, false);
+  assert.equal(preview.ok ? false : preview.unknown, false, 'a preview writes nothing, so its failure is not unknown');
+  assert.match(preview.ok ? '' : preview.message, /Nothing was written/);
+});
+
+// The apply state machine (round 2). Every row below is one transition or one visibility decision.
+test('P18 phases (table): start, refused, unknown, applied, remounted; escape and a second start change nothing', () => {
+  const idle = { kind: 'idle' } as const;
+  const applying = applyPhaseAfter(idle, { type: 'start', baseRevision: 3 });
+  assert.deepEqual(applying, { kind: 'applying', baseRevision: 3 }, 'success path: start');
+  assert.deepEqual(applyPhaseAfter(applying, { type: 'applied', revision: 4 }), { kind: 'applied', revision: 4 }, 'success');
+  assert.deepEqual(applyPhaseAfter(applying, { type: 'refused' }), idle, 'refused (stale, busy, archived, 413, 422, 401, 403, 404): nothing written');
+  assert.deepEqual(applyPhaseAfter(applying, { type: 'unknown' }), { kind: 'unknown', baseRevision: 3 }, 'unknown outcome keeps the base');
+  assert.deepEqual(applyPhaseAfter(applying, { type: 'start', baseRevision: 9 }), applying, 'a second start while applying keeps the first base');
+  assert.deepEqual(applyPhaseAfter(idle, { type: 'applied', revision: 4 }), idle, 'a result with no start is ignored');
+  assert.deepEqual(applyPhaseAfter(idle, { type: 'refused' }), idle);
+  assert.deepEqual(applyPhaseAfter(idle, { type: 'unknown' }), idle);
+  assert.deepEqual(applyPhaseAfter({ kind: 'applied', revision: 4 }, { type: 'remounted' }), idle, 'remounted after a read: idle');
+  assert.deepEqual(applyPhaseAfter({ kind: 'unknown', baseRevision: 3 }, { type: 'remounted' }), idle, 'remounted after an unknown outcome: idle');
+  assert.deepEqual(applyPhaseAfter(applying, { type: 'remounted' }), applying, 'nothing remounts during an apply');
+});
+
+test('P18 editor after a successful apply: hidden until the read reaches the imported revision, remounted once it has, never over edits', () => {
+  const applied = { kind: 'applied', revision: 4 } as const;
+  assert.deepEqual(importEditorState({ phase: applied, propsRevision: 3, dirty: false }), { hidden: true, stale: false, remount: false }, 'old props: hidden, never the old draft');
+  assert.deepEqual(importEditorState({ phase: applied, propsRevision: 4, dirty: false }), { hidden: true, stale: false, remount: true }, 'read reached 4: remount');
+  assert.deepEqual(importEditorState({ phase: applied, propsRevision: 5, dirty: false }), { hidden: true, stale: false, remount: true }, 'a later read also counts');
+  assert.deepEqual(importEditorState({ phase: applied, propsRevision: 4, dirty: true }), { hidden: false, stale: true, remount: false }, 'caught up with edits: keep mounted, warn, no remount');
+  assert.deepEqual(importEditorState({ phase: applied, propsRevision: 3, dirty: true }), { hidden: true, stale: false, remount: false }, 'not caught up: stays hidden even with edits');
+});
+
+test('P18 editor after an unknown outcome: moved, not moved, moved while dirty', () => {
+  const unknown = { kind: 'unknown', baseRevision: 3 } as const;
+  assert.deepEqual(importEditorState({ phase: unknown, propsRevision: 3, dirty: false }), { hidden: false, stale: false, remount: false }, 'not moved (nothing written): visible and right');
+  assert.deepEqual(importEditorState({ phase: unknown, propsRevision: 3, dirty: true }), { hidden: false, stale: false, remount: false }, 'not moved with edits: visible, nothing to warn about');
+  assert.deepEqual(importEditorState({ phase: unknown, propsRevision: 4, dirty: false }), { hidden: true, stale: false, remount: true }, 'moved (a write happened): remount on the read draft');
+  assert.deepEqual(importEditorState({ phase: unknown, propsRevision: 4, dirty: true }), { hidden: false, stale: true, remount: false }, 'moved while dirty: stale warning, no remount over the edits');
+});
+
+test('P18 editor during apply and after a refused apply: hidden while applying (still mounted), visible again when refused', () => {
+  assert.deepEqual(importEditorState({ phase: { kind: 'applying', baseRevision: 3 }, propsRevision: 3, dirty: false }), { hidden: true, stale: false, remount: false });
+  assert.deepEqual(importEditorState({ phase: { kind: 'idle' }, propsRevision: 3, dirty: false }), { hidden: false, stale: false, remount: false }, 'a refused apply returns to idle: undo history is untouched');
+});
+
+test('P18 block reasons: unsaved edits win, then a running apply, then a loading draft; otherwise the trigger is open', () => {
+  assert.equal(importBlockReason({ dirty: true, phase: { kind: 'applied', revision: 4 } }), 'dirty');
+  assert.equal(importBlockReason({ dirty: false, phase: { kind: 'applying', baseRevision: 3 } }), 'busy');
+  assert.equal(importBlockReason({ dirty: false, phase: { kind: 'applied', revision: 4 } }), 'loading');
+  assert.equal(importBlockReason({ dirty: false, phase: { kind: 'unknown', baseRevision: 3 } }), null, 'after an unknown outcome the user may import again');
+  assert.equal(importBlockReason({ dirty: false, phase: { kind: 'idle' } }), null);
+  assert.match(blockText('busy'), /Wait for it to finish/);
+  assert.match(blockText('loading'), /Import again after it loads/);
+});
+
+test('P18 status: a preview result reads as text, and a running preview says so', () => {
+  assert.equal(previewStatus({ pending: false, preview: null }), '');
+  assert.equal(previewStatus({ pending: true, preview: IMPORT_PREVIEW }), 'Previewing...');
+  assert.equal(previewStatus({ pending: false, preview: IMPORT_PREVIEW }), 'Preview: 2 names accepted, 1 ignored.');
+  assert.equal(previewStatus({ pending: false, preview: { ...IMPORT_PREVIEW, acceptedCount: 1, ignoredCount: 0 } }), 'Preview: 1 name accepted, 0 ignored.');
+});
+
+test('P18 buttons: a disabled look is visible (dimmed) and keeps the 44 px target', () => {
+  assert.equal(buttonStyle(false).opacity, '0.6');
+  assert.equal(buttonStyle(true).opacity, '1');
+  assert.equal(buttonStyle(true).minHeight, '44px');
+});
+
+test('P18 overflow (e2e 430 px): the trigger wraps an 80-character unbroken project name and stays inside its container', () => {
+  // The e2e project name is 80 characters with no space. A button does not wrap such a word unless overflow-wrap says so.
+  const longName = 'e2e-project-'.padEnd(80, 'x');
+  const html = renderToStaticMarkup(
+    createElement(CsrfProvider, { initialToken: 'tok' }, createElement(TokensImportDialog, {
+      scope: 'e2e-tokens',
+      scopeLabel: `override for ${longName}`,
+      revision: 2,
+      orphans: [],
+      invalid: [],
+      dirty: false,
+      blockReason: null,
+      onApplyStart: () => {},
+      onApplyRefused: () => {},
+      onApplyUnknown: () => {},
+      onApplied: () => {},
+    })),
+  );
+  const trigger = /<button type="button" style="([^"]*)">Import CSS into override for e2e-project-x+<\/button>/.exec(html);
+  assert.ok(trigger, 'the trigger renders with its label');
+  assert.match(trigger[1] ?? '', /max-width:100%/);
+  assert.match(trigger[1] ?? '', /overflow-wrap:anywhere/);
+  assert.match(trigger[1] ?? '', /box-sizing:border-box/);
+  assert.match(trigger[1] ?? '', /white-space:normal/);
+  // Every button the dialog renders takes the same style, so none of them can widen the page.
+  const buttonStyles = [...html.matchAll(/<button[^>]*style="([^"]*)"/g)].map((match) => match[1] ?? '');
+  assert.ok(buttonStyles.length >= 1);
+  for (const style of buttonStyles) assert.match(style, /max-width:100%/);
+});
+
+test('P18 overflow (e2e 430 px): the closed dialog carries no display override, so the user agent keeps it hidden', () => {
+  const html = renderToStaticMarkup(
+    createElement(CsrfProvider, { initialToken: 'tok' }, createElement(TokensImportDialog, {
+      scope: 'shared',
+      scopeLabel: 'shared values',
+      revision: 0,
+      orphans: [],
+      invalid: [],
+      dirty: false,
+      blockReason: null,
+      onApplyStart: () => {},
+      onApplyRefused: () => {},
+      onApplyUnknown: () => {},
+      onApplied: () => {},
+    })),
+  );
+  const dialogStyle = /<dialog[^>]*style="([^"]*)"/.exec(html)?.[1] ?? '';
+  assert.doesNotMatch(dialogStyle, /display/, 'a display value on <dialog> would render it while closed');
+});
+
+test('P18 replies: a preview needs every field and string lists; an apply without changed is an unknown outcome, never a success', () => {
+  const preview = readPreviewReply({
+    ok: true,
+    data: { scope: 'shared', revision: 3, acceptedCount: 1, ignoredCount: 0, accepted: ['builder-space-1'], ignored: [] },
+  });
+  assert.equal(preview.ok, true);
+  assert.equal(readPreviewReply({ ok: true, data: { scope: 'shared', revision: 3, acceptedCount: 1, ignoredCount: 0, accepted: [1], ignored: [] } }).ok, false);
+  assert.equal(readPreviewReply({ ok: true, data: null }).ok, false);
+  const applied = readApplyReply({ ok: true, data: { scope: 'shared', revision: 4, changed: true, acceptedCount: 1, ignoredCount: 0 } });
+  assert.equal(applied.ok, true);
+  const unknown = readApplyReply({ ok: true, data: { scope: 'shared', revision: 4, acceptedCount: 1, ignoredCount: 0 } });
+  assert.equal(unknown.ok, false);
+  assert.match(unknown.ok ? '' : unknown.message, /Could not confirm/);
+});
+
+test('P18 notices: a changed apply names the new revision; an apply that changed nothing says so', () => {
+  assert.match(appliedNotice({ scope: 'shared', revision: 3, changed: true, acceptedCount: 2, ignoredCount: 0 }), /Saved as r3/);
+  assert.match(appliedNotice({ scope: 'shared', revision: 3, changed: false, acceptedCount: 1, ignoredCount: 0 }), /No changes/);
+});
+
+test('P18 render: the trigger is aria-disabled with the reason in text while edits are unsaved, and a labelled textarea sits in the closed dialog', () => {
+  const props = { scope: 'shared', scopeLabel: 'shared values', revision: 3, orphans: [], invalid: [] } as const;
+  const dirty = renderToStaticMarkup(createElement(CsrfProvider, { initialToken: 'tok' }, createElement(TokensImportDialog, { ...props, dirty: true, blockReason: 'dirty', onApplyStart: () => {}, onApplyRefused: () => {}, onApplyUnknown: () => {}, onApplied: () => {} })));
+  assert.match(dirty, /<button type="button" aria-disabled="true" aria-describedby="[^"]+" style="[^"]*">Import CSS into shared values<\/button>/);
+  assert.match(dirty, /Save or discard your unsaved token edits before importing/);
+  const clean = renderToStaticMarkup(createElement(CsrfProvider, { initialToken: 'tok' }, createElement(TokensImportDialog, { ...props, dirty: false, blockReason: null, onApplyStart: () => {}, onApplyRefused: () => {}, onApplyUnknown: () => {}, onApplied: () => {} })));
+  // The status line in the dialog is always mounted, so a preview result is announced without a remount.
+  assert.match(clean, /<p role="status" aria-live="polite" style="[^"]*"><\/p>/);
+  assert.match(clean, /<button type="button" style="[^"]*">Import CSS into shared values<\/button>/);
+  assert.doesNotMatch(clean, /Save or discard/);
+  assert.match(clean, /<label for="([^"]+)"[^>]*>Theme CSS to import<\/label>/);
+  const textareaId = /<label for="([^"]+)"/.exec(clean)?.[1] ?? '';
+  assert.ok(textareaId !== '' && clean.includes(`<textarea id="${textareaId}"`), 'the label names the textarea it belongs to');
+  assert.match(clean, /<dialog aria-labelledby="[^"]+"/);
+});
+
+test('P18 wiring: the dialog is a use-client module that imports no ./release entry and no next/* module, and renders pasted text only as text', () => {
+  const source = readFileSync(new URL('../src/client/tokens-import.ts', import.meta.url), 'utf8');
+  assert.match(source, /^'use client';/);
+  assert.doesNotMatch(source, /cms-core\/release/);
+  assert.doesNotMatch(source, /from 'next\//);
+  assert.doesNotMatch(source, /dangerouslySetInnerHTML|innerHTML/);
+  assert.match(source, /createElement\('li', \{ key: `i\|\$\{index\}`, style: TEXT_STYLE \}, entry\)/, 'ignored entries are text children');
+  assert.match(source, /onClose: \(\) => \{\s*if \(closeDecision\(pending\) === 'reopen'\) \{\s*dialogRef\.current\?\.showModal\(\);/);
+  assert.match(source, /onCancel: \(event: Event\) => \{[\s\S]*?if \(closeDecision\(pending\) === 'reopen'\) event\.preventDefault\(\);/);
+  assert.match(source, /role: 'region', 'aria-label': `Import theme CSS into/, 'the region has a role');
+  assert.match(source, /target: '_blank', rel: 'noopener'/, 'sign-in opens in a new tab');
+  assert.match(source, /json: \{ css: sent\.css, apply: \{ expectedRevision: sent\.revision \} \}/, 'apply sends the previewed text and its revision');
+  assert.match(source, /const TARGET_STYLE = \{ minHeight: '44px', minWidth: '44px' \}/);
+});
+
+test('P18 wiring: the editor reports dirty state, and the route shows the import control only when the layer is not locked, remounting the editor after an import', () => {
+  const editor = readFileSync(new URL('../src/client/tokens-editor.ts', import.meta.url), 'utf8');
+  assert.match(editor, /onDirtyChange\?\.\(dirty\);/);
+  const route = readFileSync(new URL('../app/(studio)/tokens/editor-route.tsx', import.meta.url), 'utf8');
+  assert.match(route, /const importable = props\.locked === null;/);
+  assert.match(route, /onApplied: \(revision: number\) => \{\s*setPhase\(\(prev\) => applyPhaseAfter\(prev, \{ type: 'applied', revision \}\)\);\s*router\.refresh\(\);/);
+  assert.match(route, /onApplyUnknown: \(\) => \{\s*setPhase\(\(prev\) => applyPhaseAfter\(prev, \{ type: 'unknown' \}\)\);\s*router\.refresh\(\);/);
+  assert.match(route, /if \(!state\.remount\) return;\s*setGeneration\(\(value\) => value \+ 1\);\s*setPhase\(\(prev\) => applyPhaseAfter\(prev, \{ type: 'remounted' \}\)\);/);
+  assert.match(route, /key: `editor:\$\{generation\}`,/);
+  assert.match(route, /importEditorState\(\{ phase, propsRevision: props\.revision, dirty \}\)/);
+  assert.match(route, /\{ key: 'editor', hidden: state\.hidden, inert: state\.hidden \}/, 'the editor stays mounted and is hidden, not unmounted');
+  assert.match(route, /blockReason: importBlockReason\(\{ dirty, phase \}\)/);
+  assert.doesNotMatch(route, /setApplying|pendingRevision/, 'the old two-flag state is gone');
+  assert.match(route, /onDirtyChange: setDirty,/);
+  const dialog = readFileSync(new URL('../src/client/tokens-import.ts', import.meta.url), 'utf8');
+  assert.match(dialog, /if \(reading\.unknown\) props\.onApplyUnknown\(\);\s*else props\.onApplyRefused\(\);/, 'an unknown outcome is not reported as a refusal');
+  assert.match(dialog, /props\.onApplyStart\(\);/);
 });
 
 // S4 P21: "Export my edits as a JSON file" after a 409. The file is built by draftExport (pure) and tested by behaviour.
