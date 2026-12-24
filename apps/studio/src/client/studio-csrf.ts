@@ -7,7 +7,11 @@ import {
 
 export type StudioClientResult<T> =
   | { ok: true; data: T }
-  | { ok: false; error: { code: string; requestId?: string; status?: number }; refreshFailure?: RefreshFailureReason };
+  | {
+      ok: false;
+      error: { code: string; requestId?: string; status?: number; reason?: string };
+      refreshFailure?: RefreshFailureReason;
+    };
 export type StudioMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 export type StudioApiInit = { method?: StudioMethod; json?: unknown; signal?: AbortSignal };
 
@@ -29,10 +33,12 @@ function assertStudioPath(path: unknown): void {
 /** Status decides: 2xx is data; CSRF_INVALID counts only on 403; anything else without an error code is UNAVAILABLE. */
 function adapt(status: number, body: unknown): Outcome {
   if (status >= 200 && status < 300) return body === UNPARSED ? fail('INVALID_RESPONSE') : { ok: true, data: body };
-  const error = (body as { error?: { code?: unknown } } | null)?.error;
+  const error = (body as { error?: { code?: unknown; reason?: unknown } } | null)?.error;
   const code = typeof error?.code === 'string' ? error.code : undefined;
   if (code === undefined || (code === 'CSRF_INVALID' && status !== 403)) return fail('UNAVAILABLE', status);
-  return { ok: false, error: { code, status } };
+  // The reason (for example stale, busy or project_archived on a 409) is kept only when the server sent one.
+  const reason = typeof error?.reason === 'string' ? error.reason : undefined;
+  return { ok: false, error: reason === undefined ? { code, status } : { code, status, reason } };
 }
 
 /** Server Action envelope: {ok:true,data} or {ok:false,error:{code}}; anything else is a client-only INVALID_RESPONSE. */

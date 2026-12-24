@@ -3,7 +3,7 @@
  * the disabled Review and publish button with its written reason, and the orphan section). Pure markup: no next/*,
  * no hooks, and no import of the ./release entry (it uses node:crypto and is server only). The server
  * builds every string (src/server/tokens/tokens-screen.ts), so this file only lays them out and escapes
- * them as text. Read only: no input, save, import, reset or publish here (P16 onward).
+ * them as text. No input here: the editor (S4 P16a) is src/client/tokens-editor.ts, rendered below this table by the page.
  *
  * Status is text, never colour alone: the current tab and group are bold and underlined, a contrast
  * verdict names its ratio and verdict, a group with contrast issues carries a dot next to a written
@@ -259,7 +259,7 @@ export function TokensScreen({ view }: { view: TokensScreenView }): ReactNode {
     createElement(
       'p',
       null,
-      'Read only. Shared values apply to every project. A project tab shows that project merged with the shared values.',
+      'Shared values apply to every project. A project tab shows that project merged with the shared values. The table shows the result; the editor below changes the layer you are viewing.',
     ),
     view.lock === null ? null : createElement('p', { role: 'status' }, view.lock),
     createElement(

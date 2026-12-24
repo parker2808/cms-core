@@ -1,0 +1,384 @@
+/**
+ * Pure model for the theme tokens editor (S4 P16a; WF-4.1 shared and WF-4.2 project override). No 'use client'
+ * directive, so server pages (app/(studio)/tokens/page.tsx) can call these helpers. The component is in
+ * tokens-editor.ts. Everything here is data in and data out: no React, no hooks, no next/*, no ./release entry.
+ *
+ * Client checks follow token-values.ts (colour pattern and bounds, length, duration, shadow in px with rem = 16 px,
+ * font enum). The pattern is copied here and screens.test.ts pins it to the real validators. The server stays
+ * the authority: a 422 or 413 from the route is shown as text, and nothing is kept as saved.
+ */
+
+import type { StudioClientResult } from './studio-csrf.ts';
+
+export const DRAFT_PATH_SHARED = '/api/studio/drafts/tokens/shared/default';
+
+export type EditorMode = 'light' | 'dark';
+export const EDITOR_MODES: readonly EditorMode[] = ['light', 'dark'];
+
+/** Plain copy of a schema entry (the page passes TOKEN_SCHEMA as this shape). */
+export type EditorSchemaEntry = { type: string; group: string; min?: number; max?: number };
+/** One token of the edited layer: its name, schema entry, and the layer's own stored values (or undefined). */
+export type EditorToken = { name: string; type: string; group: string; min?: number; max?: number; light: unknown; dark: unknown };
+
+/** `label` is the visible text, and it is also the last words of the input's accessible name. */
+export type FieldSpec = { id: string; label: string; kind: 'text' | 'number' | 'unit' | 'font' };
+export type Cell = Record<string, string>;
+export type Cells = Record<string, Cell>;
+
+export type SaveBody = { expectedRevision: number; tokens: { name: string; light: unknown; dark?: unknown }[] };
+export type BuildResult = { ok: true; body: SaveBody } | { ok: false; errors: Record<string, string> };
+
+/**
+ * A reply to a save. `stale` means Save stays off until a reload (a newer draft exists, the project is archived,
+ * or the outcome is unknown). A busy reply is retryable: stale false, nothing written.
+ */
+export type SaveReply =
+  | { ok: true; revision: number; changed: boolean }
+  | { ok: false; message: string; stale: boolean; signIn: boolean };
+
+export type EditorMemory = {
+  revision: number;
+  /** Canonical text of the last saved cells; dirty means the current cells differ from it. */
+  baseline: string;
+  stale: boolean;
+  status: string;
+  problem: string | null;
+  signIn: boolean;
+};
+
+export const SHADOW_PARTS = [
+  { id: 'ox', label: 'x offset', key: 'offsetX' },
+  { id: 'oy', label: 'y offset', key: 'offsetY' },
+  { id: 'blur', label: 'blur', key: 'blur' },
+  { id: 'spread', label: 'spread', key: 'spread' },
+] as const;
+const SHADOW_BOUNDS: Record<string, [number, number]> = { ox: [-100, 100], oy: [-100, 100], blur: [0, 200], spread: [-100, 100] };
+
+// Same pattern and bounds as token-values.ts (S4 P2). Digits only, so `oklch(. . .)` is refused.
+const COLOR_MAX_LENGTH = 64;
+const OKLCH_PATTERN =
+  /^oklch\( *((?:\d+(?:\.\d+)?|\.\d+))(%?) +((?:\d+(?:\.\d+)?|\.\d+)) +((?:\d+(?:\.\d+)?|\.\d+)) *\)$/i;
+const HEX_PATTERN = /^#[0-9a-f]{6}$/i;
+// A plain decimal number only. Unreadable text such as "1e", "-", "1.2.3", "1,5" or "0x10" is refused, never blank.
+const DECIMAL_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+export const COPY = {
+  unauthorized: 'Your session has ended. Sign in again.',
+  csrf: 'Your page is out of date. Reload and retry.',
+  forbidden: 'You do not have permission to change this draft.',
+  notFound: 'This project is no longer visible to you. Reload to see the current list.',
+  tooLarge: 'Not saved. This save is too large to send. Your edits are still here.',
+  invalid: 'Not saved. The server did not accept one or more values. Check the fields marked invalid.',
+  stale:
+    'Not saved. Someone saved this draft after this page loaded. Your edits are still here and were not sent. Reload to see the saved draft before you save again.',
+  archived:
+    'Not saved. This project was archived after this page loaded. Your edits are still here and were not sent. Reload to see the current state.',
+  busy: 'Not saved. Another save of this draft is running. Your edits are still here. Try again in a moment.',
+  unknown:
+    'Could not confirm whether this save worked. Your edits are still here. Reload to see the saved draft before you save again.',
+} as const;
+
+export function cellKey(name: string, mode: EditorMode): string {
+  return `${name}|${mode}`;
+}
+
+/** Colour text as token-values.ts accepts it: 6-digit hex, or oklch with the L, C and H bounds. */
+export function isValidColorText(text: string): boolean {
+  if (text.length > COLOR_MAX_LENGTH) return false;
+  if (HEX_PATTERN.test(text)) return true;
+  const match = OKLCH_PATTERN.exec(text);
+  if (match === null) return false;
+  const [, lightness = '', percent, chroma = '', hue = ''] = match;
+  return Number(lightness) <= (percent ? 100 : 1) && Number(chroma) <= 0.5 && Number(hue) <= 360;
+}
+
+export function fieldsFor(type: string): FieldSpec[] {
+  if (type === 'fontStack') return [{ id: 'v', label: 'font', kind: 'font' }];
+  if (type === 'duration') return [{ id: 'v', label: 'ms', kind: 'number' }];
+  if (type === 'length') {
+    return [
+      { id: 'v', label: 'value', kind: 'number' },
+      { id: 'u', label: 'unit', kind: 'unit' },
+    ];
+  }
+  if (type === 'shadow') {
+    const parts = SHADOW_PARTS.flatMap((part) => [
+      { id: part.id, label: part.label, kind: 'number' as const },
+      { id: `${part.id}u`, label: `${part.label} unit`, kind: 'unit' as const },
+    ]);
+    return [...parts, { id: 'c', label: 'color', kind: 'text' }];
+  }
+  return [{ id: 'v', label: 'color', kind: 'text' }];
+}
+
+function emptyCell(type: string): Cell {
+  return Object.fromEntries(fieldsFor(type).map((field) => [field.id, field.kind === 'unit' ? 'px' : '']));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** The cell a stored value fills in. Missing or unknown values give a blank cell (no value at this layer). */
+export function cellFromValue(type: string, value: unknown): Cell {
+  const cell = emptyCell(type);
+  if (value === undefined || value === null) return cell;
+  if (type === 'length' && isRecord(value)) {
+    return { ...cell, v: String(value.value), u: String(value.unit) };
+  }
+  if (type === 'shadow' && isRecord(value)) {
+    const next: Cell = { ...cell, c: typeof value.color === 'string' ? value.color : '' };
+    for (const part of SHADOW_PARTS) {
+      const length = value[part.key];
+      if (isRecord(length)) {
+        next[part.id] = String(length.value);
+        next[`${part.id}u`] = String(length.unit);
+      }
+    }
+    return next;
+  }
+  if ((type === 'color' || type === 'fontStack') && typeof value === 'string') return { ...cell, v: value };
+  if (type === 'duration' && typeof value === 'number') return { ...cell, v: String(value) };
+  return cell;
+}
+
+/** Initial cells for every token of the layer, in schema order. */
+export function cellsFromTokens(tokens: readonly EditorToken[]): Cells {
+  const cells: Cells = {};
+  for (const token of tokens) {
+    cells[cellKey(token.name, 'light')] = cellFromValue(token.type, token.light);
+    cells[cellKey(token.name, 'dark')] = cellFromValue(token.type, token.dark);
+  }
+  return cells;
+}
+
+/** The layer's own values for every schema name, in schema order. Stored orphans are not listed (a save drops them). */
+export function editorTokensFrom(
+  schema: Readonly<Record<string, EditorSchemaEntry>>,
+  values: Readonly<Record<string, { light?: unknown; dark?: unknown } | undefined>>,
+): EditorToken[] {
+  return Object.keys(schema).flatMap((name) => {
+    const entry = schema[name];
+    if (entry === undefined) return [];
+    const stored = values[name];
+    return [{ name, type: entry.type, group: entry.group, min: entry.min, max: entry.max, light: stored?.light, dark: stored?.dark }];
+  });
+}
+
+/** Text shown above the editor when a save would remove stored names or values that are not released. */
+export function removalNoticeFor(orphanCount: number, invalidCount: number): string | null {
+  const total = orphanCount + invalidCount;
+  if (total === 0) return null;
+  return `Saving replaces this layer. It also removes ${total} stored ${total === 1 ? 'entry' : 'entries'} that are not released (orphan names or invalid values).`;
+}
+
+/** Canonical text of the cells, in token order, so dirty checks do not depend on object key order. */
+export function serializeCells(tokens: readonly EditorToken[], cells: Cells): string {
+  return JSON.stringify(tokens.flatMap((token) => EDITOR_MODES.map((mode) => cells[cellKey(token.name, mode)] ?? {})));
+}
+
+type Parsed = { ok: true; value: unknown } | { ok: false; message: string };
+type NumberParsed = { ok: true; value: number } | { ok: false; message: string };
+
+function isBlank(cell: Cell, type: string): boolean {
+  return fieldsFor(type).every((field) => field.kind === 'unit' || (cell[field.id] ?? '').trim() === '');
+}
+
+function parseNumber(text: string, min: number | undefined, max: number | undefined, label: string): NumberParsed {
+  const trimmed = text.trim();
+  const notNumber: NumberParsed = { ok: false, message: `${label} must be a plain number, for example 4 or 0.5.` };
+  if (!DECIMAL_PATTERN.test(trimmed)) return notNumber;
+  const value = Number(trimmed);
+  if (!Number.isFinite(value)) return notNumber;
+  if ((min !== undefined && value < min) || (max !== undefined && value > max)) {
+    return { ok: false, message: `${label} must be from ${min ?? '-∞'} to ${max ?? '∞'}.` };
+  }
+  return { ok: true, value };
+}
+
+function parseLength(cell: Cell, min: number | undefined, max: number | undefined, label: string): Parsed {
+  const number = parseNumber(cell.v ?? '', min, max, label);
+  if (!number.ok) return number;
+  const unit = cell.u === 'rem' ? 'rem' : 'px';
+  return { ok: true, value: { value: number.value, unit } };
+}
+
+/** Shadow offsets and blur are bounded in px, and rem counts as 16 px (token-values.ts shadowLength). */
+function parseShadow(cell: Cell): Parsed {
+  const parts: Record<string, unknown> = {};
+  for (const part of SHADOW_PARTS) {
+    const [min, max] = SHADOW_BOUNDS[part.id] ?? [0, 0];
+    const number = parseNumber(cell[part.id] ?? '', undefined, undefined, `The ${part.label}`);
+    if (!number.ok) return number;
+    const unit = cell[`${part.id}u`] === 'rem' ? 'rem' : 'px';
+    const px = unit === 'rem' ? number.value * 16 : number.value;
+    if (px < min || px > max) return { ok: false, message: `The ${part.label} must be from ${min} to ${max} px.` };
+    parts[part.key] = { value: number.value, unit };
+  }
+  const color = (cell.c ?? '').trim();
+  if (!isValidColorText(color)) return { ok: false, message: 'The shadow color must be a hex or oklch color.' };
+  return { ok: true, value: { ...parts, color } };
+}
+
+/** One cell as a typed value, or null when the cell is blank. Errors are fixed text, never the input. */
+export function valueFromCell(
+  type: string,
+  cell: Cell,
+  bounds: { min?: number; max?: number },
+  fonts: readonly string[],
+  label: string,
+): Parsed | null {
+  if (isBlank(cell, type)) return null;
+  if (type === 'color') {
+    const text = (cell.v ?? '').trim();
+    return isValidColorText(text) ? { ok: true, value: text } : { ok: false, message: `${label} must be a hex or oklch color.` };
+  }
+  if (type === 'fontStack') {
+    const font = (cell.v ?? '').trim();
+    return fonts.includes(font) ? { ok: true, value: font } : { ok: false, message: `${label} must be one of the listed fonts.` };
+  }
+  if (type === 'duration') {
+    const number = parseNumber(cell.v ?? '', bounds.min, bounds.max, label);
+    if (!number.ok) return number;
+    return Number.isInteger(number.value) ? number : { ok: false, message: `${label} must be whole milliseconds.` };
+  }
+  if (type === 'length') return parseLength(cell, bounds.min, bounds.max, label);
+  if (type === 'shadow') return parseShadow(cell);
+  return { ok: false, message: `${label} is not an editable type.` };
+}
+
+/**
+ * The save body for the whole layer, or per-cell errors. Every token is checked, not only the group on
+ * screen, because the PUT replaces the document. A dark value needs a light value (the stored document
+ * rejects a dark-only entry), so a dark cell alone is an error. Blank tokens are left out, which removes them.
+ */
+export function buildSaveBody(
+  tokens: readonly EditorToken[],
+  cells: Cells,
+  revision: number,
+  fonts: readonly string[],
+): BuildResult {
+  const errors: Record<string, string> = {};
+  const out: SaveBody['tokens'] = [];
+  for (const token of tokens) {
+    const label = (mode: EditorMode) => `${token.name} ${mode}`;
+    const light = valueFromCell(token.type, cells[cellKey(token.name, 'light')] ?? {}, token, fonts, label('light'));
+    const dark = valueFromCell(token.type, cells[cellKey(token.name, 'dark')] ?? {}, token, fonts, label('dark'));
+    if (light && !light.ok) errors[cellKey(token.name, 'light')] = light.message;
+    if (dark && !dark.ok) errors[cellKey(token.name, 'dark')] = dark.message;
+    if (light?.ok && dark?.ok) out.push({ name: token.name, light: light.value, dark: dark.value });
+    else if (light?.ok) out.push({ name: token.name, light: light.value });
+    else if (!light && dark) errors[cellKey(token.name, 'dark')] = 'Set a light value first. A dark value needs a light one.';
+  }
+  if (Object.keys(errors).length > 0) return { ok: false, errors };
+  return { ok: true, body: { expectedRevision: revision, tokens: out } };
+}
+
+const UNKNOWN_OUTCOME: SaveReply = { ok: false, message: COPY.unknown, stale: true, signIn: false };
+
+/**
+ * Reads a useApiFetch result for the draft PUT. The error reason (carried by studio-csrf.ts) tells a stale draft,
+ * an archived project and a busy draft apart. A busy reply is retryable. Anything without a clear refusal
+ * (network failure, a 5xx, an unreadable reply) is an unknown outcome: Save stays off until a reload.
+ */
+export function readSaveReply(result: StudioClientResult<unknown>): SaveReply {
+  if (!result.ok) {
+    const { code, status, reason } = result.error;
+    if (code === 'UNAUTHORIZED') return { ok: false, message: COPY.unauthorized, stale: false, signIn: true };
+    if (code === 'CSRF_INVALID') return { ok: false, message: COPY.csrf, stale: false, signIn: false };
+    if (code === 'FORBIDDEN') return { ok: false, message: COPY.forbidden, stale: false, signIn: false };
+    if (code === 'NOT_FOUND') return { ok: false, message: COPY.notFound, stale: false, signIn: false };
+    if (code === 'CONFLICT') {
+      if (reason === 'busy') return { ok: false, message: COPY.busy, stale: false, signIn: false };
+      if (reason === 'project_archived') return { ok: false, message: COPY.archived, stale: true, signIn: false };
+      return { ok: false, message: COPY.stale, stale: true, signIn: false };
+    }
+    if (status === 413) return { ok: false, message: COPY.tooLarge, stale: false, signIn: false };
+    if (status === 422 || code === 'VALIDATION_ERROR') return { ok: false, message: COPY.invalid, stale: false, signIn: false };
+    return UNKNOWN_OUTCOME;
+  }
+  const data = result.data as { revision?: unknown; changed?: unknown } | null;
+  if (!isRecord(data) || typeof data.revision !== 'number' || typeof data.changed !== 'boolean') return UNKNOWN_OUTCOME;
+  return { ok: true, revision: data.revision, changed: data.changed };
+}
+
+export function revisionText(revision: number): string {
+  return revision === 0 ? 'No draft saved yet.' : `Draft saved r${revision}.`;
+}
+
+/**
+ * Memory after a save reply. A success moves the baseline to the cells that were sent and sets the revision
+ * from the server; a failure keeps the baseline and revision, so the cells stay dirty and unsent.
+ */
+export function applySaveReply(prev: EditorMemory, sent: string, reply: SaveReply): EditorMemory {
+  if (reply.ok) {
+    return {
+      revision: reply.revision,
+      baseline: sent,
+      stale: false,
+      status: reply.changed ? revisionText(reply.revision) : `No changes to save. ${revisionText(reply.revision)}`,
+      problem: null,
+      signIn: false,
+    };
+  }
+  return { ...prev, stale: prev.stale || reply.stale, status: '', problem: reply.message, signIn: reply.signIn };
+}
+
+/** The click fields the leave guard reads. Copied from a MouseEvent and an anchor so the decision is testable. */
+export type LinkClick = {
+  button: number;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+  defaultPrevented: boolean;
+  /** The anchor's target attribute, or '' when none. */
+  target: string;
+  /** The anchor's resolved href. */
+  href: string;
+};
+
+export type LeaveState = { dirty: boolean; leaving: boolean; pageHref: string };
+
+/**
+ * Whether a click on a link should ask before the page is left. Only a plain primary click that will navigate
+ * this tab is asked about. Modified clicks (Cmd, Ctrl, Shift, Alt), non-primary buttons, new-tab links and clicks
+ * another handler already prevented open elsewhere or do nothing, so they never ask and never set the flag.
+ */
+export function linkClickDecision(click: LinkClick, state: LeaveState): 'ignore' | 'prompt' {
+  if (!state.dirty || state.leaving || click.defaultPrevented) return 'ignore';
+  if (click.button !== 0 || click.metaKey || click.ctrlKey || click.shiftKey || click.altKey) return 'ignore';
+  if (click.target !== '' && click.target !== '_self') return 'ignore';
+  const to = new URL(click.href, state.pageHref);
+  const here = new URL(state.pageHref);
+  // Same page (a hash or the same query): the browser does not leave it, so nothing is lost.
+  if (to.origin === here.origin && to.pathname === here.pathname && to.search === here.search) return 'ignore';
+  return 'prompt';
+}
+
+/** Whether a reload or close should be blocked. Once the user has confirmed leaving, it is not blocked again. */
+export function unloadDecision(state: { dirty: boolean; leaving: boolean }): 'block' | 'allow' {
+  return state.dirty && !state.leaving ? 'block' : 'allow';
+}
+
+/**
+ * The leave flag after an event. Confirming a leave sets it, so the prompt is not repeated while the page goes
+ * away. Any field edit clears it: the user is staying, so the next leave asks again.
+ */
+export function leaveFlagAfter(event: 'leave-confirmed' | 'field-edited'): boolean {
+  return event === 'leave-confirmed' ? true : false;
+}
+
+/**
+ * Lock for one control while a save is pending. Text and number inputs are read-only (not disabled), so they keep
+ * focus and an Enter press in them still submits the form without losing focus. Selects are disabled, since a
+ * read-only select does not exist.
+ */
+export function controlLock(pending: boolean, kind: FieldSpec['kind']): { readOnly: boolean; disabled: boolean } {
+  if (!pending) return { readOnly: false, disabled: false };
+  return kind === 'unit' || kind === 'font' ? { readOnly: false, disabled: true } : { readOnly: true, disabled: false };
+}
+
+export function draftPath(scope: string): string {
+  return scope === 'shared' ? DRAFT_PATH_SHARED : `/api/studio/drafts/tokens/${encodeURIComponent(scope)}/default`;
+}

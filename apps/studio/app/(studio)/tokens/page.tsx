@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
-import { CONTRAST_PAIRS } from '@parker2808/cms-core/release';
+import { CONTRAST_PAIRS, fontStackValueSchema, TOKEN_SCHEMA } from '@parker2808/cms-core/release';
 import { cookies } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 
 import { actorFromSessionUser } from '../../../src/client/members-table.ts';
+import { editorTokensFrom, removalNoticeFor } from '../../../src/client/tokens-editor-model.ts';
 import { NoAssignmentPanel, TokensScreen } from '../../../src/client/tokens-table.ts';
 import { readStudioAuthEnv, sessionCookieName } from '../../../src/server/auth/auth-env.ts';
 import { getStudioSession } from '../../../src/server/auth/index.ts';
@@ -20,6 +21,7 @@ import {
   type TokenReadView,
 } from '../../../src/server/tokens/read-tokens.ts';
 import { buildTokensScreenView, decideTokensRequest, parseTokenGroup } from '../../../src/server/tokens/tokens-screen.ts';
+import { TokensEditorRoute } from './editor-route.tsx';
 
 /**
  * Theme tokens read page (S4 P13a; WF-4.1 and WF-4.2). Read only: it reads the scope and group from the
@@ -63,14 +65,36 @@ export default async function TokensPage({ searchParams }: { searchParams: Promi
   }
 
   const projects = await listProjects(ctx, { status: 'active' });
+  const group = parseTokenGroup(params.group);
   const model = buildTokensScreenView({
     view,
-    group: parseTokenGroup(params.group),
+    group,
     projects: projects.projects,
     projectsTruncated: projects.nextCursor !== null,
     pairs: CONTRAST_PAIRS,
     isOwner: isWorkspaceOwner(decision.actor),
     project,
   });
-  return <TokensScreen view={model} />;
+  // P16a: the editor edits the layer this view reads (shared, or the one project's override). It renders
+  // no control when the screen reports a lock (viewer, editor on shared, archived). PUT replaces the whole
+  // document, so the editor holds every token, and the group only selects which rows show.
+  const layer = view.scope === 'shared' ? view.shared : (view.override ?? { schemaVersion: 1, values: {} });
+  const groupNames = Object.keys(TOKEN_SCHEMA).filter((name) => TOKEN_SCHEMA[name]?.group === group);
+  return (
+    <>
+      <TokensScreen view={model} />
+      <TokensEditorRoute
+        key={view.scope}
+        scope={view.scope}
+        layerLabel={view.scope === 'shared' ? 'shared values' : `override for ${project?.name ?? view.scope}`}
+        groupLabel={group}
+        revision={view.revision}
+        tokens={editorTokensFrom(TOKEN_SCHEMA, layer.values)}
+        groupNames={groupNames}
+        fonts={fontStackValueSchema.options}
+        removalNotice={removalNoticeFor(view.orphans.length, view.invalid.length)}
+        locked={model.lock}
+      />
+    </>
+  );
 }

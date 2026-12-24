@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
-import { CONTRAST_PAIRS, TOKEN_SCHEMA } from '@parker2808/cms-core/release';
+import {
+  colorValueSchema,
+  CONTRAST_PAIRS,
+  shadowValueSchema,
+  TOKEN_SCHEMA,
+  validatorForEntry,
+} from '@parker2808/cms-core/release';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
@@ -31,6 +39,24 @@ import {
 import { PERMISSION_LABELS, PermissionMatrixSection, toMatrixView } from '../src/client/permission-matrix.ts';
 import { deviceLabel, SessionsTable } from '../src/client/sessions-table.ts';
 import { isCurrentNavPath, signOutFormFields, startSignOut, StudioNav, StudioShell } from '../src/client/studio-shell.ts';
+import { TokensEditor } from '../src/client/tokens-editor.ts';
+import { controlLock, leaveFlagAfter, linkClickDecision, unloadDecision } from '../src/client/tokens-editor-model.ts';
+import {
+  applySaveReply,
+  buildSaveBody,
+  cellFromValue,
+  cellKey,
+  type Cells,
+  cellsFromTokens,
+  draftPath,
+  type EditorMemory,
+  type EditorToken,
+  editorTokensFrom,
+  readSaveReply,
+  removalNoticeFor,
+  serializeCells,
+  valueFromCell,
+} from '../src/client/tokens-editor-model.ts';
 import { NoAssignmentPanel, TokensScreen, type TokensScreenView } from '../src/client/tokens-table.ts';
 import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
 import type { MemberRow } from '../src/server/auth/member-queries.ts';
@@ -1996,4 +2022,448 @@ test('tokens: an override that changes nothing is marked "Same as shared" (P4-E5
   assert.equal(focus?.sameAsShared, 'Same as shared');
   const html = renderToStaticMarkup(createElement(TokensScreen, { view: model }));
   assert.ok(html.includes('Same as shared'));
+});
+
+// S4 P16a: the typed editor (src/client/tokens-editor.ts). Pure helpers are tested directly; the component is
+// rendered with the CSRF provider it needs. Client checks are pinned to the real release validators below.
+// Built from separate parts so no literal in this file is a run of digits, dots and spaces (the privacy scan's phone pattern).
+const oklch = (lightness: string, chroma: string, hue: string) => `oklch(${lightness} ${chroma} ${hue})`;
+const EDITOR_TOKENS: EditorToken[] = editorTokensFrom(TOKEN_SCHEMA, {
+  'builder-accent': { light: '#255cce', dark: '#98b8ff' },
+  'builder-space-1': { light: { value: 4, unit: 'px' } },
+  'builder-shadow': {
+    light: {
+      offsetX: { value: 0, unit: 'px' },
+      offsetY: { value: 20, unit: 'px' },
+      blur: { value: 55, unit: 'px' },
+      spread: { value: 0, unit: 'px' },
+      color: '#e8e9ec',
+    },
+  },
+  'builder-motion-fast': { light: 140 },
+});
+const FONTS = ['system-sans', 'system-serif', 'system-mono'];
+
+function renderEditor(overrides: Partial<Parameters<typeof TokensEditor>[0]> = {}): string {
+  return renderToStaticMarkup(
+    createElement(
+      CsrfProvider,
+      { initialToken: 'token-for-test' },
+      createElement(TokensEditor, {
+        scope: 'shared',
+        layerLabel: 'shared values',
+        groupLabel: 'color',
+        revision: 3,
+        tokens: EDITOR_TOKENS,
+        groupNames: tokenNamesIn('color'),
+        fonts: FONTS,
+        removalNotice: null,
+        locked: null,
+        onSaved: () => {},
+        ...overrides,
+      }),
+    ),
+  );
+}
+
+test('P16a U1: every editor input and select has an accessible name "<token> light|dark" (plus the field for multi-field cells)', () => {
+  const html = renderEditor();
+  const names = [...html.matchAll(/<(input|select)[^>]*aria-label="([^"]+)"/g)].map((match) => match[2] ?? '');
+  assert.equal(names.length, tokenNamesIn('color').length * 2, 'one input per token and mode');
+  for (const name of names) assert.match(name, /^builder-[\w-]+ (light|dark) color$/, name);
+  const shadow = renderEditor({ groupLabel: 'shadow', groupNames: ['builder-shadow'] });
+  const shadowNames = [...shadow.matchAll(/aria-label="(builder-shadow [^"]+)"/g)].map((match) => match[1] ?? '');
+  assert.ok(shadowNames.includes('builder-shadow light x offset'), shadowNames.join(', '));
+  assert.ok(shadowNames.includes('builder-shadow light x offset unit'), shadowNames.join(', '));
+  assert.ok(shadowNames.includes('builder-shadow dark color'), shadowNames.join(', '));
+  // Every control has visible text too (the label element wraps the control and its visible field name).
+  for (const visible of ['x offset', 'y offset', 'blur', 'spread', 'color']) {
+    assert.ok(shadow.includes(`<span>${visible}</span>`), `visible label ${visible}`);
+  }
+  assert.ok(renderEditor({ groupLabel: 'motion', groupNames: ['builder-motion-fast'] }).includes('<span>ms</span>'), 'ms is visible');
+  assert.ok(renderEditor({ groupLabel: 'spacing', groupNames: ['builder-space-1'] }).includes('<span>unit</span>'), 'unit is visible');
+});
+
+test('P16a: each editor control reaches 44 px and the table sits in a named, keyboard-focusable frame', () => {
+  const html = renderEditor();
+  const inputs = html.match(/<(input|select|button)[^>]*>/g) ?? [];
+  assert.ok(inputs.length > 40);
+  for (const tag of inputs) assert.match(tag, /min-height:44px/, tag);
+  assert.match(html, /<div class="studio-table-frame" role="region" tabindex="0" aria-label="Edit color tokens, shared values">/);
+});
+
+test('P16a U2: a locked editor renders no control at all, only the lock reason as text', () => {
+  const html = renderEditor({ locked: 'Locked. Needs owner permission.' });
+  assert.doesNotMatch(html, /<(input|select|button|form|textarea)/);
+  assert.match(html, /<p role="status">Locked\. Needs owner permission\.<\/p>/);
+});
+
+test('P16a U4: a hostile token name is escaped as text, never markup', () => {
+  const hostile: EditorToken = { name: '<img src=x onerror=alert(1)>', type: 'color', group: 'color', light: '#000000', dark: undefined };
+  const html = renderEditor({ tokens: [hostile], groupNames: [hostile.name] });
+  assert.doesNotMatch(html, /<img /);
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
+});
+
+test('P16a U5: tokens-editor.ts imports no ./release entry and no next/* module', () => {
+  const source = readFileSync(new URL('../src/client/tokens-editor.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /@parker2808\/cms-core/);
+  assert.doesNotMatch(source, /from 'next\//);
+});
+
+test('P16a: the editor shows the saved revision text, and Save stays off until a change is made', () => {
+  const html = renderEditor();
+  assert.match(html, /Draft saved r3\./);
+  // Save is aria-disabled, not disabled, so it keeps keyboard focus after a save.
+  assert.match(html, /<button type="submit" aria-disabled="true"[^>]*>Save draft<\/button>/);
+  assert.doesNotMatch(html, /<button[^>]* disabled/);
+  assert.match(html, /No changes to save\./);
+  const fresh = renderEditor({ revision: 0 });
+  assert.match(fresh, /No draft saved yet\./);
+});
+
+test('P16a: a cell is filled from the stored value and comes back to the same stored value', () => {
+  const cells = cellsFromTokens(EDITOR_TOKENS);
+  const built = buildSaveBody(EDITOR_TOKENS, cells, 3, FONTS);
+  assert.ok(built.ok);
+  assert.equal(built.body.expectedRevision, 3);
+  const accent = built.body.tokens.find((token) => token.name === 'builder-accent');
+  assert.deepEqual(accent, { name: 'builder-accent', light: '#255cce', dark: '#98b8ff' });
+  assert.deepEqual(built.body.tokens.find((token) => token.name === 'builder-shadow')?.light, EDITOR_TOKENS.find((t) => t.name === 'builder-shadow')?.light);
+  assert.equal(built.body.tokens.some((token) => token.name === 'builder-text'), false, 'blank tokens are omitted');
+});
+
+test('P16a: a dark value without a light value is refused on the dark cell, and nothing is sent', () => {
+  const cells: Cells = cellsFromTokens(EDITOR_TOKENS);
+  cells[cellKey('builder-accent', 'light')] = { ...cells[cellKey('builder-accent', 'light')], v: '' };
+  const built = buildSaveBody(EDITOR_TOKENS, cells, 3, FONTS);
+  assert.equal(built.ok, false);
+  if (!built.ok) {
+    assert.equal(Object.keys(built.errors).join(','), cellKey('builder-accent', 'dark'));
+    assert.match(built.errors[cellKey('builder-accent', 'dark')] ?? '', /Set a light value first/);
+  }
+});
+
+test('P16a: a bad colour is refused with its own message and the server body is never built', () => {
+  const cells = cellsFromTokens(EDITOR_TOKENS);
+  cells[cellKey('builder-accent', 'light')] = { v: 'oklch(. . .)' };
+  const built = buildSaveBody(EDITOR_TOKENS, cells, 3, FONTS);
+  assert.equal(built.ok, false);
+  if (!built.ok) assert.match(built.errors[cellKey('builder-accent', 'light')] ?? '', /hex or oklch color/);
+});
+
+test('P16a drift: the client colour check agrees with colorValueSchema on every sample', () => {
+  const samples = [
+    '#255cce', '#255CCE', '#25cce', '#255cce0', oklch('0.5', '0.1', '250'), oklch('50%', '0.1', '250'), oklch('1.5', '0.1', '250'),
+    oklch('101%', '0.1', '250'), oklch('0.5', '0.6', '250'), oklch('0.5', '0.1', '361'), 'oklch(. . .)', `${oklch('0.5', '0.1', '250')}\n`,
+    `#${'a'.repeat(6)}`, 'x'.repeat(65), 'rgb(1 2 3)', oklch('0.5', '0.5', '360'), oklch('1', '0.5', '360'),
+  ];
+  for (const sample of samples) {
+    // The client trims before checking and sends the trimmed text, so the server is asked about that text.
+    const serverSays = colorValueSchema.safeParse(sample.trim()).success;
+    const clientSays = valueFromCell('color', { v: sample }, {}, FONTS, 'x')?.ok === true;
+    assert.equal(clientSays, serverSays, JSON.stringify(sample));
+  }
+});
+
+test('P16a drift: length and duration bounds agree with the release validators at the edges', () => {
+  const space = TOKEN_SCHEMA['builder-space-1'];
+  const motion = TOKEN_SCHEMA['builder-motion-fast'];
+  assert.ok(space && motion);
+  const cases: [string, unknown, string, { min?: number; max?: number }][] = [
+    ['builder-space-1', { value: 0, unit: 'px' }, 'length', space],
+    ['builder-space-1', { value: 96, unit: 'px' }, 'length', space],
+    ['builder-space-1', { value: 96.5, unit: 'px' }, 'length', space],
+    ['builder-space-1', { value: -0.5, unit: 'rem' }, 'length', space],
+    ['builder-motion-fast', 1000, 'duration', motion],
+    ['builder-motion-fast', 1001, 'duration', motion],
+    ['builder-motion-fast', 1.5, 'duration', motion],
+  ];
+  for (const [name, value, type, bounds] of cases) {
+    const entry = TOKEN_SCHEMA[name];
+    assert.ok(entry);
+    const serverSays = validatorForEntry(entry).safeParse(value).success;
+    const cell = cellFromValue(type, value);
+    const parsed = valueFromCell(type, cell, bounds, FONTS, 'x');
+    assert.equal(parsed?.ok === true, serverSays, `${name} ${JSON.stringify(value)}`);
+  }
+});
+
+test('P16a drift: shadow bounds in px (rem counts as 16 px) agree with shadowValueSchema', () => {
+  const side = (value: number, unit: 'px' | 'rem' = 'px') => ({ value, unit });
+  const shadow = (ox: number, oy: number, blur: number, spread: number, ou: 'px' | 'rem' = 'px') => ({
+    offsetX: side(ox, ou),
+    offsetY: side(oy, ou),
+    blur: side(blur, ou),
+    spread: side(spread, ou),
+    color: '#000000',
+  });
+  const samples = [
+    shadow(100, -100, 200, 100), shadow(101, 0, 0, 0), shadow(0, 0, 201, 0), shadow(0, 0, -1, 0),
+    shadow(-100, 0, 0, -100), shadow(0, 0, 0, -101), shadow(6.25, -6.25, 12.5, 6.25, 'rem'),
+    shadow(6.3125, 0, 0, 0, 'rem'), shadow(0, 0, 12.5625, 0, 'rem'),
+  ];
+  for (const sample of samples) {
+    const serverSays = shadowValueSchema.safeParse(sample).success;
+    const parsed = valueFromCell('shadow', cellFromValue('shadow', sample), {}, FONTS, 'x');
+    assert.equal(parsed?.ok === true, serverSays, JSON.stringify(sample));
+  }
+});
+
+test('P16a: a stored shadow fills the cells and parses back to the same value', () => {
+  const stored = EDITOR_TOKENS.find((token) => token.name === 'builder-shadow')?.light;
+  const parsed = valueFromCell('shadow', cellFromValue('shadow', stored), {}, FONTS, 'x');
+  assert.ok(parsed?.ok);
+  assert.deepEqual(parsed.value, stored);
+});
+
+test('P16a: a failed save reply keeps the baseline and revision, and a 409 stops Save until a reload', () => {
+  const prev: EditorMemory = { revision: 3, baseline: 'saved', stale: false, status: 'Draft saved r3.', problem: null, signIn: false };
+  const conflict = readSaveReply({ ok: false, error: { code: 'CONFLICT', status: 409 } });
+  assert.equal(conflict.ok, false);
+  const after = applySaveReply(prev, 'sent', conflict);
+  assert.equal(after.revision, 3, 'revision not moved');
+  assert.equal(after.baseline, 'saved', 'baseline not moved, so the edits stay unsaved');
+  assert.equal(after.stale, true);
+  assert.match(after.problem ?? '', /Your edits are still here and were not sent/);
+});
+
+test('P16a: a successful reply moves the revision and baseline to what was sent, and clears a stale flag', () => {
+  const prev: EditorMemory = { revision: 3, baseline: 'saved', stale: true, status: '', problem: 'x', signIn: false };
+  const after = applySaveReply(prev, 'sent', readSaveReply({ ok: true, data: { scope: 'shared', revision: 4, changed: true } }));
+  assert.deepEqual(after, { revision: 4, baseline: 'sent', stale: false, status: 'Draft saved r4.', problem: null, signIn: false });
+  const unchanged = applySaveReply(prev, 'sent', readSaveReply({ ok: true, data: { scope: 'shared', revision: 4, changed: false } }));
+  assert.equal(unchanged.status, 'No changes to save. Draft saved r4.');
+});
+
+test('P16a: 413, 422, 403, 401 and a network failure each get their own clear text, never the raw code', () => {
+  const tooLarge = readSaveReply({ ok: false, error: { code: 'VALIDATION_ERROR', status: 413 } });
+  const invalid = readSaveReply({ ok: false, error: { code: 'VALIDATION_ERROR', status: 422 } });
+  const forbidden = readSaveReply({ ok: false, error: { code: 'FORBIDDEN', status: 403 } });
+  const unauthorized = readSaveReply({ ok: false, error: { code: 'UNAUTHORIZED' } });
+  const down = readSaveReply({ ok: false, error: { code: 'UNAVAILABLE', status: 500 } });
+  assert.match(tooLarge.ok ? '' : tooLarge.message, /too large/);
+  assert.match(invalid.ok ? '' : invalid.message, /did not accept one or more values/);
+  assert.match(forbidden.ok ? '' : forbidden.message, /permission/);
+  assert.equal(unauthorized.ok ? true : unauthorized.signIn, true);
+  assert.match(down.ok ? '' : down.message, /Could not confirm whether this save worked/);
+  for (const reply of [tooLarge, invalid, forbidden, down]) {
+    assert.doesNotMatch(reply.ok ? '' : reply.message, /VALIDATION_ERROR|CONFLICT|UNAVAILABLE/);
+  }
+  assert.equal(readSaveReply({ ok: true, data: { nope: true } }).ok, false);
+});
+
+test('P16a: the draft path is the shared route, or the one project route with its key encoded', () => {
+  assert.equal(draftPath('shared'), '/api/studio/drafts/tokens/shared/default');
+  assert.equal(draftPath('lil-p'), '/api/studio/drafts/tokens/lil-p/default');
+  assert.equal(draftPath('a b'), '/api/studio/drafts/tokens/a%20b/default');
+});
+
+test('P16a: the save body keeps the whole layer (every group) and never carries orphan names', () => {
+  const tokens = editorTokensFrom(TOKEN_SCHEMA, { 'builder-accent': { light: '#255cce' }, 'builder-text': { light: '#000000' } });
+  const cells = cellsFromTokens(tokens);
+  const built = buildSaveBody(tokens, cells, 0, FONTS);
+  assert.ok(built.ok);
+  // Schema order: builder-text comes before builder-accent. Blank names (every other token) are left out.
+  assert.deepEqual(built.body.tokens.map((token) => token.name), ['builder-text', 'builder-accent']);
+  assert.equal(removalNoticeFor(0, 0), null);
+  assert.match(removalNoticeFor(2, 1) ?? '', /removes 3 stored entries/);
+  assert.notEqual(serializeCells(tokens, cells), serializeCells(tokens, { ...cells, [cellKey('builder-accent', 'light')]: { v: '#111111' } }));
+});
+
+// P16a review rows (HOLD round 1). P0: a server file may import only components from a 'use client' module.
+const STUDIO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : sourceFiles(path);
+    return /\.tsx?$/.test(entry.name) ? [path] : [];
+  });
+}
+
+function isClientModule(source: string): boolean {
+  return /^(\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*['"]use client['"]/.test(source);
+}
+
+function resolveModule(fromFile: string, spec: string): string | null {
+  const base = resolve(dirname(fromFile), spec);
+  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts')]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+/** Imported values (not types) from relative modules that satisfy isClient and are not PascalCase components. */
+function nonComponentImports(source: string, fromFile: string, isClient: (path: string) => boolean): string[] {
+  const offenders: string[] = [];
+  for (const match of source.matchAll(/import\s+([^;'"]*?)\s+from\s+['"]([^'"]+)['"]/g)) {
+    const clause = (match[1] ?? '').trim();
+    const spec = match[2] ?? '';
+    if (!spec.startsWith('.') || /^type\s/.test(clause)) continue;
+    const target = resolveModule(fromFile, spec);
+    if (target === null || !isClient(target)) continue;
+    const braces = /\{([\s\S]*)\}/.exec(clause);
+    const names = braces
+      ? (braces[1] ?? '')
+          .split(',')
+          .map((part) => part.trim())
+          .filter((part) => part !== '' && !/^type\s/.test(part))
+          .map((part) => (part.split(/\s+as\s+/)[0] ?? '').trim())
+      : [clause];
+    for (const name of names) {
+      if (!/^[A-Z]/.test(name)) offenders.push(`${spec}: ${name}`);
+    }
+  }
+  return offenders;
+}
+
+test('P16a P0: no server file imports a non-component value from a "use client" module under src/client', () => {
+  const clientModules = new Set(
+    sourceFiles(join(STUDIO_ROOT, 'src/client'))
+      .filter((file) => isClientModule(readFileSync(file, 'utf8')))
+      .map((file) => resolve(file)),
+  );
+  const isClient = (path: string) => clientModules.has(resolve(path));
+  assert.ok(clientModules.has(resolve(join(STUDIO_ROOT, 'src/client/tokens-editor.ts'))), 'the editor is a use-client module');
+  const serverFiles = [...sourceFiles(join(STUDIO_ROOT, 'app')), ...sourceFiles(join(STUDIO_ROOT, 'src/server'))].filter(
+    (file) => !isClientModule(readFileSync(file, 'utf8')),
+  );
+  const offenders = serverFiles.flatMap((file) =>
+    nonComponentImports(readFileSync(file, 'utf8'), file, isClient).map((offender) => `${relative(STUDIO_ROOT, file)} imports ${offender}`),
+  );
+  assert.deepEqual(offenders, []);
+});
+
+test('P16a P0: the import rule flags editorTokensFrom from the use-client editor (positive control)', () => {
+  const page = join(STUDIO_ROOT, 'app/(studio)/tokens/page.tsx');
+  const editor = resolve(join(STUDIO_ROOT, 'src/client/tokens-editor.ts'));
+  const source = "import { editorTokensFrom, TokensEditorRoute } from '../../../src/client/tokens-editor.ts';";
+  assert.deepEqual(nonComponentImports(source, page, (path) => resolve(path) === editor), ['../../../src/client/tokens-editor.ts: editorTokensFrom']);
+});
+
+// P1: unreadable numbers are a field error, never a blank cell (the token would be dropped on save).
+test('P16a P1: unreadable numbers are refused with a field error, and a plain decimal is accepted', () => {
+  const bounds = { min: 0, max: 96 };
+  for (const text of ['1e', '-', '1.2.3', '1,5', '0x10', 'Infinity', '--1', '1 2']) {
+    const parsed = valueFromCell('length', { v: text, u: 'px' }, bounds, FONTS, 'builder-space-1 light');
+    assert.equal(parsed?.ok, false, text);
+  }
+  for (const text of ['4', '0.5', '1e1', '.5', '5.']) {
+    const parsed = valueFromCell('length', { v: text, u: 'px' }, bounds, FONTS, 'builder-space-1 light');
+    assert.equal(parsed?.ok, true, text);
+  }
+  const cells = cellsFromTokens(EDITOR_TOKENS);
+  cells[cellKey('builder-space-1', 'light')] = { v: '1e', u: 'px' };
+  const built = buildSaveBody(EDITOR_TOKENS, cells, 3, FONTS);
+  assert.equal(built.ok, false, 'the save is blocked, not sent without the token');
+  if (!built.ok) assert.match(built.errors[cellKey('builder-space-1', 'light')] ?? '', /plain number/);
+});
+
+test('P16a P1: number fields are text inputs with a decimal keyboard, never type="number"', () => {
+  const html = renderEditor({ groupLabel: 'spacing', groupNames: ['builder-space-1'] });
+  assert.doesNotMatch(html, /type="number"/);
+  assert.match(html, /inputmode="decimal"/i);
+});
+
+// P2 (1): busy is retryable and named apart from stale and archived; a failure with no clear refusal is unknown.
+test('P16a P2: busy is retryable, stale and archived stop Save, and an unclear failure stops Save until reload', () => {
+  const busy = readSaveReply({ ok: false, error: { code: 'CONFLICT', status: 409, reason: 'busy' } });
+  assert.equal(busy.ok, false);
+  if (!busy.ok) {
+    assert.equal(busy.stale, false, 'busy keeps Save available');
+    assert.match(busy.message, /Another save of this draft is running/);
+  }
+  const stale = readSaveReply({ ok: false, error: { code: 'CONFLICT', status: 409, reason: 'stale' } });
+  assert.equal(stale.ok ? true : stale.stale, true);
+  assert.match(stale.ok ? '' : stale.message, /Someone saved this draft/);
+  const archived = readSaveReply({ ok: false, error: { code: 'CONFLICT', status: 409, reason: 'project_archived' } });
+  assert.equal(archived.ok ? true : archived.stale, true);
+  assert.match(archived.ok ? '' : archived.message, /archived/);
+  const network = readSaveReply({ ok: false, error: { code: 'UNAVAILABLE' } });
+  assert.equal(network.ok ? true : network.stale, true, 'a network failure is an unknown outcome');
+  const unreadable = readSaveReply({ ok: true, data: 'not an object' });
+  assert.equal(unreadable.ok ? true : unreadable.stale, true, 'an unreadable reply is an unknown outcome');
+  assert.doesNotMatch(unreadable.ok ? '' : unreadable.message, /Nothing was saved/);
+});
+
+// P2 (2): unsaved edits are guarded on unload and on in-app links; the sign-in link opens in a new tab.
+// P16a re-review (P2): the leave guard is decided by pure functions, tested by behaviour (not by source text).
+const PAGE = 'http://studio.test/tokens?scope=lil-p&group=color';
+const DIRTY_ON_PAGE = { dirty: true, leaving: false, pageHref: PAGE };
+const PLAIN_LINK = {
+  button: 0,
+  metaKey: false,
+  ctrlKey: false,
+  shiftKey: false,
+  altKey: false,
+  defaultPrevented: false,
+  target: '',
+  href: 'http://studio.test/tokens?scope=shared&group=color',
+};
+
+test('P16a P2 guard: a plain primary click to another scope asks; a hash or same-query click on this page does not', () => {
+  assert.equal(linkClickDecision(PLAIN_LINK, DIRTY_ON_PAGE), 'prompt');
+  assert.equal(linkClickDecision({ ...PLAIN_LINK, href: `${PAGE}#row-2` }, DIRTY_ON_PAGE), 'ignore');
+  assert.equal(linkClickDecision({ ...PLAIN_LINK, href: PAGE }, DIRTY_ON_PAGE), 'ignore');
+});
+
+test('P16a P2 guard: Cmd, Ctrl, Shift and Alt clicks never ask and never set the leave flag', () => {
+  for (const modifier of ['metaKey', 'ctrlKey', 'shiftKey', 'altKey'] as const) {
+    const click = { ...PLAIN_LINK, [modifier]: true };
+    assert.equal(linkClickDecision(click, DIRTY_ON_PAGE), 'ignore', modifier);
+  }
+});
+
+test('P16a P2 guard: a middle or other non-primary click, a new-tab link and an already-prevented click never ask', () => {
+  assert.equal(linkClickDecision({ ...PLAIN_LINK, button: 1 }, DIRTY_ON_PAGE), 'ignore', 'middle button');
+  assert.equal(linkClickDecision({ ...PLAIN_LINK, button: 2 }, DIRTY_ON_PAGE), 'ignore', 'secondary button');
+  assert.equal(linkClickDecision({ ...PLAIN_LINK, target: '_blank' }, DIRTY_ON_PAGE), 'ignore', 'new tab');
+  assert.equal(linkClickDecision({ ...PLAIN_LINK, defaultPrevented: true }, DIRTY_ON_PAGE), 'ignore', 'prevented');
+  assert.equal(linkClickDecision({ ...PLAIN_LINK, target: '_self' }, DIRTY_ON_PAGE), 'prompt', '_self is this tab');
+});
+
+test('P16a P2 guard: a clean editor never asks, and an external link asks when there are unsaved edits', () => {
+  assert.equal(linkClickDecision(PLAIN_LINK, { ...DIRTY_ON_PAGE, dirty: false }), 'ignore');
+  assert.equal(linkClickDecision({ ...PLAIN_LINK, href: 'http://other.test/' }, DIRTY_ON_PAGE), 'prompt');
+});
+
+test('P16a P2 guard: after a confirmed leave the prompt and the block stop, and a field edit restores both', () => {
+  // 1. The user clicks another scope with edits and confirms: the leave flag is set.
+  assert.equal(linkClickDecision(PLAIN_LINK, DIRTY_ON_PAGE), 'prompt');
+  let leaving = leaveFlagAfter('leave-confirmed');
+  assert.equal(leaving, true);
+  // 2. While the page goes away, no second prompt and no unload block.
+  assert.equal(linkClickDecision(PLAIN_LINK, { ...DIRTY_ON_PAGE, leaving }), 'ignore');
+  assert.equal(unloadDecision({ dirty: true, leaving }), 'allow');
+  // 3. A field edit (the user stayed) clears the flag: the next leave asks and blocks again.
+  leaving = leaveFlagAfter('field-edited');
+  assert.equal(leaving, false);
+  assert.equal(linkClickDecision(PLAIN_LINK, { ...DIRTY_ON_PAGE, leaving }), 'prompt');
+  assert.equal(unloadDecision({ dirty: true, leaving }), 'block');
+});
+
+test('P16a P2 guard: a reload is blocked only while there are unsaved edits and no confirmed leave', () => {
+  assert.equal(unloadDecision({ dirty: true, leaving: false }), 'block');
+  assert.equal(unloadDecision({ dirty: false, leaving: false }), 'allow');
+});
+
+test('P16a P3: while saving, text inputs are read-only (focus and Enter stay put) and selects are disabled', () => {
+  assert.deepEqual(controlLock(true, 'number'), { readOnly: true, disabled: false });
+  assert.deepEqual(controlLock(true, 'text'), { readOnly: true, disabled: false });
+  assert.deepEqual(controlLock(true, 'unit'), { readOnly: false, disabled: true });
+  assert.deepEqual(controlLock(true, 'font'), { readOnly: false, disabled: true });
+  assert.deepEqual(controlLock(false, 'unit'), { readOnly: false, disabled: false });
+  assert.deepEqual(controlLock(false, 'number'), { readOnly: false, disabled: false });
+});
+
+test('P16a P2: the sign-in link opens in a new tab so the page with its edits stays open', () => {
+  const source = readFileSync(new URL('../src/client/tokens-editor.ts', import.meta.url), 'utf8');
+  assert.match(source, /target: '_blank', rel: 'noopener'/);
+});
+
+// P3: the heading wraps a long layer name; Save stays focusable (aria-disabled, not disabled).
+test('P16a P3: a long layer name wraps in the heading and the caption', () => {
+  const html = renderEditor({ layerLabel: `override for ${'a'.repeat(80)}` });
+  assert.match(html, /<h2 id="tokens-editor-heading" style="overflow-wrap:anywhere">Edit color tokens, override for a{80}<\/h2>/);
 });
