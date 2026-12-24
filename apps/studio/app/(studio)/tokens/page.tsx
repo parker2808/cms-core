@@ -15,8 +15,9 @@ import { getSharedStudioDb } from '../../../src/server/db/studio-db-singleton.ts
 import { noReleases } from '../../../src/server/projects/project-resource.ts';
 import { listProjects } from '../../../src/server/projects/read-projects.ts';
 import { StudioHandlerError } from '../../../src/server/projects/service-error.ts';
-import { buildPreviewView } from '../../../src/server/tokens/preview-view.ts';
+import { buildPreviewView, previewScopeKeys } from '../../../src/server/tokens/preview-view.ts';
 import {
+  readContrastScopeNames,
   readTokenProjectMeta,
   readTokens,
   type TokenProjectMeta,
@@ -85,13 +86,16 @@ export default async function TokensPage({ searchParams }: { searchParams: Promi
   // P16b: Override starts from the shared document alone and the package defaults (what shared sets, else the package).
   // Shared view: none.
   const inherited = view.scope === 'shared' ? null : inheritedFromShared(view.shared.values, view.packageDefaults);
-  // P17: the preview and the contrast card come from the view already read (no new read). The names only label
-  // the contrast blocks. A saved edit refreshes this page (editor-route.tsx), so both show the saved draft.
-  const preview = buildPreviewView({
-    view,
-    pairs: CONTRAST_PAIRS,
-    names: [...projects.projects, ...(project === null ? [] : [{ key: view.scope, name: project.name }])],
-  });
+  // P17: the preview and the contrast card come from the view already read. The shared card needs names only
+  // for the project keys it shows (at most 50), read through the same visibility as the shared view. A project
+  // view labels its one block with the name already read. A saved edit refreshes this page (editor-route.tsx).
+  const names =
+    view.scope === 'shared'
+      ? await readContrastScopeNames(ctx, previewScopeKeys(view))
+      : project === null
+        ? []
+        : [{ key: view.scope, name: project.name }];
+  const preview = buildPreviewView({ view, pairs: CONTRAST_PAIRS, names });
   return (
     <>
       <TokensScreen view={model} />

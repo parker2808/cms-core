@@ -19,6 +19,9 @@ export type PreviewWidth = 390 | 768 | 1440;
 export const PREVIEW_MODES: readonly PreviewMode[] = ['light', 'dark'];
 export const PREVIEW_WIDTHS: readonly PreviewWidth[] = [390, 768, 1440];
 export const DEFAULT_PREVIEW_WIDTH: PreviewWidth = 390;
+/** Text description of the sample, outside the inert block, linked from the preview region. */
+export const SAMPLE_DESCRIPTION =
+  'Sample contents: headings, muted and body text, a mono line, Primary and Default buttons, a labelled field, a panel, a focus outline, four status chips and a swatch for each colour token. The sample is not interactive.';
 
 const MODE_LABEL: Record<PreviewMode, string> = { light: 'Light', dark: 'Dark' };
 const CHIPS = [
@@ -238,10 +241,18 @@ export function PreviewFrame(props: {
   width: PreviewWidth;
   inputId: string;
   colorNames: readonly string[];
+  /** Id of the text description outside the sample (what the sample contains). */
+  describedBy: string;
 }): ReactNode {
   return createElement(
     'div',
-    { className: 'studio-table-frame', role: 'region', tabIndex: 0, 'aria-label': 'Preview sample' },
+    {
+      className: 'studio-table-frame',
+      role: 'region',
+      tabIndex: 0,
+      'aria-label': 'Preview sample',
+      'aria-describedby': props.describedBy,
+    },
     createElement(
       'div',
       {
@@ -270,6 +281,7 @@ export type PreviewSectionProps = TokensPreviewProps & {
 export function PreviewSection(props: PreviewSectionProps): ReactNode {
   const headingId = `${props.id}-heading`;
   const inputId = `${props.id}-input`;
+  const sampleNoteId = `${props.id}-sample-note`;
   return createElement(
     'section',
     { 'aria-labelledby': headingId, style: SECTION_STYLE },
@@ -292,6 +304,11 @@ export function PreviewSection(props: PreviewSectionProps): ReactNode {
             PreviewToggles({ mode: props.mode, width: props.width, onMode: props.onMode, onWidth: props.onWidth }),
           ),
           createElement(
+            'p',
+            { key: 'sample-note', id: sampleNoteId, style: NOTE_STYLE },
+            SAMPLE_DESCRIPTION,
+          ),
+          createElement(
             'div',
             { key: 'frame' },
             PreviewFrame({
@@ -301,6 +318,7 @@ export function PreviewSection(props: PreviewSectionProps): ReactNode {
               width: props.width,
               inputId,
               colorNames: props.colorNames,
+              describedBy: sampleNoteId,
             }),
           ),
           createElement('p', { key: 'note', style: FRAME_NOTE_STYLE }, 'Width of the sample only. Light and dark change the sample, not the page.'),

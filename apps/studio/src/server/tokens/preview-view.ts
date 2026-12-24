@@ -52,19 +52,41 @@ function modeLines(label: 'Light' | 'Dark', issues: readonly ContrastIssue[]): s
   );
 }
 
+function entryLines(entry: TokenContrastEntry): string[] {
+  return [...modeLines('Light', entry.light), ...modeLines('Dark', entry.dark)];
+}
+
+/** Label: "Shared", or the project name with its key, so two projects with one name stay apart. */
 function scopeLabel(scope: string, names: readonly PreviewScopeName[]): string {
   if (scope === 'shared') return 'Shared';
-  return names.find((entry) => entry.key === scope)?.name ?? scope;
+  const name = names.find((entry) => entry.key === scope)?.name ?? scope;
+  return name === scope ? scope : `${name} (${scope})`;
 }
 
 function contrastScope(entry: TokenContrastEntry, checks: number, names: readonly PreviewScopeName[]): ContrastScopeView {
-  const lines = [...modeLines('Light', entry.light), ...modeLines('Dark', entry.dark)];
+  const lines = entryLines(entry);
   return {
     scope: entry.scope,
     label: scopeLabel(entry.scope, names),
     status: lines.length === 0 ? 'All checks pass' : `${lines.length} of ${checks} checks fail`,
     lines,
   };
+}
+
+/** Card order: failing scopes first, the order of the view otherwise (stable). */
+function cardOrder(entries: readonly TokenContrastEntry[]): TokenContrastEntry[] {
+  return [...entries].sort((a, b) => Number(entryLines(b).length > 0) - Number(entryLines(a).length > 0));
+}
+
+/**
+ * The project keys the card shows (shared excluded), in card order and at most 50. The page loads names for
+ * exactly these keys, so a project beyond the first project page still gets its name (S4 P17 review).
+ */
+export function previewScopeKeys(view: TokenReadView): string[] {
+  return cardOrder(view.contrast)
+    .slice(0, MAX_SCOPES)
+    .map((entry) => entry.scope)
+    .filter((scope) => scope !== 'shared');
 }
 
 /** One block per scope, failing scopes first (stable within each group), at most 50 shown, then a count. */
@@ -74,8 +96,7 @@ function contrastCard(
   names: readonly PreviewScopeName[],
 ): ContrastCardView {
   const checks = pairs.length * CHECKS_PER_SCOPE_MODE;
-  const scopes = entries.map((entry) => contrastScope(entry, checks, names));
-  const ordered = [...scopes].sort((a, b) => Number(b.lines.length > 0) - Number(a.lines.length > 0));
+  const ordered = cardOrder(entries).map((entry) => contrastScope(entry, checks, names));
   return { scopes: ordered.slice(0, MAX_SCOPES), more: Math.max(0, ordered.length - MAX_SCOPES) };
 }
 

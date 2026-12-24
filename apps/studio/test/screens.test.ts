@@ -85,6 +85,7 @@ import {
   PreviewFrame,
   PreviewSection,
   PreviewToggles,
+  SAMPLE_DESCRIPTION,
   TokensPreview,
 } from '../src/client/tokens-preview.ts';
 import { NoAssignmentPanel, TokensScreen, type TokensScreenView } from '../src/client/tokens-table.ts';
@@ -101,8 +102,14 @@ import {
 import type { ServiceCtx } from '../src/server/projects/create-project.ts';
 import { noReleases } from '../src/server/projects/project-resource.ts';
 import { listProjects } from '../src/server/projects/read-projects.ts';
-import { buildPreviewView, scopeTokenCss } from '../src/server/tokens/preview-view.ts';
-import { readTokenProjectMeta, readTokens, type TokenReadTarget, type TokenReadView } from '../src/server/tokens/read-tokens.ts';
+import { buildPreviewView, previewScopeKeys, scopeTokenCss } from '../src/server/tokens/preview-view.ts';
+import {
+  readContrastScopeNames,
+  readTokenProjectMeta,
+  readTokens,
+  type TokenReadTarget,
+  type TokenReadView,
+} from '../src/server/tokens/read-tokens.ts';
 import {
   buildTokensScreenView,
   contrastLines,
@@ -1395,11 +1402,12 @@ const TOKEN_PROJECTS: StubProject[] = [
 function tokenStudio(projects: StubProject[], drafts: StubDraft[]) {
   return {
     project: {
-      async findMany(args: { where: { status?: string; id?: { in: string[] } }; take?: number }) {
+      async findMany(args: { where: { status?: string; id?: { in: string[] }; key?: { in: string[] } }; take?: number }) {
         const rows = projects.filter(
           (project) =>
             (args.where.status === undefined || project.status === args.where.status) &&
-            (args.where.id === undefined || args.where.id.in.includes(project.id)),
+            (args.where.id === undefined || args.where.id.in.includes(project.id)) &&
+            (args.where.key === undefined || args.where.key.in.includes(project.key)),
         );
         return rows.slice(0, args.take ?? rows.length);
       },
@@ -2844,10 +2852,11 @@ function p17Elements(node: unknown, found: P17Element[] = []): P17Element[] {
 
 test('P17 PV7: the frame sets data-theme, width and the scope class; the toggles drive the state through their onClick', () => {
   const frame = renderToStaticMarkup(
-    createElement(PreviewFrame, { css: '', scopeClass: 'studio-token-preview', mode: 'dark', width: 1440, inputId: 'in', colorNames: [] }),
+    createElement(PreviewFrame, { css: '', scopeClass: 'studio-token-preview', mode: 'dark', width: 1440, inputId: 'in', colorNames: [], describedBy: 'note-id' }),
   );
   assert.match(frame, /class="cms-core studio-token-preview"[^>]*data-theme="dark"|data-theme="dark"[^>]*class="cms-core studio-token-preview"/);
   assert.match(frame, /width:1440px/);
+  assert.match(frame, /<div class="studio-table-frame" role="region" tabindex="0" aria-label="Preview sample" aria-describedby="note-id">/, 'the scroll frame is a named, focusable region described by the note');
 
   const calls: string[] = [];
   const tree = PreviewToggles({ mode: 'dark', width: 1440, onMode: (m) => calls.push(`mode:${m}`), onWidth: (w) => calls.push(`width:${w}`) });
@@ -2875,6 +2884,14 @@ test('P17 PV9: the sample is inert with no button or frame inside; the toggles s
   assert.equal(inside.some((el) => el.props.role === 'region'), false, 'the scroll frame is not inside the sample');
   const pressedOutside = all.filter((el) => el.props['aria-pressed'] !== undefined && !inside.includes(el));
   assert.equal(pressedOutside.length, 5, 'the toggles are outside the sample');
+  const note = all.find((el) => el.props.id === 'p17-sample-note');
+  assert.ok(note, 'a text description of the sample exists');
+  assert.equal(note.props.children, SAMPLE_DESCRIPTION);
+  assert.equal(inside.includes(note), false, 'the description is outside the inert sample');
+  const frame = all.find((el) => el.props.role === 'region');
+  assert.equal(frame?.props['aria-describedby'], 'p17-sample-note', 'the frame is described by the note');
+  assert.equal(frame?.props.tabIndex, 0);
+  assert.equal(frame?.props['aria-label'], 'Preview sample');
   for (const name of colorNames) {
     const swatch = inside.find((el) => el.props['aria-hidden'] === 'true' && (el.props.style as { background?: string } | undefined)?.background === `var(--${name})`);
     assert.ok(swatch, `swatch for ${name} uses var(--${name})`);
@@ -2912,7 +2929,7 @@ test('P17 CC2: a failing project is listed under its name before passing scopes,
   ]);
   const card = buildPreviewView({ view, pairs: CONTRAST_PAIRS, names: P17_NAMES }).contrast;
   assert.equal(card.scopes[0]?.scope, 'lil-p', 'the failing project comes first');
-  assert.equal(card.scopes[0]?.label, 'lil.p');
+  assert.equal(card.scopes[0]?.label, 'lil.p (lil-p)', 'the label carries the key too');
   assert.match(card.scopes[0]?.lines[0] ?? '', /^Light: .+ for builder-accent-text on builder-accent, /);
   const shared = card.scopes.find((scope) => scope.scope === 'shared');
   assert.equal(shared?.status, 'All checks pass');
@@ -2933,13 +2950,56 @@ test('P17 CC3: 60 failing scopes show 50 and "10 more"', async () => {
   assert.ok(renderToStaticMarkup(createElement(ContrastCard, { card })).includes('10 more scopes are not listed.'));
 });
 
-test('P17 PV3: swapping the class back gives exactly the renderer output, for shared and for a project override', () => {
-  const shared = resolveTokens(P17_SHARED, undefined, TOKEN_SCHEMA);
-  const withProject = resolveTokens(P17_SHARED, P17_PROJECT, TOKEN_SCHEMA);
-  for (const resolved of [shared, withProject]) {
-    const css = renderTokenCss(resolved, TOKEN_SCHEMA);
-    const scoped = scopeTokenCss(css);
-    assert.ok(scoped !== null);
-    assert.equal(scoped.replaceAll(P17_PROJECT_TARGET, '.cms-core.cms-core'), css);
+test('P17 names: a project beyond the first project page is still labelled; a member gets names of assigned projects only', async () => {
+  const many: StubProject[] = [
+    ...TOKEN_PROJECTS,
+    ...Array.from({ length: 30 }, (_, index) => ({
+      id: `p-bulk-${index}`,
+      key: `bulk-${String(index).padStart(2, '0')}`,
+      name: `Bulk ${index}`,
+      status: 'active' as const,
+    })),
+  ];
+  const drafts: StubDraft[] = [
+    { scope: 'shared', revision: 1, doc: P17_SHARED },
+    { scope: 'bulk-29', revision: 1, doc: { schemaVersion: 1, values: { 'builder-accent-text': { light: '#5c6b7e' } } } },
+  ];
+  const ctx = tokenCtx(TOKEN_OWNER, drafts, many);
+  const view = await readTokens(ctx, { scope: 'shared' });
+  const firstPage = await listProjects(ctx, { status: 'active' });
+  assert.equal(firstPage.projects.some((project) => project.key === 'bulk-29'), false, 'not on the first project page');
+  const keys = previewScopeKeys(view);
+  assert.equal(keys[0], 'bulk-29', 'the failing project comes first');
+  const names = await readContrastScopeNames(ctx, keys);
+  const card = buildPreviewView({ view, pairs: CONTRAST_PAIRS, names }).contrast;
+  assert.equal(card.scopes[0]?.label, 'Bulk 29 (bulk-29)');
+
+  const member = tokenCtx(TOKEN_ASSIGNED, drafts, many);
+  const memberNames = await readContrastScopeNames(member, ['bulk-29', 'lil-p', 'hostile']);
+  assert.deepEqual(memberNames.map((entry) => entry.key), ['lil-p'], 'only the assigned project is named');
+  assert.deepEqual(await readContrastScopeNames(ctx, []), [], 'no keys, no read result');
+});
+
+test('P17 page: the page mounts the preview and the card under the table, with prefixed keys, and reads names only for the shown keys', () => {
+  const code = readFileSync(new URL('../app/(studio)/tokens/page.tsx', import.meta.url), 'utf8');
+  assert.match(code, /<TokensScreen view=\{model\} \/>\s*<TokensPreview\s+key=\{`preview:\$\{view\.scope\}`\}/, 'the preview follows the table');
+  assert.match(code, /<ContrastCard key=\{`contrast:\$\{view\.scope\}`\} card=\{preview\.contrast\} \/>/, 'the card is mounted with its own key');
+  assert.match(code, /readContrastScopeNames\(ctx, previewScopeKeys\(view\)\)/, 'names are read for the keys the card shows');
+});
+
+test('P17 PV3: through buildPreviewView, the class swapped back equals renderTokenCss(view.resolved), for shared and for a project with shared motion and an override', async () => {
+  const shared = await p17Read([{ scope: 'shared', revision: 1, doc: P17_SHARED }]);
+  const project = await p17Read(
+    [
+      { scope: 'shared', revision: 1, doc: P17_SHARED },
+      { scope: 'lil-p', revision: 2, doc: P17_PROJECT },
+    ],
+    { scope: 'project', key: 'lil-p' },
+  );
+  for (const view of [shared, project]) {
+    const built = buildPreviewView({ view, pairs: CONTRAST_PAIRS, names: [] });
+    assert.ok(built.css !== null, 'the view is accepted');
+    assert.ok(built.css.includes('--builder-motion-fast:0ms'), 'the reduced-motion block is in the sample');
+    assert.equal(built.css.replaceAll(P17_PROJECT_TARGET, '.cms-core.cms-core'), renderTokenCss(view.resolved, view.schema));
   }
 });

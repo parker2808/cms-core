@@ -144,6 +144,25 @@ export async function readTokens(ctx: ServiceCtx, target: TokenReadTarget): Prom
 }
 
 /** What the project view needs beyond the token values (S4 P13b): name, archived state, and edit permission. */
+/**
+ * Names of the active projects among `keys` that the actor may read (S4 P17 review: the contrast card labels
+ * projects beyond the first project page). Same visibility as the shared view's contrast list: an owner gets
+ * every active project, a member only assigned ones. It reads project rows only, never token rows.
+ */
+export async function readContrastScopeNames(
+  ctx: ServiceCtx,
+  keys: readonly string[],
+): Promise<{ key: string; name: string }[]> {
+  if (keys.length === 0) return [];
+  const rows = await ctx.db.project.findMany({
+    where: isWorkspaceOwner(ctx.actor)
+      ? { status: 'active', key: { in: [...keys] } }
+      : { status: 'active', key: { in: [...keys] }, id: { in: Object.keys(ctx.actor.projects) } },
+    select: { key: true, name: true },
+  });
+  return rows.map((row) => ({ key: row.key, name: row.name }));
+}
+
 export type TokenProjectMeta = { name: string; archived: boolean; canEdit: boolean };
 
 /**
