@@ -3441,6 +3441,52 @@ test('P18 buttons: a disabled look is visible (dimmed) and keeps the 44 px targe
   assert.equal(buttonStyle(true).minHeight, '44px');
 });
 
+test('P18 overflow (e2e 430 px): the trigger wraps an 80-character unbroken project name and stays inside its container', () => {
+  // The e2e project name is 80 characters with no space. A button does not wrap such a word unless overflow-wrap says so.
+  const longName = 'e2e-project-'.padEnd(80, 'x');
+  const html = renderToStaticMarkup(
+    createElement(CsrfProvider, { initialToken: 'tok' }, createElement(TokensImportDialog, {
+      scope: 'e2e-tokens',
+      scopeLabel: `override for ${longName}`,
+      revision: 2,
+      orphans: [],
+      invalid: [],
+      dirty: false,
+      onApplying: () => {},
+      onApplied: () => {},
+      onUnknown: () => {},
+    })),
+  );
+  const trigger = /<button type="button" style="([^"]*)">Import CSS into override for e2e-project-x+<\/button>/.exec(html);
+  assert.ok(trigger, 'the trigger renders with its label');
+  assert.match(trigger[1] ?? '', /max-width:100%/);
+  assert.match(trigger[1] ?? '', /overflow-wrap:anywhere/);
+  assert.match(trigger[1] ?? '', /box-sizing:border-box/);
+  assert.match(trigger[1] ?? '', /white-space:normal/);
+  // Every button the dialog renders takes the same style, so none of them can widen the page.
+  const buttonStyles = [...html.matchAll(/<button[^>]*style="([^"]*)"/g)].map((match) => match[1] ?? '');
+  assert.ok(buttonStyles.length >= 1);
+  for (const style of buttonStyles) assert.match(style, /max-width:100%/);
+});
+
+test('P18 overflow (e2e 430 px): the closed dialog carries no display override, so the user agent keeps it hidden', () => {
+  const html = renderToStaticMarkup(
+    createElement(CsrfProvider, { initialToken: 'tok' }, createElement(TokensImportDialog, {
+      scope: 'shared',
+      scopeLabel: 'shared values',
+      revision: 0,
+      orphans: [],
+      invalid: [],
+      dirty: false,
+      onApplying: () => {},
+      onApplied: () => {},
+      onUnknown: () => {},
+    })),
+  );
+  const dialogStyle = /<dialog[^>]*style="([^"]*)"/.exec(html)?.[1] ?? '';
+  assert.doesNotMatch(dialogStyle, /display/, 'a display value on <dialog> would render it while closed');
+});
+
 test('P18 replies: a preview needs every field and string lists; an apply without changed is an unknown outcome, never a success', () => {
   const preview = readPreviewReply({
     ok: true,

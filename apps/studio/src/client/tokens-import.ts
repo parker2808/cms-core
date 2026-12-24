@@ -34,9 +34,21 @@ const TEXTAREA_STYLE = {
 } as const;
 const LIST_STYLE = { margin: '0 0 8px', paddingLeft: '1.25rem', overflowWrap: 'anywhere' } as const;
 
-/** A button that is aria-disabled still looks disabled (visible dimming); the disabled state is also in the text where needed. */
+/**
+ * Every button on this screen: 44 px target, at most the container width, and text that wraps. A button does not wrap an
+ * unbroken word by itself, and the project name (up to 80 characters, no spaces) sits inside the trigger label, so it
+ * needs overflow-wrap. An aria-disabled button is dimmed so it looks disabled.
+ */
 export function buttonStyle(enabled: boolean): Record<string, string> {
-  return { ...TARGET_STYLE, padding: '0 16px', opacity: enabled ? '1' : '0.6' };
+  return {
+    ...TARGET_STYLE,
+    padding: '0 16px',
+    maxWidth: '100%',
+    boxSizing: 'border-box',
+    overflowWrap: 'anywhere',
+    whiteSpace: 'normal',
+    opacity: enabled ? '1' : '0.6',
+  };
 }
 
 export const IMPORT_COPY = {

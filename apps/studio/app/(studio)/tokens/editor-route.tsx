@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { createElement, type ReactNode, useEffect, useState } from 'react';
 
 import { type TokenEditorProps, TokensEditor } from '../../../src/client/tokens-editor.ts';
-import { importEditorState, TokensImportDialog } from '../../../src/client/tokens-import.ts';
+import { buttonStyle, importEditorState, TokensImportDialog } from '../../../src/client/tokens-import.ts';
 
 /**
  * Client wrapper for the tokens editor (S4 P16a) and its CSS import (S4 P18). It binds router.refresh after a save, so the
@@ -61,7 +61,7 @@ export function TokensEditorRoute(props: Omit<TokenEditorProps, 'onSaved' | 'onD
         createElement('p', null, `Imported r${pendingRevision}. The editor is hidden until the saved draft loads.`),
         createElement(
           'button',
-          { type: 'button', onClick: () => router.refresh(), style: { minHeight: '44px', minWidth: '44px', padding: '0 16px' } },
+          { type: 'button', onClick: () => router.refresh(), style: buttonStyle(true) },
           'Load the saved draft',
         ),
       ),
