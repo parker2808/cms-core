@@ -13,7 +13,10 @@ import { tokenImportBodySchema } from '../../../../../../src/server/tokens/token
 // is checked in the input schema (token-import-body.ts): a bad body, or css over 60000 characters, is 422 for
 // every signed-in actor before authorization. The server parses the CSS itself; the client's counts are never
 // trusted. A preview writes nothing. An apply that is stale is 409 and writes and audits nothing. The response
-// carries what the service returns (names and counts) and never the pasted CSS. The body never carries scope.
+// carries what the service returns: counts and name lists. Accepted names are token names from the schema.
+// Ignored entries are either such a name (a value the validator refused) or the first 80 characters of an
+// ignored selector, at-rule or unknown name, which can echo pasted text such as a url(). Pasted values and
+// the CSS as a whole are never returned. The body never carries scope.
 
 const emptySchema = z.object({}).strict();
 

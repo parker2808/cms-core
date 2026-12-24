@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
+import { hmacIpNormalized, loadAuditIpPepperConfig } from '../src/server/audit/audit-pepper.ts';
+import { normalizeIpForAudit } from '../src/server/audit/ip-normalize.ts';
 import { setSharedStudioDbForTests } from '../src/server/db/studio-db-singleton.ts';
 import type { StudioDb } from '../src/server/db/studio-db-types.ts';
+import { REVISION_MAX } from '../src/server/projects/project-validation.ts';
 import { createAuthTestDb } from './auth-fixtures.ts';
 import {
   actionHeaders,
@@ -119,7 +123,7 @@ async function withRoute(
   }
 }
 
-type PostOptions = { query?: string; omitCsrf?: boolean; origin?: string; rawBody?: string };
+type PostOptions = { query?: string; omitCsrf?: boolean; origin?: string; rawBody?: string; headers?: Record<string, string> };
 
 async function post(session: SeededSession | null, body: unknown, options: PostOptions = {}): Promise<Response> {
   let headers: Headers;
@@ -131,7 +135,7 @@ async function post(session: SeededSession | null, body: unknown, options: PostO
       'content-type': 'application/json',
     });
   } else {
-    headers = actionHeaders(session.plain, session.csrf);
+    headers = actionHeaders(session.plain, session.csrf, options.headers);
     if (options.omitCsrf) {
       for (const name of [...headers.keys()]) {
         if (name.includes('csrf')) headers.delete(name);
@@ -151,6 +155,31 @@ function storedShared(): Json {
 
 function importAudits(auth: ReturnType<typeof createAuthTestDb>): Json[] {
   return auth.__audits.filter((row) => row.action === 'draft.import');
+}
+
+/** Everything a write or an audit would change. Taken before a request, compared after it. */
+function snapshot(auth: ReturnType<typeof createAuthTestDb>): string {
+  return JSON.stringify({ drafts: world.drafts, audits: auth.__audits, ips: auth.__auditIpRows });
+}
+
+const CLIENT_IP = '203.0.113.5';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Sets the trusted Vercel IP header and a pepper for the call, then restores process.env. */
+async function withVercelClientIp<T>(fn: () => Promise<T>): Promise<T> {
+  const keys = ['VERCEL', 'AUDIT_IP_PEPPER_CURRENT', 'AUDIT_IP_PEPPER_1'] as const;
+  const saved = keys.map((key) => [key, process.env[key]] as const);
+  process.env.VERCEL = '1';
+  process.env.AUDIT_IP_PEPPER_CURRENT = '1';
+  process.env.AUDIT_IP_PEPPER_1 = randomBytes(32).toString('hex');
+  try {
+    return await fn();
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 }
 
 test('the owner previews a paste: 200, no-store, the server counts, and nothing is written or audited', async () => {
@@ -250,17 +279,54 @@ test('a paste with nothing accepted answers changed false and writes and audits 
 test('a stale revision is 409 stale and writes and audits nothing, including when the content is unchanged', async () => {
   await withRoute(async (session, auth) => {
     const owner = await session('owner');
+    const before = snapshot(auth);
     const changed = await post(owner, { css: PASTE, apply: { expectedRevision: 2 } });
     assert.equal(changed.status, 409);
     assert.deepEqual(await changed.json(), { error: { code: 'CONFLICT', reason: 'stale' } });
+    assert.equal(world.writes, 0);
+    assert.equal(snapshot(auth), before, 'nothing written after the changed request');
 
     const unchanged = await post(owner, { css: '.cms-core { --builder-text: #101010 }', apply: { expectedRevision: 2 } });
     assert.equal(unchanged.status, 409, 'the revision is checked before the no-change return');
     assert.deepEqual(await unchanged.json(), { error: { code: 'CONFLICT', reason: 'stale' } });
-
     assert.equal(world.writes, 0);
+    assert.equal(snapshot(auth), before, 'nothing written after the unchanged request');
+
     assert.equal(storedShared().revision, 3);
     assert.equal(importAudits(auth).length, 0, 'a stale apply audits nothing');
+  });
+});
+
+test('the apply audit row carries requestId and clientIp (the AuditIp row for the same audit id)', async () => {
+  await withRoute(async (session, auth) => {
+    await withVercelClientIp(async () => {
+      const response = await post(await session('owner'), APPLY_BODY, { headers: { 'x-vercel-forwarded-for': CLIENT_IP } });
+      assert.equal(response.status, 200);
+      assert.equal(world.writes, 1);
+
+      const audits = importAudits(auth);
+      assert.equal(audits.length, 1);
+      const audit = audits[0]!;
+      assert.match(String(audit.requestId), UUID_RE, 'the audit row carries the request id');
+      const expected = hmacIpNormalized(normalizeIpForAudit(CLIENT_IP)!, loadAuditIpPepperConfig(process.env)).ipHmac;
+      const ipRows = auth.__auditIpRows.filter((row) => row.auditId === audit.id);
+      assert.equal(ipRows.length, 1, 'the audit row has one client IP row');
+      assert.equal(ipRows[0]!.ipHmac, expected, 'the client IP is the trusted Vercel header, hashed');
+    });
+  });
+});
+
+test('an ignored entry is listed by at most 80 characters, so a long pasted name is cut, not echoed whole', async () => {
+  await withRoute(async (session, auth) => {
+    const longName = 'x'.repeat(100);
+    const before = snapshot(auth);
+    const response = await post(await session('owner'), { css: `.cms-core { --${longName}: #101010 }` });
+    const body = (await response.json()) as { ignored: string[]; ignoredCount: number };
+
+    assert.equal(response.status, 200);
+    assert.equal(body.ignoredCount, 1);
+    assert.deepEqual(body.ignored, ['x'.repeat(80)]);
+    assert.equal(snapshot(auth), before, 'nothing written after this request');
   });
 });
 
@@ -272,20 +338,27 @@ test('a body the schema refuses is 422 for every signed-in actor, before any tok
     { ...PREVIEW_BODY, apply: { expectedRevision: 3, extra: 1 } },
     { css: PASTE, apply: { expectedRevision: -1 } },
     { css: PASTE, apply: { expectedRevision: 1.5 } },
+    { css: PASTE, apply: { expectedRevision: '3' } },
+    { css: PASTE, apply: { expectedRevision: null } },
+    { css: PASTE, apply: { expectedRevision: REVISION_MAX + 1 } },
+    { css: PASTE, apply: true },
+    { css: PASTE, apply: null },
     { css: PASTE, apply: {} },
     { css: 'x'.repeat(60001) },
   ];
-  await withRoute(async (session) => {
+  await withRoute(async (session, auth) => {
     for (const body of refused) {
       const texts: string[] = [];
       for (const actor of ['unassigned', 'editor', 'owner'] as const) {
         world = freshWorld();
+        const before = snapshot(auth);
         const response = await post(await session(actor), body);
         assert.equal(response.status, 422, `${JSON.stringify(body).slice(0, 120)} as ${actor}`);
         assert.equal(response.headers.get('cache-control'), 'no-store');
         texts.push(await response.text());
         assert.equal(world.reads, 0, 'the body is refused before the service reads a token row');
         assert.equal(world.writes, 0);
+        assert.equal(snapshot(auth), before, 'nothing written after this request');
       }
       assert.equal(new Set(texts).size, 1, `one answer for every actor: ${JSON.stringify(body).slice(0, 120)}`);
     }
@@ -313,16 +386,18 @@ test('a css of exactly 60000 characters is accepted at the limit (60001 is 422, 
 
 test('an assigned editor and a member with no assignment both get 403 for a valid body, and neither reads or writes', async () => {
   // draft.edit.shared is 403 for any non-owner (the matrix pins it), so the route answers before the service runs.
-  await withRoute(async (session) => {
+  await withRoute(async (session, auth) => {
     for (const actor of ['editor', 'unassigned'] as const) {
       for (const body of [PREVIEW_BODY, APPLY_BODY]) {
+        const before = snapshot(auth);
         const response = await post(await session(actor), body);
         assert.equal(response.status, 403, actor);
         assert.deepEqual(await response.json(), { error: { code: 'FORBIDDEN' } });
+        assert.equal(world.writes, 0);
+        assert.equal(world.reads, 0);
+        assert.equal(snapshot(auth), before, 'nothing written after this request');
       }
     }
-    assert.equal(world.writes, 0);
-    assert.equal(world.reads, 0);
   });
 });
 

@@ -97,6 +97,12 @@ const ROWS: Row[] = [
   { dir: 'studio/drafts/tokens/[scope]/default', method: 'PUT', action: 'draft.edit', url: '/api/studio/drafts/tokens/ALPHA/default', params: { scope: 'ALPHA' }, body: { expectedRevision: 0, tokens: [{ name: 'builder-text', light: '#101010' }] }, status: [401, 422, 422, 422, 422, 422] },
   // S4 P12a shared token import. Preview and apply both need draft.edit.shared (owner only), so the answers match the shared save. The body is a valid preview in every cell.
   { dir: 'studio/tokens/shared/import', method: 'POST', action: 'draft.edit.shared', url: '/api/studio/tokens/shared/import', params: {}, body: { css: '.cms-core { --builder-text: #101010 }' }, status: [401, 403, 403, 403, 200, 403] },
+  // S4 P12b project token import. Preview and apply both need draft.edit on the path's project: an editor of it gets through, a viewer is 403, an unknown key and an unassigned key are both 404 (the matrix's `other` is assigned to p-beta only).
+  { dir: 'studio/tokens/[scope]/import', method: 'POST', action: 'draft.edit', url: '/api/studio/tokens/alpha/import', params: { scope: 'alpha' }, body: { css: '.cms-core { --builder-text: #101010 }' }, status: [401, 404, 403, 200, 200, 404] },
+  { dir: 'studio/tokens/[scope]/import', method: 'POST', action: 'draft.edit', url: '/api/studio/tokens/alpha/import', params: { scope: 'alpha' }, archived: true, body: { css: '.cms-core { --builder-text: #101010 }' }, status: [401, 404, 403, 409, 409, 404], ownerReason: 'project_archived' },
+  { dir: 'studio/tokens/[scope]/import', method: 'POST', action: 'draft.edit', url: '/api/studio/tokens/gamma/import', params: { scope: 'gamma' }, body: { css: '.cms-core { --builder-text: #101010 }' }, status: [401, 404, 404, 404, 404, 404] },
+  // A key that fails projectKeySchema is 422 for every signed-in actor (ALPHA is not a project key).
+  { dir: 'studio/tokens/[scope]/import', method: 'POST', action: 'draft.edit', url: '/api/studio/tokens/ALPHA/import', params: { scope: 'ALPHA' }, body: { css: '.cms-core { --builder-text: #101010 }' }, status: [401, 422, 422, 422, 422, 422] },
 ];
 
 const API_DIR = fileURLToPath(new URL('../app/api/', import.meta.url));
