@@ -2,8 +2,24 @@ import { z } from 'zod';
 
 import type { TokenSchema, TokenSchemaEntry } from './token-schema';
 
-const hexColor = z.string().regex(/^#[0-9a-f]{6}$/i);
-const oklchColor = z.string().regex(/^oklch\(\s*[0-9.]+%?\s+[0-9.]+\s+[0-9.]+\s*\)$/i);
+// S4 P2: colour strings are at most 64 characters and use spaces only. oklch(L C H): L is 0..1
+// (or 0..100%), C is 0..0.5, H is 0..360. Digits only, so `oklch(. . .)` is refused.
+const COLOR_MAX_LENGTH = 64;
+const OKLCH_NUMBER = String.raw`(?:\d+(?:\.\d+)?|\.\d+)`;
+const oklchPattern = new RegExp(
+  `^oklch\\( *(${OKLCH_NUMBER})(%?) +(${OKLCH_NUMBER}) +(${OKLCH_NUMBER}) *\\)$`,
+  'i',
+);
+const hexColor = z.string().max(COLOR_MAX_LENGTH).regex(/^#[0-9a-f]{6}$/i);
+const oklchColor = z
+  .string()
+  .max(COLOR_MAX_LENGTH)
+  .regex(oklchPattern)
+  .refine((text) => {
+    const [, lightness = '', percent, chroma = '', hue = ''] = oklchPattern.exec(text) ?? [];
+    const lightnessMax = percent ? 100 : 1;
+    return Number(lightness) <= lightnessMax && Number(chroma) <= 0.5 && Number(hue) <= 360;
+  });
 export const colorValueSchema = z.union([hexColor, oklchColor]);
 
 export const lengthValueSchema = z
@@ -17,12 +33,20 @@ export const fontStackValueSchema = z.enum(['system-sans', 'system-serif', 'syst
 
 export const durationValueSchema = z.number().int();
 
+// S4 P2: shadow bounds, inclusive, in px (rem counts as 16px). Offsets and spread -100..100,
+// blur 0..200.
+const shadowLength = (min: number, max: number) =>
+  lengthValueSchema.refine(({ value, unit }) => {
+    const px = unit === 'rem' ? value * 16 : value;
+    return px >= min && px <= max;
+  });
+
 export const shadowValueSchema = z
   .object({
-    offsetX: lengthValueSchema,
-    offsetY: lengthValueSchema,
-    blur: lengthValueSchema,
-    spread: lengthValueSchema,
+    offsetX: shadowLength(-100, 100),
+    offsetY: shadowLength(-100, 100),
+    blur: shadowLength(0, 200),
+    spread: shadowLength(-100, 100),
     color: colorValueSchema,
   })
   .strict();

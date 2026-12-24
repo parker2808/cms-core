@@ -88,6 +88,15 @@ test('P10: font stacks map to package enums after comma and whitespace normalisa
   assert.equal(tokenNamed(unknown, 'builder-font-body'), undefined);
 });
 
+test('S4 P2: oklch(. . .) is refused by the package validator, so the parser ignores it', () => {
+  const result = parseImportCss(
+    ':root{--builder-accent: oklch(. . .); --builder-text: oklch(0.2 0.02 260)}',
+  );
+  assert.equal(tokenNamed(result, 'builder-accent'), undefined);
+  assert.equal(tokenNamed(result, 'builder-text')?.light, 'oklch(0.2 0.02 260)');
+  assert.ok(result.ok && result.ignored.includes('builder-accent'));
+});
+
 test('P10: shadow tokens are ignored and listed; ordinary declarations are skipped silently', () => {
   const result = parseImportCss(THEME_CSS);
   assert.equal(tokenNamed(result, 'builder-shadow'), undefined);
