@@ -272,14 +272,20 @@ export function valueFromCell(
   return { ok: false, message: `${label} is not an editable type.` };
 }
 
-/** One cell that cannot be sent as a value: its token, its mode, and the fixed message (never the typed text). */
-export type CellProblem = { name: string; mode: EditorMode; message: string };
+/**
+ * One cell that cannot be sent as a value: its token, its mode, and the fixed message (never the typed text).
+ * `putRemoves` says what a PUT of the body would remove for the token: `token` (the whole token is left out of the
+ * layer) or `dark` (the light value is sent, so only the stored dark value goes).
+ */
+export type CellProblem = { name: string; mode: EditorMode; message: string; putRemoves: 'token' | 'dark' };
 
 const NEEDS_LIGHT = 'Set a light value first. A dark value needs a light one.';
+const NEEDS_VALID_LIGHT = 'Fix the light value first. Without a valid light value this dark value is not saved.';
 
 /**
  * The tokens a save sends, and the cells it cannot send. The save body and the export file both read the cells
- * here, so they agree. A dark value without a light value is a problem of its dark cell (even when it is valid).
+ * here, so they agree. A dark value without a usable light value is a problem of its dark cell, even when the dark
+ * value itself is valid: nothing is saved for it, so it is never dropped silently.
  */
 function entriesFrom(
   tokens: readonly EditorToken[],
@@ -292,13 +298,19 @@ function entriesFrom(
     const label = (mode: EditorMode) => `${token.name} ${mode}`;
     const light = valueFromCell(token.type, cells[cellKey(token.name, 'light')] ?? {}, token, fonts, label('light'));
     const dark = valueFromCell(token.type, cells[cellKey(token.name, 'dark')] ?? {}, token, fonts, label('dark'));
-    if (light === null && dark !== null) {
-      problems.push({ name: token.name, mode: 'dark', message: NEEDS_LIGHT });
+    if (light === null) {
+      if (dark !== null) problems.push({ name: token.name, mode: 'dark', message: NEEDS_LIGHT, putRemoves: 'token' });
       continue;
     }
-    if (light && !light.ok) problems.push({ name: token.name, mode: 'light', message: light.message });
-    if (dark && !dark.ok) problems.push({ name: token.name, mode: 'dark', message: dark.message });
-    if (light?.ok) out.push(dark?.ok ? { name: token.name, light: light.value, dark: dark.value } : { name: token.name, light: light.value });
+    if (!light.ok) {
+      problems.push({ name: token.name, mode: 'light', message: light.message, putRemoves: 'token' });
+      if (dark !== null) {
+        problems.push({ name: token.name, mode: 'dark', message: dark.ok ? NEEDS_VALID_LIGHT : dark.message, putRemoves: 'token' });
+      }
+      continue;
+    }
+    if (dark !== null && !dark.ok) problems.push({ name: token.name, mode: 'dark', message: dark.message, putRemoves: 'dark' });
+    out.push(dark?.ok ? { name: token.name, light: light.value, dark: dark.value } : { name: token.name, light: light.value });
   }
   return { tokens: out, problems };
 }
@@ -324,6 +336,9 @@ export function buildSaveBody(
 /** Export file format (P21). Bump formatVersion when the shape changes. */
 export const EXPORT_FORMAT = 'cms-core-token-draft';
 
+/** A stored entry the user has not dropped: a save removes the whole entry, or only its dark value (light survived). */
+export type StoredNotDropped = { name: string; removes: 'entry' | 'dark-value' };
+
 export type ExportDocument = {
   format: typeof EXPORT_FORMAT;
   formatVersion: 1;
@@ -331,12 +346,19 @@ export type ExportDocument = {
   scope: string;
   /** The revision the failed save was based on (the same value as body.expectedRevision). */
   revision: number;
-  /** Exactly the body the PUT would send for the tokens that have no field errors. */
+  /**
+   * Exactly the body the PUT would send for the tokens with no field error. A PUT of this body removes every token
+   * that is not in it, and, for a token listed in notExported with putRemoves 'dark', that token's stored dark value.
+   */
   body: SaveBody;
-  /** Cells left out of body because of field errors, with the fixed message and the raw fields the user typed. */
-  notExported: { name: string; mode: EditorMode; message: string; fields: Cell }[];
-  /** Stored entries (orphans, invalid values) the user has not dropped. They are not in body. */
-  storedNotDropped: string[];
+  /**
+   * Cells left out of body because of field errors, with the fixed message and the raw fields the user typed.
+   * putRemoves says what a PUT of body would remove for that token: 'token' (the whole token) or 'dark' (only its dark
+   * value, when the light value is in body).
+   */
+  notExported: { name: string; mode: EditorMode; message: string; fields: Cell; putRemoves: 'token' | 'dark' }[];
+  /** Stored entries the user has not dropped. They are not in body; `removes` says what a save would remove for each. */
+  storedNotDropped: StoredNotDropped[];
 };
 
 export type DraftExport = { filename: string; json: string; document: ExportDocument; complete: boolean };
@@ -360,7 +382,7 @@ export function draftExport(input: {
   tokens: readonly EditorToken[];
   cells: Cells;
   fonts: readonly string[];
-  storedNotDropped: readonly string[];
+  storedNotDropped: readonly StoredNotDropped[];
 }): DraftExport | null {
   const part = exportScopePart(input.scope);
   if (part === null || !Number.isSafeInteger(input.revision) || input.revision < 0) return null;
@@ -376,8 +398,9 @@ export function draftExport(input: {
       mode: item.mode,
       message: item.message,
       fields: { ...(input.cells[cellKey(item.name, item.mode)] ?? {}) },
+      putRemoves: item.putRemoves,
     })),
-    storedNotDropped: [...input.storedNotDropped],
+    storedNotDropped: input.storedNotDropped.map((item) => ({ name: item.name, removes: item.removes })),
   };
   return {
     filename: `cms-core-tokens-${part}-r${input.revision}.json`,
@@ -401,8 +424,19 @@ export function exportNote(exported: DraftExport): string {
       `${left.length} ${left.length === 1 ? 'value is' : 'values are'} not in the file because of field errors, and the file lists ${left.length === 1 ? 'it' : 'them'} with what you typed: ${shown}${more}.`,
     );
   }
-  if (document.storedNotDropped.length > 0) {
-    sentences.push(`${document.storedNotDropped.length} stored ${document.storedNotDropped.length === 1 ? 'entry is' : 'entries are'} not in the file because not dropped yet.`);
+  const darkOnly = document.notExported.filter((item) => item.putRemoves === 'dark').length;
+  if (darkOnly > 0) {
+    sentences.push(
+      `For ${darkOnly} of them the light value is in the file, so a save would remove only the stored dark value.`,
+    );
+  }
+  const stored = document.storedNotDropped.length;
+  if (stored > 0) {
+    sentences.push(`${stored} stored ${stored === 1 ? 'entry is' : 'entries are'} not dropped yet, so ${stored === 1 ? 'it is' : 'they are'} not in the file.`);
+    const darkValueOnly = document.storedNotDropped.filter((item) => item.removes === 'dark-value').length;
+    if (darkValueOnly > 0) {
+      sentences.push(`For ${darkValueOnly} of them the light value survived, so a save would remove only the stored dark value.`);
+    }
   }
   sentences.push('Nothing was sent to the server.');
   return sentences.join(' ');
@@ -681,7 +715,20 @@ export type LinkClick = {
   target: string;
   /** The anchor's resolved href. */
   href: string;
+  /**
+   * Whether the anchor has a download attribute: the click saves a file and leaves the page as it is. Absent means no
+   * download attribute (the component always sets it).
+   */
+  download?: boolean;
 };
+
+/**
+ * The click fields of the temporary download link downloadJson creates (P21): a blob href, a download attribute, no
+ * target, a primary button and no modifier. The component reads its real anchor the same way (hasAttribute).
+ */
+export function downloadClick(href: string): LinkClick {
+  return { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false, target: '', href, download: true };
+}
 
 export type LeaveState = { dirty: boolean; leaving: boolean; pageHref: string };
 
@@ -692,6 +739,8 @@ export type LeaveState = { dirty: boolean; leaving: boolean; pageHref: string };
  */
 export function linkClickDecision(click: LinkClick, state: LeaveState): 'ignore' | 'prompt' {
   if (!state.dirty || state.leaving || click.defaultPrevented) return 'ignore';
+  // A download link saves a file and keeps the page: nothing is left, so there is nothing to confirm.
+  if (click.download === true) return 'ignore';
   if (click.button !== 0 || click.metaKey || click.ctrlKey || click.shiftKey || click.altKey) return 'ignore';
   if (click.target !== '' && click.target !== '_self') return 'ignore';
   const to = new URL(click.href, state.pageHref);
