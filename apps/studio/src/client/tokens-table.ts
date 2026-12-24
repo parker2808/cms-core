@@ -37,8 +37,10 @@ export type TokenRowView = {
   contrast: readonly string[];
   /** Project view: the override layer sets this token. Shown bold. */
   overridden: boolean;
-  /** Project view: the shared layer's light and dark values for comparison, as text. */
-  shared: string;
+  /** Project view: the shared layer's light value, as text, or "" when there is none. */
+  sharedLight: string;
+  /** Project view: the shared layer's dark value, as text, or "" when there is none. */
+  sharedDark: string;
   /** Project view: "Same as shared" when the override changes nothing, else null. */
   sameAsShared: string | null;
 };
@@ -162,7 +164,9 @@ function tokenRow(row: TokenRowView, showShared: boolean): ReactNode {
           createElement(
             'td',
             { key: 'shared', style: CELL_STYLE },
-            row.shared,
+            // Each value names its mode, so a screen reader and a sighted reader can tell light from dark.
+            row.sharedLight === '' ? null : createElement('div', null, `Light: ${row.sharedLight}`),
+            row.sharedDark === '' ? null : createElement('div', null, `Dark: ${row.sharedDark}`),
             row.sameAsShared === null ? null : createElement('div', null, row.sameAsShared),
           ),
         ]

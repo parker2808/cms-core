@@ -124,6 +124,8 @@ export function contrastReport(t: ResolvedTokens): ContrastIssue[];
 
 No new actions. Routes sit behind Part 2 `defineRoute` (session, per-session CSRF token P2.6, strict zod, then `can()`). Scope in the path or in `?scope=` is resolved to a project id, then `can()`, then 404 if not visible (P2-R63). Scope is never taken from the body.
 
+**Page status (S4 P14, implementation note).** The API routes above return a real 404. The `/tokens` page does not: `tokens/loading.tsx` makes Next stream the page, so a scope the actor may not see, an unknown key, or a malformed or repeated `?scope=` shows the not-found UI with HTTP 200 and noindex. The loading state is kept on purpose (the design requires it). Accepted by the lead on 24 Dec 2026.
+
 ## 7. Edge cases
 
 | ID | Situation | Proposed handling |
