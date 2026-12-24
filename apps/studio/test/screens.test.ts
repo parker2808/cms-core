@@ -1196,6 +1196,69 @@ test('my-sessions loading.tsx and error.tsx use the sessions heading and wire Ne
   assert.doesNotMatch(code, /\berror\.(message|digest|stack)\b/);
 });
 
+test('MembersLoadingPanel takes the theme tokens heading and status copy, and never shows the members copy there', () => {
+  const html = renderToStaticMarkup(
+    createElement('div', null, MembersLoadingPanel({ heading: 'Theme tokens', loadingText: 'Loading tokens…' })),
+  );
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.ok(html.includes('>Theme tokens</h1>'));
+  assert.ok(html.includes('role="status"'));
+  assert.ok(html.includes('Loading tokens…'));
+  assert.ok(html.includes('aria-busy="true"'));
+  assert.ok(!html.includes('Members and permissions'));
+  assert.ok(!html.includes('Loading members'));
+});
+
+test('MembersErrorPanel takes the theme tokens heading and fixed copy, with one native Retry button and no error detail', () => {
+  const html = renderToStaticMarkup(
+    createElement(MembersErrorPanel, {
+      onRetry: () => {},
+      heading: 'Theme tokens',
+      message: 'Tokens could not load right now.',
+    }),
+  );
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.ok(html.includes('>Theme tokens</h1>'));
+  assert.ok(html.includes('role="alert"'));
+  assert.ok(html.includes('Tokens could not load right now.'));
+  assert.ok(!html.includes('Members could not load'));
+  assert.ok(!html.includes('<main'));
+  assert.equal(html.match(/<button/g)?.length, 1);
+  assert.ok(html.includes('>Retry</button>'));
+  for (const leak of ['digest', 'stack', 'Error', 'message']) {
+    assert.ok(!html.includes(leak), `markup must not contain "${leak}"`);
+  }
+});
+
+test('tokens Retry calls the boundary retry callback exactly once and nothing else', () => {
+  let retries = 0;
+  const onClick = findButtonOnClick(
+    MembersErrorPanel({ onRetry: () => { retries += 1; }, heading: 'Theme tokens', message: 'Tokens could not load right now.' }),
+  );
+  assert.equal(typeof onClick, 'function');
+  (onClick as () => void)();
+  assert.equal(retries, 1);
+});
+
+test('tokens loading.tsx and error.tsx use the theme tokens copy and wire Next retry, never reset or an error value', () => {
+  const loading = readFileSync(new URL('../app/(studio)/tokens/loading.tsx', import.meta.url), 'utf8');
+  const loadingCode = loading.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(loadingCode, /export default function TokensLoading\(\)/);
+  assert.match(loadingCode, /<MembersLoadingPanel heading="Theme tokens" loadingText="Loading tokens…" \/>/);
+  assert.doesNotMatch(loadingCode, /Loading members|Members and permissions/, 'the members copy is not on this route');
+
+  const error = readFileSync(new URL('../app/(studio)/tokens/error.tsx', import.meta.url), 'utf8');
+  const code = error.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(code, /^'use client';/, 'error boundaries are client components');
+  assert.match(code, /export default function TokensError\(\{ retry \}/, 'boundary destructures retry');
+  assert.match(code, /onRetry=\{retry\}/, 'Retry is wired to retry');
+  assert.match(code, /heading="Theme tokens"/);
+  assert.match(code, /message="Tokens could not load right now\."/);
+  assert.doesNotMatch(code, /\breset\b/, 'reset is not used in code');
+  assert.doesNotMatch(code, /\berror\.(message|digest|stack)\b/, 'the error value is never read');
+  assert.doesNotMatch(code, /console\./, 'nothing is logged');
+});
+
 test('StudioShell nav links to My sessions with a 44 px target', () => {
   const html = renderToStaticMarkup(createElement(StudioShell, { login: 'octo-login' }));
   assert.match(html, /<a href="\/settings\/members\/sessions"[^>]*min-height:44px[^>]*>My sessions<\/a>/);
@@ -1622,7 +1685,8 @@ test('tokens: the project view adds a Shared column with the shared values, and 
   assert.equal(model.showShared, true);
   const text = model.rows.find((row) => row.name === 'builder-text');
   assert.equal(text?.overridden, true);
-  assert.equal(text?.shared, '#111111 / #111111');
+  assert.equal(text?.sharedLight, '#111111');
+  assert.equal(text?.sharedDark, '(uses light)', 'shared has only a light value, so dark uses light');
   assert.equal(text?.sameAsShared, null);
   const accent = model.rows.find((row) => row.name === 'builder-accent');
   assert.equal(accent?.overridden, false);
@@ -1631,6 +1695,54 @@ test('tokens: the project view adds a Shared column with the shared values, and 
   assert.match(html, /<th scope="col" style="[^"]*">Shared<\/th>/);
   assert.match(html, /<th scope="row" style="[^"]*font-weight:700[^"]*">builder-text<\/th>/, 'overridden name is bold');
   assert.match(html, /<th scope="row" style="[^"]*font-weight:400[^"]*">builder-accent<\/th>/);
+});
+
+test('tokens: each Shared value names its mode (Light: and Dark:), and the shared view shows no such labels', async () => {
+  const drafts: StubDraft[] = [
+    { scope: 'shared', revision: 2, doc: { schemaVersion: 1, values: { 'builder-text': { light: '#111111', dark: '#222222' } } } },
+    { scope: 'lil-p', revision: 3, doc: { schemaVersion: 1, values: { 'builder-text': { light: '#333333' } } } },
+  ];
+  const project = await tokenScreen(TOKEN_OWNER, drafts, { scope: 'project', key: 'lil-p' });
+  const text = project.rows.find((row) => row.name === 'builder-text');
+  assert.equal(text?.sharedLight, '#111111');
+  assert.equal(text?.sharedDark, '#222222');
+  const projectHtml = renderToStaticMarkup(createElement(TokensScreen, { view: project }));
+  assert.ok(projectHtml.includes('<div>Light: #111111</div>'), 'shared light is labelled');
+  assert.ok(projectHtml.includes('<div>Dark: #222222</div>'), 'shared dark is labelled');
+  assert.ok(!projectHtml.includes('#111111 / #222222'), 'no unlabelled slash pair');
+
+  const shared = await tokenScreen(TOKEN_OWNER, drafts, { scope: 'shared' });
+  assert.equal(shared.rows.find((row) => row.name === 'builder-text')?.sharedLight, '');
+  const sharedHtml = renderToStaticMarkup(createElement(TokensScreen, { view: shared }));
+  assert.ok(!sharedHtml.includes('Light: #111111'), 'shared view has no comparison column');
+});
+
+test('tokens: a shared layer with only a light value shows "(uses light)" in the Shared Dark label, as the Dark column does', async () => {
+  const drafts: StubDraft[] = [
+    { scope: 'shared', revision: 2, doc: { schemaVersion: 1, values: { 'builder-text': { light: '#111111' } } } },
+    { scope: 'lil-p', revision: 3, doc: { schemaVersion: 1, values: { 'builder-accent': { light: '#333333' } } } },
+  ];
+  const project = await tokenScreen(TOKEN_OWNER, drafts, { scope: 'project', key: 'lil-p' });
+  const text = project.rows.find((row) => row.name === 'builder-text');
+  assert.equal(text?.sharedLight, '#111111');
+  assert.equal(text?.sharedDark, '(uses light)');
+  assert.equal(text?.dark, '(uses light)', 'the main Dark column uses the same wording');
+  const html = renderToStaticMarkup(createElement(TokensScreen, { view: project }));
+  assert.ok(html.includes('<div>Light: #111111</div>'));
+  assert.ok(html.includes('<div>Dark: (uses light)</div>'));
+  assert.ok(!html.includes('Dark: #111111'), 'no shared dark value is invented from light');
+});
+
+test('tokens: a shared layer with a dark value shows that value, not "(uses light)"', async () => {
+  const drafts: StubDraft[] = [
+    { scope: 'shared', revision: 2, doc: { schemaVersion: 1, values: { 'builder-text': { light: '#111111', dark: '#222222' } } } },
+    { scope: 'lil-p', revision: 3, doc: { schemaVersion: 1, values: { 'builder-accent': { light: '#333333' } } } },
+  ];
+  const project = await tokenScreen(TOKEN_OWNER, drafts, { scope: 'project', key: 'lil-p' });
+  const text = project.rows.find((row) => row.name === 'builder-text');
+  assert.equal(text?.sharedDark, '#222222');
+  const html = renderToStaticMarkup(createElement(TokensScreen, { view: project }));
+  assert.ok(html.includes('<div>Dark: #222222</div>'), 'the shared dark value is shown as written');
 });
 
 test('tokens: an override that changes nothing is marked "Same as shared" (P4-E5 comparison; Drop is P16b)', async () => {

@@ -19,8 +19,10 @@ import { buildTokensScreenView, decideTokensRequest, parseTokenGroup } from '../
  * Theme tokens read page (S4 P13a; WF-4.1 and WF-4.2). Read only: it reads the scope and group from the
  * query string, and no other request input. decideTokensRequest settles the redirect, the no-assignment
  * panel and the 404s before any token row is read. readTokens checks visibility again (can() before any
- * token row). Any scope the actor may not see, and any malformed scope, is a 404 (notFound), the same as
- * an unknown key.
+ * token row). Any scope the actor may not see, an unknown key, and any malformed or repeated scope, calls
+ * notFound. Because tokens/loading.tsx streams this page, the response has already started with HTTP 200,
+ * so the not-found UI is sent with 200 and noindex, not a 404 status. The API routes still return 404.
+ * Documented in docs/plans/studio-v2/04-theme-tokens.md (S4 P14).
  */
 type TokensSearchParams = Record<string, string | string[] | undefined>;
 
