@@ -452,6 +452,11 @@ test('draft.updateMany runs only when where pins id and revision as scalars, and
       [{ where: { id: 'd1', revision: { gt: 0 } }, data: {} }, /must pin id and revision$/],
       [{ where: { id: 'd1', revision: 3.5 }, data: {} }, /must pin id and revision$/],
       [{ where: { id: 'd1', revision: 3 }, data: { rel: { set: 1 } } }, /nested write not allowed: rel$/],
+      // A toJSON hook must not survive into the where Prisma gets (S4 P4 review).
+      [{ where: { id: 'd1', revision: 3, toJSON: () => ({}) }, data: {} }, /where takes only id and revision: toJSON$/],
+      [{ where: { id: 'd1', revision: 3 }, data: {}, toJSON: () => ({ where: {} }) }, /only accepts where and data: toJSON$/],
+      [{ where: { id: 'd1', revision: 3 }, data: { toJSON: () => ({}) } }, /nested write not allowed: toJSON$/],
+      [{ where: { id: 'd1', revision: 3 }, data: { doc: { toJSON: () => ({}) } } }, /unsupported value: data\.doc\.toJSON$/],
     ];
     for (const [bad, pattern] of refused) {
       calls.length = 0;
@@ -476,5 +481,45 @@ test('draft.updateMany reads where once, so a getter cannot swap the pin after t
     const result: unknown = tx.draft.updateMany({ where, data: {} } as never);
     assert.equal(reads, 1, 'the guard must read where.id once');
     assert.deepStrictEqual(((result as Call).args as { where: unknown }).where, { id: 'd1', revision: 3 });
+  });
+});
+
+test('a toJSON hook on args, where, data or a Json doc is refused before the raw op, on every surface that takes one', async () => {
+  const hook = () => ({});
+  const hooked = <T extends object>(value: T): T => Object.assign(value, { toJSON: hook });
+  const dbCases: Array<[string, string, unknown]> = [
+    ['member', 'findUnique', { where: hooked({ id: 'm1' }) }],
+    ['member', 'updateMany', { where: hooked({ id: 'm1' }), data: {} }],
+    ['member', 'updateMany', hooked({ where: { id: 'm1' }, data: {} })],
+    ['member', 'updateMany', { where: { id: 'm1' }, data: hooked({ status: 'x' }) }],
+    ['user', 'update', { where: { id: 'u1' }, data: { name: 'x' }, toJSON: hook }],
+    ['session', 'deleteMany', { where: hooked({ userId: 'u1' }) }],
+    ['session', 'delete', hooked({ where: { id: 's1' } })],
+    ['session', 'update', { where: hooked({ id: 's1' }), data: {} }],
+    ['project', 'findMany', { where: hooked({ status: 'active' }) }],
+    ['rateLimitBucket', 'upsert', { where: hooked({ key: 'k' }), create: {}, update: {} }],
+    ['auditLog', 'create', { data: { action: 'x', meta: { toJSON: hook } } }],
+  ];
+  const txCases: Array<[string, string, unknown]> = [
+    ['channel', 'deleteMany', { where: hooked({ projectKey: 'alpha' }) }],
+    ['channel', 'updateMany', { where: { projectKey: 'alpha' }, data: hooked({ name: 'x' }) }],
+    ['project', 'update', { where: hooked({ id: 'p1' }), data: {} }],
+    ['draft', 'create', { data: { kind: 'tokens', doc: { toJSON: hook } } }],
+    ['draft', 'updateMany', { where: hooked({ id: 'd1', revision: 0 }), data: {} }],
+    ['draft', 'updateMany', { where: { id: 'd1', revision: 0 }, data: {}, toJSON: hook }],
+  ];
+  const { fakeClient } = makeFakeClient();
+  const db = wrapPrismaClientAsStudioDb(fakeClient as never);
+  for (const [model, op, args] of dbCases) {
+    calls.length = 0;
+    assert.throws(() => opOf(db, model, op)(args), /toJSON$/, `${model}.${op}`);
+    assert.equal(calls.length, 0, `${model}.${op} must not reach the raw op`);
+  }
+  await db.$transaction(async (tx) => {
+    for (const [model, op, args] of txCases) {
+      calls.length = 0;
+      assert.throws(() => opOf(tx, model, op)(args), /toJSON$/, `tx ${model}.${op}`);
+      assert.equal(calls.length, 0, `tx ${model}.${op} must not reach the raw op`);
+    }
   });
 });

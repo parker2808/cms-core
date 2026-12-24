@@ -48,19 +48,50 @@ function scalarOnlyCopy(value: unknown, exempt: readonly string[]): Record<strin
   return copy;
 }
 
-/** Checks each named field (default `data`) and passes the checked copy to the bound op. */
+/**
+ * Rebuilds a value as plain data before Prisma sees it: fresh objects and arrays, own keys read once,
+ * Date and scalars kept. A function, symbol, class instance or `toJSON` key is refused by path, never
+ * dropped: any of them could make Prisma serialise something other than what was checked (S4 P4 review).
+ */
+function plainCopy(value: unknown, path: string): unknown {
+  if (value === null || value === undefined) return value;
+  const kind = typeof value;
+  if (kind === 'string' || kind === 'number' || kind === 'boolean' || kind === 'bigint') return value;
+  if (value instanceof Date) return new Date(value.getTime());
+  if (Array.isArray(value)) return value.map((item, index) => plainCopy(item, `${path}[${index}]`));
+  if (kind !== 'object') throw new Error(`unsupported value: ${path}`);
+  const proto: unknown = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) throw new Error(`unsupported value: ${path}`);
+  const out: Record<string, unknown> = {};
+  for (const [key, field] of Object.entries(value)) {
+    const at = path === '' ? key : `${path}.${key}`;
+    if (key === 'toJSON') throw new Error(`unsupported value: ${at}`);
+    out[key] = plainCopy(field, at);
+  }
+  return out;
+}
+
+/** Read and other unguarded ops: plain args only, so a hook on args or where never reaches Prisma. */
+function plainArgs<F>(fn: F): F {
+  const raw = fn as (args: unknown) => unknown;
+  const wrapped = (args: unknown): unknown =>
+    typeof args === 'object' && args !== null ? raw(plainCopy(args, '')) : raw(args);
+  return wrapped as F;
+}
+
+/** Checks each named field (default `data`), then passes a plain rebuild of the whole args to the bound op. */
 function guard<F>(fn: F, fields: readonly string[] = ['data'], exempt: readonly string[] = []): F {
   const raw = fn as (args: unknown) => unknown;
   const guarded = (args: unknown): unknown => {
     if (args === undefined || args === null) return raw(args);
-    if (typeof args !== 'object') throw new Error('write data must be a plain object');
+    if (typeof args !== 'object' || Array.isArray(args)) throw new Error('write data must be a plain object');
     const next: Record<string, unknown> = { ...args };
     for (const field of fields) {
       if (next[field] !== undefined) {
         next[field] = scalarOnlyCopy(next[field], exempt);
       }
     }
-    return raw(next);
+    return raw(plainCopy(next, ''));
   };
   return guarded as F;
 }
@@ -76,16 +107,25 @@ function guardDraftUpdateMany<F>(fn: F): F {
     if (typeof args !== 'object' || args === null || Array.isArray(args)) {
       throw new Error('write data must be a plain object');
     }
-    const copy: Record<string, unknown> = { ...args };
-    const where = copy.where;
+    // Read each own key once; anything other than where and data (a toJSON hook included) is refused by name.
+    const { where, data, ...rest } = { ...args } as Record<string, unknown>;
+    const extraArg = Object.keys(rest)[0];
+    if (extraArg !== undefined) {
+      throw new Error(`draft updateMany only accepts where and data: ${extraArg}`);
+    }
     if (typeof where !== 'object' || where === null || Array.isArray(where)) {
       throw new Error('draft updateMany where must be a plain object');
     }
-    const pinned: Record<string, unknown> = { ...where };
-    if (typeof pinned.id !== 'string' || !Number.isInteger(pinned.revision)) {
+    const keys: Record<string, unknown> = { ...where };
+    const extraWhere = Object.keys(keys).find((key) => key !== 'id' && key !== 'revision');
+    if (extraWhere !== undefined) {
+      throw new Error(`draft updateMany where takes only id and revision: ${extraWhere}`);
+    }
+    if (typeof keys.id !== 'string' || !Number.isInteger(keys.revision)) {
       throw new Error('draft updateMany where must pin id and revision');
     }
-    return guarded({ ...copy, where: pinned });
+    // A new where from the two checked values: no caller object reaches Prisma.
+    return guarded({ where: { id: keys.id, revision: keys.revision }, data });
   };
   return scoped as F;
 }
@@ -98,52 +138,52 @@ function guardDraftUpdateMany<F>(fn: F): F {
 function narrowDelegates(c: PrismaTx) {
   return {
     member: {
-      findUnique: c.member.findUnique.bind(c.member),
+      findUnique: plainArgs(c.member.findUnique.bind(c.member)),
       create: guard(c.member.create.bind(c.member)),
       update: guard(c.member.update.bind(c.member)),
       updateMany: guard(c.member.updateMany.bind(c.member)),
     },
     user: {
       create: guard(c.user.create.bind(c.user)),
-      findUnique: c.user.findUnique.bind(c.user),
+      findUnique: plainArgs(c.user.findUnique.bind(c.user)),
       update: guard(c.user.update.bind(c.user)),
     },
     account: {
       create: guard(c.account.create.bind(c.account)),
-      findFirst: c.account.findFirst.bind(c.account),
+      findFirst: plainArgs(c.account.findFirst.bind(c.account)),
     },
     session: {
       create: guard(c.session.create.bind(c.session)),
-      findUnique: c.session.findUnique.bind(c.session),
-      findMany: c.session.findMany.bind(c.session),
+      findUnique: plainArgs(c.session.findUnique.bind(c.session)),
+      findMany: plainArgs(c.session.findMany.bind(c.session)),
       update: guard(c.session.update.bind(c.session)),
-      delete: c.session.delete.bind(c.session),
-      deleteMany: c.session.deleteMany.bind(c.session),
+      delete: plainArgs(c.session.delete.bind(c.session)),
+      deleteMany: plainArgs(c.session.deleteMany.bind(c.session)),
     },
     auditLog: {
       create: guard(c.auditLog.create.bind(c.auditLog), ['data'], ['meta']),
-      findMany: c.auditLog.findMany.bind(c.auditLog),
+      findMany: plainArgs(c.auditLog.findMany.bind(c.auditLog)),
     },
     auditIp: {
       create: guard(c.auditIp.create.bind(c.auditIp)),
     },
     rateLimitBucket: {
-      findUnique: c.rateLimitBucket.findUnique.bind(c.rateLimitBucket),
+      findUnique: plainArgs(c.rateLimitBucket.findUnique.bind(c.rateLimitBucket)),
       upsert: guard(c.rateLimitBucket.upsert.bind(c.rateLimitBucket), ['create', 'update']),
     },
     project: {
-      findUnique: c.project.findUnique.bind(c.project),
-      findMany: c.project.findMany.bind(c.project),
+      findUnique: plainArgs(c.project.findUnique.bind(c.project)),
+      findMany: plainArgs(c.project.findMany.bind(c.project)),
     },
     channel: {
-      findMany: c.channel.findMany.bind(c.channel),
+      findMany: plainArgs(c.channel.findMany.bind(c.channel)),
     },
     channelMove: {
-      findMany: c.channelMove.findMany.bind(c.channelMove),
+      findMany: plainArgs(c.channelMove.findMany.bind(c.channelMove)),
     },
     draft: {
-      findUnique: c.draft.findUnique.bind(c.draft),
-      findMany: c.draft.findMany.bind(c.draft),
+      findUnique: plainArgs(c.draft.findUnique.bind(c.draft)),
+      findMany: plainArgs(c.draft.findMany.bind(c.draft)),
     },
   } satisfies Omit<StudioDb, '$transaction' | '$disconnect'>;
 }
@@ -159,7 +199,7 @@ function asStudioTx(tx: PrismaTx): StudioTx {
   const d = narrowDelegates(tx);
   return {
     ...d,
-    member: { ...d.member, findMany: tx.member.findMany.bind(tx.member) },
+    member: { ...d.member, findMany: plainArgs(tx.member.findMany.bind(tx.member)) },
     project: {
       ...d.project,
       create: guard(tx.project.create.bind(tx.project), ['data'], PROJECT_JSON_EXEMPT),
