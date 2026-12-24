@@ -175,7 +175,7 @@ No new actions. Routes sit behind Part 2 `defineRoute` (session, per-session CSR
 | Layer merge: package, shared, override; missing dark falls back to light | table-driven package test |
 | Contrast: passing pair, blocking pair, an override that breaks it | package test and Studio service test |
 | Permissions: editor cannot edit shared, viewer cannot edit overrides | Studio route test by role table |
-| Tokens screen at 430 px, focus, screen reader | Playwright and axe on the build |
+| Tokens screen at 430 px, focus, screen reader | Axe at 430 px in the CI `e2e` job, shared and project views (initial render only). Focus and screen reader behaviour are not covered by CI |
 
 | Impact | Part |
 |---|---|

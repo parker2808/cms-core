@@ -66,13 +66,45 @@ Top of the file:
 - `concurrency` group `studio-gate-${{ github.ref }}` with `cancel-in-progress: true`, so a new push cancels the superseded run.
 - Triggers: `pull_request` and `push` to `main`. No workflow `paths` filter. A skipped required check never reports success, so path filters are not used to skip the required job.
 - Third-party actions are pinned by full commit SHA. `actionlint` and `zizmor` run when the diff touches `.github/workflows/**`.
-- Every job sets `timeout-minutes` (proposed 10 for the path job and the result job, 30 for migrate, build and Playwright). Measure and adjust in S2.
+- Every job sets `timeout-minutes` (proposed 10 for the path job and the result job, 30 for migrate and build, 20 for the Playwright `e2e` job). Measure and adjust in S2.
 
 Jobs and steps:
 
-1. `changes` (always runs). Checks out the repo. Computes changed paths inside the job against the PR base (`github.event.pull_request.base.sha`). On a push to `main`, compares with the parent commit. Sets output `studio=true` when any of these changed: `apps/studio/**`, `packages/builder/**`, `src/**`, `prisma/**`, `scripts/**`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.github/workflows/**`. Otherwise `studio=false`.
-2. `gate` runs only when `studio=true`. Steps, in order: frozen install (`pnpm install --frozen-lockfile`); typecheck; lint; extended `check:deps` (dependency direction over `src`, `packages/builder`, `apps/studio`); unit tests; `check-routes` (Part 2 P2-R35); route contract tests (P2-R36); `prisma validate`; migration classifier (`scripts/check-migrations.mjs`); apply migrations from empty on a TiDB container; apply migrations from the previous `main` schema on a TiDB container; integration tests on that TiDB container; Next production build; Playwright against that production build; gitleaks. `actionlint` and `zizmor` are extra steps when workflow files changed.
-3. `studio-gate-result` always runs (`if: always()`), `needs: [changes, gate]`, and is the single required Studio check. It passes when `changes` succeeded and `studio=false` (a skipped `gate` is success in that case). It passes when `studio=true` and `gate` succeeded. It fails when `studio=true` and `gate` failed, was cancelled, or was skipped. It fails closed if `changes` failed.
+1. `changes` (always runs). Checks out the repo. Computes changed paths inside the job against the PR base (`github.event.pull_request.base.sha`). For a push to `main`, compares against `github.event.before`, the branch tip before the push (not always the parent commit). A missing or all-zero base, or a base commit that is not in the clone, sets `studio=true`. Sets output `studio=true` when any of these changed: `apps/studio/**`, `packages/builder/**`, `src/**`, `prisma/**`, `scripts/**`, `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `prisma.config.ts`, `tsup.config.ts`, `tsconfig.json`, `.github/workflows/**`. Otherwise `studio=false`.
+2. `gate` runs only when `studio=true`. Steps, in workflow order: frozen install (`pnpm install --frozen-lockfile`); Typecheck (`pnpm typecheck`); Lint (`pnpm lint`); Dependency boundary (`pnpm check:deps`); Build and tests (`pnpm test`); Builder lint, typecheck, tests and build; Migration classifier script (`pnpm check:migrations`); Migration classifier tests (`node --test scripts/check-migrations.test.mjs`); Studio lint; Studio typecheck; Studio typecheck traps; Studio unit tests; Studio check-routes; Prisma validate; Prisma generate; Start TiDB container; Apply migrations from empty database; Apply migrations from previous main schema; Studio TiDB integration tests; Stop TiDB container; Studio production build (`pnpm studio:vercel-build`); Whitespace and conflict markers; Scan complete retained Git history (gitleaks, `git --log-opts=HEAD`); actionlint and zizmor, each only when `workflows=true`. `gate` does not run Playwright; the browser specs run in the separate `e2e` job (item 4).
+3. `studio-gate-result` always runs (`if: always()`), `needs: [changes, gate, e2e]`, and is the single required Studio check. It passes when `changes` succeeded and `studio=false` (`gate` and `e2e` are skipped in that case). It passes when `studio=true` and both `gate` and `e2e` succeeded. It fails when `studio=true` and either `gate` or `e2e` failed, was cancelled, or was skipped. It fails closed if `changes` failed.
+4. `e2e` runs the browser specs (`apps/studio/e2e/`). It is its own job, not a `gate` step, and runs in parallel with `gate`. It has `needs: changes`, the same `studio == 'true'` condition, `runs-on: ubuntu-latest` and `timeout-minutes: 20`. It reads no secrets, sets no job-level `permissions` (the workflow-level `contents: read` applies), uploads no artifact, and caches only the pnpm cache that `setup-node` adds. Steps, in order:
+   - Frozen install, then Chromium with `playwright install --with-deps --only-shell chromium` (5-minute limit). Chromium comes from Playwright's CDN and the workflow checks no checksum. `--with-deps` installs unpinned Ubuntu packages.
+   - Start a TiDB container from the same pinned image digest as `gate`, published on `127.0.0.1` only, and wait until it is healthy. Create database `studio_gate_e2e`, then run `prisma migrate deploy` against it.
+   - `VERCEL_ENV=preview pnpm studio:vercel-build`, with no `DATABASE_URL` in that step.
+   - Run `pnpm --filter @parker2808/cms-studio --fail-if-no-match test:e2e` (8-minute limit) with a random `AUTH_SECRET`, `ci-dummy` GitHub credentials, `STUDIO_ORIGIN=http://127.0.0.1:3000` and the loopback `DATABASE_URL`.
+   - Stop and remove the TiDB container (`if: always()`).
+
+   Playwright's global setup seeds `studio_gate_e2e` with throwaway rows. It refuses any other database name and any host that is not loopback, and it passes the raw session token to the specs in memory (`E2E_SESSION_TOKEN`). Nothing is written to disk. Playwright starts `next start` on `127.0.0.1:3000` itself. The config has one Chromium project at 430 x 932 px, one worker, zero retries, `forbidOnly`, no trace, video or screenshots, and `reuseExistingServer: false`.
+
+   `apps/studio/e2e/smoke.spec.ts` has five tests, and the workflow test pins their titles:
+   - `login page has no axe violations`: opens `/login` signed out and waits for the heading and the sign-in button. It runs without waiting for hydration and does not click the button, so no GitHub request is made.
+   - `members page has no axe violations`: opens `/settings/members` with the seeded session cookie. It asserts the URL, the heading, and that the "Workspace members" table lists the seeded owner and a disabled member with a 64-character login.
+   - `tokens screen has no axe violations in shared and project views`: opens `/tokens`, then `/tokens?scope=e2e-tokens`. It asserts that the scope navigation shows the seeded project name and that the project's colour table shows the seeded override `#1d4fb8`. The owner sees the editor's first render on both views (from code reading: `TokensEditorRoute` is always mounted and renders no control only when locked; no test asserts it).
+   - `wrong session token returns to login as expired`: a random cookie sends `/settings/members` to `/login?reason=expired`.
+   - `axe helper rejects an unlabeled control`: the only negative test. On the hydrated login page it adds an unlabeled text input and asserts that the scan reports exactly rule `label` and that the helper throws.
+
+   `expectAccessible` scans with axe using the WCAG 2.0, 2.1 and 2.2 A and AA tags. It fails on any violation (printing rule id and selector), requires at least one passing check, and fails if the page is wider than 430 px.
+
+   What `e2e` does not cover:
+   - Any width other than 430 px, and any browser other than Chromium.
+   - Token groups other than `color`. `/tokens` reads `?group` and defaults to `color` (`parseTokenGroup` in `tokens-screen.ts`), so the scan covers only that group's rows and editor inputs. Typography, spacing, radius, shadow and motion are not scanned.
+   - Studio routes other than sign-in, members and tokens.
+   - The sign-in and GitHub OAuth flow, the callback, and sign-out.
+   - Any action. No control is clicked, nothing is saved or imported, and no error, conflict or loading state is reached. axe runs once on each page as it loads.
+   - Roles other than the seeded owner. Viewer, editor and disabled-member access are not tested in a browser. The disabled member appears only in the list.
+   - Expired or revoked sessions. The only session test uses a random token that matches no row.
+   - Focus order, keyboard use and screen reader output. axe checks static rules only.
+   - Screenshots, visual diffs or any uploaded artifact. The job's log is its only output.
+   - The login scan runs without waiting for hydration. Only the negative test waits for it.
+   - Typecheck of `e2e/` runs in `gate`, not here: `gate` runs `pnpm studio:typecheck`, whose tsconfig includes `e2e/**/*.ts` and `playwright.config.ts`.
+
+   The root `pnpm test`, which `gate` runs, includes `test/studio-gate-workflow.test.mjs`. That test pins the job's structure, the exact test command, the five titles and the helper body, and it forbids `.skip`, `.only`, `.fixme`, `test.fail`, `disableRules` and `grep` in the specs and config. It does not run Playwright. Playwright runs only in CI: agents do not run it locally, and the `.claude` ask rules are best-effort for that.
 
 Required checks for `main`: `standalone` and `studio-gate-result`.
 
