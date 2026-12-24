@@ -41,6 +41,11 @@ export type StudioChannelMove = PickOps<'channelMove', 'findMany'>;
 
 export type StudioTxChannelMove = PickOps<'channelMove', 'findMany' | 'create'>;
 
+/** Part 8 section 5 Draft (S4 P4): reads on StudioDb; create and revision-pinned updateMany on StudioTx only. */
+export type StudioDraft = PickOps<'draft', 'findUnique' | 'findMany'>;
+
+export type StudioTxDraft = PickOps<'draft', 'findUnique' | 'findMany' | 'create' | 'updateMany'>;
+
 export type LockedOwnerRow = {
   id: string;
   role: string;
@@ -64,6 +69,7 @@ export type StudioTx = {
   project: StudioTxProject;
   channel: StudioTxChannel;
   channelMove: StudioTxChannelMove;
+  draft: StudioTxDraft;
   lockOwnerRows: (options?: OwnerLockReadOptions) => Promise<LockedOwnerRow[]>;
   /** Project row, then its channel rows, both FOR UPDATE (S3 P2b). Transaction-bound only: not on StudioDb. */
   lockProject: (key: string) => Promise<ProjectLock | null>;
@@ -84,6 +90,7 @@ export type StudioDb = {
   project: StudioProject;
   channel: StudioChannel;
   channelMove: StudioChannelMove;
+  draft: StudioDraft;
   $transaction: <R>(
     fn: (tx: StudioTx) => Promise<R>,
     options?: {
