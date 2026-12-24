@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
 import AxeBuilder from '@axe-core/playwright';
-import { type BrowserContext, expect, type Page, test } from '@playwright/test';
+import { type BrowserContext, expect, type Locator, type Page, test } from '@playwright/test';
 
 import {
   E2E_ACCENT_OVERRIDE,
@@ -62,6 +62,11 @@ async function useSessionCookie(context: BrowserContext): Promise<void> {
   await context.addCookies([{ name: SESSION_COOKIE, value: token, url: STUDIO_ORIGIN }]);
 }
 
+/** A CSS custom property as the element computes it (trimmed). Reads the same cascade a browser applies. */
+function customProperty(locator: Locator, name: string): Promise<string> {
+  return locator.evaluate((element, property) => getComputedStyle(element).getPropertyValue(property).trim(), name);
+}
+
 test('login page has no axe violations', async ({ page }) => {
   await openLogin(page);
   await expectAccessible(page);
@@ -90,6 +95,29 @@ test('tokens screen has no axe violations in shared and project views', async ({
   const table = page.getByRole('table', { name: `Color tokens, ${E2E_PROJECT_NAME}` });
   await expect(table).toContainText(E2E_ACCENT_OVERRIDE);
   await expectAccessible(page);
+  // S4 P17c: the preview sample, read after the last axe scan. The sample is inert, so axe does not check it.
+  const sample = page.getByRole('region', { name: 'Preview sample' }).locator('.cms-core.studio-token-preview');
+  const modeGroup = page.getByRole('group', { name: 'Preview mode' });
+  const widthGroup = page.getByRole('group', { name: 'Preview width' });
+  expect(await customProperty(sample, '--builder-accent')).toBe(E2E_ACCENT_OVERRIDE);
+  expect(await customProperty(page.locator('body'), '--builder-accent'), 'Studio keeps the package accent').toBe('#255cce');
+  // A click before React hydrates does nothing, so each click is retried until its aria-pressed shows it.
+  const darkToggle = modeGroup.getByRole('button', { name: 'Dark', exact: true });
+  await expect(async () => {
+    await darkToggle.click();
+    await expect(darkToggle).toHaveAttribute('aria-pressed', 'true');
+  }).toPass();
+  await expect(sample).toHaveAttribute('data-theme', 'dark');
+  expect(await customProperty(sample, '--builder-surface')).toBe('#202735');
+  expect(await customProperty(sample, '--builder-accent')).toBe(E2E_ACCENT_OVERRIDE);
+  const width1440 = widthGroup.getByRole('button', { name: '1440 px', exact: true });
+  await expect(async () => {
+    await width1440.click();
+    await expect(width1440).toHaveAttribute('aria-pressed', 'true');
+  }).toPass();
+  await expect(sample).toHaveCSS('width', '1440px');
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(overflow, 'horizontal overflow at 430 px with the 1440 sample').toBeLessThanOrEqual(0);
 });
 
 test('wrong session token returns to login as expired', async ({ context, page }) => {
