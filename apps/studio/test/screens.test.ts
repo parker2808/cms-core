@@ -2634,7 +2634,10 @@ test('P16b review P2-2: Override starts from the shared document and the package
 test('P16b review P3a: Keep merges per mode, so the other writer dark value survives when the user edited only light', () => {
   const base = cellsFromTokens(editorTokensFrom(TOKEN_SCHEMA, SAVED_VALUES));
   const local: Cells = { ...base, [cellKey('builder-accent', 'light')]: { v: '#111111' } };
-  const server = cellsFromValues(EDITOR_TOKENS, { 'builder-accent': { light: '#255cce', dark: '#001122' } });
+  const server = cellsFromValues(EDITOR_TOKENS, {
+    'builder-accent': { light: '#255cce', dark: '#001122' },
+    'builder-space-1': { light: { value: 4, unit: 'px' } },
+  });
   const merged = rebaseCells(EDITOR_TOKENS, local, base, server);
   assert.equal(merged.cells[cellKey('builder-accent', 'light')]?.v, '#111111', 'the user light value');
   assert.equal(merged.cells[cellKey('builder-accent', 'dark')]?.v, '#001122', 'the other writer dark value is kept');

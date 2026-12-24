@@ -509,7 +509,10 @@ export function inheritedFromShared(
 }
 
 /** The names of stored invalid entries whose light value survived the read (only the dark value is lost). */
-export function lightKeptNames(invalid: readonly string[], values: Readonly<Record<string, { light?: unknown } | undefined>>): string[] {
+export function lightKeptNames(
+  invalid: readonly string[],
+  values: Readonly<Record<string, { light?: unknown; dark?: unknown } | undefined>>,
+): string[] {
   return invalid.filter((name) => values[name]?.light !== undefined);
 }
 
