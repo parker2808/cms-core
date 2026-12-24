@@ -17,7 +17,7 @@ import { tokenImportBodySchema } from '../../../../../../src/server/tokens/token
 // Ignored entries are either such a name (a value the validator refused) or the first 80 characters of an
 // ignored selector, at-rule prelude or custom-property name: up to 80 characters of pasted text that was not
 // accepted. For malformed CSS it can include part of a value. It goes only to the caller and is not stored or
-// logged by the route; the UI renders it as text. The CSS as a whole is never returned. The body never carries scope.
+// logged by the route; any UI must render it as text. The response has no field holding the full paste. The body never carries scope.
 
 const emptySchema = z.object({}).strict();
 
