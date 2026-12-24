@@ -8,11 +8,17 @@ import { actorFromSessionUser } from '../../../src/client/members-table.ts';
 import { NoAssignmentPanel, TokensScreen } from '../../../src/client/tokens-table.ts';
 import { readStudioAuthEnv, sessionCookieName } from '../../../src/server/auth/auth-env.ts';
 import { getStudioSession } from '../../../src/server/auth/index.ts';
+import { isWorkspaceOwner } from '../../../src/server/auth/policy.ts';
 import { getSharedStudioDb } from '../../../src/server/db/studio-db-singleton.ts';
 import { noReleases } from '../../../src/server/projects/project-resource.ts';
 import { listProjects } from '../../../src/server/projects/read-projects.ts';
 import { StudioHandlerError } from '../../../src/server/projects/service-error.ts';
-import { readTokens, type TokenReadView } from '../../../src/server/tokens/read-tokens.ts';
+import {
+  readTokenProjectMeta,
+  readTokens,
+  type TokenProjectMeta,
+  type TokenReadView,
+} from '../../../src/server/tokens/read-tokens.ts';
 import { buildTokensScreenView, decideTokensRequest, parseTokenGroup } from '../../../src/server/tokens/tokens-screen.ts';
 
 /**
@@ -23,6 +29,8 @@ import { buildTokensScreenView, decideTokensRequest, parseTokenGroup } from '../
  * notFound. Because tokens/loading.tsx streams this page, the response has already started with HTTP 200,
  * so the not-found UI is sent with 200 and noindex, not a 404 status. The API routes return a real 404 for an
  * unknown or unseen scope, and 422 for a malformed one (refused before authorization).
+ * For a project, readTokenProjectMeta (P13b) reads the name, archived state and edit permission after
+ * readTokens has passed the same gate.
  * Documented in docs/plans/studio-v2/04-theme-tokens.md (S4 P14).
  */
 type TokensSearchParams = Record<string, string | string[] | undefined>;
@@ -45,8 +53,10 @@ export default async function TokensPage({ searchParams }: { searchParams: Promi
   const ctx = { db, actor: decision.actor, requestId: randomUUID(), clientIp: null, releases: noReleases };
 
   let view: TokenReadView;
+  let project: TokenProjectMeta | null = null;
   try {
     view = await readTokens(ctx, decision.target);
+    if (decision.target.scope === 'project') project = await readTokenProjectMeta(ctx, view.scope);
   } catch (error) {
     if (error instanceof StudioHandlerError && error.code === 'NOT_FOUND') notFound();
     throw error;
@@ -59,6 +69,8 @@ export default async function TokensPage({ searchParams }: { searchParams: Promi
     projects: projects.projects,
     projectsTruncated: projects.nextCursor !== null,
     pairs: CONTRAST_PAIRS,
+    isOwner: isWorkspaceOwner(decision.actor),
+    project,
   });
   return <TokensScreen view={model} />;
 }

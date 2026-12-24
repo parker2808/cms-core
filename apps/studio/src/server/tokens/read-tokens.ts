@@ -142,3 +142,23 @@ export async function readTokens(ctx: ServiceCtx, target: TokenReadTarget): Prom
   }
   return readProjectView(ctx, target.key);
 }
+
+/** What the project view needs beyond the token values (S4 P13b): name, archived state, and edit permission. */
+export type TokenProjectMeta = { name: string; archived: boolean; canEdit: boolean };
+
+/**
+ * Name, archived state and edit permission of one project, for the project view (S4 P13b). Call it after
+ * readTokens for the same key. It repeats the same gate (NOT_FOUND for an unknown or unassigned key) and
+ * reads one project row, never a token row. The route does not return it, so the API response is unchanged.
+ */
+export async function readTokenProjectMeta(ctx: ServiceCtx, key: string): Promise<TokenProjectMeta> {
+  const row = await ctx.db.project.findUnique({ where: { key }, select: { id: true, name: true, status: true } });
+  if (row === null || !can(ctx.actor, 'project.read', { projectId: row.id, scope: 'project' })) {
+    throw notFound();
+  }
+  return {
+    name: row.name,
+    archived: row.status === 'archived',
+    canEdit: can(ctx.actor, 'draft.edit', { projectId: row.id, scope: 'project' }),
+  };
+}
