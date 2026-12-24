@@ -532,11 +532,16 @@ test('plainCopy refuses array subclasses, prototype-less arrays, arrays with ext
   class NullSentinel {}
   const holed = ['a', 'b', 'c'];
   delete (holed as Partial<string[]>)[1];
+  const holedWithKey = ['x', 'y', 'z'];
+  delete (holedWithKey as Partial<string[]>)[1];
+  Object.assign(holedWithKey, { foo: 1 });
   const cases: Array<[unknown, RegExp]> = [
     [{ where: { tags: Object.setPrototypeOf(['a'], null) } }, /unsupported value: where\.tags$/],
     [{ where: { tags: Tagged.from(['a']) } }, /unsupported value: where\.tags$/],
     [{ where: { tags: Object.assign(['a'], { toJSON: () => ({}) }) } }, /unsupported value: where\.tags$/],
     [{ where: { tags: holed } }, /unsupported value: where\.tags$/],
+    // A hole plus an extra own key keeps Object.keys().length equal to length; only the key-order check catches it.
+    [{ where: { tags: holedWithKey } }, /unsupported value: where\.tags$/],
     [{ where: JSON.parse('{"__proto__": {"x": 1}}') }, /unsupported value: where\.__proto__$/],
     [{ where: { key: new NullSentinel() } }, /unsupported value: where\.key$/],
   ];

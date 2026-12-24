@@ -59,9 +59,13 @@ function plainCopy(value: unknown, path: string): unknown {
   if (kind === 'string' || kind === 'number' || kind === 'boolean' || kind === 'bigint') return value;
   if (value instanceof Date) return new Date(value.getTime());
   if (Array.isArray(value)) {
-    // Only a plain Array with index keys: no subclass, no extra own key such as toJSON, no holes.
+    // Only a plain Array whose own keys are exactly '0'..'length-1' in order: no subclass, no extra own
+    // key such as toJSON, no holes (a hole plus an extra key would still match a length-only check).
     if (Object.getPrototypeOf(value) !== Array.prototype) throw new Error(`unsupported value: ${path}`);
-    if (Object.keys(value).length !== value.length) throw new Error(`unsupported value: ${path}`);
+    const keys = Object.keys(value);
+    if (keys.length !== value.length || keys.some((key, index) => key !== String(index))) {
+      throw new Error(`unsupported value: ${path}`);
+    }
     const list: unknown[] = [];
     for (let index = 0; index < value.length; index += 1) {
       list.push(plainCopy(value[index], `${path}[${index}]`));
