@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { createMemberStatusActionConfig } from '../src/server/auth/member-action-config.ts';
 import {
   disableMember,
   MemberStatusError,
@@ -8,7 +9,9 @@ import {
 } from '../src/server/auth/member-status-service.ts';
 import { SESSION_SLIDING_MS } from '../src/server/auth/session-lifetime.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
+import { defineAction } from '../src/server/http/define-action.ts';
 import { createAuthTestDb } from './auth-fixtures.ts';
+import { actionHeaders, HTTP_TEST_ORIGIN, seedSession } from './http-test-helpers.ts';
 
 const BASE = new Date('2026-03-01T00:00:00.000Z');
 
@@ -218,4 +221,184 @@ test('setMemberStatus refuses to enable a member for a disabled or non-owner act
   const row = await db.member.findUnique({ where: { id: target.id } });
   assert.equal(row?.status, 'disabled');
   assert.equal(db.__audits.some((entry) => entry.action === 'member.enable'), false);
+});
+
+type OwnerSession = Awaited<ReturnType<typeof seedSession>>;
+
+function memberStatusAction(
+  db: ReturnType<typeof createAuthTestDb>,
+  session: OwnerSession,
+  status: 'disabled' | 'active',
+  setStatus?: typeof setMemberStatus,
+) {
+  return defineAction(createMemberStatusActionConfig(status, setStatus ? { setStatus } : {}), {
+    db,
+    studioOrigin: HTTP_TEST_ORIGIN,
+    now: () => BASE,
+    headersForTest: actionHeaders(session.plain, session.csrf),
+  });
+}
+
+test('members.manage status action: a non-owner gets FORBIDDEN and nothing changes (S2g PR10)', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const member = await seedSession(db, BASE, 'member');
+  const target = await db.member.create({
+    data: { githubId: '80', login: 'tgt', role: 'member', status: 'active' },
+  });
+  const action = memberStatusAction(db, member, 'disabled');
+  const result = (await action(member.csrf, { memberId: target.id })) as {
+    ok: boolean;
+    error?: { code: string };
+  };
+  assert.equal(result.ok, false);
+  assert.equal(result.error?.code, 'FORBIDDEN');
+  assert.equal((await db.member.findUnique({ where: { id: target.id } }))?.status, 'active');
+  assert.equal(db.__audits.some((entry) => entry.action === 'member.disable'), false);
+});
+
+test('members.manage status action: a missing or wrong CSRF token is refused before any write (S2g PR10)', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const owner = await seedSession(db, BASE, 'owner');
+  const target = await db.member.create({
+    data: { githubId: '81', login: 'tgt', role: 'member', status: 'active' },
+  });
+  const action = memberStatusAction(db, owner, 'disabled');
+  for (const token of ['', 'wrong-csrf-token']) {
+    const result = (await action(token, { memberId: target.id })) as {
+      ok: boolean;
+      error?: { code: string };
+    };
+    assert.equal(result.ok, false);
+    assert.equal(result.error?.code, 'CSRF_INVALID');
+  }
+  assert.equal((await db.member.findUnique({ where: { id: target.id } }))?.status, 'active');
+  assert.equal(db.__audits.some((entry) => entry.action === 'member.disable'), false);
+});
+
+test('members.manage status action: the last active owner is blocked, not thrown (S2g PR10)', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const owner = await seedSession(db, BASE, 'owner');
+  const action = memberStatusAction(db, owner, 'disabled');
+  const result = await action(owner.csrf, { memberId: owner.memberId });
+  assert.deepEqual(result, { ok: true, data: { blocked: 'last_owner' } });
+  assert.equal((await db.member.findUnique({ where: { id: owner.memberId } }))?.status, 'active');
+  assert.equal(db.__audits.some((entry) => entry.action === 'member.disable'), false);
+});
+
+test('members.manage status action: an unknown member id is blocked as not_found (S2g PR10)', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const owner = await seedSession(db, BASE, 'owner');
+  const action = memberStatusAction(db, owner, 'disabled');
+  const result = await action(owner.csrf, { memberId: 'no-such-member' });
+  assert.deepEqual(result, { ok: true, data: { blocked: 'not_found' } });
+});
+
+test('members.manage disable writes member.disable with the session actor (S2g PR10)', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const owner = await seedSession(db, BASE, 'owner');
+  const target = await db.member.create({
+    data: { githubId: '82', login: 'tgt', role: 'member', status: 'active' },
+  });
+  const action = memberStatusAction(db, owner, 'disabled');
+  const result = await action(owner.csrf, { memberId: target.id });
+  assert.deepEqual(result, { ok: true, data: { memberId: target.id, status: 'disabled' } });
+  assert.equal((await db.member.findUnique({ where: { id: target.id } }))?.status, 'disabled');
+  const row = db.__audits.find(
+    (entry) => entry.action === 'member.disable' && entry.targetId === target.id,
+  );
+  assert.ok(row);
+  assert.equal(row!.actorId, owner.memberId);
+  assert.equal(row!.outcome, 'ok');
+});
+
+test('members.manage enable re-activates a disabled member and writes member.enable (S2g PR10)', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const owner = await seedSession(db, BASE, 'owner');
+  const target = await db.member.create({
+    data: { githubId: '83', login: 'tgt', role: 'member', status: 'disabled' },
+  });
+  const action = memberStatusAction(db, owner, 'active');
+  const result = await action(owner.csrf, { memberId: target.id });
+  assert.deepEqual(result, { ok: true, data: { memberId: target.id, status: 'active' } });
+  assert.equal((await db.member.findUnique({ where: { id: target.id } }))?.status, 'active');
+  assert.ok(
+    db.__audits.some(
+      (entry) =>
+        entry.action === 'member.enable' &&
+        entry.targetId === target.id &&
+        entry.actorId === owner.memberId,
+    ),
+  );
+});
+
+test('members.manage status action takes the actor from the session, never from input (S2g PR10)', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const owner = await seedSession(db, BASE, 'owner');
+  const target = await db.member.create({
+    data: { githubId: '84', login: 'tgt', role: 'member', status: 'active' },
+  });
+  const action = memberStatusAction(db, owner, 'disabled');
+  const jsonResult = (await action(owner.csrf, {
+    memberId: target.id,
+    actorId: 'forged-actor',
+  } as { memberId: string })) as { ok: boolean; error?: { code: string } };
+  assert.equal(jsonResult.ok, false);
+  assert.equal(jsonResult.error?.code, 'VALIDATION_ERROR');
+
+  const form = new FormData();
+  form.set('_csrf', owner.csrf);
+  form.set('memberId', target.id);
+  form.set('actorMemberId', 'forged-actor');
+  const formResult = (await action(form)) as { ok: boolean; error?: { code: string } };
+  assert.equal(formResult.ok, false);
+  assert.equal(formResult.error?.code, 'VALIDATION_ERROR');
+
+  assert.equal((await db.member.findUnique({ where: { id: target.id } }))?.status, 'active');
+  assert.equal(db.__audits.some((entry) => entry.action === 'member.disable'), false);
+});
+
+test('members.manage status action always passes the session actor id, never null, to setMemberStatus (S2g PR10)', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const owner = await seedSession(db, BASE, 'owner');
+  const target = await db.member.create({
+    data: { githubId: '85', login: 'tgt', role: 'member', status: 'active' },
+  });
+  const calls: Array<Parameters<typeof setMemberStatus>> = [];
+  const spy = async (...args: Parameters<typeof setMemberStatus>) => {
+    calls.push(args);
+  };
+  const action = memberStatusAction(db, owner, 'disabled', spy);
+  const result = await action(owner.csrf, { memberId: target.id });
+  assert.deepEqual(result, { ok: true, data: { memberId: target.id, status: 'disabled' } });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]![1], target.id);
+  assert.equal(calls[0]![2], 'disabled');
+  assert.equal(typeof calls[0]![3], 'string');
+  assert.equal(calls[0]![3], owner.memberId);
+});
+
+test('members.manage status action maps a forbidden refusal and hides every other error (S2g PR10)', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const owner = await seedSession(db, BASE, 'owner');
+  const target = await db.member.create({
+    data: { githubId: '86', login: 'tgt', role: 'member', status: 'active' },
+  });
+  const forbidden = memberStatusAction(db, owner, 'disabled', async () => {
+    throw new MemberStatusError('forbidden', 'actor must be an active owner');
+  });
+  assert.deepEqual(await forbidden(owner.csrf, { memberId: target.id }), {
+    ok: true,
+    data: { blocked: 'forbidden' },
+  });
+
+  const broken = memberStatusAction(db, owner, 'disabled', async () => {
+    throw new Error('internal-detail-not-for-clients');
+  });
+  const result = (await broken(owner.csrf, { memberId: target.id })) as {
+    ok: boolean;
+    error?: { code: string };
+  };
+  assert.equal(result.ok, false);
+  assert.equal(result.error?.code, 'UNAVAILABLE');
+  assert.equal(JSON.stringify(result).includes('internal-detail-not-for-clients'), false);
 });
