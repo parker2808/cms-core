@@ -2,7 +2,7 @@
 
 Status: PROPOSAL, not approved. Part 4 of 10. Index: [00-tong-quan.md](00-tong-quan.md). Open questions: [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md).
 
-Revision notes. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14).
+Revision notes. 24 Dec 2026: S4 P2 strict colour and shadow bounds (section 5, P4-R4), owner-approved D2 on 24 Dec 2026 12:51 ICT. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14).
 
 ## 1. Summary and scope
 
@@ -33,7 +33,7 @@ Layers (top wins): Project override (scope = project key, sparse, editor edits) 
 | ID | Rule | Proposal | Reason |
 |---|---|---|---|
 | P4-R3 | Token names | Defined by the package in `TOKEN_SCHEMA` (subpath `./release`), generated from `theme.css`, with a test cross-checking both (P4.1) | Components and renderers use these names in code; unknown names are never read |
-| P4-R4 | Value types | color (6-digit hex or `oklch()`), length (`px`, `rem`, with min and max), fontStack (choice from system stacks), duration (ms), shadow (structured, no free string) | Strict types permit validation, comparison and safe CSS generation |
+| P4-R4 | Value types | color (6-digit hex or `oklch()`; at most 64 characters; `oklch(L C H)` with digits only, spaces only, L 0..1 or 0..100%, C 0..0.5, H 0..360), length (`px`, `rem`, with min and max), fontStack (choice from system stacks), duration (ms), shadow (structured, no free string; offsetX, offsetY and spread -100..100 px, blur 0..200 px, inclusive, with `rem` counted as 16 px) | Strict types permit validation, comparison and safe CSS generation |
 | P4-R5 | Modes | `light` required, `dark` optional; missing dark falls back to light (P4.3) | No double entry |
 | P4-R6 | Storage | Sparse: a doc contains only tokens changed against the layer below (ADR-21) | When the package upgrades a default, projects still inherit untouched values |
 | P4-R7 | Orphan token | A name no longer in the package schema: shown greyed, excluded from release, "Drop" button | Package may rename tokens between versions |
@@ -84,13 +84,14 @@ export const CONTRAST_PAIRS = [
   { fg: 'color.accent-text', bg: 'color.accent', kind: 'text' },
   { fg: 'color.accent', bg: 'color.surface', kind: 'ui' },
 ];
-const color = z.string().regex(/^#[0-9a-f]{6}$/i).or(z.string().regex(/^oklch\(\s*[0-9.]+%?\s+[0-9.]+\s+[0-9.]+\s*\)$/));
+// S4 P2 (owner-approved D2): colour strings at most 64 characters; oklch digits and spaces only, L 0..1 or 0..100%, C 0..0.5, H 0..360.
+const color = z.string().max(64).regex(/^#[0-9a-f]{6}$/i).or(z.string().max(64).regex(/^oklch\( *(\d+(\.\d+)?|\.\d+)(%)? +(\d+(\.\d+)?|\.\d+) +(\d+(\.\d+)?|\.\d+) *\)$/i).refine(inRanges));
 const length = z.object({ value: z.number(), unit: z.enum(['px', 'rem']) });   // min/max checked against TOKEN_SCHEMA
 const fontStack = z.enum(['system-sans', 'system-serif', 'system-mono']);      // no font URLs
 const duration = z.number().int();                                              // ms
 const shadow = z.object({
   offsetX: length, offsetY: length, blur: length, spread: length, color,
-}).strict();                                                                    // P4-R4, no free string
+}).strict();                                                                    // P4-R4, no free string; S4 P2: offsetX, offsetY, spread -100..100 px; blur 0..200 px (rem = 16 px, inclusive)
 const TokenValue = z.union([color, length, fontStack, duration, shadow]);
 
 // One token doc per scope: only tokens changed (sparse storage, ADR-21).
