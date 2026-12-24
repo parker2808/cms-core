@@ -40,18 +40,29 @@ authority. Shared rules, including merge and production gates, are in
     these locally and record them in the light-check log. For `prisma.config.ts`:
     `pnpm studio:prisma:validate`, `pnpm studio:typecheck` and
     `pnpm studio:gate:tidb-workflow` (needs Docker; disposable database only).
-    For `tsup.config.ts`: `pnpm builder:typecheck`, `pnpm builder:test`,
-    `pnpm builder:build`, `pnpm studio:typecheck`, `pnpm studio:test` and
-    `pnpm studio:build`. Run each heavy command as
+    For `tsup.config.ts`: `pnpm builder:typecheck`, `pnpm builder:build`,
+    `pnpm studio:typecheck` and `pnpm studio:build`, plus only the builder and
+    Studio test files that exercise the changed build output, selected by file
+    path. Never run the whole `pnpm builder:test` or `pnpm studio:test` suite
+    locally. Run each heavy command as
     `lockf -k -t 900 ~/ai-tools/state/heavy-gate.lock <command>`. If one cannot
-    run, do not merge.
-  - A pull request that changes anything under `.github/` also needs the full
-    local gate and its log.
-- Use Node.js 22 and pnpm 10.34.9. The full local gate mirrors the root CI
-  workflow: `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm lint`,
-  `pnpm check:deps`, `pnpm test` (which builds and checks the packed exports),
-  and `pnpm build` for an explicit build result, plus `git diff --check` and the
-  secrets/personal-information scan. Report each command's result.
+    run, do not merge. Coverage gap for the owner: `studio-gate.yml` skips its
+    `gate` job for this file, so these local checks are the only coverage it has.
+  - A pull request that changes anything under `.github/` runs the affected
+    checks only: the light pre-push check, `actionlint` when installed, and the
+    scoped commands for anything the changed workflow invokes. Its own CI runs on
+    the PR head are the evidence that the workflow runs. Coverage gap for the
+    owner: a local run cannot execute the workflow's jobs, so a broken step is
+    found by CI, not before push.
+- Use Node.js 22 and pnpm 10.34.9. Local tests cover only what the worktree
+  changed (Parker standing rule t1035u, 24 Dec 2026): run the changed-only or
+  related tests, and `pnpm --filter` on the touched packages only. Never run a
+  whole suite locally (`pnpm test`, `pnpm builder:test`, `pnpm studio:test`,
+  `pnpm studio:test:integration`); full suites are GitHub CI's job. Keep the
+  light pre-push check (gitleaks, the secrets and personal-information scan,
+  `git diff --check`) and the scoped typecheck and lint for what changed. Still
+  serialize heavy commands under `~/ai-tools/state/heavy-gate.lock`. Report each
+  command's result.
 - Pull requests and `main` run `.github/workflows/release-gate.yml` (`standalone`,
   root package) and `.github/workflows/studio-gate.yml` (`studio-gate-result`;
   its `gate` job runs only for Studio-related paths). Both scan the retained Git
@@ -74,7 +85,7 @@ authority. Shared rules, including merge and production gates, are in
 
 | Skill | When |
 | --- | --- |
-| `cms-local-gate` | Before push, PR or handoff: light pre-push check; full local gate when `.github/` changes |
+| `cms-local-gate` | Before push, PR or handoff: light pre-push check; affected-only checks when `.github/` changes (no full local suite) |
 | `cms-packed-exports` | Changing `package.json` exports, tsup config, or packed tarball assertions |
 | `cms-stack-conventions` | Work in `src/`; which shared core skill names to load for library APIs |
 

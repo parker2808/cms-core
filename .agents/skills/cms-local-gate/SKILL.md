@@ -2,8 +2,9 @@
 name: cms-local-gate
 description: >-
   Run the cms-core checks before push, PR or handoff: the light pre-push check,
-  plus the full local gate (frozen pnpm install, typecheck, lint, check:deps,
-  test, build) when .github/ changes. Report CI-only scans as NOT RUN.
+  plus affected-only checks (changed-only tests, scoped typecheck and lint) when
+  .github/ changes. Never a whole local suite; CI runs those. Report CI-only scans
+  as NOT RUN.
 ---
 
 # CMS local gate
@@ -34,22 +35,24 @@ Browser, e2e and anything else CI does not run stay local, and stay required whe
 the change needs them. A change to `prisma.config.ts` or `tsup.config.ts` needs
 the extra local commands in [AGENTS.md](../../../AGENTS.md) § Checks and handoff.
 
-## Full local gate (pull requests that change `.github/`)
+## Affected checks (pull requests that change `.github/`)
 
-Mirrors `.github/workflows/release-gate.yml`. Run from the repository root in a
-T3 worktree:
+Parker standing rule t1035u (24 Dec 2026): local tests run only what the worktree
+changed. Do not run the full local gate, `pnpm test`, `pnpm builder:test`,
+`pnpm studio:test` or `pnpm studio:test:integration`; those are GitHub CI's job
+(`release-gate.yml` runs `pnpm test` on every pull request). For a `.github/`
+change, run only:
 
-```sh
-pnpm install --frozen-lockfile
-pnpm typecheck
-pnpm lint
-pnpm check:deps
-pnpm test
-pnpm build
-```
+- the light pre-push check above;
+- `actionlint` (and `zizmor`) when installed;
+- the scoped command for anything the changed workflow invokes, such as
+  `pnpm --filter <package> <script>` or one changed-only test file.
 
-`pnpm test` runs `pnpm build` first, then `node --test` over `test/*.test.mjs` and
-`scripts/*.test.mjs` (including `scripts/packed-exports.test.mjs`).
+Coverage gap for the owner: a local run cannot execute the workflow's jobs. A
+broken step is found only when CI runs the workflow on the PR head.
+
+`pnpm test` and the other whole-suite scripts stay documented in the README and
+`package.json`; this skill does not run them locally.
 
 ## CI jobs often NOT RUN locally
 
@@ -60,7 +63,8 @@ Report each with the exact reason; never use a production or lil.p database.
 | `release-gate.yml` | Gitleaks retained-history scan | Needs Go + full `fetch-depth: 0` history (optional locally) |
 
 Tree/theme browser matrices (`CMS_TREE_BROWSER=1`, `CMS_THEME_BROWSER=1`) are
-separate locks; run only when the task changes renderer/theme behavior.
+separate locks; run only the single named test file, and only when the task
+changes renderer/theme behavior.
 
 ## Handoff hygiene
 
