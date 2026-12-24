@@ -1686,7 +1686,7 @@ test('tokens: the project view adds a Shared column with the shared values, and 
   const text = model.rows.find((row) => row.name === 'builder-text');
   assert.equal(text?.overridden, true);
   assert.equal(text?.sharedLight, '#111111');
-  assert.equal(text?.sharedDark, '#111111');
+  assert.equal(text?.sharedDark, '(uses light)', 'shared has only a light value, so dark uses light');
   assert.equal(text?.sameAsShared, null);
   const accent = model.rows.find((row) => row.name === 'builder-accent');
   assert.equal(accent?.overridden, false);
@@ -1715,6 +1715,34 @@ test('tokens: each Shared value names its mode (Light: and Dark:), and the share
   assert.equal(shared.rows.find((row) => row.name === 'builder-text')?.sharedLight, '');
   const sharedHtml = renderToStaticMarkup(createElement(TokensScreen, { view: shared }));
   assert.ok(!sharedHtml.includes('Light: #111111'), 'shared view has no comparison column');
+});
+
+test('tokens: a shared layer with only a light value shows "(uses light)" in the Shared Dark label, as the Dark column does', async () => {
+  const drafts: StubDraft[] = [
+    { scope: 'shared', revision: 2, doc: { schemaVersion: 1, values: { 'builder-text': { light: '#111111' } } } },
+    { scope: 'lil-p', revision: 3, doc: { schemaVersion: 1, values: { 'builder-accent': { light: '#333333' } } } },
+  ];
+  const project = await tokenScreen(TOKEN_OWNER, drafts, { scope: 'project', key: 'lil-p' });
+  const text = project.rows.find((row) => row.name === 'builder-text');
+  assert.equal(text?.sharedLight, '#111111');
+  assert.equal(text?.sharedDark, '(uses light)');
+  assert.equal(text?.dark, '(uses light)', 'the main Dark column uses the same wording');
+  const html = renderToStaticMarkup(createElement(TokensScreen, { view: project }));
+  assert.ok(html.includes('<div>Light: #111111</div>'));
+  assert.ok(html.includes('<div>Dark: (uses light)</div>'));
+  assert.ok(!html.includes('Dark: #111111'), 'no shared dark value is invented from light');
+});
+
+test('tokens: a shared layer with a dark value shows that value, not "(uses light)"', async () => {
+  const drafts: StubDraft[] = [
+    { scope: 'shared', revision: 2, doc: { schemaVersion: 1, values: { 'builder-text': { light: '#111111', dark: '#222222' } } } },
+    { scope: 'lil-p', revision: 3, doc: { schemaVersion: 1, values: { 'builder-accent': { light: '#333333' } } } },
+  ];
+  const project = await tokenScreen(TOKEN_OWNER, drafts, { scope: 'project', key: 'lil-p' });
+  const text = project.rows.find((row) => row.name === 'builder-text');
+  assert.equal(text?.sharedDark, '#222222');
+  const html = renderToStaticMarkup(createElement(TokensScreen, { view: project }));
+  assert.ok(html.includes('<div>Dark: #222222</div>'), 'the shared dark value is shown as written');
 });
 
 test('tokens: an override that changes nothing is marked "Same as shared" (P4-E5 comparison; Drop is P16b)', async () => {

@@ -187,10 +187,15 @@ export function buildTokensScreenView(input: TokensScreenInput): TokensScreenVie
     const sharedEntry = sharedValues[name];
     const sharedLight = sharedEntry?.light ?? packageValue?.light;
     const sharedDark = sharedEntry?.dark ?? sharedEntry?.light ?? packageValue?.dark;
+    // Same wording as the Dark column: a shared layer with only a light value takes its dark from light.
+    const sharedUsesLight = sharedEntry?.light !== undefined && sharedEntry.dark === undefined;
     const sharedPair =
       sharedLight === undefined || sharedDark === undefined || isShared
         ? null
-        : { light: formatTokenValue(sharedLight), dark: formatTokenValue(sharedDark) };
+        : {
+            light: formatTokenValue(sharedLight),
+            dark: sharedUsesLight ? '(uses light)' : formatTokenValue(sharedDark),
+          };
     const overridden = !isShared && overrideValues[name] !== undefined;
     const sameAsShared =
       overridden && sharedLight !== undefined && sharedDark !== undefined &&
