@@ -17,9 +17,9 @@ import { tokenImportBodySchema } from '../../../../../../src/server/tokens/token
 // with the same body and headers (design X4). draft.edit is for an editor of that project: a viewer gets 403.
 // A preview writes nothing. An apply that is stale is 409 and writes and audits nothing. The response carries
 // the counts and name lists the service returns, with the same limit as the shared route (P12a): an ignored
-// entry can echo the first 80 characters of a pasted selector, at-rule prelude or custom-property name. A prelude
-// can contain pasted text such as a url(), so an entry can echo part of a pasted value. Declaration values and
-// the CSS as a whole are never returned. The body never carries scope.
+// entry is up to 80 characters of pasted text that was not accepted. For malformed CSS it can include part of a
+// value. It goes only to the caller and is not stored or logged by the route; the UI renders it as text. The CSS
+// as a whole is never returned. The body never carries scope.
 
 const emptySchema = z.object({}).strict();
 const scopeParamsSchema = z.object({ scope: projectKeySchema }).strict();
