@@ -91,6 +91,10 @@ export function resolveTokens(
   return Object.freeze(out);
 }
 
+function renderLength(length: { value: number; unit: 'px' | 'rem' }): string {
+  return `${length.value}${length.unit}`;
+}
+
 function renderValidatedValue(entry: TokenSchemaEntry, value: TokenValue): string {
   if (typeof value === 'string') {
     assertSafeCssScalar(value);
@@ -108,9 +112,10 @@ function renderValidatedValue(entry: TokenSchemaEntry, value: TokenValue): strin
       return validated;
     }
     if (fontStackValueSchema.safeParse(validated).success) {
-      const css = FONT_STACK_CSS[validated] ?? FONT_STACK_CSS['system-sans'];
-      assertSafeCssScalar(css ?? '');
-      return css ?? '';
+      // `validated` is one of the three enum keys here, so the lookup always hits.
+      const css = FONT_STACK_CSS[validated] ?? '';
+      assertSafeCssScalar(css);
+      return css;
     }
     throw new TokenCssSafetyError('UNSUPPORTED_SCALAR', 'unsupported scalar');
   }
@@ -126,19 +131,32 @@ function renderValidatedValue(entry: TokenSchemaEntry, value: TokenValue): strin
     return rendered;
   }
   if (shadowValueSchema.safeParse(validated).success) {
+    // shadowValueSchema already validated `color` as a colour string, so no second parse.
     const shadow = shadowValueSchema.parse(validated);
-    const color = colorValueSchema.parse(shadow.color);
+    const color = shadow.color;
     assertSafeCssScalar(color);
-    const rendered = `${shadow.offsetX.value}px ${shadow.offsetY.value}px ${shadow.blur.value}px ${shadow.spread.value}px ${color}`;
+    // Each length keeps its own unit (S4 P1: rem was printed as px).
+    const rendered = `${renderLength(shadow.offsetX)} ${renderLength(shadow.offsetY)} ${renderLength(shadow.blur)} ${renderLength(shadow.spread)} ${color}`;
     assertSafeCssScalar(rendered);
     return rendered;
   }
   throw new TokenCssSafetyError('UNSUPPORTED_SCALAR', 'unsupported scalar');
 }
 
+// S4 P1 (owner-approved D2). theme.css declares every token on `.cms-core` itself, so output
+// must target that element; `:root` lost to it. Each light selector doubles the class to beat
+// theme.css's `.cms-core` (0,1,0). The dark selectors are theme.css's three dark forms with the
+// class doubled, so they beat theme.css in any cascade order. Light is emitted before dark, and
+// the reduced-motion block comes last.
+const LIGHT_SELECTOR = '.cms-core.cms-core';
+const DARK_SELECTOR =
+  ':where([data-theme=dark]) .cms-core.cms-core,.dark .cms-core.cms-core:not([data-theme]),.cms-core.cms-core[data-theme=dark]';
+
 export function renderTokenCss(tokens: ResolvedTokens, schema: TokenSchema = TOKEN_SCHEMA): string {
-  const lightDecls: string[] = [];
-  const darkDecls: string[] = [];
+  const defaults = readPackageTokenDefaults(schema);
+  const light: string[] = [];
+  const dark: string[] = [];
+  const motion: string[] = [];
   for (const name of Object.keys(schema)) {
     const entry = tokens[name];
     const schemaEntry = schema[name];
@@ -146,10 +164,27 @@ export function renderTokenCss(tokens: ResolvedTokens, schema: TokenSchema = TOK
     assertSafeCssIdentifier(name);
     const lightCss = renderValidatedValue(schemaEntry, entry.light);
     const darkCss = renderValidatedValue(schemaEntry, entry.dark);
-    lightDecls.push(`--${name}:${lightCss}`);
-    darkDecls.push(`--${name}:${darkCss}`);
+    // A name with no package default counts as changed in both modes.
+    const base = defaults[name];
+    const lightChanged = lightCss !== (base && renderValidatedValue(schemaEntry, base.light));
+    const darkChanged = darkCss !== (base && renderValidatedValue(schemaEntry, base.dark));
+    if (lightChanged) light.push(`--${name}:${lightCss}`);
+    // Dark is also emitted whenever light is, so a light override cannot leak into dark mode.
+    if (lightChanged || darkChanged) {
+      dark.push(`--${name}:${darkCss}`);
+      if (schemaEntry.group === 'motion') motion.push(`--${name}:0ms`);
+    }
   }
-  return `:root{${lightDecls.join(';')}}[data-theme=dark]{${darkDecls.join(';')}}`;
+  // Dark and doubled light outrank theme.css's reduced-motion rule, so motion is zeroed again
+  // here for every selector this output uses. The block is last.
+  return [
+    light.length > 0 && `${LIGHT_SELECTOR}{${light.join(';')}}`,
+    dark.length > 0 && `${DARK_SELECTOR}{${dark.join(';')}}`,
+    motion.length > 0 &&
+      `@media (prefers-reduced-motion: reduce){${LIGHT_SELECTOR},${DARK_SELECTOR}{${motion.join(';')}}}`,
+  ]
+    .filter(Boolean)
+    .join('');
 }
 
 export type ContrastIssue = {
