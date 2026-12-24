@@ -91,7 +91,9 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
   return Object.assign(auth, {
     draft,
     $transaction: (fn: (tx: object) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) =>
-      authTransaction((tx) => fn(Object.assign(tx, { draft })), options),
+      authTransaction((tx) =>
+        fn(Object.assign(tx, { draft, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
+        options),
   }) as unknown as StudioDb;
 }
 

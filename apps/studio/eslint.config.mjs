@@ -528,6 +528,8 @@ const HEALTH_PROBE_GUARDS = [
 const PROJECT_LOCK_FILE = 'src/server/db/project-lock.ts';
 // S3 P16a: the move-latest helper uses the same narrow raw-SQL block (tagged $queryRaw on `tx` only).
 const MOVE_LATEST_ROWS_FILE = 'src/server/db/move-latest-rows.ts';
+// S4 P7 fix: the draft lock helper, the same narrow block (tagged $queryRaw on `tx` only; no other raw form).
+const DRAFT_LOCK_FILE = 'src/server/db/draft-lock.ts';
 const PROJECT_LOCK_VALUE_IMPORT_MESSAGE =
   'Project lock: only `import type` is allowed here; a value import could bring in Prisma.raw or other raw helpers.';
 const PROJECT_LOCK_INTERPOLATION_MESSAGE =
@@ -704,6 +706,7 @@ export default tseslint.config(
       HEALTH_PROBE_FILE,
       PROJECT_LOCK_FILE,
       MOVE_LATEST_ROWS_FILE,
+      DRAFT_LOCK_FILE,
     ],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
@@ -720,7 +723,7 @@ export default tseslint.config(
     },
   },
   {
-    files: [PROJECT_LOCK_FILE, MOVE_LATEST_ROWS_FILE],
+    files: [PROJECT_LOCK_FILE, MOVE_LATEST_ROWS_FILE, DRAFT_LOCK_FILE],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
