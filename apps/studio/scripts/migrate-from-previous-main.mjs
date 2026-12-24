@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 /**
  * Apply prisma/migrations from the PR base ref, then the PR head migrations on a fresh database.
- * Fail closed when the base ref is unusable. DATABASE_URL must point at a throwaway TiDB instance.
+ * Fail closed when the base ref is unusable. DATABASE_URL must point at a throwaway TiDB instance on loopback (localhost, 127.0.0.1 or [::1]).
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { loopbackHostOf, loopbackRefusalMessage, LoopbackUrlError } from './loopback-db-url.mjs';
 
 const defaultRepoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const repoRoot = process.env.STUDIO_MIGRATE_REPO_ROOT?.trim() || defaultRepoRoot;
@@ -17,6 +19,14 @@ const dryRun = process.env.STUDIO_MIGRATE_CHAIN_DRY_RUN === '1';
 
 if (!databaseUrl) {
   console.error('DATABASE_URL is required');
+  process.exit(1);
+}
+
+// Refuse before any git or Prisma call. The Prisma CLI gets no TLS option here, so loopback only.
+try {
+  loopbackHostOf(databaseUrl);
+} catch (err) {
+  console.error(loopbackRefusalMessage(err instanceof LoopbackUrlError ? err.code : 'DB_URL_INVALID'));
   process.exit(1);
 }
 
