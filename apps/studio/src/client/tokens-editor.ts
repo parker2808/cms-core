@@ -111,6 +111,8 @@ export type TokenEditorProps = {
   locked: string | null;
   /** Called after the server state this editor shows has changed (a save, or a loaded draft), so the read view refreshes. */
   onSaved: () => void;
+  /** P18: reports unsaved edits, so the import control is refused while they exist (an import remounts this editor). */
+  onDirtyChange?: (dirty: boolean) => void;
 };
 
 const ACTION_STYLE = { ...TARGET_STYLE, padding: '0 12px', marginTop: '4px' } as const;
@@ -271,6 +273,12 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
   useEffect(() => {
     dirtyRef.current = dirty;
   }, [dirty]);
+
+  // P18: the import control reads this, so it is refused while edits are unsaved.
+  const onDirtyChange = props.onDirtyChange;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
 
   // P20: an undo or redo can remove the focused control (a Drop or Reset button). Focus then goes to the heading, so
   // keyboard undo and redo still reach the editor's key handler.

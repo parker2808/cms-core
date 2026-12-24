@@ -106,6 +106,21 @@ import {
   undoNote,
 } from '../src/client/tokens-history.ts';
 import {
+  appliedNotice,
+  applyBlockedReason,
+  canApplyImport,
+  escapeDecision,
+  IMPORT_CSS_LIMIT,
+  importFailure,
+  importPath,
+  type ImportPreview,
+  readApplyReply,
+  readPreviewReply,
+  storedDropNotice,
+  TokensImportDialog,
+  tooLongCss,
+} from '../src/client/tokens-import.ts';
+import {
   ContrastCard,
   type ContrastCardView,
   PreviewFrame,
@@ -128,6 +143,7 @@ import {
 import type { ServiceCtx } from '../src/server/projects/create-project.ts';
 import { noReleases } from '../src/server/projects/project-resource.ts';
 import { listProjects } from '../src/server/projects/read-projects.ts';
+import { IMPORT_CSS_MAX_LENGTH } from '../src/server/tokens/import-css.ts';
 import { buildPreviewView, previewScopeKeys, scopeTokenCss } from '../src/server/tokens/preview-view.ts';
 import {
   readContrastScopeNames,
@@ -3305,4 +3321,137 @@ test('P20 wiring (round 2): blur ends a typing run, a save attempt ends it, and 
   assert.match(source, /historyAfterSave\(prev, reply\.ok,/);
   assert.match(source, /historyAfterLoad\(\{ cells: outcome\.cells, dropped: outcome\.dropped \}\)/);
   assert.match(source, /stepHistory\(history, direction, busy\)/);
+});
+
+// S4 P18: the CSS import dialog (src/client/tokens-import.ts). Pure helpers are called directly; the component is
+// rendered statically (its dialog is closed until a click) and its wiring is read from source.
+const IMPORT_PREVIEW: ImportPreview = {
+  scope: 'shared',
+  revision: 3,
+  acceptedCount: 2,
+  ignoredCount: 1,
+  accepted: ['builder-color-brand', 'builder-space-1'],
+  ignored: ['.x { color: red }'],
+  css: ':root { --builder-color-brand: #123456; }',
+};
+
+test('P18 paths: the shared route and a project route with the key encoded as one segment', () => {
+  assert.equal(importPath('shared'), '/api/studio/tokens/shared/import');
+  assert.equal(importPath('lil.p'), '/api/studio/tokens/lil.p/import');
+  assert.equal(importPath('a b/?'), '/api/studio/tokens/a%20b%2F%3F/import');
+});
+
+test('P18 limit: the client limit equals the server limit, and 60000 characters are allowed while 60001 are not', () => {
+  assert.equal(IMPORT_CSS_LIMIT, IMPORT_CSS_MAX_LENGTH);
+  assert.equal(IMPORT_CSS_LIMIT, 60000);
+  assert.equal(tooLongCss('x'.repeat(60000)), false);
+  assert.equal(tooLongCss('x'.repeat(60001)), true);
+});
+
+test('P18 apply: only the exact previewed text, with something accepted, no unsaved edits and nothing busy, can apply', () => {
+  const base = { preview: IMPORT_PREVIEW, css: IMPORT_PREVIEW.css, dirty: false, busy: false };
+  assert.equal(canApplyImport(base), true);
+  assert.equal(canApplyImport({ ...base, css: `${IMPORT_PREVIEW.css} ` }), false, 'one added space is a different paste');
+  assert.equal(canApplyImport({ ...base, dirty: true }), false, 'unsaved editor edits block an import');
+  assert.equal(canApplyImport({ ...base, busy: true }), false);
+  assert.equal(canApplyImport({ ...base, preview: null }), false);
+  assert.equal(canApplyImport({ ...base, preview: { ...IMPORT_PREVIEW, acceptedCount: 0 } }), false, 'nothing accepted, nothing to apply');
+  assert.equal(canApplyImport({ ...base, preview: { ...IMPORT_PREVIEW, css: 'x'.repeat(60001) }, css: 'x'.repeat(60001) }), false);
+});
+
+test('P18 apply reasons: unsaved edits, a changed paste and nothing accepted each say why, in text', () => {
+  assert.match(applyBlockedReason({ preview: IMPORT_PREVIEW, css: IMPORT_PREVIEW.css, dirty: true }) ?? '', /unsaved token edits/);
+  assert.match(applyBlockedReason({ preview: IMPORT_PREVIEW, css: 'changed', dirty: false }) ?? '', /Preview again/);
+  assert.match(applyBlockedReason({ preview: { ...IMPORT_PREVIEW, acceptedCount: 0 }, css: IMPORT_PREVIEW.css, dirty: false }) ?? '', /nothing to apply/);
+  assert.equal(applyBlockedReason({ preview: IMPORT_PREVIEW, css: IMPORT_PREVIEW.css, dirty: false }), null);
+  assert.equal(applyBlockedReason({ preview: null, css: 'x', dirty: false }), null);
+});
+
+test('P18 stored entries: apply drops orphans and invalid values, so the dialog says how many before apply; none means no note', () => {
+  assert.equal(storedDropNotice([], []), null);
+  assert.match(storedDropNotice(['builder-old'], []) ?? '', /drops 1 stored entry /);
+  assert.match(storedDropNotice(['builder-old'], ['builder-color-brand']) ?? '', /drops 2 stored entries /);
+  assert.match(storedDropNotice([], ['(document)']) ?? '', /drops 1 stored entry /);
+});
+
+test('P18 escape: Escape is refused while a request is pending and closes the dialog otherwise', () => {
+  assert.equal(escapeDecision(true), 'block');
+  assert.equal(escapeDecision(false), 'close');
+});
+
+test('P18 failures: 409 stale, busy, archived, 413 too large, 422 and sign-in each read differently, and none echoes the paste', () => {
+  const stale = importFailure({ ok: false, error: { code: 'CONFLICT', status: 409, reason: 'stale' } }, false);
+  const busy = importFailure({ ok: false, error: { code: 'CONFLICT', status: 409, reason: 'busy' } }, false);
+  const archived = importFailure({ ok: false, error: { code: 'CONFLICT', status: 409, reason: 'project_archived' } }, false);
+  const tooLarge = importFailure({ ok: false, error: { code: 'VALIDATION_ERROR', status: 413 } }, true);
+  const invalid = importFailure({ ok: false, error: { code: 'VALIDATION_ERROR', status: 422 } }, true);
+  const messages = [stale, busy, archived, tooLarge, invalid].map((reading) => reading.message);
+  assert.equal(new Set(messages).size, 5, 'each refusal has its own copy');
+  assert.equal(stale.stale, true, 'only a stale refusal makes the preview stale');
+  assert.equal(busy.stale, false);
+  assert.equal(archived.stale, false);
+  assert.match(tooLarge.message, /Too large/);
+  assert.match(tooLarge.message, /64 KiB/);
+  assert.match(invalid.message, /did not accept/);
+  assert.equal(importFailure({ ok: false, error: { code: 'UNAUTHORIZED' } }, false).signIn, true);
+  assert.match(importFailure({ ok: false, error: { code: 'UNAVAILABLE' } }, true).message, /Could not preview/);
+  assert.match(importFailure({ ok: false, error: { code: 'UNAVAILABLE' } }, false).message, /reach the server/);
+  assert.match(importFailure({ ok: false, error: { code: 'SOMETHING_ELSE', status: 500 } }, false).message, /Could not confirm/);
+  for (const message of messages) assert.doesNotMatch(message, /<|value|--builder/, 'copy is fixed and never echoes the paste');
+});
+
+test('P18 replies: a preview needs every field and string lists; an apply without changed is an unknown outcome, never a success', () => {
+  const preview = readPreviewReply({
+    ok: true,
+    data: { scope: 'shared', revision: 3, acceptedCount: 1, ignoredCount: 0, accepted: ['builder-space-1'], ignored: [] },
+  });
+  assert.equal(preview.ok, true);
+  assert.equal(readPreviewReply({ ok: true, data: { scope: 'shared', revision: 3, acceptedCount: 1, ignoredCount: 0, accepted: [1], ignored: [] } }).ok, false);
+  assert.equal(readPreviewReply({ ok: true, data: null }).ok, false);
+  const applied = readApplyReply({ ok: true, data: { scope: 'shared', revision: 4, changed: true, acceptedCount: 1, ignoredCount: 0 } });
+  assert.equal(applied.ok, true);
+  const unknown = readApplyReply({ ok: true, data: { scope: 'shared', revision: 4, acceptedCount: 1, ignoredCount: 0 } });
+  assert.equal(unknown.ok, false);
+  assert.match(unknown.ok ? '' : unknown.message, /Could not confirm/);
+});
+
+test('P18 notices: a changed apply names the new revision; an apply that changed nothing says so', () => {
+  assert.match(appliedNotice({ scope: 'shared', revision: 3, changed: true, acceptedCount: 2, ignoredCount: 0 }), /Saved as r3/);
+  assert.match(appliedNotice({ scope: 'shared', revision: 3, changed: false, acceptedCount: 1, ignoredCount: 0 }), /No changes/);
+});
+
+test('P18 render: the trigger is aria-disabled with the reason in text while edits are unsaved, and a labelled textarea sits in the closed dialog', () => {
+  const props = { scope: 'shared', scopeLabel: 'shared values', revision: 3, orphans: [], invalid: [] } as const;
+  const dirty = renderToStaticMarkup(createElement(CsrfProvider, { initialToken: 'tok' }, createElement(TokensImportDialog, { ...props, dirty: true, onApplied: () => {} })));
+  assert.match(dirty, /<button type="button" aria-disabled="true" aria-describedby="[^"]+" style="[^"]*">Import CSS into shared values<\/button>/);
+  assert.match(dirty, /Save or discard your unsaved token edits before importing/);
+  const clean = renderToStaticMarkup(createElement(CsrfProvider, { initialToken: 'tok' }, createElement(TokensImportDialog, { ...props, dirty: false, onApplied: () => {} })));
+  assert.match(clean, /<button type="button" style="[^"]*">Import CSS into shared values<\/button>/);
+  assert.doesNotMatch(clean, /Save or discard/);
+  assert.match(clean, /<label for="([^"]+)"[^>]*>Theme CSS to import<\/label>/);
+  const textareaId = /<label for="([^"]+)"/.exec(clean)?.[1] ?? '';
+  assert.ok(textareaId !== '' && clean.includes(`<textarea id="${textareaId}"`), 'the label names the textarea it belongs to');
+  assert.match(clean, /<dialog aria-labelledby="[^"]+"/);
+});
+
+test('P18 wiring: the dialog is a use-client module that imports no ./release entry and no next/* module, and renders pasted text only as text', () => {
+  const source = readFileSync(new URL('../src/client/tokens-import.ts', import.meta.url), 'utf8');
+  assert.match(source, /^'use client';/);
+  assert.doesNotMatch(source, /cms-core\/release/);
+  assert.doesNotMatch(source, /from 'next\//);
+  assert.doesNotMatch(source, /dangerouslySetInnerHTML|innerHTML/);
+  assert.match(source, /createElement\('li', \{ key: `i\|\$\{index\}`, style: TEXT_STYLE \}, entry\)/, 'ignored entries are text children');
+  assert.match(source, /onCancel: \(event: Event\) => \{\s*if \(escapeDecision\(pending\) === 'block'\) event\.preventDefault\(\);/);
+  assert.match(source, /json: \{ css: sent\.css, apply: \{ expectedRevision: sent\.revision \} \}/, 'apply sends the previewed text and its revision');
+  assert.match(source, /const TARGET_STYLE = \{ minHeight: '44px', minWidth: '44px' \}/);
+});
+
+test('P18 wiring: the editor reports dirty state, and the route shows the import control only when the layer is not locked, remounting the editor after an import', () => {
+  const editor = readFileSync(new URL('../src/client/tokens-editor.ts', import.meta.url), 'utf8');
+  assert.match(editor, /onDirtyChange\?\.\(dirty\);/);
+  const route = readFileSync(new URL('../app/(studio)/tokens/editor-route.tsx', import.meta.url), 'utf8');
+  assert.match(route, /const importable = props\.locked === null;/);
+  assert.match(route, /dirty,\s*onApplied: \(\) => \{\s*setGeneration\(\(value\) => value \+ 1\);\s*router\.refresh\(\);/);
+  assert.match(route, /key: generation,/);
+  assert.match(route, /onDirtyChange: setDirty,/);
 });
