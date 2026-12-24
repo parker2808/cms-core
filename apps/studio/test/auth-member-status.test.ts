@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { createHmac, randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { createMemberStatusActionConfig } from '../src/server/auth/member-action-config.ts';
@@ -230,13 +232,37 @@ function memberStatusAction(
   session: OwnerSession,
   status: 'disabled' | 'active',
   setStatus?: typeof setMemberStatus,
+  extraHeaders: Record<string, string> = {},
 ) {
   return defineAction(createMemberStatusActionConfig(status, setStatus ? { setStatus } : {}), {
     db,
     studioOrigin: HTTP_TEST_ORIGIN,
     now: () => BASE,
-    headersForTest: actionHeaders(session.plain, session.csrf),
+    headersForTest: actionHeaders(session.plain, session.csrf, extraHeaders),
   });
+}
+
+const DOC_CLIENT_IP = '203.0.113.7';
+const AUDIT_PEPPER = randomBytes(32);
+
+/** Sets the Vercel client-IP trust switch and an audit pepper for one run, then restores the env. */
+async function withVercelAuditEnv<T>(run: () => Promise<T>): Promise<T> {
+  const keys = ['VERCEL', 'AUDIT_IP_PEPPER_CURRENT', 'AUDIT_IP_PEPPER_1'] as const;
+  const saved = keys.map((key) => [key, process.env[key]] as const);
+  process.env.VERCEL = '1';
+  process.env.AUDIT_IP_PEPPER_CURRENT = '1';
+  process.env.AUDIT_IP_PEPPER_1 = AUDIT_PEPPER.toString('hex');
+  try {
+    return await run();
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  }
 }
 
 test('members.manage status action: a non-owner gets FORBIDDEN and nothing changes (S2g PR10)', async () => {
@@ -375,6 +401,7 @@ test('members.manage status action always passes the session actor id, never nul
   assert.equal(calls[0]![2], 'disabled');
   assert.equal(typeof calls[0]![3], 'string');
   assert.equal(calls[0]![3], owner.memberId);
+  assert.equal(typeof calls[0]![6]?.requestId, 'string');
 });
 
 test('members.manage status action maps a forbidden refusal and hides every other error (S2g PR10)', async () => {
@@ -401,4 +428,84 @@ test('members.manage status action maps a forbidden refusal and hides every othe
   assert.equal(result.ok, false);
   assert.equal(result.error?.code, 'UNAVAILABLE');
   assert.equal(JSON.stringify(result).includes('internal-detail-not-for-clients'), false);
+});
+
+test('members.manage disable writes the request id and the HMAC client IP on the audit row (S2g PR10)', async () => {
+  await withVercelAuditEnv(async () => {
+    const db = createAuthTestDb(() => BASE);
+    const owner = await seedSession(db, BASE, 'owner');
+    const target = await db.member.create({
+      data: { githubId: '87', login: 'tgt', role: 'member', status: 'active' },
+    });
+    const action = memberStatusAction(db, owner, 'disabled', undefined, {
+      'x-vercel-forwarded-for': DOC_CLIENT_IP,
+    });
+    const result = await action(owner.csrf, { memberId: target.id });
+    assert.deepEqual(result, { ok: true, data: { memberId: target.id, status: 'disabled' } });
+
+    const row = db.__audits.find(
+      (entry) => entry.action === 'member.disable' && entry.targetId === target.id,
+    );
+    assert.ok(row);
+    assert.match(
+      String(row.requestId),
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    );
+    const ipRows = db.__auditIpRows.filter((ipRow) => ipRow.auditId === row.id);
+    assert.equal(ipRows.length, 1);
+    assert.equal(ipRows[0]!.keyVer, 1);
+    assert.equal(
+      ipRows[0]!.ipHmac,
+      createHmac('sha256', AUDIT_PEPPER).update(DOC_CLIENT_IP, 'utf8').digest('hex'),
+    );
+    assert.equal(JSON.stringify(db.__audits).includes(DOC_CLIENT_IP), false);
+  });
+});
+
+test('members.manage: an owner may disable themselves when a second active owner remains (S2g PR10)', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const owner = await seedSession(db, BASE, 'owner');
+  const second = await db.member.create({
+    data: { githubId: '88', login: 'o2', role: 'owner', status: 'active' },
+  });
+  const action = memberStatusAction(db, owner, 'disabled');
+  const result = await action(owner.csrf, { memberId: owner.memberId });
+  assert.deepEqual(result, { ok: true, data: { memberId: owner.memberId, status: 'disabled' } });
+  assert.equal((await db.member.findUnique({ where: { id: owner.memberId } }))?.status, 'disabled');
+  assert.equal((await db.member.findUnique({ where: { id: second.id } }))?.status, 'active');
+  const row = db.__audits.find(
+    (entry) => entry.action === 'member.disable' && entry.targetId === owner.memberId,
+  );
+  assert.equal(row?.actorId, owner.memberId);
+});
+
+test('members.manage disable revokes the target member sessions and keeps the actor session (S2g PR10)', async () => {
+  const db = createAuthTestDb(() => BASE);
+  const owner = await seedSession(db, BASE, 'owner');
+  const target = await seedSession(db, BASE, 'member');
+  const userIdsWithSession = () => [...db.__sessions.values()].map((row) => row.userId);
+  assert.equal(userIdsWithSession().includes(target.userId), true);
+
+  const action = memberStatusAction(db, owner, 'disabled');
+  const result = await action(owner.csrf, { memberId: target.memberId });
+  assert.deepEqual(result, { ok: true, data: { memberId: target.memberId, status: 'disabled' } });
+  assert.equal(userIdsWithSession().includes(target.userId), false);
+  assert.equal(userIdsWithSession().includes(owner.userId), true);
+});
+
+test('the exported member actions map disable to disabled and enable to active (S2g PR10)', () => {
+  // actions.ts is a 'use server' module whose defineAction calls read env at import time, so this asserts its source.
+  const source = readFileSync(
+    new URL('../app/(studio)/settings/members/actions.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(source, /^'use server';/);
+  assert.match(
+    source,
+    /export const disableMember = defineAction\(createMemberStatusActionConfig\('disabled'\)\);/,
+  );
+  assert.match(
+    source,
+    /export const enableMember = defineAction\(createMemberStatusActionConfig\('active'\)\);/,
+  );
 });

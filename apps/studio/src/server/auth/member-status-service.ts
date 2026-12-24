@@ -22,12 +22,18 @@ export class MemberStatusError extends Error {
   }
 }
 
+/** Request context written onto the audit row (S2g PR10). clientIp is normalized and HMAC-hashed by appendAuditLog. */
+export type MemberStatusAuditContext = {
+  requestId?: string | null;
+  clientIp?: string | null;
+};
+
 /**
  * Sets allowlist status and revokes sessions in one transaction (P2-R24).
  * Enforces the last-active-owner invariant when disabling.
  * A non-null actor must still be an active owner under the owner lock (S2g PR9), as removeMember does.
- * A null actor is the system path, reached only from tests today: no production code calls
- * setMemberStatus or disableMember yet. No action passes null.
+ * The member actions (S2g PR10) always pass the session actor id. A null actor is the system path,
+ * used only by tests; no production caller passes null.
  */
 export async function setMemberStatus(
   db: StudioDb,
@@ -36,6 +42,7 @@ export async function setMemberStatus(
   actorMemberId: string | null,
   now: Date = new Date(),
   testHooks: OwnerConcurrencyTestHooks = {},
+  audit: MemberStatusAuditContext = {},
 ): Promise<void> {
   await db.$transaction(async (tx: StudioTx) => {
     const member = await tx.member.findUnique({ where: { id: memberId } });
@@ -91,6 +98,8 @@ export async function setMemberStatus(
         targetType: 'member',
         targetId: memberId,
         outcome: 'ok',
+        requestId: audit.requestId ?? null,
+        clientIp: audit.clientIp ?? null,
         at: now,
       },
       tx,
@@ -110,6 +119,7 @@ export async function disableMember(
   actorMemberId: string | null,
   now: Date = new Date(),
   testHooks: OwnerConcurrencyTestHooks = {},
+  audit: MemberStatusAuditContext = {},
 ): Promise<void> {
-  await setMemberStatus(db, memberId, 'disabled', actorMemberId, now, testHooks);
+  await setMemberStatus(db, memberId, 'disabled', actorMemberId, now, testHooks, audit);
 }

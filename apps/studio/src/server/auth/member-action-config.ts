@@ -41,7 +41,10 @@ export function createMemberStatusActionConfig(
         throw new Error('member status action requires an actor member id');
       }
       try {
-        await setStatus(ctx.db, ctx.input.memberId, status, actorMemberId);
+        await setStatus(ctx.db, ctx.input.memberId, status, actorMemberId, new Date(), {}, {
+          requestId: ctx.requestId,
+          clientIp: ctx.clientIp,
+        });
         return { memberId: ctx.input.memberId, status };
       } catch (error) {
         if (error instanceof MemberStatusError) {
