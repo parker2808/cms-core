@@ -15,8 +15,9 @@ import { tokenImportBodySchema } from '../../../../../../src/server/tokens/token
 // trusted. A preview writes nothing. An apply that is stale is 409 and writes and audits nothing. The response
 // carries what the service returns: counts and name lists. Accepted names are token names from the schema.
 // Ignored entries are either such a name (a value the validator refused) or the first 80 characters of an
-// ignored selector, at-rule or unknown name, which can echo pasted text such as a url(). Pasted values and
-// the CSS as a whole are never returned. The body never carries scope.
+// ignored selector, at-rule prelude or custom-property name. A prelude can contain pasted text such as a url(),
+// so an ignored entry can echo part of a pasted value. Declaration values and the CSS as a whole are never
+// returned. The body never carries scope.
 
 const emptySchema = z.object({}).strict();
 

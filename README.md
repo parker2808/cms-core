@@ -32,6 +32,14 @@ Key `./release` symbols: `ReleaseEnvelope`, `readRelease`, `TOKEN_SCHEMA`, `reso
 `getStudioLabel`, `ComponentConfigDoc`, `ComponentOverrideDoc`, `parseComponentConfigDoc`,
 `parseComponentOverrideDoc`, `resolveNodeProps`, `createDeliveryClient`, and `verifyWebhook`.
 
+Design token CSS: `renderTokenCss` returns rules that target `.cms-core` only. Light values use the
+selector `.cms-core.cms-core`, and dark values use doubled forms of the dark selectors in `theme.css`,
+so they apply inside an element with the `cms-core` class and win over `theme.css`'s own `.cms-core`
+declarations. The output contains only tokens that differ from the package defaults, which come from
+`theme.css` at build time. Hosts must therefore keep `theme.css` loaded, and must regenerate the token
+CSS after upgrading `@parker2808/cms-core`, because the set of emitted tokens depends on the defaults of
+the version that renders it.
+
 Studio field labels (P5-R3): `STUDIO_FIELD_LABELS` maps each of the 10 `STUDIO_COMPONENTS`
 types to prop field paths with `{ en, vi }` strings. `getStudioLabel(type, fieldPath, locale)`
 returns the label, matches locales by base language (case-insensitive, including region tags
