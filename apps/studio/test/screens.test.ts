@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
+import { CONTRAST_PAIRS, TOKEN_SCHEMA } from '@parker2808/cms-core/release';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
@@ -30,6 +31,7 @@ import {
 import { PERMISSION_LABELS, PermissionMatrixSection, toMatrixView } from '../src/client/permission-matrix.ts';
 import { deviceLabel, SessionsTable } from '../src/client/sessions-table.ts';
 import { signOutFormFields, startSignOut, StudioShell } from '../src/client/studio-shell.ts';
+import { NoAssignmentPanel, TokensScreen, type TokensScreenView } from '../src/client/tokens-table.ts';
 import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
 import type { MemberRow } from '../src/server/auth/member-queries.ts';
 import {
@@ -40,6 +42,17 @@ import {
   type Resource,
   STUDIO_ACTIONS,
 } from '../src/server/auth/policy.ts';
+import type { ServiceCtx } from '../src/server/projects/create-project.ts';
+import { noReleases } from '../src/server/projects/project-resource.ts';
+import { listProjects } from '../src/server/projects/read-projects.ts';
+import { readTokens, type TokenReadTarget } from '../src/server/tokens/read-tokens.ts';
+import {
+  buildTokensScreenView,
+  contrastLines,
+  formatTokenValue,
+  parseTokenGroup,
+  ratioText,
+} from '../src/server/tokens/tokens-screen.ts';
 import { createAuthTestDb, studioTestEnv } from './auth-fixtures.ts';
 
 const BASE = new Date('2026-06-01T12:00:00.000Z');
@@ -1185,4 +1198,314 @@ test('my-sessions loading.tsx and error.tsx use the sessions heading and wire Ne
 test('StudioShell nav links to My sessions with a 44 px target', () => {
   const html = renderToStaticMarkup(createElement(StudioShell, { login: 'octo-login' }));
   assert.match(html, /<a href="\/settings\/members\/sessions"[^>]*min-height:44px[^>]*>My sessions<\/a>/);
+});
+
+// S4 P13a: theme tokens read screen. The view is built from the real readTokens and listProjects, over a
+// stub that honours only the filters those services send (status, id in, key, scope in, take).
+
+type StubProject = { id: string; key: string; name: string; status: 'active' | 'archived' };
+type StubDraft = { scope: string; doc: unknown; revision: number };
+
+const TOKEN_PROJECTS: StubProject[] = [
+  { id: 'p-lil', key: 'lil-p', name: 'lil.p', status: 'active' },
+  { id: 'p-hostile', key: 'hostile', name: '<img src=x onerror=alert(1)>', status: 'active' },
+  { id: 'p-old', key: 'old', name: 'Old project', status: 'archived' },
+];
+
+function tokenStudio(projects: StubProject[], drafts: StubDraft[]) {
+  return {
+    project: {
+      async findMany(args: { where: { status?: string; id?: { in: string[] } }; take?: number }) {
+        const rows = projects.filter(
+          (project) =>
+            (args.where.status === undefined || project.status === args.where.status) &&
+            (args.where.id === undefined || args.where.id.in.includes(project.id)),
+        );
+        return rows.slice(0, args.take ?? rows.length);
+      },
+      async findUnique(args: { where: { key: string } }) {
+        const row = projects.find((project) => project.key === args.where.key);
+        return row === undefined ? null : { id: row.id, key: row.key };
+      },
+    },
+    draft: {
+      async findMany(args: { where: { scope: { in: string[] } } }) {
+        return drafts.filter((draft) => args.where.scope.in.includes(draft.scope));
+      },
+    },
+  };
+}
+
+const TOKEN_OWNER: AuthenticatedActor = { memberId: 'm-owner', role: 'owner', projects: {} };
+const TOKEN_ASSIGNED: AuthenticatedActor = { memberId: 'm-viewer', role: 'member', projects: { 'p-lil': 'viewer' } };
+const TOKEN_UNASSIGNED: AuthenticatedActor = { memberId: 'm-none', role: 'member', projects: {} };
+
+function tokenCtx(actor: AuthenticatedActor, drafts: StubDraft[]): ServiceCtx {
+  const db = tokenStudio(TOKEN_PROJECTS, drafts);
+  return { db, actor, requestId: 'req-token-test', clientIp: null, releases: noReleases } as unknown as ServiceCtx;
+}
+
+async function tokenScreen(
+  actor: AuthenticatedActor,
+  drafts: StubDraft[],
+  target: TokenReadTarget,
+  group = 'color',
+): Promise<TokensScreenView> {
+  const ctx = tokenCtx(actor, drafts);
+  const view = await readTokens(ctx, target);
+  const projects = await listProjects(ctx, { status: 'active' });
+  return buildTokensScreenView({
+    view,
+    group: parseTokenGroup(group),
+    projects: projects.projects,
+    projectsTruncated: projects.nextCursor !== null,
+    pairs: CONTRAST_PAIRS,
+  });
+}
+
+const SHARED_FAILING: StubDraft = {
+  scope: 'shared',
+  revision: 1,
+  doc: {
+    schemaVersion: 1,
+    values: {
+      'builder-accent': { light: '#f0f0f0' },
+      'builder-accent-text': { light: '#ffffff' },
+    },
+  },
+};
+
+const TOKEN_GROUP_NAMES = ['color', 'typography', 'spacing', 'radius', 'shadow', 'motion'] as const;
+
+function tokenNamesIn(group: string): string[] {
+  return Object.keys(TOKEN_SCHEMA).filter((name) => TOKEN_SCHEMA[name]?.group === group);
+}
+
+test('tokens: schema has 36 names, and the group chips count them by group', async () => {
+  assert.equal(Object.keys(TOKEN_SCHEMA).length, 36);
+  const model = await tokenScreen(TOKEN_OWNER, [], { scope: 'shared' });
+  assert.deepEqual(
+    model.groups.map((chip) => chip.label),
+    ['Color (20)', 'Typography (3)', 'Spacing (7)', 'Radius (3)', 'Shadow (1)', 'Motion (2)'],
+  );
+  assert.equal(
+    model.groups.reduce((sum, chip) => sum + Number(/\((\d+)\)$/.exec(chip.label)?.[1] ?? 0), 0),
+    36,
+  );
+});
+
+test('tokens: shared with no rows shows the no-changes notice, package sources and a named table', async () => {
+  const model = await tokenScreen(TOKEN_OWNER, [], { scope: 'shared' });
+  assert.equal(model.noChanges, 'No changes. Every token follows the package defaults.');
+  assert.equal(model.tableName, 'Color tokens, Shared');
+  assert.deepEqual(model.rows.map((row) => row.name), tokenNamesIn('color'));
+  assert.equal(model.rows.length, 20);
+  for (const row of model.rows) {
+    assert.equal(row.source, 'Light: package. Dark: package.', row.name);
+    assert.notEqual(row.dark, '(uses light)', row.name);
+  }
+  assert.equal(model.tabs[0]?.key, 'shared');
+  assert.equal(model.tabs[0]?.current, true);
+  assert.equal(model.tabs[0]?.href, '/tokens');
+  assert.equal(model.tabsNotice, null);
+});
+
+test('tokens: a failing contrast check is text with its ratio and verdict, and its group names the count', async () => {
+  const model = await tokenScreen(TOKEN_OWNER, [SHARED_FAILING], { scope: 'shared' });
+  const accentText = model.rows.find((row) => row.name === 'builder-accent-text');
+  assert.ok(accentText, 'row exists');
+  const blocked = accentText.contrast.filter((line) => /^(Light|Dark): \d\.\d:1 with builder-accent, blocks publish \(needs 4\.5:1\)$/.test(line));
+  assert.equal(blocked.length, 2, 'light and dark both block');
+  const accent = model.rows.find((row) => row.name === 'builder-accent');
+  assert.ok(accent?.contrast.some((line) => /^Light: \d\.\d:1 with builder-surface, UI warning \(needs 3:1\)$/.test(line)));
+  const colorChip = model.groups[0];
+  assert.match(colorChip?.contrastNote ?? '', /^\d+ contrast issues$/);
+  assert.equal(model.groups[1]?.contrastNote, null, 'a group without issues has no dot');
+});
+
+test('tokens: every contrast line is written text (a ratio with a verdict, or a passing word), in every group', async () => {
+  const pattern =
+    /^((Light|Dark): (passes with \S+|\d\.\d:1 with \S+, (blocks publish \(needs 4\.5:1\)|UI warning \(needs 3:1\)))|Not in a contrast check)$/;
+  for (const group of TOKEN_GROUP_NAMES) {
+    const model = await tokenScreen(TOKEN_OWNER, [SHARED_FAILING], { scope: 'shared' }, group);
+    for (const row of model.rows) {
+      for (const line of row.contrast) {
+        assert.match(line, pattern, `${row.name}: ${line}`);
+      }
+    }
+  }
+});
+
+test('tokens: a token outside every contrast pair reads "Not in a contrast check"', () => {
+  const radius = tokenNamesIn('radius')[0] ?? '';
+  assert.deepEqual(contrastLines(radius, CONTRAST_PAIRS, { light: [], dark: [] }), ['Not in a contrast check']);
+  assert.deepEqual(contrastLines('builder-text', CONTRAST_PAIRS, { light: [], dark: [] }), [
+    'Light: passes with builder-surface',
+    'Dark: passes with builder-surface',
+  ]);
+});
+
+test('tokens: project view names each value source, and a dark value with no dark layer says "uses light"', async () => {
+  const drafts: StubDraft[] = [
+    {
+      scope: 'shared',
+      revision: 2,
+      doc: {
+        schemaVersion: 1,
+        values: {
+          'builder-text': { light: '#111111' },
+          'builder-focus': { light: '#222222', dark: '#eeeeee' },
+        },
+      },
+    },
+    {
+      scope: 'lil-p',
+      revision: 3,
+      doc: { schemaVersion: 1, values: { 'builder-text': { light: '#333333' } } },
+    },
+  ];
+  const model = await tokenScreen(TOKEN_OWNER, drafts, { scope: 'project', key: 'lil-p' });
+  assert.equal(model.tableName, 'Color tokens, lil.p');
+  assert.equal(model.noChanges, null, 'the override has values');
+  const text = model.rows.find((row) => row.name === 'builder-text');
+  assert.equal(text?.light, '#333333');
+  assert.equal(text?.dark, '(uses light)');
+  assert.equal(text?.source, 'Light: override. Dark: uses light.');
+  const focus = model.rows.find((row) => row.name === 'builder-focus');
+  assert.equal(focus?.light, '#222222');
+  assert.equal(focus?.dark, '#eeeeee');
+  assert.equal(focus?.source, 'Light: shared. Dark: shared.');
+  const accent = model.rows.find((row) => row.name === 'builder-accent');
+  assert.equal(accent?.source, 'Light: package. Dark: package.');
+  assert.deepEqual(
+    model.tabs.map((tab) => [tab.key, tab.current, tab.href]),
+    [
+      ['shared', false, '/tokens'],
+      ['lil-p', true, '/tokens?scope=lil-p'],
+      ['hostile', false, '/tokens?scope=hostile'],
+    ],
+  );
+});
+
+test('tokens: a project with no override shows the no-overrides notice, not the shared one', async () => {
+  const model = await tokenScreen(TOKEN_OWNER, [SHARED_FAILING], { scope: 'project', key: 'lil-p' });
+  assert.match(model.noChanges ?? '', /^No overrides\. This project uses the shared values/);
+});
+
+test('tokens: a member sees only assigned projects as tabs, and an archived project never appears', async () => {
+  const model = await tokenScreen(TOKEN_ASSIGNED, [], { scope: 'shared' });
+  assert.deepEqual(model.tabs.map((tab) => tab.key), ['shared', 'lil-p']);
+});
+
+test('tokens: an unassigned member is refused for shared and for any project with NOT_FOUND', async () => {
+  await assert.rejects(readTokens(tokenCtx(TOKEN_UNASSIGNED, []), { scope: 'shared' }), { code: 'NOT_FOUND' });
+  await assert.rejects(
+    readTokens(tokenCtx(TOKEN_UNASSIGNED, []), { scope: 'project', key: 'lil-p' }),
+    { code: 'NOT_FOUND' },
+  );
+  await assert.rejects(
+    readTokens(tokenCtx(TOKEN_ASSIGNED, []), { scope: 'project', key: 'hostile' }),
+    { code: 'NOT_FOUND' },
+  );
+});
+
+test('tokens: hostile project names are escaped as text in the tabs, the table name and the caption', async () => {
+  const model = await tokenScreen(TOKEN_OWNER, [], { scope: 'project', key: 'hostile' });
+  const html = renderToStaticMarkup(createElement(TokensScreen, { view: model }));
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'), 'name escaped');
+  assert.doesNotMatch(html, /<img/);
+  assert.ok(html.includes('Color tokens, &lt;img src=x onerror=alert(1)&gt;'), 'caption escaped');
+});
+
+test('tokens: a truncated project list says so in text', async () => {
+  const view = await readTokens(tokenCtx(TOKEN_OWNER, []), { scope: 'shared' });
+  const model = buildTokensScreenView({
+    view,
+    group: 'color',
+    projects: [],
+    projectsTruncated: true,
+    pairs: CONTRAST_PAIRS,
+  });
+  assert.equal(model.tabsNotice, 'Only the first 25 projects are listed as tabs.');
+});
+
+test('tokens: the screen has one h1, a scope nav with one current link, a group nav, a named frame and scoped headers', async () => {
+  const model = await tokenScreen(TOKEN_OWNER, [SHARED_FAILING], { scope: 'shared' });
+  const html = renderToStaticMarkup(createElement(TokensScreen, { view: model }));
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.match(html, /<nav aria-label="Token scope">/);
+  assert.match(html, /<nav aria-label="Token groups">/);
+  assert.equal(html.match(/aria-current="page"/g)?.length, 1);
+  assert.equal(html.match(/aria-current="true"/g)?.length, 1);
+  assert.match(html, /role="region" tabindex="0" aria-label="Color tokens, Shared"/);
+  assert.match(html, /<caption>Color tokens, Shared<\/caption>/);
+  for (const column of ['Token', 'Light', 'Dark', 'Source', 'Contrast']) {
+    assert.ok(html.includes(`<th scope="col">${column}</th>`), column);
+  }
+  assert.equal(html.match(/<th scope="row"/g)?.length, 20);
+  assert.match(html, /min-height:44px/);
+  assert.match(html, /aria-hidden="true" style="[^"]*background:currentColor/);
+  assert.ok(html.includes('contrast issue'), 'the dot has written text beside it');
+  assert.ok(!html.includes('<main'), 'the shell owns main');
+});
+
+test('tokens: the no-assignment panel has one h1, a status line, no table, no tabs and no token values', () => {
+  const html = renderToStaticMarkup(createElement(NoAssignmentPanel));
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.ok(html.includes('No project assigned'));
+  assert.ok(html.includes('role="status"'));
+  assert.ok(!html.includes('<table'));
+  assert.ok(!html.includes('<nav'));
+  assert.ok(!html.includes('--builder'));
+  assert.ok(!html.includes('<main'));
+});
+
+test('tokens: formatTokenValue keeps lengths with their unit, durations in ms and shadows as four lengths and a colour', () => {
+  assert.equal(formatTokenValue({ value: 8, unit: 'rem' }), '8rem');
+  assert.equal(formatTokenValue(200), '200ms');
+  assert.equal(formatTokenValue('system-serif'), 'system-serif');
+  assert.equal(
+    formatTokenValue({
+      offsetX: { value: 0, unit: 'px' },
+      offsetY: { value: 22, unit: 'px' },
+      blur: { value: 65, unit: 'px' },
+      spread: { value: 0, unit: 'px' },
+      color: '#00000040',
+    }),
+    '0px 22px 65px 0px #00000040',
+  );
+});
+
+test('tokens: ratioText truncates to one decimal, so a failing ratio never reads as the threshold', () => {
+  assert.equal(ratioText(4.49), '4.4');
+  assert.equal(ratioText(1), '1.0');
+  assert.equal(ratioText(3.4), '3.4');
+});
+
+test('tokens: parseTokenGroup keeps known groups and falls back to color for anything else', () => {
+  assert.equal(parseTokenGroup('spacing'), 'spacing');
+  assert.equal(parseTokenGroup('bogus'), 'color');
+  assert.equal(parseTokenGroup(['spacing']), 'color');
+  assert.equal(parseTokenGroup(undefined), 'color');
+  assert.equal(parseTokenGroup('constructor'), 'color');
+});
+
+test('tokens-table.ts imports no ./release entry and no next/* module (the release entry is server only)', () => {
+  const source = readFileSync(new URL('../src/client/tokens-table.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /@parker2808\/cms-core/);
+  assert.doesNotMatch(source, /from 'next\//);
+});
+
+test('tokens page: the no-assignment return comes before any token read, and a malformed scope is a 404', () => {
+  const source = readFileSync(new URL('../app/(studio)/tokens/page.tsx', import.meta.url), 'utf8');
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.doesNotMatch(code, /'use client'/);
+  const gate = code.indexOf('return <NoAssignmentPanel />;');
+  const read = code.indexOf('readTokens(ctx, target)');
+  assert.ok(gate > 0, 'no-assignment return exists');
+  assert.ok(read > gate, 'token rows are read only after the no-assignment return');
+  assert.match(code, /if \(rawScope !== undefined && typeof rawScope !== 'string'\) notFound\(\);/);
+  assert.match(code, /projectKeySchema\.safeParse\(rawScope\)/);
+  assert.match(code, /error\.code === 'NOT_FOUND'\) notFound\(\)/);
+  assert.doesNotMatch(code, /\berror\.(message|digest|stack)\b/);
 });
