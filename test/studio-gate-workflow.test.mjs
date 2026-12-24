@@ -631,6 +631,7 @@ const E2E_RUN_COMMAND = 'pnpm --filter @parker2808/cms-studio --fail-if-no-match
 const E2E_TITLES = [
   'login page has no axe violations',
   'members page has no axe violations',
+  'tokens screen has no axe violations in shared and project views',
   'wrong session token returns to login as expired',
   'axe helper rejects an unlabeled control',
 ];
@@ -790,6 +791,31 @@ function assertE2eJobStructure(source) {
   assert.match(resultJob, /^ {10}E2E_OUTCOME: \$\{\{ needs\.e2e\.result \}\}$/m, 'result reads e2e outcome');
 }
 
+// The whole expectAccessible helper, trimmed line by line. Any added line (a violations filter, a new rule) fails.
+const E2E_HELPER_BODY = [
+  'const results = await scanWcag(page);',
+  'const found = results.violations.map((violation) => ({',
+  'id: violation.id,',
+  "targets: violation.nodes.map((node) => node.target.join(' ')),",
+  '}));',
+  "expect(found, 'axe violations (rule id and selector)').toEqual([]);",
+  "expect(results.passes.length, 'axe passing checks').toBeGreaterThan(0);",
+  'const overflow = await page.evaluate(',
+  '() => document.documentElement.scrollWidth - document.documentElement.clientWidth,',
+  ');',
+  "expect(overflow, 'horizontal overflow at 430 px').toBeLessThanOrEqual(0);",
+];
+
+/** Trimmed lines of the expectAccessible helper: from its declaration line to the column-0 closing brace. */
+function helperLines(spec) {
+  const lines = spec.split('\n');
+  const start = lines.findIndex((line) => line.startsWith('async function expectAccessible('));
+  assert.notEqual(start, -1, 'missing expectAccessible helper');
+  const end = lines.indexOf('}', start);
+  assert.notEqual(end, -1, 'unterminated expectAccessible helper');
+  return lines.slice(start + 1, end).map((line) => line.trim());
+}
+
 function assertE2eSources({ spec, setup, config }) {
   for (const [label, text] of [['smoke.spec.ts', spec], ['global-setup.ts', setup], ['playwright.config.ts', config]]) {
     for (const token of FORBIDDEN_E2E_TOKENS) {
@@ -803,6 +829,7 @@ function assertE2eSources({ spec, setup, config }) {
   assert.ok(spec.includes("  expect(overflow, 'horizontal overflow at 430 px').toBeLessThanOrEqual(0);\n"), 'helper asserts no horizontal overflow');
   assert.match(spec, /document\.documentElement\.scrollWidth - document\.documentElement\.clientWidth/);
   assert.match(spec, /const SESSION_COOKIE = 'studio\.session';/);
+  assert.deepEqual(helperLines(spec), E2E_HELPER_BODY, 'expectAccessible body is pinned line for line');
   assert.deepEqual(titlesOf(spec), E2E_TITLES, 'exact smoke test titles');
   assert.match(config, /forbidOnly: true,/);
   assert.match(config, /retries: 0,/);
@@ -814,6 +841,11 @@ function assertE2eSources({ spec, setup, config }) {
   assert.match(setup, /loopbackHostOf\(databaseUrl\)/);
   assert.match(setup, /export const E2E_DATABASE_NAME = 'studio_gate_e2e';/);
   assert.match(setup, /timezone: 'Z'/);
+  assert.match(setup, /const host = loopbackHostOf\(databaseUrl\);/, 'seed host is the loopback guard result');
+  assert.match(setup, /^ {4}host,$/m, 'seed connects to the guarded host');
+  assert.doesNotMatch(setup, /parsed\.hostname/, 'seed never parses the host a second time');
+  assert.match(setup, /if \(parsed\.pathname !== `\/\$\{E2E_DATABASE_NAME\}`\) \{/, 'seed refuses any database other than studio_gate_e2e');
+  assert.match(setup, /export const E2E_PROJECT_NAME = 'e2e-project-'\.padEnd\(80, 'x'\);/, 'seeded project name is 80 characters');
   assertE2eSpecBodies(spec);
 }
 
@@ -859,6 +891,10 @@ const e2eSourceMutations = [
   ['viewport wider', (_, __, config) => config.replace('width: 430', 'width: 1280'), 'config'],
   ['grep filter added', (_, __, config) => config.replace('forbidOnly: true,', 'forbidOnly: true,\n  grep: /smoke/,'), 'config'],
   ['loopback guard removed', (_, setup) => setup.replace('loopbackHostOf(databaseUrl)', 'databaseUrl'), 'setup'],
+  ['seed database name check removed', (_, setup) => setup.replace(/if \(parsed\.pathname !== .*\) \{/, 'if (false) {'), 'setup'],
+  ['seed database name check points elsewhere', (_, setup) => setup.replace(/if \(parsed\.pathname !== .*\) \{/, "if (parsed.pathname !== '/studio_other') {"), 'setup'],
+  ['seed host taken from a second parse', (_, setup) => setup.replace('const host = loopbackHostOf(databaseUrl);', 'const host = parsed.hostname;'), 'setup'],
+  ['seed connection host taken from a second parse', (_, setup) => setup.replace('    host,\n', '    host: parsed.hostname,\n'), 'setup'],
 ];
 
 for (const [label, mutator, target] of e2eSourceMutations) {
@@ -901,6 +937,19 @@ const E2E_REQUIRED_BODY = {
     'await expect(table).toContainText(E2E_DISABLED_LOGIN);',
     'await expectAccessible(page);',
   ],
+  'tokens screen has no axe violations in shared and project views': [
+    'await useSessionCookie(context);',
+    "await page.goto('/tokens');",
+    'await expect(page).toHaveURL(/\\/tokens$/);',
+    "await expect(page.getByRole('heading', { name: 'Theme tokens' })).toBeVisible();",
+    "await expect(page.getByRole('navigation', { name: 'Token scope' })).toContainText(E2E_PROJECT_NAME);",
+    'await expectAccessible(page);',
+    'await page.goto(`/tokens?scope=${E2E_PROJECT_KEY}`);',
+    'await expect(page).toHaveURL(/\\/tokens\\?scope=e2e-tokens$/);',
+    "const table = page.getByRole('table', { name: `Color tokens, ${E2E_PROJECT_NAME}` });",
+    'await expect(table).toContainText(E2E_ACCENT_OVERRIDE);',
+    'await expectAccessible(page);',
+  ],
   'wrong session token returns to login as expired': [
     "await page.goto('/settings/members');",
     'await expect(page).toHaveURL(/\\/login\\?reason=expired$/);',
@@ -923,11 +972,15 @@ function specTestLines(spec, title) {
   return lines.slice(start + 1, end).map((line) => line.trim());
 }
 
+// Required lines must appear in this order, each one after the previous, so a repeated line (two scans) must repeat.
 function assertE2eSpecBodies(spec) {
   for (const [title, required] of Object.entries(E2E_REQUIRED_BODY)) {
     const lines = specTestLines(spec, title);
+    let cursor = 0;
     for (const line of required) {
-      assert.ok(lines.includes(line), `${title}: body must contain ${line}`);
+      const at = lines.indexOf(line, cursor);
+      assert.notEqual(at, -1, `${title}: body must contain ${line}, in order`);
+      cursor = at + 1;
     }
     assert.ok(!lines.some((line) => /^return\b/.test(line)), `${title}: no early return`);
   }
@@ -949,6 +1002,12 @@ const e2eBodyMutations = [
   ['helper: passing-check assert deleted', (s) => s.replace("  expect(results.passes.length, 'axe passing checks').toBeGreaterThan(0);\n", '')],
   ['helper: overflow assert deleted', (s) => s.replace("  expect(overflow, 'horizontal overflow at 430 px').toBeLessThanOrEqual(0);\n", '')],
   ['helper: overflow threshold loosened', (s) => s.replace("expect(overflow, 'horizontal overflow at 430 px').toBeLessThanOrEqual(0);", "expect(overflow, 'horizontal overflow at 430 px').toBeLessThanOrEqual(999);")],
+  ['helper: violations filter added', (s) => s.replace('const found = results.violations.map(', "const found = results.violations.filter((violation) => violation.impact !== 'minor').map(")],
+  ['tokens: shared view expectAccessible deleted', (s) => s.replace("  await expect(page.getByRole('navigation', { name: 'Token scope' })).toContainText(E2E_PROJECT_NAME);\n  await expectAccessible(page);\n", "  await expect(page.getByRole('navigation', { name: 'Token scope' })).toContainText(E2E_PROJECT_NAME);\n")],
+  ['tokens: project view expectAccessible deleted', (s) => s.replace('  await expect(table).toContainText(E2E_ACCENT_OVERRIDE);\n  await expectAccessible(page);\n', '  await expect(table).toContainText(E2E_ACCENT_OVERRIDE);\n')],
+  ['tokens: override assert deleted', (s) => s.replace('  await expect(table).toContainText(E2E_ACCENT_OVERRIDE);\n', '')],
+  ['tokens: project URL assert deleted', (s) => s.replace('  await expect(page).toHaveURL(/\\/tokens\\?scope=e2e-tokens$/);\n', '')],
+  ['tokens: early return', (s) => s.replace("test('tokens screen has no axe violations in shared and project views', async ({ context, page }) => {\n", "test('tokens screen has no axe violations in shared and project views', async ({ context, page }) => {\n  return;\n")],
 ];
 
 for (const [label, mutator] of e2eBodyMutations) {
