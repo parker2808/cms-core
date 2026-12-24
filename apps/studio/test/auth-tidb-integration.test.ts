@@ -36,15 +36,6 @@ function createIterationBarrier(parties: number) {
   };
 }
 
-function isAcceptableOwnerDisableReject(reason: unknown): boolean {
-  if (!(reason instanceof Error)) return false;
-  if (/last active owner/.test(reason.message)) return true;
-  if (/deadlock|write conflict|write-conflict|9007|8028|1213/i.test(reason.message)) {
-    return true;
-  }
-  return false;
-}
-
 function isAcceptableOwnerResetReject(reason: unknown): boolean {
   if (!(reason instanceof Error)) return false;
   if (/deadlock|write conflict|write-conflict|9007|8028|1213/i.test(reason.message)) {
@@ -542,15 +533,10 @@ test(
           where: { role: 'owner', status: 'active' },
         });
         const fulfilled = results.filter((result) => result.status === 'fulfilled');
-        const rejected = results.filter((result) => result.status === 'rejected');
-        const strictPass =
-          activeOwners === 1 &&
-          fulfilled.length === 1 &&
-          rejected.length === 1 &&
-          isAcceptableOwnerDisableReject(
-            rejected[0]!.status === 'rejected' ? rejected[0]!.reason : undefined,
-          );
-        if (!strictPass) {
+        // Bad only when the owner invariant breaks. A correctly locked run refuses the loser with
+        // `forbidden` (its actor was disabled under the lock), so the refusal reason is not the signal.
+        const invariantBroken = activeOwners !== 1 || fulfilled.length !== 1;
+        if (invariantBroken) {
           badIterations += 1;
         }
 
@@ -562,7 +548,7 @@ test(
       }
       assert.ok(
         badIterations >= 1,
-        `expected at least one failed iteration with plain roster, got ${badIterations}/20 strict passes`,
+        `expected at least one iteration to break the owner invariant with plain roster, got ${badIterations}/20`,
       );
     } finally {
       const cleanupDb = createDb({ url: tidbUrl });
