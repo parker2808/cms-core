@@ -96,8 +96,16 @@ function pick(row: Row, select: Record<string, boolean>): Row {
   return out;
 }
 
+// The real key column is case-insensitive (TiDB collation), so `caseInsensitiveKey` lets a key match by case only.
+function keyMatches(project: Row, where: Where, caseInsensitiveKey: boolean): boolean {
+  if (caseInsensitiveKey && typeof where.key === 'string') {
+    return String(project.key).toLowerCase() === where.key.toLowerCase();
+  }
+  return matches(project, where);
+}
+
 // Every read is recorded with a copy of its `where`, so a test can check the exact query the service sent.
-function fakeStudio(seed: Seed) {
+function fakeStudio(seed: Seed, options: { caseInsensitiveKey?: boolean } = {}) {
   const projects: Row[] = seed.projects.map((row) => ({ ...row }));
   const drafts: Row[] = seed.drafts.map((row) => ({ ...row }));
   const reads: Read[] = [];
@@ -106,7 +114,7 @@ function fakeStudio(seed: Seed) {
     project: {
       findUnique: async (args: { where: Where; select: Record<string, boolean> }) => {
         reads.push({ table: 'project', op: 'findUnique', where: structuredClone(args.where) });
-        const row = projects.find((project) => matches(project, args.where));
+        const row = projects.find((project) => keyMatches(project, args.where, options.caseInsensitiveKey === true));
         return row === undefined ? null : pick(row, args.select);
       },
       findMany: async (args: { where: Where; orderBy: Order; select: Record<string, boolean> }) => {
@@ -306,6 +314,23 @@ test('contrast is computed per project from its own override, so a failing pair 
   assert.deepEqual(byScope.get('shared')?.light, []);
   assert.deepEqual(byScope.get('alpha')?.light, []);
   assert.ok(byScope.get('gamma')?.light.some((issue) => issue.pair.fg === 'builder-text'));
+});
+
+test('P6 follow-up: a key that matches a project only by case reads and scopes under the stored key', async () => {
+  // The caller sends `BETA`; the stored key is `beta`. Draft lookup, scope and contrast all use `beta`.
+  const studio = fakeStudio({ projects: PROJECTS, drafts: DRAFTS }, { caseInsensitiveKey: true });
+  const view = await readTokens(ctxFor(member, studio), { scope: 'project', key: 'BETA' });
+
+  assert.equal(view.scope, 'beta');
+  assert.deepEqual(
+    view.contrast.map((entry) => entry.scope),
+    ['beta'],
+  );
+  assert.equal(view.revision, 3);
+  assert.deepEqual(view.override?.values, { 'builder-accent': { light: BETA_ACCENT } });
+  const [read] = draftReads(studio.reads);
+  assert.ok(read !== undefined);
+  assert.deepEqual(scopesOf(read), ['shared', 'beta']);
 });
 
 test('every token read is scoped to the fixed kind and key', async () => {
