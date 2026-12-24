@@ -21,7 +21,8 @@ type Models = Record<string, Record<string, unknown>>;
 const calls: Call[] = [];
 
 const MODELS = [
-  'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'member', 'project', 'rateLimitBucket', 'session', 'user',
+  'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'member', 'project', 'rateLimitBucket', 'session',
+  'user',
 ];
 const ALL_OPS = [
   'count', 'create', 'delete', 'deleteMany', 'findFirst', 'findMany', 'findUnique', 'update', 'updateMany', 'upsert',
@@ -29,11 +30,11 @@ const ALL_OPS = [
 
 // Literal expectations, sorted. Not derived from the source under test.
 const DB_TOP = [
-  '$disconnect', '$transaction', 'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'member', 'project',
-  'rateLimitBucket', 'session', 'user',
+  '$disconnect', '$transaction', 'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'member',
+  'project', 'rateLimitBucket', 'session', 'user',
 ];
 const TX_TOP = [
-  'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'lockOwnerRows', 'lockProject', 'member',
+  'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'lockOwnerRows', 'lockProject', 'member',
   'moveLatestChannels', 'project', 'rateLimitBucket', 'removeMemberRows', 'session', 'user',
 ];
 const DB_DELEGATES: Record<string, string[]> = {
@@ -42,6 +43,7 @@ const DB_DELEGATES: Record<string, string[]> = {
   auditLog: ['create', 'findMany'],
   channel: ['findMany'],
   channelMove: ['findMany'],
+  draft: ['findMany', 'findUnique'],
   member: ['create', 'findUnique', 'update', 'updateMany'],
   project: ['findMany', 'findUnique'],
   rateLimitBucket: ['findUnique', 'upsert'],
@@ -52,6 +54,7 @@ const TX_DELEGATES: Record<string, string[]> = {
   ...DB_DELEGATES,
   channel: ['create', 'deleteMany', 'findMany', 'updateMany'],
   channelMove: ['create', 'findMany'],
+  draft: ['create', 'findMany', 'findUnique', 'updateMany'],
   member: ['create', 'findMany', 'findUnique', 'update', 'updateMany'],
   project: ['create', 'findMany', 'findUnique', 'update'],
 };
@@ -194,7 +197,9 @@ test('every exposed op runs on its own delegate on the matching fake', async () 
   await db.$transaction(async (tx) => {
     for (const [model, ops] of Object.entries(TX_DELEGATES)) {
       for (const op of ops) {
-        const result = opOf(tx, model, op)({});
+        // draft.updateMany refuses a where that is not pinned (S4 P4), so it gets a pinned one.
+        const args = model === 'draft' && op === 'updateMany' ? { where: { id: 'd1', revision: 0 }, data: {} } : {};
+        const result = opOf(tx, model, op)(args);
         assertCall(result, { fake: 'tx', model, op, raw: txModels });
       }
     }
@@ -254,7 +259,9 @@ const TX_WRITE_OPS: Array<[string, string]> = [
   ['project', 'create'], ['project', 'update'],
   ['channel', 'create'], ['channel', 'deleteMany'], ['channel', 'updateMany'],
   ['channelMove', 'create'],
+  ['draft', 'create'],
 ];
+// draft.updateMany is not in the lists above: its `where` pin check runs before the nested check (see the draft tests).
 const NESTED = { a: 'x', rel: { deleteMany: {} } };
 
 function assertWritesReject(root: object, ops: Array<[string, string]>) {
@@ -396,4 +403,78 @@ test('a getter is read once and the raw op receives the checked value', () => {
   const result: unknown = db.user.update({ where: { id: 'u1' }, data } as never);
   assert.equal(reads, 1, 'guard must read the getter once');
   assert.equal(((result as Call).args as { data: { name: unknown } }).data.name, 'scalar');
+});
+
+test('draft.create passes a Json doc through; any other nested field and doc on other models still reject', async () => {
+  const { fakeClient, txModels } = makeFakeClient();
+  const db = wrapPrismaClientAsStudioDb(fakeClient as never);
+  const doc = { schemaVersion: 1, values: { 'builder-radius': '4px' } };
+  const data = { kind: 'tokens', scope: 'shared', key: 'default', doc, checksum: 'c', updatedById: 'u1' };
+  await db.$transaction(async (tx) => {
+    const created: unknown = tx.draft.create({ data } as never);
+    assertCall(created, { fake: 'tx', model: 'draft', op: 'create', raw: txModels });
+    assert.deepStrictEqual((created as Call).args, { data });
+
+    calls.length = 0;
+    assert.throws(
+      () => tx.draft.create({ data: { ...data, other: {} } } as never),
+      /nested write not allowed: other$/,
+    );
+    assert.equal(calls.length, 0);
+    assert.throws(
+      () => tx.channel.create({ data: { doc } } as never),
+      /nested write not allowed: doc$/,
+    );
+    assert.equal(calls.length, 0, 'doc is exempt on draft only');
+  });
+});
+
+test('draft.updateMany runs only when where pins id and revision as scalars, and nested data still rejects', async () => {
+  const { fakeClient, txModels } = makeFakeClient();
+  const db = wrapPrismaClientAsStudioDb(fakeClient as never);
+  const doc = { schemaVersion: 1, values: {} };
+  await db.$transaction(async (tx) => {
+    const args = { where: { id: 'd1', revision: 3 }, data: { doc, revision: 4 } };
+    const ran: unknown = tx.draft.updateMany(args as never);
+    assertCall(ran, { fake: 'tx', model: 'draft', op: 'updateMany', raw: txModels });
+    assert.deepStrictEqual((ran as Call).args, args);
+
+    const refused: Array<[unknown, RegExp]> = [
+      [undefined, /write data must be a plain object$/],
+      [null, /write data must be a plain object$/],
+      [[], /write data must be a plain object$/],
+      [{ data: {} }, /draft updateMany where must be a plain object$/],
+      [{ where: null, data: {} }, /draft updateMany where must be a plain object$/],
+      [{ where: {}, data: {} }, /draft updateMany where must pin id and revision$/],
+      [{ where: { id: 'd1' }, data: {} }, /draft updateMany where must pin id and revision$/],
+      [{ where: { revision: 3 }, data: {} }, /draft updateMany where must pin id and revision$/],
+      [{ where: { id: { in: ['d1', 'd2'] }, revision: 3 }, data: {} }, /must pin id and revision$/],
+      [{ where: { id: 'd1', revision: { gt: 0 } }, data: {} }, /must pin id and revision$/],
+      [{ where: { id: 'd1', revision: 3.5 }, data: {} }, /must pin id and revision$/],
+      [{ where: { id: 'd1', revision: 3 }, data: { rel: { set: 1 } } }, /nested write not allowed: rel$/],
+    ];
+    for (const [bad, pattern] of refused) {
+      calls.length = 0;
+      assert.throws(() => tx.draft.updateMany(bad as never), pattern);
+      assert.equal(calls.length, 0, 'a refused draft.updateMany must not reach the raw op');
+    }
+  });
+});
+
+test('draft.updateMany reads where once, so a getter cannot swap the pin after the check', async () => {
+  const { fakeClient } = makeFakeClient();
+  const db = wrapPrismaClientAsStudioDb(fakeClient as never);
+  let reads = 0;
+  const where = {
+    get id() {
+      reads += 1;
+      return reads === 1 ? 'd1' : { in: ['d1', 'd2'] };
+    },
+    revision: 3,
+  };
+  await db.$transaction(async (tx) => {
+    const result: unknown = tx.draft.updateMany({ where, data: {} } as never);
+    assert.equal(reads, 1, 'the guard must read where.id once');
+    assert.deepStrictEqual(((result as Call).args as { where: unknown }).where, { id: 'd1', revision: 3 });
+  });
 });

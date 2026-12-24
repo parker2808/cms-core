@@ -66,6 +66,31 @@ function guard<F>(fn: F, fields: readonly string[] = ['data'], exempt: readonly 
 }
 
 /**
+ * Draft.updateMany must pin one row: `where` carries `id` (string) and `revision` (integer) as scalars,
+ * so no operator object (`in`, `not`, ...) can widen it and the revision compare-and-swap cannot be
+ * dropped (S4 P7). `where` is copied once, so a getter cannot change it after the check.
+ */
+function guardDraftUpdateMany<F>(fn: F): F {
+  const guarded = guard(fn, ['data'], DRAFT_JSON_EXEMPT) as (args: unknown) => unknown;
+  const scoped = (args: unknown): unknown => {
+    if (typeof args !== 'object' || args === null || Array.isArray(args)) {
+      throw new Error('write data must be a plain object');
+    }
+    const copy: Record<string, unknown> = { ...args };
+    const where = copy.where;
+    if (typeof where !== 'object' || where === null || Array.isArray(where)) {
+      throw new Error('draft updateMany where must be a plain object');
+    }
+    const pinned: Record<string, unknown> = { ...where };
+    if (typeof pinned.id !== 'string' || !Number.isInteger(pinned.revision)) {
+      throw new Error('draft updateMany where must pin id and revision');
+    }
+    return guarded({ ...copy, where: pinned });
+  };
+  return scoped as F;
+}
+
+/**
  * Plain literal of bound allowed ops. Literals (not a string list) so tsc rejects
  * both a missing and an extra op. Raw delegates are never returned. Write ops
  * accept scalar fields only (no nested relation writes); auditLog.meta is Json.
@@ -116,11 +141,18 @@ function narrowDelegates(c: PrismaTx) {
     channelMove: {
       findMany: c.channelMove.findMany.bind(c.channelMove),
     },
+    draft: {
+      findUnique: c.draft.findUnique.bind(c.draft),
+      findMany: c.draft.findMany.bind(c.draft),
+    },
   } satisfies Omit<StudioDb, '$transaction' | '$disconnect'>;
 }
 
 /** Project.imageHosts is a Json column: its array value is the only non-scalar write field allowed. */
 const PROJECT_JSON_EXEMPT = ['imageHosts'] as const;
+
+/** Draft.doc is a Json column: its object value is the only non-scalar write field allowed (S4 P4). */
+const DRAFT_JSON_EXEMPT = ['doc'] as const;
 
 /** Tx-only writes (P1-D1, P1-D2): each goes through guard, so a transaction is the only write path. */
 function asStudioTx(tx: PrismaTx): StudioTx {
@@ -142,6 +174,11 @@ function asStudioTx(tx: PrismaTx): StudioTx {
     channelMove: {
       ...d.channelMove,
       create: guard(tx.channelMove.create.bind(tx.channelMove)),
+    },
+    draft: {
+      ...d.draft,
+      create: guard(tx.draft.create.bind(tx.draft), ['data'], DRAFT_JSON_EXEMPT),
+      updateMany: guardDraftUpdateMany(tx.draft.updateMany.bind(tx.draft)),
     },
     lockOwnerRows: (options) => lockOwnerRowsOnTransaction(tx, options),
     lockProject: (key) => lockProjectOnTransaction(tx, key),

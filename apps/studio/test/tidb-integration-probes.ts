@@ -35,7 +35,7 @@ const EXPECTED_TABLES = [
 ];
 
 /**
- * Part 3 section 6 indexes on the S3b tables and the Part 4 section 4 Draft table (S4): 3 unique,
+ * Part 3 section 6 indexes on the S3b tables and the Part 8 section 5 Draft table (S4): 3 unique,
  * 6 secondary. Primary keys excluded.
  */
 const EXPECTED_PROJECT_CHANNEL_INDEXES: Record<string, { unique: boolean; columns: string[] }> = {

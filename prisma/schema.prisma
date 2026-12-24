@@ -183,7 +183,7 @@ model ChannelMove {
   @@index([toRelease])
 }
 
-// Token drafts (Part 4 section 4; Draft moved from S5 to S4 by owner decision D1, 24 Dec 2026).
+// Token drafts (Part 8 section 5; Draft moved from S5 to S4 by owner decision D1, 24 Dec 2026).
 // Sparse: a missing row means an empty doc at revision 0. Expand only, no SQL foreign keys
 // (relationMode = prisma). The database does not check kind, scope and key values; the service
 // layer (S4 P6 onward) will check them with zod.
