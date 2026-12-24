@@ -35,7 +35,7 @@ Packed export coverage lives in
 1. Update [package.json](../../../package.json) `exports` / `typesVersions` / `sideEffects`.
 2. Align the repo tsup config (root build script) with new entry files.
 3. If the tarball file count or paths change, update the **26-file** assertion and regex in `packed-exports.test.mjs` in the **same PR** with reviewer justification.
-4. Run `pnpm test` (or at minimum `node --test scripts/packed-exports.test.mjs` after `pnpm build`).
+4. Run only the packed-exports test: `pnpm build`, then `node --test scripts/packed-exports.test.mjs`. Do not run `pnpm test` locally; the full suite is GitHub CI's job (`release-gate.yml` runs it on every pull request).
 
 ## `files` field
 
