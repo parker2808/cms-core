@@ -2,7 +2,7 @@
 
 Status: PROPOSAL, not approved. Part 4 of 10. Index: [00-tong-quan.md](00-tong-quan.md). Open questions: [11-cau-hoi-can-chot.md](11-cau-hoi-can-chot.md).
 
-Revision notes. 24 Dec 2026: S4 P2 strict colour and shadow bounds (section 5, P4-R4), owner-approved D2 on 24 Dec 2026 12:51 ICT. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14).
+Revision notes. 24 Dec 2026: S4 P1 token CSS output (P4-R9, section 3; targets `.cms-core`, prints only changed values, re-zeroes motion under reduced motion; BREAKING for `./release`), owner-approved D2 on 24 Dec 2026 12:51 ICT. 24 Dec 2026: S4 P2 strict colour and shadow bounds (section 5, P4-R4), owner-approved D2 on 24 Dec 2026 12:51 ICT. 8 Dec 2026: round-2 review fixes (R1 to R6). 8 Dec 2026: round-1 review fixes (F1 to F14).
 
 ## 1. Summary and scope
 
@@ -43,7 +43,7 @@ Layers (top wins): Project override (scope = project key, sparse, editor edits) 
 
 Figure (proposed). Draft tokens -> publish (Part 8) -> release item -> delivery (Part 9) -> project server; `theme.css` provides the lower layer; the project generates CSS in its layout. No browser JS.
 
-- **P4-R9** `renderTokenCss` accepts only zod-validated values and prints them by type (number, unit, hex), **never concatenating user-entered strings**. Output: `:root{...}` plus `[data-theme=dark]{...}`.
+- **P4-R9** `renderTokenCss` accepts only zod-validated values and prints them by type (number, unit, hex), **never concatenating user-entered strings**. Output (S4 P1): `.cms-core.cms-core{...}` for light; the three `theme.css` dark forms with the class doubled for dark (`:where([data-theme=dark]) .cms-core.cms-core`, `.dark .cms-core.cms-core:not([data-theme])`, `.cms-core.cms-core[data-theme=dark]`); and `@media (prefers-reduced-motion: reduce)` last when a motion token is printed. The output targets `.cms-core` because `theme.css` declares tokens on that element, so `:root` output was inert. It prints only values that differ from the package defaults (defaults print nothing); a light change also prints dark, and dark may be of any token type. Shadow lengths keep their unit.
 - **P4-R10** The project inserts this CSS into `<style>` in its server layout. If delivery fails it uses the previously loaded release, then the bundled snapshot (ADR-05).
 - **P4-R11** Studio preview uses the same function with the tokens being edited, so preview and project site cannot diverge.
 - **P4-R12** No JS added to project sites; token CSS is a few KiB (proposed; measured in S1).

@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { renderTokenCss } from '@parker2808/cms-core/release';
+import {
+  readPackageTokenDefaults,
+  renderTokenCss,
+  type TokenValue,
+} from '@parker2808/cms-core/release';
 
 import { IMPORT_CSS_MAX_LENGTH, parseImportCss } from '../src/server/tokens/import-css.ts';
 
@@ -269,6 +273,32 @@ test('P10: font stacks rendered by the package round-trip to their enums (drift 
   assert.equal(tokenNamed(result, 'builder-font-body')?.dark, 'system-serif');
   assert.equal(tokenNamed(result, 'builder-font-display')?.light, 'system-mono');
   assert.equal(tokenNamed(result, 'builder-font-mono')?.light, 'system-sans');
+});
+
+// S4 P1: real renderer output (light, dark, a dark font, motion and a rem shadow) parses back.
+// The reduced-motion block is an at-rule, so it is listed as ignored, not imported.
+test('S4 P1: renderTokenCss output round-trips through the parser', () => {
+  const defaults = readPackageTokenDefaults();
+  const baseShadow = defaults['builder-shadow']?.light as Extract<TokenValue, { color: string }>;
+  const tokens = {
+    ...defaults,
+    'builder-text': { light: '#101010', dark: '#eeeeee' },
+    'builder-font-body': { light: defaults['builder-font-body']?.light, dark: 'system-serif' },
+    'builder-motion-fast': { light: 300, dark: 300 },
+    'builder-shadow': {
+      light: { ...baseShadow, offsetY: { value: 1.25, unit: 'rem' as const } },
+      dark: defaults['builder-shadow']?.dark,
+    },
+  } as Parameters<typeof renderTokenCss>[0];
+  const result = parseImportCss(renderTokenCss(tokens));
+  assert.equal(result.ok, true);
+  assert.equal(tokenNamed(result, 'builder-text')?.light, '#101010');
+  assert.equal(tokenNamed(result, 'builder-text')?.dark, '#eeeeee');
+  assert.equal(tokenNamed(result, 'builder-font-body')?.dark, 'system-serif');
+  assert.equal(tokenNamed(result, 'builder-motion-fast')?.light, 300);
+  assert.equal(tokenNamed(result, 'builder-motion-fast')?.dark, 300);
+  assert.ok(result.ok && result.ignored.includes('builder-shadow'));
+  assert.ok(result.ok && result.ignored.some((label) => label.startsWith('@media')));
 });
 
 // Review P2: quoted strings are data, not syntax (braces, semicolons and comment markers).
