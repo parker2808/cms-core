@@ -6,10 +6,11 @@
  * preview showed. The server parses the paste and computes every count; the client only displays them.
  *
  * Client rules: Apply is offered only for the exact text that was previewed (a stale preview is never applied to
- * different text), never while the layer has unsaved editor edits (the editor is remounted after an import, so those
- * edits would be lost), and never when nothing was accepted. Ignored entries can contain pasted text, so they render as
- * text only. Escape does not hide a failure: a failure stays in the dialog and in the line outside it. Pure helpers
- * sit beside the component so tests call them directly. No next/* and no ./release import (the release entry is server only).
+ * different text), never while the layer has unsaved editor edits, and never when nothing was accepted. While an apply
+ * is pending the dialog stays open (Escape reopens it) and the editor is hidden. After a successful apply the editor
+ * is shown again only when the page reads the imported revision (importEditorState), so it never shows the old draft
+ * and never remounts over unsaved edits. Ignored entries can contain pasted text, so they render as text only.
+ * Pure helpers sit beside the component so tests call them directly. No next/* and no ./release import.
  */
 
 import { createElement, type ReactNode, useEffect, useId, useRef, useState } from 'react';
@@ -19,8 +20,6 @@ import type { StudioClientResult } from './studio-csrf.ts';
 
 /** Same limit as the server (IMPORT_CSS_MAX_LENGTH in src/server/tokens/import-css.ts); a test pins the two equal. */
 export const IMPORT_CSS_LIMIT = 60000;
-/** The request body cap (64 KiB) applies to the whole JSON body, so a paste of multibyte or escaped text can exceed it. */
-export const IMPORT_BODY_CAP_BYTES = 64 * 1024;
 
 const TARGET_STYLE = { minHeight: '44px', minWidth: '44px' } as const;
 const SIGN_IN_STYLE = { display: 'inline-flex', alignItems: 'center', minHeight: '44px' } as const;
@@ -35,6 +34,11 @@ const TEXTAREA_STYLE = {
 } as const;
 const LIST_STYLE = { margin: '0 0 8px', paddingLeft: '1.25rem', overflowWrap: 'anywhere' } as const;
 
+/** A button that is aria-disabled still looks disabled (visible dimming); the disabled state is also in the text where needed. */
+export function buttonStyle(enabled: boolean): Record<string, string> {
+  return { ...TARGET_STYLE, padding: '0 16px', opacity: enabled ? '1' : '0.6' };
+}
+
 export const IMPORT_COPY = {
   unauthorized: 'Your session has ended. Sign in again.',
   csrf: 'Your page is out of date. Reload and retry.',
@@ -46,14 +50,15 @@ export const IMPORT_COPY = {
   tooLarge:
     'Too large to send. A request is limited to 64 KiB, and a paste with many non-ASCII or escaped characters can exceed that before it reaches 60,000 characters. Remove part of the CSS and preview again.',
   invalid: 'The server did not accept this paste. Check that it is CSS text of at most 60,000 characters.',
-  unknown: 'Could not confirm whether the import worked. Reload to see the saved draft before you import again.',
+  unknown:
+    'Could not confirm whether the import worked. The page is refreshing to show the saved draft. Check it before you import again.',
   previewFailed: 'Could not preview this paste. Nothing was written. Try again.',
   tooLong: 'Too long: 60,000 characters at most. Remove some CSS and preview again.',
   dirty: 'Save or discard your unsaved token edits before importing. Nothing was written.',
   changedText: 'The pasted text changed after the preview. Preview again before applying.',
   nothingAccepted: 'No accepted token names, so there is nothing to apply.',
   empty: 'Paste some CSS first.',
-  unavailable: 'Could not reach the server. Nothing was written. Try again.',
+  loadingDraft: 'The editor is hidden until the saved draft loads.',
 } as const;
 
 export type ImportPreviewData = {
@@ -69,7 +74,11 @@ export type ImportPreviewData = {
 /** A preview, with the exact text it was computed for. Apply sends that text, never the text now in the box. */
 export type ImportPreview = ImportPreviewData & { css: string };
 
-export type ImportFailure = { ok: false; message: string; signIn: boolean; stale: boolean };
+/**
+ * A failed reply. `unknown` marks an apply whose outcome is not known (a network drop, a 5xx or a reply without a
+ * clear refusal): the write may have happened, so the preview is dropped and the page refreshes.
+ */
+export type ImportFailure = { ok: false; message: string; signIn: boolean; stale: boolean; unknown: boolean };
 
 export type ImportPreviewReading = { ok: true; preview: ImportPreviewData } | ImportFailure;
 
@@ -110,20 +119,50 @@ export function storedDropNotice(orphans: readonly string[], invalid: readonly s
   return `Applying also drops ${total} stored ${total === 1 ? 'entry' : 'entries'} that this package does not release or that are invalid. The stored entries list in the editor names them.`;
 }
 
-/** Escape while a request is pending is refused; otherwise the dialog closes (a failure stays visible outside it). */
-export function escapeDecision(pending: boolean): 'block' | 'close' {
-  return pending ? 'block' : 'close';
-}
-
-function failure(message: string, options: { signIn?: boolean; stale?: boolean } = {}): ImportFailure {
-  return { ok: false, message, signIn: options.signIn ?? false, stale: options.stale ?? false };
+/**
+ * Escape (or any close) while a request is pending reopens the dialog: a browser may close a modal on a repeated
+ * Escape even after preventDefault, and the pending result must not be written into a closed dialog.
+ */
+export function closeDecision(pending: boolean): 'reopen' | 'close' {
+  return pending ? 'reopen' : 'close';
 }
 
 /**
- * Maps a failed import request to fixed copy. The studio client keeps the 409 reason and the HTTP status (for a 413,
- * the code is VALIDATION_ERROR), so each case is worded apart. Nothing from the server or the paste is echoed.
+ * What the wrapper shows for the editor. `applying`: hidden while an apply is pending. `pendingRevision` set means an
+ * apply succeeded and the page has not yet read that revision: the editor stays hidden until it has. Unsaved edits
+ * keep the editor mounted with a warning, and it is never remounted while dirty (the remount would drop them).
  */
-export function importFailure(result: Extract<StudioClientResult<unknown>, { ok: false }>, previewing: boolean): ImportFailure {
+export type ImportEditorState = { mount: 'editor' | 'none'; stale: boolean; remount: boolean };
+
+export function importEditorState(input: {
+  applying: boolean;
+  pendingRevision: number | null;
+  propsRevision: number;
+  dirty: boolean;
+}): ImportEditorState {
+  if (input.applying) return { mount: 'none', stale: false, remount: false };
+  if (input.pendingRevision === null) return { mount: 'editor', stale: false, remount: false };
+  if (input.dirty) return { mount: 'editor', stale: true, remount: false };
+  if (input.propsRevision >= input.pendingRevision) return { mount: 'none', stale: false, remount: true };
+  return { mount: 'none', stale: false, remount: false };
+}
+
+function failure(message: string, options: { signIn?: boolean; stale?: boolean; unknown?: boolean } = {}): ImportFailure {
+  return {
+    ok: false,
+    message,
+    signIn: options.signIn ?? false,
+    stale: options.stale ?? false,
+    unknown: options.unknown ?? false,
+  };
+}
+
+/**
+ * Maps a failed import request to fixed copy. A preview writes nothing, so a failure of any kind is "not previewed".
+ * An apply is refused cleanly only for the codes below (each says nothing was written); any other failure (network,
+ * 5xx, a reply without a clear refusal) is an unknown outcome. The studio client keeps the 409 reason and the status.
+ */
+export function importFailure(result: Extract<StudioClientResult<unknown>, { ok: false }>, mode: 'preview' | 'apply'): ImportFailure {
   const { code, status, reason } = result.error;
   if (code === 'UNAUTHORIZED') return failure(IMPORT_COPY.unauthorized, { signIn: true });
   if (code === 'CSRF_INVALID') return failure(IMPORT_COPY.csrf);
@@ -136,8 +175,8 @@ export function importFailure(result: Extract<StudioClientResult<unknown>, { ok:
   }
   if (status === 413) return failure(IMPORT_COPY.tooLarge);
   if (status === 422 || code === 'VALIDATION_ERROR') return failure(IMPORT_COPY.invalid);
-  if (code === 'UNAVAILABLE') return failure(previewing ? IMPORT_COPY.previewFailed : IMPORT_COPY.unavailable);
-  return failure(previewing ? IMPORT_COPY.previewFailed : IMPORT_COPY.unknown);
+  if (mode === 'preview') return failure(IMPORT_COPY.previewFailed);
+  return failure(IMPORT_COPY.unknown, { unknown: true });
 }
 
 function stringList(value: unknown): string[] | null {
@@ -147,7 +186,7 @@ function stringList(value: unknown): string[] | null {
 
 /** Reads a preview reply. Only a complete preview object is success; anything else is a failure with fixed copy. */
 export function readPreviewReply(result: StudioClientResult<unknown>): ImportPreviewReading {
-  if (!result.ok) return importFailure(result, true);
+  if (!result.ok) return importFailure(result, 'preview');
   const data = result.data as Partial<Record<keyof ImportPreviewData, unknown>> | null;
   const accepted = stringList(data?.accepted);
   const ignored = stringList(data?.ignored);
@@ -178,7 +217,7 @@ export function readPreviewReply(result: StudioClientResult<unknown>): ImportPre
 
 /** Reads an apply reply. A reply without the revision and the changed flag is an unknown outcome, never a success. */
 export function readApplyReply(result: StudioClientResult<unknown>): ImportApplyReading {
-  if (!result.ok) return importFailure(result, false);
+  if (!result.ok) return importFailure(result, 'apply');
   const data = result.data as Partial<Record<keyof ImportApplyData, unknown>> | null;
   if (
     typeof data !== 'object' ||
@@ -189,7 +228,7 @@ export function readApplyReply(result: StudioClientResult<unknown>): ImportApply
     typeof data.acceptedCount !== 'number' ||
     typeof data.ignoredCount !== 'number'
   ) {
-    return failure(IMPORT_COPY.unknown);
+    return failure(IMPORT_COPY.unknown, { unknown: true });
   }
   return {
     ok: true,
@@ -216,6 +255,13 @@ export function ignoredSummary(preview: ImportPreviewData): string {
   return more > 0 ? `and ${more} more not listed` : '';
 }
 
+/** The always-mounted status line in the dialog: the preview result, or the fact that one is running. */
+export function previewStatus(input: { pending: boolean; preview: ImportPreview | null }): string {
+  if (input.pending) return 'Previewing...';
+  if (input.preview === null) return '';
+  return `Preview: ${input.preview.acceptedCount} ${input.preview.acceptedCount === 1 ? 'name' : 'names'} accepted, ${input.preview.ignoredCount} ignored.`;
+}
+
 type DialogProps = {
   scope: string;
   scopeLabel: string;
@@ -224,14 +270,18 @@ type DialogProps = {
   invalid: readonly string[];
   /** True while the layer has unsaved editor edits. Import is refused then, so those edits are never lost. */
   dirty: boolean;
-  /** Called after a successful apply, so the page reads the new draft and the editor remounts on it. */
-  onApplied: () => void;
+  /** Reported when an apply starts (true) and when it ends without a success (false). */
+  onApplying: (applying: boolean) => void;
+  /** Called after a successful apply with the revision the server saved; the page reads it before the editor shows. */
+  onApplied: (revision: number) => void;
+  /** Called after an apply whose outcome is unknown: the page refreshes so the draft shown is the saved one. */
+  onUnknown: () => void;
 };
 
 /**
  * Trigger, modal dialog and status line for the CSS import (S4 P18). The trigger is aria-disabled, not disabled, while
  * the layer is dirty, so it keeps focus and the reason is in text beside it. Failures stay in the dialog (alert) and,
- * once the dialog is closed, in the status line outside it.
+ * once the dialog is closed, in the status line outside it. A stale success message is cleared by the next attempt.
  */
 export function TokensImportDialog(props: DialogProps): ReactNode {
   const { scope, scopeLabel, revision, orphans, invalid, dirty } = props;
@@ -273,7 +323,8 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
   const blocked = applyBlockedReason({ preview, css, dirty });
   const canApply = canApplyImport({ preview, css, dirty, busy: pending });
   const canPreview = !pending && !tooLong && css.trim() !== '';
-  const describedBy = [hintId, dirtyId].join(' ');
+  const previewRevision = preview?.revision ?? revision;
+  const describedBy = hintId;
 
   async function runPreview(): Promise<void> {
     if (!canPreview) return;
@@ -281,6 +332,7 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
     setPending(true);
     setProblem(null);
     setSignIn(false);
+    setNotice('');
     let result: StudioClientResult<unknown>;
     try {
       result = (await apiFetch(importPath(scope), { method: 'POST', json: { css: sent } })) as StudioClientResult<unknown>;
@@ -308,6 +360,8 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
     setPending(true);
     setProblem(null);
     setSignIn(false);
+    setNotice('');
+    props.onApplying(true);
     let result: StudioClientResult<unknown>;
     try {
       result = (await apiFetch(importPath(scope), {
@@ -320,10 +374,12 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
     setPending(false);
     const reading = readApplyReply(result);
     if (!reading.ok) {
+      props.onApplying(false);
       // A stale or unknown outcome drops the preview: the next import needs a fresh preview of the current draft.
-      if (reading.stale || reading.message === IMPORT_COPY.unknown) setPreview(null);
+      if (reading.stale || reading.unknown) setPreview(null);
       setProblem(reading.message);
       setSignIn(reading.signIn);
+      if (reading.unknown) props.onUnknown();
       return;
     }
     setNotice(appliedNotice(reading.result));
@@ -331,7 +387,7 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
     setCss('');
     setProblem(null);
     setOpen(false);
-    props.onApplied();
+    props.onApplied(reading.result.revision);
   }
 
   function openDialog(): void {
@@ -345,7 +401,7 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
 
   return createElement(
     'section',
-    { 'aria-label': `Import theme CSS into ${scopeLabel}`, style: { margin: '0 0 16px' } },
+    { role: 'region', 'aria-label': `Import theme CSS into ${scopeLabel}`, style: { margin: '0 0 16px' } },
     createElement(
       'button',
       {
@@ -354,7 +410,7 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
         'aria-disabled': dirty ? 'true' : undefined,
         'aria-describedby': dirty ? dirtyId : undefined,
         onClick: openDialog,
-        style: { ...TARGET_STYLE, padding: '0 16px' },
+        style: buttonStyle(!dirty),
       },
       `Import CSS into ${scopeLabel}`,
     ),
@@ -365,9 +421,16 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
       {
         ref: dialogRef,
         'aria-labelledby': titleId,
-        onClose: () => setOpen(false),
+        onClose: () => {
+          if (closeDecision(pending) === 'reopen') {
+            dialogRef.current?.showModal();
+            return;
+          }
+          setOpen(false);
+        },
         onCancel: (event: Event) => {
-          if (escapeDecision(pending) === 'block') event.preventDefault();
+          // Best effort: a browser may still close the modal; onClose then reopens it while a request is pending.
+          if (closeDecision(pending) === 'reopen') event.preventDefault();
         },
         style: { width: 'min(42rem, calc(100vw - 32px))', maxWidth: '100%' },
       },
@@ -375,7 +438,7 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
       createElement(
         'p',
         null,
-        `Preview reads the pasted CSS and writes nothing. Apply saves the accepted names as a new draft revision, from r${revision}. Only tokens with a name in this package are accepted.`,
+        `Preview reads the pasted CSS and writes nothing. Apply saves the accepted names as a new draft revision after r${previewRevision}. Only tokens with a name in this package are accepted.`,
       ),
       stored === null ? null : createElement('p', { role: 'note', style: TEXT_STYLE }, stored),
       createElement('label', { htmlFor: textareaId, style: { display: 'block', margin: '0 0 4px' } }, 'Theme CSS to import'),
@@ -401,12 +464,12 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
             ? IMPORT_COPY.empty
             : `${css.length} of ${IMPORT_CSS_LIMIT} characters.`,
       ),
+      createElement('p', { role: 'status', 'aria-live': 'polite', style: TEXT_STYLE }, previewStatus({ pending, preview })),
       preview === null
         ? null
         : createElement(
             'div',
-            { 'aria-label': 'Preview of this paste' },
-            createElement('p', null, `Accepted ${preview.acceptedCount} ${preview.acceptedCount === 1 ? 'name' : 'names'}. Ignored ${preview.ignoredCount}.`),
+            { role: 'region', 'aria-label': 'Preview of this paste' },
             preview.accepted.length === 0
               ? null
               : createElement(
@@ -430,11 +493,21 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
                     ...preview.ignored.map((entry, index) => createElement('li', { key: `i|${index}`, style: TEXT_STYLE }, entry)),
                   ),
                 ),
-            css === preview.css ? null : createElement('p', { role: 'status' }, IMPORT_COPY.changedText),
+            css === preview.css ? null : createElement('p', null, IMPORT_COPY.changedText),
           ),
       blocked === null || preview === null || css !== preview.css ? null : createElement('p', { style: TEXT_STYLE }, blocked),
       problem === null ? null : createElement('p', { role: 'alert', style: TEXT_STYLE }, problem),
-      signIn ? createElement('p', null, createElement('a', { href: '/login', style: SIGN_IN_STYLE }, 'Sign in again')) : null,
+      signIn
+        ? createElement(
+            'p',
+            null,
+            createElement(
+              'a',
+              { href: '/login', target: '_blank', rel: 'noopener', style: SIGN_IN_STYLE },
+              'Sign in again (opens in a new tab)',
+            ),
+          )
+        : null,
       createElement(
         'div',
         { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
@@ -444,7 +517,7 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
             type: 'button',
             'aria-disabled': canPreview ? undefined : 'true',
             onClick: () => void runPreview(),
-            style: { ...TARGET_STYLE, padding: '0 16px' },
+            style: buttonStyle(canPreview),
           },
           pending ? 'Working...' : 'Preview',
         ),
@@ -454,7 +527,7 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
             type: 'button',
             'aria-disabled': canApply ? undefined : 'true',
             onClick: () => void runApply(),
-            style: { ...TARGET_STYLE, padding: '0 16px' },
+            style: buttonStyle(canApply),
           },
           preview === null ? 'Apply import' : `Apply ${preview.acceptedCount} ${preview.acceptedCount === 1 ? 'name' : 'names'}`,
         ),
@@ -464,7 +537,7 @@ export function TokensImportDialog(props: DialogProps): ReactNode {
             type: 'button',
             disabled: pending,
             onClick: () => setOpen(false),
-            style: { ...TARGET_STYLE, padding: '0 16px' },
+            style: buttonStyle(!pending),
           },
           'Close',
         ),
