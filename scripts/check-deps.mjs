@@ -111,10 +111,22 @@ export function checkBuilderSpecifier(specifier, file, packageRoot) {
 const STUDIO_BARE_IMPORTS = new Set(['next', 'react', 'react-dom', 'mariadb', 'zod']);
 const STUDIO_TEST_ONLY_BARE_IMPORTS = new Set(['eslint']);
 const STUDIO_PACKAGE_IMPORT_PREFIXES = ['@prisma/'];
+const STUDIO_E2E_ONLY_PACKAGES = ['@playwright/test', '@axe-core/playwright'];
 
 function isStudioTestFile(file, packageRoot) {
   const relativePath = relative(packageRoot, file).split(sep).join('/');
   return relativePath.startsWith('test/');
+}
+
+function isStudioE2eFile(file, packageRoot) {
+  const relativePath = relative(packageRoot, file).split(sep).join('/');
+  return relativePath.startsWith('e2e/');
+}
+
+function isStudioE2eOnlyImport(specifier) {
+  return STUDIO_E2E_ONLY_PACKAGES.some(
+    (name) => specifier === name || specifier.startsWith(`${name}/`),
+  );
 }
 
 function isStudioAuthLibraryImport(specifier) {
@@ -217,6 +229,9 @@ export function checkStudioSpecifier(specifier, file, packageRoot) {
   }
   if (!specifier.startsWith('.')) {
     if (STUDIO_TEST_ONLY_BARE_IMPORTS.has(specifier) && isStudioTestFile(file, packageRoot)) {
+      return null;
+    }
+    if (isStudioE2eOnlyImport(specifier) && isStudioE2eFile(file, packageRoot)) {
       return null;
     }
     const bare = specifier.split('/')[0];
@@ -382,7 +397,7 @@ function scanPackageTree(packageRoot, checkFn) {
 
 function scanStudioTree(packageRoot, checkFn) {
   const failures = [];
-  const roots = ['app', 'src', 'test'];
+  const roots = ['app', 'src', 'test', 'e2e'];
   const pending = roots
     .map((directory) => join(packageRoot, directory))
     .filter((directory) => existsSync(directory));
