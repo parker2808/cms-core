@@ -7,6 +7,10 @@
  *
  * Unsaved edits are guarded: a page unload asks before leaving, and an in-app link to another scope or group
  * asks first. Save uses aria-disabled rather than disabled, so it keeps keyboard focus after a save.
+ *
+ * P16b: Reset (shared), Override and Drop override (project) change only their token's cells. Stored orphans and
+ * invalid values each need an explicit Drop before Save. After a 409 the user keeps their changes on the newer
+ * draft (their changed tokens win, the rest take the saved values) or discards them; nothing is sent until Save.
  */
 
 import { createElement, type ReactNode, useEffect, useRef, useState } from 'react';
@@ -20,6 +24,8 @@ import {
   cellKey,
   type Cells,
   cellsFromTokens,
+  cellsFromValues,
+  clearedCells,
   controlLock,
   draftPath,
   type EditorMemory,
@@ -27,11 +33,19 @@ import {
   type EditorToken,
   fieldsFor,
   type FieldSpec,
+  hasOwnValue,
+  inheritedCells,
+  type LayerSnapshot,
   leaveFlagAfter,
   linkClickDecision,
+  readPath,
   readSaveReply,
+  readSnapshotReply,
+  rebaseCells,
   revisionText,
   serializeCells,
+  storedEntriesNotice,
+  undroppedEntries,
   unloadDecision,
 } from './tokens-editor-model.ts';
 
@@ -59,12 +73,18 @@ export type TokenEditorProps = {
   /** Tokens shown in this group, by name. */
   groupNames: readonly string[];
   fonts: readonly string[];
-  /** Text noting that a save removes orphan or invalid stored entries, or null. */
-  removalNotice: string | null;
+  /** Stored names the package no longer has (orphans) and stored values that are invalid. Each is dropped explicitly. */
+  orphans: readonly string[];
+  invalid: readonly string[];
+  /** Project view only: the shared values (resolved, both modes) that Override copies. Null for the shared layer. */
+  inherited: Readonly<Record<string, { light: unknown; dark: unknown }>> | null;
   /** Lock reason from the read view, or null. When set, no editable control is rendered. */
   locked: string | null;
+  /** Called after the server state this editor shows has changed (a save, or a loaded draft), so the read view refreshes. */
   onSaved: () => void;
 };
+
+const ACTION_STYLE = { ...TARGET_STYLE, padding: '0 12px', marginTop: '4px' } as const;
 
 function control(
   name: string,
@@ -116,28 +136,82 @@ function control(
   });
 }
 
+/** Stored orphan names and invalid values, each with its own Drop. Renders nothing when there are none. */
+function storedSection(
+  stored: { orphans: readonly string[]; invalid: readonly string[] },
+  dropped: readonly string[],
+  total: number,
+  undroppedCount: number,
+  busy: boolean,
+  onDrop: (name: string) => void,
+): ReactNode {
+  const notice = storedEntriesNotice(undroppedCount, total);
+  if (notice === null) return null;
+  const rows = [
+    ...stored.orphans.map((name) => ({ name, kind: 'not released by this package' })),
+    ...stored.invalid.map((name) => ({ name, kind: 'stored value is invalid' })),
+  ];
+  return createElement(
+    'section',
+    { 'aria-labelledby': 'tokens-stored-heading' },
+    createElement('h3', { id: 'tokens-stored-heading', style: HEADING_STYLE }, 'Stored entries to drop'),
+    createElement('p', { role: 'status' }, notice),
+    createElement(
+      'ul',
+      { style: { listStyle: 'none', padding: 0, margin: '0 0 12px' } },
+      ...rows.map((row) =>
+        createElement(
+          'li',
+          { key: `${row.kind}|${row.name}`, style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 8px', margin: '0 0 4px' } },
+          createElement('span', { style: { overflowWrap: 'anywhere' } }, row.name),
+          createElement('span', null, `(${row.kind})`),
+          dropped.includes(row.name)
+            ? createElement('span', null, 'Dropped. Saving removes it.')
+            : createElement(
+                'button',
+                { type: 'button', 'aria-label': `Drop ${row.name}`, disabled: busy, style: ACTION_STYLE, onClick: () => onDrop(row.name) },
+                'Drop',
+              ),
+        ),
+      ),
+    ),
+  );
+}
+
 /** The typed editor for one group. Renders no control at all when `locked` is set. */
 export function TokensEditor(props: TokenEditorProps): ReactNode {
-  const { locked, scope, layerLabel, groupLabel, tokens, groupNames, fonts, removalNotice } = props;
+  const { locked, scope, layerLabel, groupLabel, tokens, groupNames, fonts, inherited } = props;
   const [cells, setCells] = useState<Cells>(() => cellsFromTokens(tokens));
+  // `saved` is the cells of the last draft this editor saved or loaded. Dirty means the cells or the stored-entry
+  // drops differ from it. Keep and reload move it to the server state.
+  const [saved, setSaved] = useState<Cells>(() => cellsFromTokens(tokens));
+  const [stored, setStored] = useState<{ orphans: readonly string[]; invalid: readonly string[] }>(() => ({
+    orphans: props.orphans,
+    invalid: props.invalid,
+  }));
+  const [dropped, setDropped] = useState<string[]>([]);
   const [memory, setMemory] = useState<EditorMemory>(() => ({
     revision: props.revision,
-    baseline: serializeCells(tokens, cellsFromTokens(tokens)),
     stale: false,
+    conflict: false,
     status: revisionText(props.revision),
     problem: null,
     signIn: false,
   }));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
+  const [loading, setLoading] = useState(false);
   const apiFetch = useApiFetch();
   const dirtyRef = useRef(false);
   const leavingRef = useRef(false);
 
   const heading = `Edit ${groupLabel} tokens, ${layerLabel}`;
   const groupTokens = tokens.filter((token) => groupNames.includes(token.name));
-  const dirty = serializeCells(tokens, cells) !== memory.baseline;
-  const canSave = !pending && dirty && !memory.stale;
+  const undropped = undroppedEntries(stored.orphans, stored.invalid, dropped);
+  const storedTotal = stored.orphans.length + stored.invalid.length;
+  const dirty = serializeCells(tokens, cells) !== serializeCells(tokens, saved) || dropped.length > 0;
+  const busy = pending || loading;
+  const canSave = !busy && dirty && !memory.stale && undropped.length === 0;
 
   useEffect(() => {
     dirtyRef.current = dirty;
@@ -208,7 +282,7 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
       setMemory((prev) => ({ ...prev, status: '', problem: 'Not saved. Fix the fields marked invalid.', signIn: false }));
       return;
     }
-    const sent = serializeCells(tokens, cells);
+    const sentCells = cells;
     setPending(true);
     setMemory((prev) => ({ ...prev, status: 'Saving...', problem: null, signIn: false }));
     let result: StudioClientResult<unknown>;
@@ -219,11 +293,106 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
     }
     setPending(false);
     const reply = readSaveReply(result);
-    setMemory((prev) => applySaveReply(prev, sent, reply));
+    setMemory((prev) => applySaveReply(prev, reply));
     if (reply.ok) {
+      // Controls are locked while the save is pending, so the cells sent are the cells now shown.
+      setSaved(sentCells);
+      setStored({ orphans: [], invalid: [] });
+      setDropped([]);
       setErrors({});
       props.onSaved();
     }
+  }
+
+  /**
+   * Loads the saved draft from the server after a 409. `keep` keeps the user's changed tokens and takes the saved
+   * value for the rest (the next save uses the newer revision the user has now seen). `discard` takes the saved
+   * draft and drops the user's edits. Neither sends anything. A failed read keeps the choice open.
+   */
+  async function loadSaved(choice: 'keep' | 'discard'): Promise<void> {
+    if (busy) return;
+    setLoading(true);
+    let result: StudioClientResult<unknown>;
+    try {
+      result = (await apiFetch(readPath(scope) as `/api/studio/${string}`, { method: 'GET' })) as StudioClientResult<unknown>;
+    } catch {
+      result = { ok: false, error: { code: 'UNAVAILABLE' } };
+    }
+    setLoading(false);
+    const snapshot: LayerSnapshot | null = readSnapshotReply(result, scope);
+    if (snapshot === null) {
+      setMemory((prev) => ({ ...prev, status: '', problem: 'Could not load the saved draft. Your edits are still here and were not sent.' }));
+      return;
+    }
+    const serverCells = cellsFromValues(tokens, snapshot.values);
+    const names = (list: string[]) => list.join(', ');
+    if (choice === 'discard') {
+      setCells(serverCells);
+    } else {
+      const merged = rebaseCells(tokens, cells, saved, serverCells);
+      setCells(merged.cells);
+      setMemory((prev) => ({
+        ...prev,
+        status: `Loaded saved draft r${snapshot.revision}. Your edits are kept and not saved yet.${merged.kept.length > 0 ? ` Saved changes kept for: ${names(merged.kept)}.` : ''}`,
+        problem: merged.conflicts.length > 0 ? `Your edits replace the saved value for: ${names(merged.conflicts)}. Check them before you save.` : null,
+        signIn: false,
+      }));
+    }
+    setSaved(serverCells);
+    setStored({ orphans: snapshot.orphans, invalid: snapshot.invalid });
+    setDropped((prev) => prev.filter((name) => snapshot.orphans.includes(name) || snapshot.invalid.includes(name)));
+    setErrors({});
+    setMemory((prev) => ({
+      ...prev,
+      revision: snapshot.revision,
+      stale: false,
+      conflict: false,
+      status: choice === 'discard' ? `Loaded saved draft r${snapshot.revision}. Your edits were discarded.` : prev.status,
+      problem: choice === 'discard' ? null : prev.problem,
+    }));
+    props.onSaved();
+  }
+
+  /** A row action: the cells change in this editor only. Nothing is sent until Save. */
+  function changeCells(next: (current: Cells) => Cells): void {
+    leavingRef.current = leaveFlagAfter('field-edited');
+    setCells((prev) => next(prev));
+    setErrors({});
+  }
+
+  function dropEntry(name: string): void {
+    leavingRef.current = leaveFlagAfter('field-edited');
+    setDropped((prev) => (prev.includes(name) ? prev : [...prev, name]));
+  }
+
+  /** The row's layer state as text, and the one action it offers: Reset (shared), Override or Drop override (project). */
+  function actionCell(token: EditorToken): ReactNode {
+    const own = hasOwnValue(cells, token);
+    const inheritedValue = inherited?.[token.name];
+    let text = own ? 'Set here' : 'Package default';
+    let action: { label: string; aria: string; run: (current: Cells) => Cells } | null = null;
+    if (inherited === null) {
+      if (own) action = { label: 'Reset', aria: `Reset ${token.name}`, run: (current) => clearedCells(current, token) };
+    } else {
+      text = own ? 'Overridden' : 'Follows shared';
+      if (own) action = { label: 'Drop override', aria: `Drop override for ${token.name}`, run: (current) => clearedCells(current, token) };
+      else if (inheritedValue !== undefined) {
+        action = { label: 'Override', aria: `Override ${token.name}`, run: (current) => inheritedCells(current, token, inheritedValue) };
+      }
+    }
+    const chosen = action;
+    return createElement(
+      'td',
+      { style: CELL_STYLE },
+      createElement('p', { style: { margin: '0 0 4px' } }, text),
+      chosen === null
+        ? null
+        : createElement(
+            'button',
+            { type: 'button', 'aria-label': chosen.aria, disabled: busy, style: ACTION_STYLE, onClick: () => changeCells(chosen.run) },
+            chosen.label,
+          ),
+    );
   }
 
   return createElement(
@@ -231,7 +400,7 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
     { 'aria-labelledby': 'tokens-editor-heading' },
     createElement('h2', { id: 'tokens-editor-heading', style: HEADING_STYLE }, heading),
     createElement('p', null, 'Blank means this layer sets no value for the token. Both modes blank removes it from this layer.'),
-    removalNotice === null ? null : createElement('p', { role: 'status' }, removalNotice),
+    storedSection(stored, dropped, storedTotal, undropped.length, busy, dropEntry),
     createElement(
       'form',
       {
@@ -257,6 +426,7 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
               createElement('th', { scope: 'col', style: CELL_STYLE }, 'Token'),
               createElement('th', { scope: 'col', style: CELL_STYLE }, 'Light'),
               createElement('th', { scope: 'col', style: CELL_STYLE }, 'Dark'),
+              createElement('th', { scope: 'col', style: CELL_STYLE }, 'Action'),
             ),
           ),
           createElement(
@@ -280,7 +450,7 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
                         { style: LABEL_STYLE },
                         createElement('span', null, field.label),
                         control(token.name, mode, field, cell, fonts, error === undefined ? undefined : errId,
-                          (text) => setField(token.name, mode, field.id, text), pending),
+                          (text) => setField(token.name, mode, field.id, text), busy),
                       ),
                     ),
                   ),
@@ -293,6 +463,7 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
                 createElement('th', { scope: 'row', style: NAME_STYLE }, token.name),
                 modeCell('light'),
                 modeCell('dark'),
+                actionCell(token),
               );
             }),
           ),
@@ -312,9 +483,26 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
         ),
         createElement('span', { role: 'status', 'aria-live': 'polite' }, pending ? 'Saving...' : memory.status),
         !dirty && !pending ? createElement('span', null, 'No changes to save.') : null,
-        memory.stale ? createElement('span', null, 'Reload the page to save again.') : null,
+        memory.stale && !memory.conflict ? createElement('span', null, 'Reload the page to save again.') : null,
       ),
       memory.problem === null ? null : createElement('p', { role: 'alert', style: ERROR_STYLE }, memory.problem),
+      // After a 409 the user chooses: keep their changed tokens on the newer draft, or discard them. Nothing is sent.
+      memory.conflict
+        ? createElement(
+            'div',
+            { role: 'group', 'aria-label': 'Newer saved draft', style: { display: 'flex', flexWrap: 'wrap', gap: '8px', margin: '0 0 12px' } },
+            createElement(
+              'button',
+              { type: 'button', disabled: busy, style: { ...ACTION_STYLE, padding: '0 16px' }, onClick: () => void loadSaved('keep') },
+              'Keep my edits and load the newer draft',
+            ),
+            createElement(
+              'button',
+              { type: 'button', disabled: busy, style: { ...ACTION_STYLE, padding: '0 16px' }, onClick: () => void loadSaved('discard') },
+              'Discard my edits and load the saved draft',
+            ),
+          )
+        : null,
       memory.signIn
         ? createElement(
             'p',

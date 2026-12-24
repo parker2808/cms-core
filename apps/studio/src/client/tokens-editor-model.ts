@@ -34,16 +34,27 @@ export type BuildResult = { ok: true; body: SaveBody } | { ok: false; errors: Re
  */
 export type SaveReply =
   | { ok: true; revision: number; changed: boolean }
-  | { ok: false; message: string; stale: boolean; signIn: boolean };
+  | { ok: false; message: string; stale: boolean; conflict: boolean; signIn: boolean };
 
+/**
+ * `conflict` is a 409 stale reply: a newer saved draft exists, and the user chooses to keep their edits (load the
+ * newer draft, then review) or discard them. Any other stale state (archived, unknown outcome) only allows a reload.
+ */
 export type EditorMemory = {
   revision: number;
-  /** Canonical text of the last saved cells; dirty means the current cells differ from it. */
-  baseline: string;
   stale: boolean;
+  conflict: boolean;
   status: string;
   problem: string | null;
   signIn: boolean;
+};
+
+/** The layer as the read API returns it: its revision, its stored values, and its orphan and invalid names. */
+export type LayerSnapshot = {
+  revision: number;
+  values: Record<string, { light?: unknown; dark?: unknown } | undefined>;
+  orphans: string[];
+  invalid: string[];
 };
 
 export const SHADOW_PARTS = [
@@ -70,7 +81,7 @@ export const COPY = {
   tooLarge: 'Not saved. This save is too large to send. Your edits are still here.',
   invalid: 'Not saved. The server did not accept one or more values. Check the fields marked invalid.',
   stale:
-    'Not saved. Someone saved this draft after this page loaded. Your edits are still here and were not sent. Reload to see the saved draft before you save again.',
+    'Not saved. Someone saved this draft after this page loaded. Your edits are still here and were not sent. Choose below how to continue.',
   archived:
     'Not saved. This project was archived after this page loaded. Your edits are still here and were not sent. Reload to see the current state.',
   busy: 'Not saved. Another save of this draft is running. Your edits are still here. Try again in a moment.',
@@ -165,11 +176,16 @@ export function editorTokensFrom(
   });
 }
 
-/** Text shown above the editor when a save would remove stored names or values that are not released. */
-export function removalNoticeFor(orphanCount: number, invalidCount: number): string | null {
-  const total = orphanCount + invalidCount;
+/**
+ * Text for the stored entries a save removes (orphan names, invalid values). Each one must be dropped first, so no
+ * value is removed without the user choosing it. Null when there are none.
+ */
+export function storedEntriesNotice(undropped: number, total: number): string | null {
   if (total === 0) return null;
-  return `Saving replaces this layer. It also removes ${total} stored ${total === 1 ? 'entry' : 'entries'} that are not released (orphan names or invalid values).`;
+  if (undropped > 0) {
+    return `Saving replaces this layer and removes every stored entry listed below. Drop the ${undropped} not yet dropped before you save.`;
+  }
+  return `All ${total} stored ${total === 1 ? 'entry is' : 'entries are'} dropped. Saving removes ${total === 1 ? 'it' : 'them'}.`;
 }
 
 /** Canonical text of the cells, in token order, so dirty checks do not depend on object key order. */
@@ -274,7 +290,7 @@ export function buildSaveBody(
   return { ok: true, body: { expectedRevision: revision, tokens: out } };
 }
 
-const UNKNOWN_OUTCOME: SaveReply = { ok: false, message: COPY.unknown, stale: true, signIn: false };
+const UNKNOWN_OUTCOME: SaveReply = { ok: false, message: COPY.unknown, stale: true, conflict: false, signIn: false };
 
 /**
  * Reads a useApiFetch result for the draft PUT. The error reason (carried by studio-csrf.ts) tells a stale draft,
@@ -284,17 +300,18 @@ const UNKNOWN_OUTCOME: SaveReply = { ok: false, message: COPY.unknown, stale: tr
 export function readSaveReply(result: StudioClientResult<unknown>): SaveReply {
   if (!result.ok) {
     const { code, status, reason } = result.error;
-    if (code === 'UNAUTHORIZED') return { ok: false, message: COPY.unauthorized, stale: false, signIn: true };
-    if (code === 'CSRF_INVALID') return { ok: false, message: COPY.csrf, stale: false, signIn: false };
-    if (code === 'FORBIDDEN') return { ok: false, message: COPY.forbidden, stale: false, signIn: false };
-    if (code === 'NOT_FOUND') return { ok: false, message: COPY.notFound, stale: false, signIn: false };
+    const refused = (message: string): SaveReply => ({ ok: false, message, stale: false, conflict: false, signIn: false });
+    if (code === 'UNAUTHORIZED') return { ok: false, message: COPY.unauthorized, stale: false, conflict: false, signIn: true };
+    if (code === 'CSRF_INVALID') return refused(COPY.csrf);
+    if (code === 'FORBIDDEN') return refused(COPY.forbidden);
+    if (code === 'NOT_FOUND') return refused(COPY.notFound);
     if (code === 'CONFLICT') {
-      if (reason === 'busy') return { ok: false, message: COPY.busy, stale: false, signIn: false };
-      if (reason === 'project_archived') return { ok: false, message: COPY.archived, stale: true, signIn: false };
-      return { ok: false, message: COPY.stale, stale: true, signIn: false };
+      if (reason === 'busy') return refused(COPY.busy);
+      if (reason === 'project_archived') return { ok: false, message: COPY.archived, stale: true, conflict: false, signIn: false };
+      return { ok: false, message: COPY.stale, stale: true, conflict: true, signIn: false };
     }
-    if (status === 413) return { ok: false, message: COPY.tooLarge, stale: false, signIn: false };
-    if (status === 422 || code === 'VALIDATION_ERROR') return { ok: false, message: COPY.invalid, stale: false, signIn: false };
+    if (status === 413) return refused(COPY.tooLarge);
+    if (status === 422 || code === 'VALIDATION_ERROR') return refused(COPY.invalid);
     return UNKNOWN_OUTCOME;
   }
   const data = result.data as { revision?: unknown; changed?: unknown } | null;
@@ -307,21 +324,121 @@ export function revisionText(revision: number): string {
 }
 
 /**
- * Memory after a save reply. A success moves the baseline to the cells that were sent and sets the revision
- * from the server; a failure keeps the baseline and revision, so the cells stay dirty and unsent.
+ * Memory after a save reply. A success sets the revision from the server and clears the flags; a failure keeps
+ * the revision, so the cells stay dirty and unsent. The editor moves its own saved cells on success.
  */
-export function applySaveReply(prev: EditorMemory, sent: string, reply: SaveReply): EditorMemory {
+export function applySaveReply(prev: EditorMemory, reply: SaveReply): EditorMemory {
   if (reply.ok) {
     return {
       revision: reply.revision,
-      baseline: sent,
       stale: false,
+      conflict: false,
       status: reply.changed ? revisionText(reply.revision) : `No changes to save. ${revisionText(reply.revision)}`,
       problem: null,
       signIn: false,
     };
   }
-  return { ...prev, stale: prev.stale || reply.stale, status: '', problem: reply.message, signIn: reply.signIn };
+  return {
+    ...prev,
+    stale: prev.stale || reply.stale,
+    conflict: reply.conflict,
+    status: '',
+    problem: reply.message,
+    signIn: reply.signIn,
+  };
+}
+
+/** The read API path for one layer: the shared layer, or one project's override. */
+export function readPath(scope: string): string {
+  return scope === 'shared' ? '/api/studio/tokens?scope=shared' : `/api/studio/tokens?scope=${encodeURIComponent(scope)}`;
+}
+
+/**
+ * The layer a read reply describes (GET /api/studio/tokens). The shared view answers with its shared document, the
+ * project view with its override. Anything that is not that shape is null, so the editor keeps its own state.
+ */
+export function layerSnapshotFrom(data: unknown, scope: string): LayerSnapshot | null {
+  if (!isRecord(data) || typeof data.revision !== 'number' || !Number.isSafeInteger(data.revision) || data.revision < 0) return null;
+  const doc = scope === 'shared' ? data.shared : (data.override ?? { schemaVersion: 1, values: {} });
+  if (!isRecord(doc) || !isRecord(doc.values)) return null;
+  const isNames = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === 'string');
+  if (!isNames(data.orphans) || !isNames(data.invalid)) return null;
+  return {
+    revision: data.revision,
+    values: doc.values as LayerSnapshot['values'],
+    orphans: data.orphans,
+    invalid: data.invalid,
+  };
+}
+
+export function readSnapshotReply(result: StudioClientResult<unknown>, scope: string): LayerSnapshot | null {
+  return result.ok ? layerSnapshotFrom(result.data, scope) : null;
+}
+
+/** Cells for every token of the layer, filled from the given stored values (schema order). */
+export function cellsFromValues(tokens: readonly EditorToken[], values: LayerSnapshot['values']): Cells {
+  const cells: Cells = {};
+  for (const token of tokens) {
+    const stored = values[token.name];
+    cells[cellKey(token.name, 'light')] = cellFromValue(token.type, stored?.light);
+    cells[cellKey(token.name, 'dark')] = cellFromValue(token.type, stored?.dark);
+  }
+  return cells;
+}
+
+function sameCell(type: string, a: Cell | undefined, b: Cell | undefined): boolean {
+  return fieldsFor(type).every((field) => (a?.[field.id] ?? '') === (b?.[field.id] ?? ''));
+}
+
+export type Rebase = { cells: Cells; conflicts: string[]; kept: string[] };
+
+/**
+ * The editor's cells after loading the newer saved draft (Keep my edits). A token the user changed keeps the user's
+ * cells; any other token takes the saved value, so the other writer's changes are not lost by the next save. A
+ * token both sides changed is reported as a conflict (the user's value wins only once they save). A saved change
+ * to a token the user did not touch is reported as kept.
+ */
+export function rebaseCells(tokens: readonly EditorToken[], local: Cells, base: Cells, saved: Cells): Rebase {
+  const cells: Cells = {};
+  const conflicts: string[] = [];
+  const kept: string[] = [];
+  for (const token of tokens) {
+    const modes = EDITOR_MODES.map((mode) => cellKey(token.name, mode));
+    const userChanged = modes.some((key) => !sameCell(token.type, local[key], base[key]));
+    const savedChanged = modes.some((key) => !sameCell(token.type, saved[key], base[key]));
+    for (const key of modes) cells[key] = userChanged ? (local[key] ?? {}) : (saved[key] ?? {});
+    if (userChanged && savedChanged) conflicts.push(token.name);
+    else if (!userChanged && savedChanged) kept.push(token.name);
+  }
+  return { cells, conflicts, kept };
+}
+
+/** Both modes of one token blank: the save omits the token, so it follows the layer below. */
+export function clearedCells(cells: Cells, token: EditorToken): Cells {
+  return {
+    ...cells,
+    [cellKey(token.name, 'light')]: cellFromValue(token.type, undefined),
+    [cellKey(token.name, 'dark')]: cellFromValue(token.type, undefined),
+  };
+}
+
+/** Both modes of one token copied from the inherited (shared) values, so an override starts from what is shown. */
+export function inheritedCells(cells: Cells, token: EditorToken, inherited: { light: unknown; dark: unknown }): Cells {
+  return {
+    ...cells,
+    [cellKey(token.name, 'light')]: cellFromValue(token.type, inherited.light),
+    [cellKey(token.name, 'dark')]: cellFromValue(token.type, inherited.dark),
+  };
+}
+
+/** Whether this layer sets any value for the token (either mode has a non-blank field). */
+export function hasOwnValue(cells: Cells, token: EditorToken): boolean {
+  return EDITOR_MODES.some((mode) => !isBlank(cells[cellKey(token.name, mode)] ?? {}, token.type));
+}
+
+/** Stored entries (orphans and invalid names) that a save would remove and that are not yet dropped. */
+export function undroppedEntries(orphans: readonly string[], invalid: readonly string[], dropped: readonly string[]): string[] {
+  return [...orphans, ...invalid].filter((name) => !dropped.includes(name));
 }
 
 /** The click fields the leave guard reads. Copied from a MouseEvent and an anchor so the decision is testable. */
