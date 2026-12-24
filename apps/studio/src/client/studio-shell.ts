@@ -90,6 +90,7 @@ export function StudioShell({ login, children }: StudioShellProps): ReactNode {
         'nav',
         { 'aria-label': 'Studio' },
         createElement('a', { href: '/', style: CONTROL_STYLE }, 'Studio home'),
+        createElement('a', { href: '/settings/members/sessions', style: CONTROL_STYLE }, 'My sessions'),
       ),
       login === null ? null : createElement('p', null, `Signed in as ${login}`),
       createElement(

@@ -28,6 +28,7 @@ import {
   OwnerOnlyPanel,
 } from '../src/client/members-table.ts';
 import { PERMISSION_LABELS, PermissionMatrixSection, toMatrixView } from '../src/client/permission-matrix.ts';
+import { deviceLabel, SessionsTable } from '../src/client/sessions-table.ts';
 import { signOutFormFields, startSignOut, StudioShell } from '../src/client/studio-shell.ts';
 import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
 import type { MemberRow } from '../src/server/auth/member-queries.ts';
@@ -922,6 +923,104 @@ test('the saving line is Saving... and the dialog title wraps long logins', () =
   assert.match(renderControl(MEMBER_ACTIVE), /<h2[^>]*style="overflow-wrap:anywhere"/);
 });
 
+const SESSION_ROW_A = {
+  createdAt: new Date('2026-12-01T08:00:00.000Z'),
+  lastSeenAt: new Date('2026-12-24T09:30:00.000Z'),
+  expires: new Date('2027-01-31T00:00:00.000Z'),
+  uaLabel: 'Browser on macOS',
+};
+const SESSION_ROW_HOSTILE = {
+  createdAt: new Date('2026-12-02T08:00:00.000Z'),
+  lastSeenAt: new Date('2026-12-03T08:00:00.000Z'),
+  expires: new Date('2027-01-31T00:00:00.000Z'),
+  uaLabel: `<img src=x onerror=alert(1)>${'d'.repeat(120)}`,
+};
+
+test('SessionsTable: one h1, no main, scoped headers, row headers, named focusable frame and caption', () => {
+  const html = renderToStaticMarkup(
+    createElement(SessionsTable, { rows: [SESSION_ROW_A], capped: false }),
+  );
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.ok(html.includes('My sessions'));
+  assert.equal(html.match(/<main/g), null);
+  assert.equal(html.match(/scope="col"/g)?.length, 3);
+  assert.ok(html.includes('<th scope="col">Device</th>'));
+  assert.ok(html.includes('<th scope="col">Started</th>'));
+  assert.ok(html.includes('<th scope="col">Last used</th>'));
+  assert.ok(html.includes('<th scope="row" style="overflow-wrap:anywhere">Browser on macOS</th>'));
+  assert.ok(html.includes('class="studio-table-frame"'));
+  assert.ok(html.includes('role="region"'));
+  assert.ok(html.includes('tabindex="0"'));
+  assert.ok(html.includes('aria-label="My sessions table"'));
+  assert.ok(html.includes('<caption>Your active sessions</caption>'));
+});
+
+test('SessionsTable shows started and last used as UTC times with a machine-readable time element', () => {
+  const html = renderToStaticMarkup(
+    createElement(SessionsTable, { rows: [SESSION_ROW_A], capped: false }),
+  );
+  assert.ok(html.includes('<time dateTime="2026-12-01T08:00:00.000Z">2026-12-01 08:00 UTC</time>'));
+  assert.ok(html.includes('<time dateTime="2026-12-24T09:30:00.000Z">2026-12-24 09:30 UTC</time>'));
+});
+
+test('SessionsTable has no revoke control, no sign-out-other-devices control and no id, token, hash or IP', () => {
+  const html = renderToStaticMarkup(
+    createElement(SessionsTable, { rows: [SESSION_ROW_A, SESSION_ROW_HOSTILE], capped: true }),
+  );
+  assert.doesNotMatch(html, /revoke/i);
+  assert.doesNotMatch(html, /<button/);
+  assert.doesNotMatch(html, /sign out other/i);
+  assert.doesNotMatch(html, /sess-row-/);
+  assert.doesNotMatch(html, /token|hash|csrf|\bip\b|github/i);
+  assert.equal(html.match(/<tr/g)?.length, 3, 'header row plus one row per session');
+});
+
+test('SessionsTable escapes a hostile device label as text and keeps it inside the frame', () => {
+  const html = renderToStaticMarkup(
+    createElement(SessionsTable, { rows: [SESSION_ROW_HOSTILE], capped: false }),
+  );
+  assert.ok(!html.includes('<img'), 'a device label is never markup');
+  assert.ok(html.includes('&lt;img src=x onerror=alert(1)&gt;'));
+  assert.ok(html.includes('overflow-wrap:anywhere'));
+});
+
+test('SessionsTable says the list is capped only when the caller says so', () => {
+  const capped = renderToStaticMarkup(
+    createElement(SessionsTable, { rows: [SESSION_ROW_A], capped: true }),
+  );
+  const notCapped = renderToStaticMarkup(
+    createElement(SessionsTable, { rows: [SESSION_ROW_A], capped: false }),
+  );
+  assert.ok(capped.includes('Only the 50 most recent sessions are listed. Older sessions are not shown.'));
+  assert.ok(capped.includes('role="status"'));
+  assert.ok(!notCapped.includes('Only the 50 most recent sessions'));
+});
+
+test('SessionsTable empty state: fixed copy, no table, one h1, home link', () => {
+  const html = renderToStaticMarkup(createElement(SessionsTable, { rows: [], capped: false }));
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.ok(html.includes('No active sessions.'));
+  assert.ok(!html.includes('<table'));
+  assert.ok(!html.includes('<main'));
+  assert.ok(html.includes('href="/"'));
+});
+
+test('deviceLabel maps null and blank labels to "Unknown device" and keeps other labels as given', () => {
+  assert.equal(deviceLabel(null), 'Unknown device');
+  assert.equal(deviceLabel('   '), 'Unknown device');
+  assert.equal(deviceLabel('Browser on macOS'), 'Browser on macOS');
+});
+
+test('my-sessions page reads no request input, shows no revoke control and uses the same redirect targets', () => {
+  const source = readFileSync(new URL('../app/(studio)/settings/members/sessions/page.tsx', import.meta.url), 'utf8');
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.doesNotMatch(code, /searchParams|params\b/, 'no request input');
+  assert.doesNotMatch(code, /revoke/i);
+  assert.match(code, /'\/login\?reason=expired' : '\/login'/, 'same redirect targets as the layout');
+  assert.match(code, /listMySessions\(\{ db, actor \}\)/, 'query filters to the session actor');
+  assert.doesNotMatch(code, /can\(/, 'every member may list their own sessions');
+});
+
 const MATRIX_PROJECT = 'p-matrix';
 const MATRIX_ROLES = ['owner', 'editor', 'viewer'] as const;
 const MATRIX_ACTORS: Record<(typeof MATRIX_ROLES)[number], AuthenticatedActor> = {
@@ -1004,4 +1103,86 @@ test('PR12: members page builds the matrix only after the owner-only return', ()
   assert.ok(ownerGate > 0, 'owner-only return exists');
   assert.ok(build > ownerGate, 'matrix is built after the owner-only return, so non-owners never get it');
   assert.match(source, /<PermissionMatrixSection rows=\{matrix\} \/>/);
+});
+
+/** Walks a React element tree and reports every key and every primitive prop value, at any depth. */
+function walkTree(node: unknown, visit: (value: unknown, where: string) => void, where = 'root'): void {
+  if (node === null || node === undefined || typeof node === 'boolean') return;
+  if (typeof node !== 'object') {
+    visit(node, where);
+    return;
+  }
+  if (Array.isArray(node)) {
+    node.forEach((child, index) => walkTree(child, visit, `${where}[${index}]`));
+    return;
+  }
+  const element = node as { key?: unknown; props?: Record<string, unknown> };
+  if (element.key !== null && element.key !== undefined) visit(element.key, `${where}.key`);
+  for (const [name, value] of Object.entries(element.props ?? {})) {
+    walkTree(value, visit, `${where}.${name}`);
+  }
+}
+
+test('SessionsTable element tree: no key or prop carries a database row id, even when a row has one', () => {
+  // Rows built with an id must not leak it: the table keys by position and the page returns no id.
+  const leaky = [
+    { ...SESSION_ROW_A, id: 'db-row-id-a-7f3' },
+    { ...SESSION_ROW_HOSTILE, id: 'db-row-id-b-9e1' },
+  ];
+  const tree = SessionsTable({ rows: leaky, capped: false });
+  const seen: Array<{ value: unknown; where: string }> = [];
+  walkTree(tree, (value, where) => seen.push({ value, where }));
+  assert.ok(seen.length > 10, 'the walk visited the table');
+  for (const { value, where } of seen) {
+    const text = String(value);
+    assert.equal(text.includes('db-row-id'), false, `no row id at ${where}`);
+  }
+  const keys = seen.filter((item) => item.where.endsWith('.key')).map((item) => item.value);
+  assert.deepEqual(keys, ['h1', 'intro', '0', '1'], 'row keys are positions (React stores keys as strings)');
+});
+
+test('MembersLoadingPanel takes the sessions heading and status copy, and never shows the members copy there', () => {
+  const html = renderToStaticMarkup(
+    createElement('div', null, MembersLoadingPanel({ heading: 'My sessions', loadingText: 'Loading sessions…' })),
+  );
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.ok(html.includes('>My sessions</h1>'));
+  assert.ok(html.includes('Loading sessions…'));
+  assert.ok(!html.includes('Members and permissions'));
+  assert.ok(!html.includes('Loading members'));
+});
+
+test('MembersErrorPanel takes the sessions heading and fixed copy, with one native Retry button', () => {
+  const html = renderToStaticMarkup(
+    createElement(MembersErrorPanel, {
+      onRetry: () => {},
+      heading: 'My sessions',
+      message: 'Sessions could not load right now.',
+    }),
+  );
+  assert.equal(html.match(/<h1/g)?.length, 1);
+  assert.ok(html.includes('>My sessions</h1>'));
+  assert.ok(html.includes('role="alert"'));
+  assert.ok(html.includes('Sessions could not load right now.'));
+  assert.ok(!html.includes('Members could not load'));
+  assert.equal(html.match(/<button/g)?.length, 1);
+});
+
+test('my-sessions loading.tsx and error.tsx use the sessions heading and wire Next retry, never reset or an error value', () => {
+  const loading = readFileSync(new URL('../app/(studio)/settings/members/sessions/loading.tsx', import.meta.url), 'utf8');
+  assert.match(loading, /heading="My sessions"/);
+  assert.match(loading, /loadingText="Loading sessions…"/);
+  const error = readFileSync(new URL('../app/(studio)/settings/members/sessions/error.tsx', import.meta.url), 'utf8');
+  const code = error.replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(code, /export default function MySessionsError\(\{ retry \}/);
+  assert.match(code, /onRetry=\{retry\}/);
+  assert.match(code, /heading="My sessions"/);
+  assert.match(code, /message="Sessions could not load right now\."/);
+  assert.doesNotMatch(code, /\breset\b/);
+  assert.doesNotMatch(code, /\berror\.(message|digest|stack)\b/);
+});
+
+test('StudioShell nav links to My sessions with a 44 px target', () => {
+  const html = renderToStaticMarkup(createElement(StudioShell, { login: 'octo-login' }));
+  assert.match(html, /<a href="\/settings\/members\/sessions"[^>]*min-height:44px[^>]*>My sessions<\/a>/);
 });

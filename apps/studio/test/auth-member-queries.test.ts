@@ -8,6 +8,7 @@ import {
   MEMBER_PROJECT_LIMIT,
   type MemberQueryCtx,
   MemberQueryForbiddenError,
+  MY_SESSION_LIMIT,
 } from '../src/server/auth/member-queries.ts';
 import type { AuthenticatedActor } from '../src/server/auth/policy.ts';
 import type { StudioDb } from '../src/server/db/studio-db-types.ts';
@@ -288,32 +289,73 @@ test('listMembers: no token, hash, csrf, email or GitHub field in any select or 
 
 test('listMySessions: returns only the actor\'s active sessions, never another user\'s', async () => {
   const { db, calls } = makeDb();
-  const rows = await listMySessions(ctxFor(OWNER, db), NOW);
-  assert.deepEqual(rows, [
-    {
-      id: 's-own-1',
-      createdAt: PAST,
-      lastSeenAt: NOW,
-      expires: FUTURE,
-      uaLabel: 'Browser on macOS',
-    },
-  ]);
+  const page = await listMySessions(ctxFor(OWNER, db), NOW);
+  assert.deepEqual(page, {
+    sessions: [
+      {
+        createdAt: PAST,
+        lastSeenAt: NOW,
+        expires: FUTURE,
+        uaLabel: 'Browser on macOS',
+      },
+    ],
+    truncated: false,
+  });
   const sessionCall = calls.find((call) => call.op === 'session.findMany');
   assert.deepEqual((sessionCall?.args.where as Row).userId, 'u-owner', 'the query must filter to the actor user id');
 });
 
-test('listMySessions: a member sees only their own session, not the owner\'s', async () => {
-  const { db } = makeDb();
-  const rows = await listMySessions(ctxFor(MEMBER, db), NOW);
-  assert.deepEqual(
-    rows.map((row) => row.id),
-    ['s-other'],
-  );
+test('listMySessions: an active member sees only their own session, not the owner\'s', async () => {
+  const activeMember: Row = {
+    id: 'm-active',
+    login: 'active-login',
+    role: 'member',
+    status: 'active',
+    lastLoginAt: NOW,
+    userId: 'u-active',
+    githubId: 'FIXTURE-GH-ACTIVE',
+    projects: [],
+  };
+  const activeSession: Row = {
+    id: 's-active',
+    userId: 'u-active',
+    createdAt: PAST,
+    lastSeenAt: NOW,
+    expires: FUTURE,
+    uaLabel: 'Active browser',
+    tokenHash: 'FIXTURE-TOKEN-HASH-ACTIVE',
+    csrfHash: 'FIXTURE-CSRF-HASH-ACTIVE',
+  };
+  MEMBERS.push(activeMember);
+  SESSIONS.push(activeSession);
+  try {
+    const { db } = makeDb();
+    const page = await listMySessions(ctxFor({ memberId: 'm-active', role: 'member', projects: {} }, db), NOW);
+    assert.deepEqual(
+      page.sessions.map((row) => row.uaLabel),
+      ['Active browser'],
+    );
+  } finally {
+    MEMBERS.pop();
+    SESSIONS.pop();
+  }
 });
 
-test('listMySessions: no token or hash field in any select or returned object', async () => {
+test('listMySessions: a disabled member gets an empty list and no session query runs', async () => {
   const { db, calls } = makeDb();
-  const rows = await listMySessions(ctxFor(OWNER, db), NOW);
+  const page = await listMySessions(ctxFor(MEMBER, db), NOW);
+  assert.deepEqual(page, { sessions: [], truncated: false });
+  assert.equal(calls.some((call) => call.op === 'session.findMany'), false);
+});
+
+test('listMySessions: no token, hash or id field in any select or returned object', async () => {
+  const { db, calls } = makeDb();
+  const { sessions: rows } = await listMySessions(ctxFor(OWNER, db), NOW);
+  const sessionSelect = calls.find((call) => call.op === 'session.findMany')?.args.select as Row | undefined;
+  assert.equal(sessionSelect?.id, undefined, 'the session select must not read the id');
+  for (const row of rows) {
+    assert.equal('id' in row, false, 'a returned session has no id');
+  }
   for (const key of selectKeys(calls)) {
     assert.equal(SECRET_KEY_PATTERN.test(key), false, `selected field ${key} must not be a secret field`);
   }
@@ -332,10 +374,42 @@ test('listMySessions: an anonymous actor gets forbidden and no query runs', asyn
   assert.equal(calls.length, 0);
 });
 
+function extraOwnerSessions(count: number): Row[] {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `s-cap-${index}`,
+    userId: 'u-owner',
+    createdAt: PAST,
+    lastSeenAt: NOW,
+    expires: FUTURE,
+    uaLabel: `cap browser ${index}`,
+    tokenHash: `FIXTURE-CAP-TOKEN-${index}`,
+    csrfHash: `FIXTURE-CAP-CSRF-${index}`,
+  }));
+}
+
+test('listMySessions: exactly MY_SESSION_LIMIT sessions is not truncated; one more is', async () => {
+  const before = SESSIONS.length;
+  try {
+    // The owner already has one active session (s-own-1), so 49 extra makes exactly 50.
+    SESSIONS.push(...extraOwnerSessions(MY_SESSION_LIMIT - 1));
+    const { db } = makeDb();
+    const exact = await listMySessions(ctxFor(OWNER, db), NOW);
+    assert.equal(exact.sessions.length, MY_SESSION_LIMIT);
+    assert.equal(exact.truncated, false, 'exactly the limit is not truncated');
+
+    SESSIONS.push(...extraOwnerSessions(1));
+    const over = await listMySessions(ctxFor(OWNER, db), NOW);
+    assert.equal(over.sessions.length, MY_SESSION_LIMIT, 'the list never exceeds the limit');
+    assert.equal(over.truncated, true, 'one session beyond the limit sets truncated');
+  } finally {
+    SESSIONS.length = before;
+  }
+});
+
 test('listMySessions: a member with no linked user gets an empty list', async () => {
   const { db, calls } = makeDb();
   const unlinked: AuthenticatedActor = { memberId: 'm-missing', role: 'member', projects: {} };
-  const rows = await listMySessions(ctxFor(unlinked, db), NOW);
-  assert.deepEqual(rows, []);
+  const page = await listMySessions(ctxFor(unlinked, db), NOW);
+  assert.deepEqual(page, { sessions: [], truncated: false });
   assert.equal(calls.some((call) => call.op === 'session.findMany'), false);
 });
