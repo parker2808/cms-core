@@ -247,3 +247,25 @@ for (const m of MUTANTS) {
     }
   });
 }
+
+// S5 P4 review: RAW_SQL_ALL refuses the tagged Unsafe raw forms, so every raw-SQL block refuses them: the two narrow
+// helper blocks (project lock and draft lock, move-latest rows) and an ordinary src file.
+const UNSAFE_TAGGED_LINES = [
+  "export const u = (tx: { $executeRawUnsafe: (s: TemplateStringsArray) => unknown }) => tx.$executeRawUnsafe`DELETE FROM Channel`;",
+  "export const u = (tx: { $queryRawUnsafe: (s: TemplateStringsArray) => unknown }) => tx.$queryRawUnsafe`SELECT 1`;",
+];
+for (const rel of [
+  'src/server/db/project-lock.ts',
+  'src/server/db/draft-lock.ts',
+  'src/server/db/move-latest-rows.ts',
+  'src/server/projects/move-latest.ts',
+]) {
+  for (const line of UNSAFE_TAGGED_LINES) {
+    test(`lint boundary red: tagged Unsafe raw SQL appended to ${rel} fails no-restricted-syntax`, async () => {
+      const real = readFileSync(join(studioRoot, rel), 'utf8');
+      const { status, output } = await linter.lintText(`${real}\n${line}\n`, rel);
+      assert.equal(status, 1, output);
+      assert.match(output, /error .*no-restricted-syntax/);
+    });
+  }
+}

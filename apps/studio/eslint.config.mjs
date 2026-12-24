@@ -207,6 +207,16 @@ const AUDIT_PRISMA_EXTENDS = [
 ];
 
 const RAW_SQL_ALL = [
+  // S5 P4 review: the Unsafe tagged forms are refused everywhere RAW_SQL_ALL applies (no existing selector covers
+  // the non-computed tagged form; the computed one stays below).
+  {
+    selector: 'TaggedTemplateExpression[tag.property.name=/^(\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
+  {
+    selector: 'TaggedTemplateExpression[tag.name=/^(\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
+    message: RAW_SQL_MESSAGE,
+  },
   {
     selector: 'TaggedTemplateExpression[tag.property.name="$executeRaw"]',
     message: RAW_SQL_MESSAGE,
@@ -599,7 +609,7 @@ const PROJECT_LOCK_GUARDS = [
 ];
 
 // S5 P4 (design R1.1): the move-latest helper runs one tagged $executeRaw UPDATE, on `tx` only. Every other raw
-// form stays banned, and the Unsafe tagged forms are banned on every handle (no existing selector covers them).
+// form stays banned, including the Unsafe tagged forms (refused by RAW_SQL_ALL).
 const MOVE_LATEST_ROWS_RAW_SQL = [
   ...RAW_SQL_ALL.filter(
     (guard) =>
@@ -612,15 +622,6 @@ const MOVE_LATEST_ROWS_RAW_SQL = [
   },
   {
     selector: 'TaggedTemplateExpression[tag.property.name="$executeRaw"]:not([tag.object.name="tx"])',
-    message: RAW_SQL_MESSAGE,
-  },
-  {
-    selector:
-      'TaggedTemplateExpression[tag.property.name=/^(\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
-    message: RAW_SQL_MESSAGE,
-  },
-  {
-    selector: 'TaggedTemplateExpression[tag.name=/^(\\$executeRawUnsafe|\\$queryRawUnsafe)$/]',
     message: RAW_SQL_MESSAGE,
   },
   // Assignment-aliased raw methods (`q = tx.$executeRaw`); the declarator form is in RAW_SQL_ALL.
