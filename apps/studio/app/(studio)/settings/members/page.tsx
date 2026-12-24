@@ -7,6 +7,7 @@ import { getStudioSession } from '../../../../src/server/auth/index.ts';
 import { listMembers } from '../../../../src/server/auth/member-queries.ts';
 import { can } from '../../../../src/server/auth/policy.ts';
 import { getSharedStudioDb } from '../../../../src/server/db/studio-db-singleton.ts';
+import { MemberStatusAction } from './member-status-action.tsx';
 
 /**
  * Members read page (WF-2.3, PR7). The page reads no request input (no searchParams, no returnTo). It
@@ -27,5 +28,13 @@ export default async function MembersPage() {
   }
   const db = getSharedStudioDb(readStudioAuthEnv().databaseUrl);
   const page = await listMembers({ db, actor });
-  return <MembersTable page={page} actorMemberId={actor.memberId} />;
+  return (
+    <MembersTable
+      page={page}
+      actorMemberId={actor.memberId}
+      renderActions={(member, isYou) => (
+        <MemberStatusAction memberId={member.id} login={member.login} status={member.status} isYou={isYou} />
+      )}
+    />
+  );
 }

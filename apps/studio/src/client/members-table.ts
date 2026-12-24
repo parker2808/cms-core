@@ -90,7 +90,7 @@ function lastSignInCell(value: Date | null): ReactNode {
   return createElement('time', { dateTime: value.toISOString() }, formatLastSignIn(value));
 }
 
-function memberRow(member: MemberRow, actorMemberId: string): ReactNode {
+function memberRow(member: MemberRow, actorMemberId: string, renderActions?: RenderMemberActions): ReactNode {
   const isYou = member.id === actorMemberId;
   return createElement(
     'tr',
@@ -104,24 +104,34 @@ function memberRow(member: MemberRow, actorMemberId: string): ReactNode {
     createElement('td', null, projectCell(member)),
     createElement('td', null, statusLabel(member.status)),
     createElement('td', null, lastSignInCell(member.lastLoginAt)),
+    ...(renderActions === undefined ? [] : [createElement('td', { key: 'actions' }, renderActions(member, isYou))]),
   );
 }
 
-export type MembersTableProps = { page: MemberListPage; actorMemberId: string };
+export type RenderMemberActions = (member: MemberRow, isYou: boolean) => ReactNode;
+
+export type MembersTableProps = {
+  page: MemberListPage;
+  actorMemberId: string;
+  /** Optional per-row actions cell (PR11). Omitted, the table has no actions column and stays read only. */
+  renderActions?: RenderMemberActions;
+};
 
 /**
- * Roster for owners (WF-2.3 read). Columns: member, role, project permissions, status, last sign-in.
- * Edit and disable actions come in PR10, so there is no actions column yet. The frame scrolls
- * sideways inside a focusable, named region. Text carries every state; colour is never the only cue.
+ * Roster for owners (WF-2.3). Columns: member, role, project permissions, status, last sign-in, and
+ * actions when the page passes renderActions. The frame scrolls sideways inside a focusable, named
+ * region. Text carries every state; colour is never the only cue.
  */
-export function MembersTable({ page, actorMemberId }: MembersTableProps): ReactNode {
+export function MembersTable({ page, actorMemberId, renderActions }: MembersTableProps): ReactNode {
   const hasOthers = page.members.some((member) => member.id !== actorMemberId);
   const header = [
     createElement('h1', { key: 'h1' }, 'Members and permissions'),
     createElement(
       'p',
       { key: 'intro' },
-      'Members of this workspace, their roles and project access. Read only.',
+      renderActions === undefined
+        ? 'Members of this workspace, their roles and project access. Read only.'
+        : 'Members of this workspace, their roles and project access.',
     ),
   ];
   if (page.truncated) {
@@ -160,12 +170,13 @@ export function MembersTable({ page, actorMemberId }: MembersTableProps): ReactN
             createElement('th', { scope: 'col' }, 'Project permissions'),
             createElement('th', { scope: 'col' }, 'Status'),
             createElement('th', { scope: 'col' }, 'Last sign-in'),
+            ...(renderActions === undefined ? [] : [createElement('th', { key: 'actions', scope: 'col' }, 'Actions')]),
           ),
         ),
         createElement(
           'tbody',
           null,
-          ...page.members.map((member) => memberRow(member, actorMemberId)),
+          ...page.members.map((member) => memberRow(member, actorMemberId, renderActions)),
         ),
       ),
     ),
