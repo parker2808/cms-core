@@ -15,6 +15,9 @@
  * P20: Undo and Redo (buttons, and Ctrl or Cmd with Z, Shift+Z or Ctrl+Y outside a text field) step through local
  * unsaved edits only: cells, Reset, Override, Drop override and stored-entry drops. A save or a 409 load starts a new
  * history from the state shown (tokens-history.ts), so undo never restores a value the saved layer does not have.
+ *
+ * P21: after a 409, "Export my edits as a JSON file" downloads the local draft (draftExport in tokens-editor-model.ts).
+ * It is built in the browser from the same cells a save would send, and nothing is sent to the server.
  */
 
 import { createElement, type ReactNode, useEffect, useRef, useState } from 'react';
@@ -31,10 +34,12 @@ import {
   cellsFromTokens,
   clearedCells,
   controlLock,
+  draftExport,
   draftPath,
   type EditorMemory,
   type EditorMode,
   type EditorToken,
+  exportNote,
   fieldsFor,
   type FieldSpec,
   hasOwnValue,
@@ -54,6 +59,7 @@ import {
   rowActionNote,
   saveAvailable,
   storedEntriesNotice,
+  type StoredNotDropped,
   undroppedEntries,
   unloadDecision,
 } from './tokens-editor-model.ts';
@@ -114,6 +120,25 @@ export type TokenEditorProps = {
 };
 
 const ACTION_STYLE = { ...TARGET_STYLE, padding: '0 12px', marginTop: '4px' } as const;
+
+/**
+ * Saves a JSON text as a file through an object URL (P21). Returns false when a listener cancelled the click (the
+ * leave guard does not, for a download link, but a cancelled click is not reported as saved). The URL is revoked
+ * after a short delay, so the browser has started the download before the address goes away. Browser only: nothing
+ * here reaches the server.
+ */
+function downloadJson(filename: string, json: string): boolean {
+  const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.hidden = true;
+  document.body.append(link);
+  const started = link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return started;
+}
 
 function control(
   name: string,
@@ -309,6 +334,7 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
           defaultPrevented: event.defaultPrevented,
           target: link.target,
           href: link.href,
+          download: link.hasAttribute('download'),
         },
         { dirty: dirtyRef.current, leaving: leavingRef.current, pageHref: window.location.href },
       );
@@ -490,6 +516,38 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
     moveHistory(decision);
   }
 
+  /**
+   * P21: downloads the local draft after a 409, as the file a save would have sent plus what it leaves out. The status
+   * line names the file and any values that are not in it. Only the browser is involved: no request is made.
+   */
+  function exportEdits(): void {
+    const exported = draftExport({
+      scope,
+      revision: memory.revision,
+      tokens,
+      cells,
+      fonts,
+      storedNotDropped: undropped.map((name): StoredNotDropped => ({ name, removes: stored.lightKept.includes(name) ? 'dark-value' : 'entry' })),
+    });
+    if (exported === null) {
+      setMemory((prev) => ({ ...prev, status: 'This layer cannot be exported. Nothing was sent to the server.' }));
+      return;
+    }
+    let started: boolean;
+    try {
+      started = downloadJson(exported.filename, exported.json);
+    } catch {
+      setMemory((prev) => ({ ...prev, status: 'The file could not be created in this browser. Nothing was sent to the server.' }));
+      return;
+    }
+    // A cancelled click saved nothing, so it is not reported as an export. Only the status line changes either way.
+    if (!started) {
+      setMemory((prev) => ({ ...prev, status: 'The download was cancelled. No file was saved and nothing was sent to the server.' }));
+      return;
+    }
+    setMemory((prev) => ({ ...prev, status: exportNote(exported) }));
+  }
+
   /** The row's layer state as text, and the one action it offers: Reset (shared), Override or Drop override (project). */
   function actionCell(token: EditorToken): ReactNode {
     const own = hasOwnValue(cells, token);
@@ -654,6 +712,11 @@ export function TokensEditor(props: TokenEditorProps): ReactNode {
               'button',
               { type: 'button', disabled: busy, style: { ...ACTION_STYLE, padding: '0 16px' }, onClick: () => void loadSaved('discard') },
               'Discard my edits and load the saved draft',
+            ),
+            createElement(
+              'button',
+              { type: 'button', disabled: busy, style: { ...ACTION_STYLE, padding: '0 16px' }, onClick: exportEdits },
+              'Export my edits as a JSON file',
             ),
           )
         : null,
