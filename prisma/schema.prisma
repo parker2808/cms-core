@@ -202,7 +202,7 @@ model Draft {
   @@index([scope])
 }
 
-// Publish tables (Part 8 section 1; S5 P1). Expand only: CREATE TABLE only, no SQL foreign keys
+// Publish tables (Part 8 section 5; S5 P1). Expand only: CREATE TABLE only, no SQL foreign keys
 // (relationMode = prisma), no DB enums. Services check existence and checksums; release rows are
 // never deleted. Written by the publish service (S5 P7) only.
 
@@ -250,8 +250,8 @@ model ReleaseProjectChecksum {
   @@id([releaseId, projectKey])
 }
 
-// Single row with id 'head': the publish serialisation point. The lock helper creates it lazily
-// (INSERT ... ON DUPLICATE KEY UPDATE), so the table has no seed row.
+// Single row with id 'head': the publish serialisation point (S5 design, revision 1 R1.2; not in
+// Part 8). The lock helper creates it lazily (INSERT ... ON DUPLICATE KEY UPDATE), so there is no seed row.
 model ReleaseHead {
   id        String  @id @db.VarChar(16)
   releaseId String?

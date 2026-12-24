@@ -145,6 +145,35 @@ function guardDraftUpdateMany<F>(fn: F): F {
 }
 
 /**
+ * createMany takes `data` (an array of plain rows) and optionally a boolean `skipDuplicates`; any other
+ * key throws (S5 P4). The array passes plainCopy's shape check (plain Array, own keys 0..length-1 only,
+ * so no hole and no extra key reaches Prisma). Each row is then scalarOnlyCopy (no nested write, apart
+ * from the Json fields in `exempt`) and plainCopy (fresh values). Arguments are copied once, so a getter
+ * cannot change them after the check.
+ */
+function guardCreateMany<F>(fn: F, exempt: readonly string[] = []): F {
+  const raw = fn as (args: unknown) => unknown;
+  const guarded = (args: unknown): unknown => {
+    if (typeof args !== 'object' || args === null || Array.isArray(args)) {
+      throw new Error('createMany args must be a plain object');
+    }
+    const { data, skipDuplicates, ...rest } = { ...args } as Record<string, unknown>;
+    const extraArg = Object.keys(rest)[0];
+    if (extraArg !== undefined) {
+      throw new Error(`createMany only accepts data and skipDuplicates: ${extraArg}`);
+    }
+    if (!Array.isArray(data)) throw new Error('createMany data must be an array');
+    if (skipDuplicates !== undefined && typeof skipDuplicates !== 'boolean') {
+      throw new Error('createMany skipDuplicates must be a boolean');
+    }
+    const shape = plainCopy(data, 'data') as unknown[];
+    const rows = shape.map((row, index) => plainCopy(scalarOnlyCopy(row, exempt), `data[${index}]`));
+    return raw(skipDuplicates === undefined ? { data: rows } : { data: rows, skipDuplicates });
+  };
+  return guarded as F;
+}
+
+/**
  * Plain literal of bound allowed ops. Literals (not a string list) so tsc rejects
  * both a missing and an extra op. Raw delegates are never returned. Write ops
  * accept scalar fields only (no nested relation writes); auditLog.meta is Json.
@@ -228,6 +257,7 @@ function asStudioTx(tx: PrismaTx): StudioTx {
     channelMove: {
       ...d.channelMove,
       create: guard(tx.channelMove.create.bind(tx.channelMove)),
+      createMany: guardCreateMany(tx.channelMove.createMany.bind(tx.channelMove)),
     },
     draft: {
       ...d.draft,
@@ -237,7 +267,7 @@ function asStudioTx(tx: PrismaTx): StudioTx {
     lockOwnerRows: (options) => lockOwnerRowsOnTransaction(tx, options),
     lockProject: (key) => lockProjectOnTransaction(tx, key),
     lockDraft: (key) => lockDraftOnTransaction(tx, key),
-    moveLatestChannels: (releaseId) => moveLatestRowsOnTransaction(tx, releaseId),
+    moveLatestChannels: (releaseId, actorId) => moveLatestRowsOnTransaction(tx, releaseId, actorId),
     removeMemberRows: (memberId) => removeMemberRowsOnTransaction(tx, memberId),
   };
 }

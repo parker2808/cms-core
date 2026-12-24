@@ -770,6 +770,45 @@ t3Row(`T3 two publishes at once, ${T3_CONCURRENT_RUNS} runs: no deadlock, both s
   }
 });
 
+// S5 P4 (design R1.1): the publish transaction has begun and read once, then another connection commits a new
+// latest channel on the active project, then the publish runs. The locking read sees that channel; the
+// UPDATE must move it too, so its pointer, revision and history agree. Prisma's updateMany selected ids from
+// the snapshot and missed it: the history said moved, the pointer did not.
+t3Row('T3 publish after another connection commits a latest channel: the late channel moves too, and its pointer, revision and history agree', async ({ db, prisma, newKey }) => {
+  const key = newKey();
+  const projectId = await seedProject(prisma, key, [{ name: 'production', policy: 'latest', releaseId: 'rel-a' }]);
+  const auditId = auditIdFor('t3d');
+  const begun = gate();
+  const committed = gate();
+  const publish = settle(
+    db.$transaction(async (tx) => {
+      // A plain read pins this transaction's snapshot before the other connection commits.
+      await tx.channel.findMany({ where: { projectId }, select: { id: true } });
+      begun.open();
+      await committed.wait;
+      return moveLatestForPublish(tx, { releaseId: 'rel-d', actorId: T3_PUBLISHER, auditId, at: new Date() });
+    }, T3_TX_OPTIONS),
+  );
+  try {
+    await Promise.race([begun.wait, publish]);
+    await prisma.channel.create({ data: { projectId, name: 'late', policy: 'latest' } });
+  } finally {
+    committed.open();
+  }
+
+  assert.equal(publishedCount(await publish, 'the publish'), 2, 'the publish moves the snapshot channel and the late one');
+  assert.deepEqual(await channelState(prisma, projectId, 'production'), { releaseId: 'rel-d', revision: 2 });
+  assert.deepEqual(await channelState(prisma, projectId, 'late'), { releaseId: 'rel-d', revision: 2 }, 'the late channel pointer moved');
+  const history = await prisma.channelMove.findMany({
+    where: { auditId },
+    select: { projectKey: true, channelName: true, fromRelease: true, toRelease: true, reason: true, actorId: true },
+  });
+  assert.deepEqual(sortByChannel(history), [
+    { projectKey: key, channelName: 'late', fromRelease: null, toRelease: 'rel-d', reason: 'publish', actorId: T3_PUBLISHER },
+    { projectKey: key, channelName: 'production', fromRelease: 'rel-a', toRelease: 'rel-d', reason: 'publish', actorId: T3_PUBLISHER },
+  ]);
+});
+
 // ---------------------------------------------------------------------------------------------
 // S4 P19: token save races on TiDB (S4 P7, saveTokens). Interleavings use the gates and hooks above.
 // The draft row is read with a locking read (lockDraft, FOR UPDATE), which on TiDB sees the latest
