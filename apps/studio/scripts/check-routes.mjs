@@ -29,6 +29,12 @@ export const ROUTE_ALLOWLIST = Object.freeze([
     reason:
       'P2-R64: Vercel Cron authenticates with CRON_SECRET, not a session; not behind defineRoute',
   }),
+  Object.freeze({
+    path: 'app/preview/route.ts',
+    methods: Object.freeze(['GET']),
+    reason:
+      'S5 V1 (P8-R17, P8-R18): the frame shell returns fixed HTML with no data, no session read, no cookie and no write, so there is nothing for defineRoute to authorize; the frame is sandboxed and its headers are in next.config.ts',
+  }),
 ]);
 
 const REXT = new Set(['ts', 'tsx', 'js', 'jsx', 'mts', 'cts', 'mjs', 'cjs']);
