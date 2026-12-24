@@ -5,9 +5,19 @@ import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+import { CsrfProvider } from '../src/client/csrf-provider.ts';
 import { DeniedPanel, deniedStateFromQuery } from '../src/client/denied-panel.ts';
 import { LoginPanel, signInFormFields, startSignIn } from '../src/client/login-panel.ts';
 import { decideLoginPage, loginStateFromQuery, safeReturnPath } from '../src/client/login-state.ts';
+import {
+  type ActionReading,
+  type ControlMember,
+  dialogCopy,
+  MemberStatusControl,
+  readActionResult,
+  statusActionFor,
+  targetStatusFor,
+} from '../src/client/member-dialog.ts';
 import { MembersErrorPanel, MembersLoadingPanel } from '../src/client/members-states.ts';
 import {
   actorFromSessionUser,
@@ -746,4 +756,127 @@ test('members error.tsx passes Next retry (not reset) to the Retry panel', () =>
   assert.match(code, /export default function MembersError\(\{ retry \}/, 'boundary destructures retry');
   assert.match(code, /onRetry=\{retry\}/, 'Retry is wired to retry');
   assert.doesNotMatch(code, /\breset\b/, 'reset is not used in code');
+});
+
+const NOOP_ACTION = async (): Promise<unknown> => null;
+
+function messageOf(reading: ActionReading): string | undefined {
+  return reading.ok ? undefined : reading.message;
+}
+const MEMBER_ACTIVE: ControlMember = { id: 'm-2', login: 'alice', status: 'active', isYou: false };
+const MEMBER_DISABLED: ControlMember = { id: 'm-3', login: 'bob', status: 'disabled', isYou: false };
+
+function renderControl(member: ControlMember): string {
+  return renderToStaticMarkup(
+    createElement(
+      CsrfProvider,
+      { initialToken: null },
+      createElement(MemberStatusControl, {
+        member,
+        disableAction: NOOP_ACTION,
+        enableAction: NOOP_ACTION,
+        onDone() {},
+      }),
+    ),
+  );
+}
+
+test('statusActionFor offers Disable only for active and Enable only for disabled members', () => {
+  assert.equal(statusActionFor('active'), 'disable');
+  assert.equal(statusActionFor('disabled'), 'enable');
+  assert.equal(statusActionFor('unknown'), null);
+  assert.equal(statusActionFor(''), null);
+  assert.equal(targetStatusFor('disable'), 'disabled');
+  assert.equal(targetStatusFor('enable'), 'active');
+});
+
+test('readActionResult treats every blocked result as a refusal, never as success', () => {
+  for (const blocked of ['last_owner', 'not_found', 'forbidden', 'something_else']) {
+    assert.equal(readActionResult({ ok: true, data: { blocked } }, 'disabled').ok, false, blocked);
+  }
+  assert.equal(messageOf(readActionResult({ ok: true, data: { blocked: 'last_owner' } }, 'disabled')), 'This is the last active owner. Nothing changed.');
+});
+
+test('readActionResult succeeds only for data that names the expected status', () => {
+  assert.deepEqual(readActionResult({ ok: true, data: { memberId: 'm-2', status: 'disabled' } }, 'disabled'), { ok: true });
+  assert.equal(readActionResult({ ok: true, data: { memberId: 'm-2', status: 'active' } }, 'disabled').ok, false);
+  assert.equal(readActionResult({ ok: true, data: null }, 'disabled').ok, false);
+  assert.equal(readActionResult({ ok: true, data: 'done' }, 'disabled').ok, false);
+  assert.equal(readActionResult({ ok: true, data: {} }, 'active').ok, false);
+});
+
+test('readActionResult maps error codes to fixed copy and never echoes a code', () => {
+  const unauthorized = readActionResult({ ok: false, error: { code: 'UNAUTHORIZED' } }, 'disabled');
+  assert.deepEqual(unauthorized, { ok: false, message: 'Your session has ended. Sign in again.', signIn: true });
+  assert.equal(messageOf(readActionResult({ ok: false, error: { code: 'CSRF_INVALID' } }, 'disabled')), 'Your page is out of date. Reload and retry.');
+  assert.equal(messageOf(readActionResult({ ok: false, error: { code: 'FORBIDDEN' } }, 'disabled')), 'You do not have permission to change members.');
+  const other = readActionResult({ ok: false, error: { code: 'VALIDATION_ERROR' } }, 'disabled');
+  assert.equal(messageOf(other), 'Could not save the change right now. Try again.');
+  for (const reading of [unauthorized, other]) {
+    assert.doesNotMatch(JSON.stringify(reading), /UNAUTHORIZED|VALIDATION/);
+  }
+});
+
+test('dialogCopy names the member as text and warns when disabling your own account', () => {
+  assert.equal(dialogCopy('disable', MEMBER_ACTIVE).title, 'Disable alice?');
+  assert.equal(dialogCopy('disable', MEMBER_ACTIVE).detail, 'All their sessions are revoked immediately.');
+  assert.match(dialogCopy('disable', { ...MEMBER_ACTIVE, isYou: true }).detail, /signed out now/);
+  assert.equal(dialogCopy('enable', MEMBER_DISABLED).title, 'Enable bob?');
+});
+
+test('MemberStatusControl: an active member gets Disable only, in a named modal dialog, never aria-busy', () => {
+  const html = renderControl(MEMBER_ACTIVE);
+  assert.match(html, /aria-label="Disable alice"/);
+  assert.doesNotMatch(html, /Enable/);
+  assert.match(html, /<dialog[^>]*aria-labelledby="[^"]+"/);
+  assert.match(html, /<h2[^>]*>Disable alice\?<\/h2>/);
+  assert.match(html, /role="status"[^>]*aria-live="polite"/);
+  assert.doesNotMatch(html, /aria-busy/);
+});
+
+test('MemberStatusControl: a disabled member gets Enable only; an unknown status renders nothing', () => {
+  const html = renderControl(MEMBER_DISABLED);
+  assert.match(html, /aria-label="Enable bob"/);
+  assert.doesNotMatch(html, /Disable/);
+  assert.equal(renderControl({ ...MEMBER_DISABLED, status: 'unknown' }), '');
+});
+
+test('MemberStatusControl warns that disabling your own account signs you out', () => {
+  assert.match(renderControl({ ...MEMBER_ACTIVE, isYou: true }), /you are signed out now/);
+});
+
+test('MemberStatusControl renders a hostile login as escaped text, never as markup', () => {
+  const html = renderControl({ ...MEMBER_ACTIVE, login: '<img src=x onerror=alert(1)>' });
+  assert.doesNotMatch(html, /<img/);
+  assert.match(html, /&lt;img/);
+});
+
+test('MemberStatusControl trigger, Cancel and confirm each reach a 44 px target', () => {
+  const html = renderControl(MEMBER_ACTIVE);
+  assert.equal((html.match(/min-height:44px;min-width:44px/g) ?? []).length, 3);
+});
+
+test('member-dialog.ts imports no next/* module and takes the refresh as a prop', () => {
+  const source = readFileSync(new URL('../src/client/member-dialog.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /from 'next\//);
+  assert.match(source, /onDone: \(\) => void/);
+});
+
+test('MembersTable adds an actions column only when renderActions is passed', () => {
+  const rows: MemberRow[] = [
+    { id: 'm-1', login: 'owner', role: 'owner', status: 'active', lastLoginAt: null, projects: [] },
+    { id: 'm-2', login: 'alice', role: 'member', status: 'disabled', lastLoginAt: null, projects: [] },
+  ];
+  const plain = renderToStaticMarkup(createElement(MembersTable, { page: { members: rows, truncated: false }, actorMemberId: 'm-1' }));
+  assert.doesNotMatch(plain, />Actions</);
+  const withActions = renderToStaticMarkup(
+    createElement(MembersTable, {
+      page: { members: rows, truncated: false },
+      actorMemberId: 'm-1',
+      renderActions: (member, isYou) => createElement('span', null, isYou ? 'you' : member.login),
+    }),
+  );
+  assert.match(withActions, /<th scope="col">Actions<\/th>/);
+  assert.match(withActions, /<span>you<\/span>/);
+  assert.match(withActions, /<span>alice<\/span>/);
 });
