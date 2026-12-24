@@ -444,7 +444,7 @@ Three grey screens; data is fake. Approval state: WF-2.1, WF-2.2, WF-2.3 are all
 | Owner recovery | Sign-in with `STUDIO_OWNER_GITHUB_ID` creates or keeps an active owner. `STUDIO_OWNER_RESET=1` disables other owners and deletes their sessions in one transaction and writes audit | local gate, disposable DB |
 | Cron auth | `GET /api/cron/housekeeping` with a missing or wrong secret returns 401. A matching `CRON_SECRET` runs only the bounded deletes (P2-R64) | local gate |
 | Integration | Sign-in, revoke, add and disable member on a disposable DB; migration from empty | local gate and path-filtered CI |
-| E2E (Playwright) | Sign-in flow with a **test-only fake sign-in**, flag-enabled and **refusing to run if `VERCEL_ENV` is set**; screenshots of the 3 wireframe screens at 1280 and 430 px | on a locally run production build |
+| E2E (Playwright) | Built as a **seeded session cookie**, not a test-only fake sign-in (no fake sign-in code in the app). Axe at 430 px on login, members and tokens. No screenshots and no 1280 px in CI. Deviation from this plan, owner decision pending (see 12 section 1) | `e2e` job in `studio-gate.yml` only (Part 10, item 4) |
 | UI | Min 44 px buttons, `:focus-visible`, errors with `aria-live`, narrow screens scroll inside table frames | `web-interface-review` |
 
 | Env var (names only) | Where | Secret? | Notes |
@@ -481,7 +481,7 @@ Numbering continues after ADR-09 of Part 1.
 | P2-K2 | Library Prisma adapter with Prisma 7 driver adapter on TiDB untried | mid | Spike in S2; if it fails write a small self-managed adapter (a few functions) |
 | P2-K3 | TiDB free: foreign keys, secondary DB account (to block UPDATE on audit), regional latency unverified | mid | Verify in S2; design does not depend on them: audit immutability by code and tests, `relationMode` fallback |
 | P2-K4 | Vercel Hobby limits (runtime, request count) with one session query per request unchecked | low | Memoize per request; measure in S2 |
-| P2-K5 | GitHub OAuth App has one callback URL so previews cannot sign in | low | Decided P2.8: sign-in off on previews, protect previews with Vercel; e2e uses fake sign-in locally and in CI only |
+| P2-K5 | GitHub OAuth App has one callback URL so previews cannot sign in | low | Decided P2.8: sign-in off on previews, protect previews with Vercel; e2e uses a seeded session cookie in CI only (a deviation from the fake sign-in named here; see the E2E row in the test table) |
 | P2-K6 | IP pepper management: forgotten rotation, lost pepper (old HMACs unverifiable) or leak | mid | Versioned pepper in Vercel Production, rotation schedule in Part 10, 90-day retention bounds damage |
 | P2-K7 | Multiple tabs and CSRF desync cause confusing 403s | low | Cookie shared across tabs; refresh and retry exactly once; clear banner; two-tab test |
 | P2-K8 | Owner loses GitHub access (lost 2FA) | mid | Recover the account at GitHub, or set `STUDIO_OWNER_GITHUB_ID` to a new numeric id and sign in. If a hostile owner row remains, set `STUDIO_OWNER_RESET=1`, sign in once, then remove it. Export audit and releases to the owner's machine (Part 10) |

@@ -15,7 +15,7 @@ Nothing here is dispatched. Each phase is its own PR, starts only when the owner
 | Dependency direction | No phase adds an import, runtime read or DB query from cms-core into lil.p (P1-R1, P1-N5). `check:deps` proves it from S2 on |
 | No dashes, English | Repo text is English. UI copy is bilingual where the plans say so |
 | Docs parity | Each PR updates `README.md`, `CHANGELOG.md` and `PROJECT_CONTEXT.md` when behavior, structure or rules change |
-| Evidence | Gate log in the PR body: first line the exact head SHA, each step with `rc=0`, last line `EXIT 0`. UI PRs add before and after screenshots at 1280 and 430 px. Local Playwright on the Mac uses Chrome with `--use-mock-keychain` and `--password-store=basic` |
+| Evidence | Gate log in the PR body: first line the exact head SHA, each step with `rc=0`, last line `EXIT 0`. UI PRs add before and after screenshots at 1280 and 430 px. Local Playwright on the Mac uses Chrome with `--use-mock-keychain` and `--password-store=basic`. Agents do not run Playwright; the CI `e2e` job is its run (Part 10, item 4) |
 
 ## 2. Gates
 
@@ -94,7 +94,7 @@ If the repo is private again on GitHub Free, required checks are not enforced. T
   - Workspace: `pnpm-workspace.yaml` adds `apps/*` and `packages/*`; separate eslint and tsconfig; tarball-has-no-`apps/` test (P1-R11, P1-R12, P1-R14).
   - Auth: Auth.js behind `server/auth`, GitHub OAuth `read:user`, `Member` allowlist by numeric id, `STUDIO_OWNER_GITHUB_ID` and `STUDIO_OWNER_RESET` (P2-R12), DB sessions with hashed tokens, 7-day sliding and 30-day cap, CSRF token (ADR-14), `defineRoute`, `defineAction`, `can()` with the full matrix, `check-routes`, route contract tests, audit with `AuditIp` HMAC, `RateLimitBucket` after a failure threshold, sign-in and denied screens, Members screen (WF-2.1 to WF-2.3).
   - Ops baseline: structured log line, `/api/health`, env var names (Part 10 section 2), `OpsCounter` and `OpsError` tables.
-  - CI: `studio-gate.yml` as specified in Part 10, `scripts/check-migrations.mjs` with fixtures, TiDB container jobs, Playwright on the production build.
+  - CI: `studio-gate.yml` as specified in Part 10, `scripts/check-migrations.mjs` with fixtures, TiDB container jobs, Playwright on the production build (the `e2e` job; scope in Part 10, item 4). Deviation from Part 2's E2E row: a seeded session cookie instead of a test-only fake sign-in, 430 px only, no screenshots in CI. Owner decision pending (section 1, plan drift).
   - Vercel build: classifier, then `prisma migrate deploy` only when `VERCEL_ENV=production` and `VERCEL_GIT_COMMIT_REF=main`.
 - Free-tier spike checklist (record results in `PROJECT_CONTEXT.md` and the owning part):
   1. Vercel Hobby: function max duration, response body limit and streaming, runtime log retention, cron frequency, Firewall rate-limit rules, build time, invocation quota, non-commercial terms, repo ownership for deploys.
@@ -122,7 +122,7 @@ If the repo is private again on GitHub Free, required checks are not enforced. T
 
 - Scope: Part 4 Studio side (package side is S1).
 - Deliverables: `Draft` table as one expand migration (`prisma/migrations/20261224000000_s4_draft`, CREATE TABLE only; moved from S5 by owner decision D1, 24 Dec 2026); shared and project token drafts, import preview `POST /api/studio/tokens/:scope/import`, contrast per active project, WF-4.1 and WF-4.2.
-- Acceptance: Part 4 section 10 tests; editor cannot write shared; import ignores unknown names, `url()` and `@import`; 64 KiB cap; screens pass axe at 430 px.
+- Acceptance: Part 4 section 10 tests; editor cannot write shared; import ignores unknown names, `url()` and `@import`; 64 KiB cap; screens pass axe at 430 px. Status: CI's `e2e` job scans the tokens screen (shared and project views, initial render) at 430 px. Focus, screen reader behaviour, interactions and the editor's states after an edit are not covered by CI.
 - Writer must load: `design-system-tokens`, `web-interface-review`, `ui-worst-case-data`.
 - Reviewer must load: `review-rubric`, `ui-change-review-rubric`, `web-quality-audit`, `design-system-tokens`.
 - Risks: token set not semantic enough (P4-K1).
