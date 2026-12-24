@@ -201,3 +201,59 @@ model Draft {
   @@unique([kind, scope, key])
   @@index([scope])
 }
+
+// Publish tables (Part 8 section 5; S5 P1). Expand only: CREATE TABLE only, no SQL foreign keys
+// (relationMode = prisma), no DB enums. Services check existence and checksums; release rows are
+// never deleted. Written by the publish service (S5 P7) only.
+
+// Published token documents, content-addressed: checksum = sha256 of the canonical JSON of doc.
+model ItemBlob {
+  checksum  String   @id @db.VarChar(64)
+  doc       Json
+  sizeBytes Int
+  createdAt DateTime @default(now())
+}
+
+// One row per publish. seq is the global order; idempotencyKey is the Idempotency-Key header.
+model Release {
+  id             String   @id @default(cuid())
+  seq            Int      @unique
+  checksum       String   @db.VarChar(64)
+  notes          String?  @db.VarChar(2000)
+  minPackage     String   @db.VarChar(20)
+  itemCount      Int
+  sizeBytes      Int
+  idempotencyKey String   @unique @db.VarChar(64)
+  bodyHash       String   @db.VarChar(64)
+  createdById    String
+  createdAt      DateTime @default(now())
+}
+
+// One row per (release, kind, scope, key) that has a non-empty published doc.
+model ReleaseItem {
+  releaseId    String
+  kind         String @db.VarChar(16)
+  scope        String @db.VarChar(40)
+  key          String @db.VarChar(64)
+  blobChecksum String @db.VarChar(64)
+
+  @@id([releaseId, kind, scope, key])
+  @@index([blobChecksum])
+}
+
+// Per-project checksum of a release (projectKey 'shared' for the shared-only row).
+model ReleaseProjectChecksum {
+  releaseId  String
+  projectKey String @db.VarChar(40)
+  checksum   String @db.VarChar(64)
+
+  @@id([releaseId, projectKey])
+}
+
+// Single row with id 'head': the publish serialisation point (S5 design, revision 1 R1.2; not in
+// Part 8). The lock helper creates it lazily (INSERT ... ON DUPLICATE KEY UPDATE), so there is no seed row.
+model ReleaseHead {
+  id        String  @id @db.VarChar(16)
+  releaseId String?
+  seq       Int     @default(0)
+}

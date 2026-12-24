@@ -130,7 +130,7 @@ If the repo is private again on GitHub Free, required checks are not enforced. T
 ### S5: Draft, Review, publish, rollback, preview
 
 - Scope: Part 8.
-- Deliverables: `ItemBlob`, `Release` (with `idempotencyKey` and `bodyHash`), `ReleaseItem`, `ReleaseProjectChecksum` and the Channel to Release foreign key in one migration (`-- fk-check: empty`, all `releaseId` null); the publish transaction in Part 8 section 5; Review (owner only); history; channel rollback; restore to draft; preview iframe with the handshake (P8-R17); WF-8.1 to WF-8.3.
+- Deliverables: `ItemBlob`, `Release` (with `idempotencyKey` and `bodyHash`), `ReleaseItem`, `ReleaseProjectChecksum` and `ReleaseHead` in one expand migration (`prisma/migrations/20261225000000_s5_release`, CREATE TABLE only; S5 P1 adds no SQL foreign key because `relationMode = prisma`, so the Channel to Release foreign key is a D1 drift item); the publish transaction in Part 8 section 5; Review (owner only); history; channel rollback; restore to draft; preview iframe with the handshake (P8-R17); WF-8.1 to WF-8.3.
 - Acceptance: all-or-nothing publish; one release from two concurrent publishes; idempotent retry and 422 on a changed body; P8-R24 two-project test; a navigated preview frame gets no draft data; publish of 200 items measured against the S2 duration limit (P8-K1).
 - Writer must load: `prisma-best-practices`, `db-migration-safety`, `postgres-schema-design`, `web-api-security-review`.
 - Reviewer must load: `review-rubric`, `web-api-security-review`, `db-migration-safety`, `test-coverage-review`.
