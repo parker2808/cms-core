@@ -55,7 +55,7 @@ jobs:
               while IFS= read -r -d '' path || [ -n "${path:-}" ]; do
                 [ -z "${path:-}" ] && continue
                 case "$path" in
-                  apps/studio/*|packages/builder/*|src/*|prisma/*|scripts/*|package.json|pnpm-lock.yaml|pnpm-workspace.yaml|.github/workflows/*)
+                  apps/studio/*|packages/builder/*|src/*|prisma/*|scripts/*|package.json|pnpm-lock.yaml|pnpm-workspace.yaml|prisma.config.ts|tsup.config.ts|tsconfig.json|.github/workflows/*)
                     studio=true
                     ;;
                 esac
@@ -248,7 +248,7 @@ jobs:
   studio-gate-result:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    needs: [changes, gate]
+    needs: [changes, gate, e2e]
     if: always()
     steps:
       - name: Studio gate required check
@@ -256,6 +256,7 @@ jobs:
           CHANGES_OUTCOME: ${{ needs.changes.result }}
           STUDIO_FLAG: ${{ needs.changes.outputs.studio }}
           GATE_OUTCOME: ${{ needs.gate.result }}
+          E2E_OUTCOME: ${{ needs.e2e.result }}
         run: |
           set -euo pipefail
           # studio-gate-result-begin
@@ -268,11 +269,112 @@ jobs:
           if [ "${STUDIO_FLAG}" != "true" ]; then
             exit 0
           fi
-          if [ -z "${GATE_OUTCOME:-}" ]; then
+          if [ -z "${GATE_OUTCOME:-}" ] || [ -z "${E2E_OUTCOME:-}" ]; then
             exit 1
           fi
-          if [ "${GATE_OUTCOME}" = "success" ]; then
+          if [ "${GATE_OUTCOME}" = "success" ] && [ "${E2E_OUTCOME}" = "success" ]; then
             exit 0
           fi
           exit 1
           # studio-gate-result-end
+
+  e2e:
+    needs: changes
+    if: needs.changes.outputs.studio == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # pnpm/action-setup@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # setup-node@v4.4.0
+        with:
+          node-version: '22'
+          cache: pnpm
+      - name: "E2E: Install frozen dependencies"
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+      - name: "E2E: Install Chromium"
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          pnpm --filter @parker2808/cms-studio --fail-if-no-match exec playwright install --with-deps --only-shell chromium
+      - name: "E2E: Start TiDB container"
+        id: tidb
+        env:
+          STUDIO_TIDB_IMAGE: pingcap/tidb:v8.5.8@sha256:df168c764bf2dfdb166dc37a5c3b0e210d29d5f3ab2d33317fd0fdf7b32037f5
+          STUDIO_TIDB_CONTAINER_NAME: cms-core-studio-e2e-tidb-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          # studio-e2e-tidb-start-begin
+          healthy=0
+          mapped_port=""
+          docker rm -f "${STUDIO_TIDB_CONTAINER_NAME}" >/dev/null 2>&1 || true
+          docker run -d --name "${STUDIO_TIDB_CONTAINER_NAME}" -p "127.0.0.1:0:4000" "${STUDIO_TIDB_IMAGE}" >/dev/null
+          deadline=$((SECONDS + 120))
+          while [ "${SECONDS}" -lt "${deadline}" ]; do
+            if [ -z "${mapped_port}" ]; then
+              mapped_port="$(docker port "${STUDIO_TIDB_CONTAINER_NAME}" 4000/tcp 2>/dev/null | head -n1 | awk -F: '{print $NF}' || true)"
+            fi
+            if [ -n "${mapped_port}" ]; then
+              remaining=$((deadline - SECONDS))
+              if [ "${remaining}" -lt 1 ]; then
+                break
+              fi
+              export TIDB_WAIT_TIMEOUT_MS=$((remaining * 1000))
+              if DATABASE_URL="mysql://root@localhost:${mapped_port}/mysql" node apps/studio/scripts/tidb-admin.mjs wait; then
+                healthy=1
+                break
+              fi
+              break
+            fi
+            sleep 2
+          done
+          if [ "${healthy}" -ne 1 ]; then
+            echo "TiDB container did not become healthy in time"
+            exit 1
+          fi
+          echo "database_port=${mapped_port}" >> "$GITHUB_OUTPUT"
+          # studio-e2e-tidb-start-end
+      - name: "E2E: Create e2e database"
+        env:
+          TIDB_PORT: ${{ steps.tidb.outputs.database_port }}
+        run: |
+          set -euo pipefail
+          admin_url="mysql://root@localhost:${TIDB_PORT}/mysql"
+          TIDB_ADMIN_SQL="CREATE DATABASE studio_gate_e2e;" DATABASE_URL="${admin_url}" node apps/studio/scripts/tidb-admin.mjs exec
+      - name: "E2E: Apply migrations"
+        env:
+          DATABASE_URL: mysql://root@localhost:${{ steps.tidb.outputs.database_port }}/studio_gate_e2e
+        run: |
+          set -euo pipefail
+          pnpm exec prisma migrate deploy
+      - name: "E2E: Studio production build"
+        env:
+          VERCEL_ENV: preview
+        run: |
+          set -euo pipefail
+          pnpm studio:vercel-build
+      - name: "E2E: Run browser specs"
+        timeout-minutes: 8
+        env:
+          AUTH_GITHUB_ID: ci-dummy
+          AUTH_GITHUB_SECRET: ci-dummy
+          STUDIO_ORIGIN: http://127.0.0.1:3000
+          DATABASE_URL: mysql://root@localhost:${{ steps.tidb.outputs.database_port }}/studio_gate_e2e
+        run: |
+          set -euo pipefail
+          AUTH_SECRET="$(openssl rand -hex 32)"
+          export AUTH_SECRET
+          pnpm --filter @parker2808/cms-studio --fail-if-no-match test:e2e
+      - name: "E2E: Stop TiDB container"
+        if: always()
+        env:
+          STUDIO_TIDB_CONTAINER_NAME: cms-core-studio-e2e-tidb-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          # studio-e2e-tidb-stop-begin
+          docker rm -f "${STUDIO_TIDB_CONTAINER_NAME}" >/dev/null 2>&1 || true
+          # studio-e2e-tidb-stop-end
