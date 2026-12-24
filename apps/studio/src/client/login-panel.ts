@@ -96,7 +96,6 @@ export function LoginPanel({ state, callbackUrl }: LoginPanelProps): ReactNode {
     createElement('h1', null, 'cms-core Studio'),
     createElement('p', null, 'internal tool, only authorized accounts'),
     createElement('p', { 'aria-live': 'polite' }, notice),
-    createElement('input', { type: 'text' }),
     failure ? createElement('p', { role: 'alert' }, 'Cannot sign in right now. Try again in a moment.') : null,
     createElement(
       'button',
