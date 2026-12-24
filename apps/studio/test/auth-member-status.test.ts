@@ -194,3 +194,28 @@ test('setMemberStatus with an active owner actor still disables a member (S2g PR
   const row = await db.member.findUnique({ where: { id: target.id } });
   assert.equal(row?.status, 'disabled');
 });
+
+test('setMemberStatus refuses to enable a member for a disabled or non-owner actor (S2g PR9)', async () => {
+  const db = createAuthTestDb(() => BASE);
+  await db.member.create({
+    data: { githubId: '70', login: 'o1', role: 'owner', status: 'active' },
+  });
+  const disabledOwner = await db.member.create({
+    data: { githubId: '71', login: 'dis', role: 'owner', status: 'disabled' },
+  });
+  const plainMember = await db.member.create({
+    data: { githubId: '72', login: 'pm', role: 'member', status: 'active' },
+  });
+  const target = await db.member.create({
+    data: { githubId: '73', login: 'tgt', role: 'member', status: 'disabled' },
+  });
+  for (const actor of [disabledOwner, plainMember]) {
+    await assert.rejects(
+      setMemberStatus(db, target.id, 'active', actor.id, BASE),
+      (error: unknown) => error instanceof MemberStatusError && error.code === 'forbidden',
+    );
+  }
+  const row = await db.member.findUnique({ where: { id: target.id } });
+  assert.equal(row?.status, 'disabled');
+  assert.equal(db.__audits.some((entry) => entry.action === 'member.enable'), false);
+});

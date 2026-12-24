@@ -489,6 +489,7 @@ test(
     const userIds: string[] = [];
     try {
       let badIterations = 0;
+      let bothRefused = 0;
       for (let iteration = 0; iteration < 20; iteration += 1) {
         const raceBarrier = createIterationBarrier(2);
         const db = createDb({ url: tidbUrl });
@@ -533,10 +534,11 @@ test(
           where: { role: 'owner', status: 'active' },
         });
         const fulfilled = results.filter((result) => result.status === 'fulfilled');
-        // Bad only when the owner invariant breaks. A correctly locked run refuses the loser with
-        // `forbidden` (its actor was disabled under the lock), so the refusal reason is not the signal.
-        const invariantBroken = activeOwners !== 1 || fulfilled.length !== 1;
-        if (invariantBroken) {
+        if (fulfilled.length === 0) {
+          // Both refused, owners stay: not a broken invariant and not detection; the row fails below.
+          bothRefused += 1;
+        } else if (activeOwners === 0 || fulfilled.length === 2) {
+          // Broken invariant: no active owner left, or both disables succeeded.
           badIterations += 1;
         }
 
@@ -546,6 +548,11 @@ test(
         await integrationPrisma(db).user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
         await db.$disconnect();
       }
+      assert.equal(
+        bothRefused,
+        0,
+        `${bothRefused}/20 iterations refused both disables with owners still active: not detection, row fails`,
+      );
       assert.ok(
         badIterations >= 1,
         `expected at least one iteration to break the owner invariant with plain roster, got ${badIterations}/20`,
