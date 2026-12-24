@@ -1,0 +1,61 @@
+import { randomUUID } from 'node:crypto';
+
+import { CONTRAST_PAIRS } from '@parker2808/cms-core/release';
+import { cookies } from 'next/headers';
+import { notFound, redirect } from 'next/navigation';
+
+import { actorFromSessionUser } from '../../../src/client/members-table.ts';
+import { NoAssignmentPanel, TokensScreen } from '../../../src/client/tokens-table.ts';
+import { readStudioAuthEnv, sessionCookieName } from '../../../src/server/auth/auth-env.ts';
+import { getStudioSession } from '../../../src/server/auth/index.ts';
+import { getSharedStudioDb } from '../../../src/server/db/studio-db-singleton.ts';
+import { noReleases } from '../../../src/server/projects/project-resource.ts';
+import { listProjects } from '../../../src/server/projects/read-projects.ts';
+import { StudioHandlerError } from '../../../src/server/projects/service-error.ts';
+import { readTokens, type TokenReadView } from '../../../src/server/tokens/read-tokens.ts';
+import { buildTokensScreenView, decideTokensRequest, parseTokenGroup } from '../../../src/server/tokens/tokens-screen.ts';
+
+/**
+ * Theme tokens read page (S4 P13a; WF-4.1 and WF-4.2). Read only: it reads the scope and group from the
+ * query string, and no other request input. decideTokensRequest settles the redirect, the no-assignment
+ * panel and the 404s before any token row is read. readTokens checks visibility again (can() before any
+ * token row). Any scope the actor may not see, and any malformed scope, is a 404 (notFound), the same as
+ * an unknown key.
+ */
+type TokensSearchParams = Record<string, string | string[] | undefined>;
+
+export default async function TokensPage({ searchParams }: { searchParams: Promise<TokensSearchParams> }) {
+  const session = await getStudioSession();
+  const actor = session === null ? null : actorFromSessionUser(session.user);
+  const jar = await cookies();
+  const params = await searchParams;
+  const decision = decideTokensRequest({
+    actor,
+    hasSessionCookie: jar.has(sessionCookieName()),
+    scope: params.scope,
+  });
+  if (decision.kind === 'redirect') redirect(decision.to);
+  if (decision.kind === 'not-found') notFound();
+  if (decision.kind === 'no-assignment') return <NoAssignmentPanel />;
+
+  const db = getSharedStudioDb(readStudioAuthEnv().databaseUrl);
+  const ctx = { db, actor: decision.actor, requestId: randomUUID(), clientIp: null, releases: noReleases };
+
+  let view: TokenReadView;
+  try {
+    view = await readTokens(ctx, decision.target);
+  } catch (error) {
+    if (error instanceof StudioHandlerError && error.code === 'NOT_FOUND') notFound();
+    throw error;
+  }
+
+  const projects = await listProjects(ctx, { status: 'active' });
+  const model = buildTokensScreenView({
+    view,
+    group: parseTokenGroup(params.group),
+    projects: projects.projects,
+    projectsTruncated: projects.nextCursor !== null,
+    pairs: CONTRAST_PAIRS,
+  });
+  return <TokensScreen view={model} />;
+}
