@@ -97,6 +97,19 @@ export async function lockReleaseByIdempotencyKeyOnTransaction(
 }
 
 /**
+ * Thrown when a release's item rows do not match its itemCount, which means a blob row is missing (the join drops
+ * the item). `code` is stable: P7 routes it to the integrity path (R2.3) by code, not by message.
+ */
+export class ReleaseItemsIntegrityError extends Error {
+  readonly code = 'RELEASE_ITEMS_MISMATCH' as const;
+
+  constructor() {
+    super(ITEM_COUNT_MISMATCH);
+    this.name = 'ReleaseItemsIntegrityError';
+  }
+}
+
+/**
  * Locking read of every item of one release, joined to its blob, in (kind, scope, key) order (R2.4).
  * No IN list and no Prisma.join: the join runs through ReleaseItem by releaseId. The row count must equal
  * the release's itemCount, else a blob row is missing and the call throws a plain Error. Each doc is
@@ -116,7 +129,7 @@ export async function lockReleaseItemsOnTransaction(
     WHERE \`ReleaseItem\`.\`releaseId\` = ${releaseId}
     ORDER BY \`ReleaseItem\`.\`kind\`, \`ReleaseItem\`.\`scope\`, \`ReleaseItem\`.\`key\`
     FOR UPDATE`;
-  if (rows.length !== itemCount) throw new Error(ITEM_COUNT_MISMATCH);
+  if (rows.length !== itemCount) throw new ReleaseItemsIntegrityError();
   return rows.map((row) => ({
     kind: row.kind,
     scope: row.scope,

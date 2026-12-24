@@ -402,6 +402,27 @@ test('studio manifest rejects host dependencies', () => {
   assert.deepEqual(checkDependencies(studioRoot, 'studio'), []);
 });
 
+// S5 P5: the three lock and move helpers are privileged. A projects or http file that imports one is refused; the
+// db factory files that wire them into StudioTx are not.
+for (const basename of ['move-latest-rows', 'release-lock', 'publish-lock']) {
+  test(`studio policy refuses an outside import of ${basename}.ts and allows it inside db`, () => {
+    const studioRoot = mkdtempSync(join(tmpdir(), `cms-studio-${basename}-`));
+    const outsideFile = join(studioRoot, 'src', 'server', 'projects', 'leak.ts');
+    const dbFile = join(studioRoot, 'src', 'server', 'db', 'wrap-studio-db.ts');
+    mkdirSync(join(studioRoot, 'src', 'server', 'projects'), { recursive: true });
+    mkdirSync(join(studioRoot, 'src', 'server', 'db'), { recursive: true });
+    assert.ok(
+      checkStudioPrivilegedDbImport(`../db/${basename}.ts`, outsideFile, studioRoot),
+      `${basename}.ts must be refused from src/server/projects`,
+    );
+    assert.equal(
+      checkStudioPrivilegedDbImport(`./${basename}.ts`, dbFile, studioRoot),
+      null,
+      `${basename}.ts stays importable from db`,
+    );
+  });
+}
+
 test('studio policy blocks privileged db module imports outside db and test', () => {
   const studioRoot = mkdtempSync(join(tmpdir(), 'cms-studio-privileged-'));
   mkdirSync(join(studioRoot, 'src', 'server', 'auth'), { recursive: true });

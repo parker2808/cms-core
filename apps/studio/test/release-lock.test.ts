@@ -14,6 +14,7 @@ import {
   lockReleaseByIdOnTransaction,
   lockReleaseHeadOnTransaction,
   lockReleaseItemsOnTransaction,
+  ReleaseItemsIntegrityError,
 } from '../src/server/db/release-lock.ts';
 import { createSandboxLinter, createStudioLintSandbox, studioRoot } from './auth-temp-sandbox.ts';
 
@@ -255,3 +256,29 @@ test('row P4: publish reads never fall back to a plain delegate: the helpers iss
   assert.equal(recorded.length, 3);
   assert.ok(recorded.every((c) => c.kind === 'query' && c.sql.includes('FOR UPDATE')));
 });
+
+// S5 P5 (P7 routing): a missing blob is a typed error with a stable code, not a message to match on.
+test('row R5: a missing blob throws ReleaseItemsIntegrityError with the stable code RELEASE_ITEMS_MISMATCH', async () => {
+  const committed = [{ kind: 'tokens', scope: 'alpha', key: 'default', blobChecksum: 'c1', doc: '{}' }];
+  const { tx } = makeTx(lockingOnly(committed, []));
+  await assert.rejects(lockReleaseItemsOnTransaction(tx as never, 'rel-2', 2), (error: unknown) => {
+    assert.ok(error instanceof ReleaseItemsIntegrityError, 'the typed error class');
+    assert.equal(error.code, 'RELEASE_ITEMS_MISMATCH');
+    assert.equal(error.name, 'ReleaseItemsIntegrityError');
+    assert.equal(error.message, ITEM_MISMATCH);
+    return true;
+  });
+});
+
+// S5 P5 (review item 3): an outside import of either lock helper fails the internals ban, as move-latest-rows does.
+const OUTSIDE_IMPORTS: Array<[string, string]> = [
+  ["import { lockReleaseHeadOnTransaction } from '../db/release-lock.ts';", 'release-lock'],
+  ["import { lockAllProjectsOnTransaction } from '../db/publish-lock.ts';", 'publish-lock'],
+];
+for (const [line, file] of OUTSIDE_IMPORTS) {
+  test(`row L7 red: an import of ${file}.ts from src/server/projects/ fails the internals ban`, async () => {
+    const { status, output } = await linter.lintText(`${line}\nexport const m = 1;\n`, 'src/server/projects/move-latest.ts');
+    assert.equal(status, 1, output);
+    assert.match(output, /Import Studio db capability and internal modules only from src\/server\/db\/index\.ts/);
+  });
+}
