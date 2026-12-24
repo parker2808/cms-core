@@ -6,8 +6,10 @@ import {
 } from '@parker2808/cms-core/release';
 
 // S4 P10: pure parser for pasted theme CSS. No DB, no route, no I/O.
-// Untrusted input: a linear hand-written scanner (no nested quantifiers), names only
-// from TOKEN_SCHEMA (Object.hasOwn), values only through the package validators.
+// Untrusted input: a linear hand-written scanner (no nested quantifiers) that is aware of
+// quoted strings, names only from TOKEN_SCHEMA (Object.hasOwn), values only through the
+// package validators. Within one mode, a later valid declaration in source order replaces an
+// earlier one. Specificity, !important, media queries and layers are not modelled.
 
 export const IMPORT_CSS_MAX_LENGTH = 60000;
 const MAX_VALUE_LENGTH = 200;
@@ -35,7 +37,7 @@ const DARK_SELECTORS = new Set([
 ]);
 
 // Copied from FONT_STACK_CSS in src/release/tokens.ts (not exported there). Keys are the
-// rendered stacks with whitespace normalised; a drift test in the test file checks them.
+// rendered stacks with whitespace normalised and single quotes; a drift test checks them.
 const FONT_STACKS = new Map<string, string>([
   ["ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif", 'system-sans'],
   ["ui-serif,Georgia,Cambria,'Times New Roman',serif", 'system-serif'],
@@ -47,7 +49,7 @@ function collapse(text: string): string {
 }
 
 function normaliseStack(text: string): string {
-  return collapse(text).replace(/\s*,\s*/g, ',');
+  return collapse(text).replaceAll('"', "'").replace(/\s*,\s*/g, ',');
 }
 
 function normaliseSelector(text: string): string {
@@ -82,7 +84,9 @@ function expandHex(value: string): string {
 function toCandidate(type: TokenType, value: string): unknown {
   switch (type) {
     case 'color':
-      return /^#[0-9a-f]{3}$/i.test(value) ? expandHex(value) : value;
+      if (/^#[0-9a-f]{3}$/i.test(value)) return expandHex(value);
+      if (/^#[0-9a-f]{6}$/i.test(value)) return value.toLowerCase();
+      return value;
     case 'length': {
       const match = /^(-?\d+(?:\.\d+)?)(px|rem)$/.exec(value);
       return match ? { value: Number(match[1]), unit: match[2] } : undefined;
@@ -98,32 +102,101 @@ function toCandidate(type: TokenType, value: string): unknown {
   }
 }
 
+// Index just past the quoted string that opens at `start`. A backslash escapes the next
+// character. An unterminated string ends before its newline, or at the end of the input.
+function stringEnd(text: string, start: number): number {
+  const quote = text[start];
+  let index = start + 1;
+  while (index < text.length) {
+    const char = text[index];
+    if (char === '\\') index += 2;
+    else if (char === quote) return index + 1;
+    else if (char === '\n') return index;
+    else index += 1;
+  }
+  return text.length;
+}
+
+function isQuote(char: string | undefined): boolean {
+  return char === '"' || char === "'";
+}
+
 // Index of the brace closing the block opened at `open`, or -1 if it never closes.
 function closingBrace(css: string, open: number): number {
   let depth = 0;
-  for (let index = open; index < css.length; index += 1) {
+  let index = open;
+  while (index < css.length) {
     const char = css[index];
+    if (isQuote(char)) {
+      index = stringEnd(css, index);
+      continue;
+    }
     if (char === '{') depth += 1;
     else if (char === '}') {
       depth -= 1;
       if (depth === 0) return index;
     }
+    index += 1;
   }
   return -1;
 }
 
-// Removes /* ... */ comments; an unclosed comment runs to the end of the input.
+function hasUnquotedBrace(text: string): boolean {
+  let index = 0;
+  while (index < text.length) {
+    const char = text[index];
+    if (isQuote(char)) index = stringEnd(text, index);
+    else if (char === '{' || char === '}') return true;
+    else index += 1;
+  }
+  return false;
+}
+
+// Splits a block body into declarations on ';' that sits outside strings and parentheses
+// (CSS tokenisation does the same, so a ';' inside rgb( ... ) or a string does not end one).
+function splitDeclarations(body: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  let index = 0;
+  while (index < body.length) {
+    const char = body[index];
+    if (isQuote(char)) {
+      index = stringEnd(body, index);
+      continue;
+    }
+    if (char === '(') depth += 1;
+    else if (char === ')' && depth > 0) depth -= 1;
+    else if (char === ';' && depth === 0) {
+      parts.push(body.slice(start, index));
+      start = index + 1;
+    }
+    index += 1;
+  }
+  parts.push(body.slice(start));
+  return parts;
+}
+
+// Removes /* ... */ comments outside strings; an unclosed comment runs to the end of the input.
 function stripComments(css: string): string {
   let out = '';
-  let cursor = 0;
-  for (;;) {
-    const start = css.indexOf('/*', cursor);
-    if (start === -1) return out + css.slice(cursor);
-    out += `${css.slice(cursor, start)} `;
-    const end = css.indexOf('*/', start + 2);
-    if (end === -1) return out;
-    cursor = end + 2;
+  let copied = 0;
+  let index = 0;
+  while (index < css.length) {
+    const char = css[index];
+    if (isQuote(char)) {
+      index = stringEnd(css, index);
+    } else if (char === '/' && css[index + 1] === '*') {
+      out += `${css.slice(copied, index)} `;
+      const end = css.indexOf('*/', index + 2);
+      if (end === -1) return out;
+      index = end + 2;
+      copied = index;
+    } else {
+      index += 1;
+    }
   }
+  return out + css.slice(copied);
 }
 
 export function parseImportCss(css: string): ImportCssResult {
@@ -147,11 +220,11 @@ export function parseImportCss(css: string): ImportCssResult {
       ignore(prelude || '(no selector)');
       return;
     }
-    if (body.includes('{') || body.includes('}')) {
+    if (hasUnquotedBrace(body)) {
       ignore(prelude);
       return;
     }
-    for (const declaration of body.split(';')) {
+    for (const declaration of splitDeclarations(body)) {
       const colon = declaration.indexOf(':');
       if (colon === -1) continue;
       const property = declaration.slice(0, colon).trim();
@@ -174,7 +247,8 @@ export function parseImportCss(css: string): ImportCssResult {
         ignore(name);
         continue;
       }
-      // Browsers drop invalid declarations, so only valid values override earlier ones.
+      // Source order: a later valid declaration for the same mode replaces an earlier one.
+      // Invalid declarations never replace a valid one.
       const slot = found.get(name) ?? {};
       slot[mode] = result.data;
       found.set(name, slot);
@@ -186,7 +260,9 @@ export function parseImportCss(css: string): ImportCssResult {
   let index = 0;
   while (index < source.length) {
     const char = source[index];
-    if (char === ';') {
+    if (isQuote(char)) {
+      index = stringEnd(source, index);
+    } else if (char === ';') {
       const statement = source.slice(statementStart, index).trim();
       if (statement.startsWith('@')) ignore(statement);
       index += 1;

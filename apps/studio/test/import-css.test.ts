@@ -232,6 +232,13 @@ test('P10: pathological input returns quickly', () => {
     `:root{${'--builder-text:#111111;'.repeat(2500)}`,
     `:root{--builder-text: ${' '.repeat(50000)}#111111}`,
     `${'@a;'.repeat(15000)}`,
+    '"'.repeat(IMPORT_CSS_MAX_LENGTH),
+    '"a'.repeat(IMPORT_CSS_MAX_LENGTH / 2),
+    '"a\n'.repeat(IMPORT_CSS_MAX_LENGTH / 3),
+    '\\"'.repeat(IMPORT_CSS_MAX_LENGTH / 2),
+    `.a{content:"\n${':root{--builder-text:#111111;'.repeat(2000)}`,
+    `:root{content:"${'--builder-text:#111111;'.repeat(2500)}`,
+    `.a{content:"${'{'.repeat(30000)}`,
   ];
   for (const input of inputs) {
     const started = performance.now();
@@ -253,4 +260,90 @@ test('P10: font stacks rendered by the package round-trip to their enums (drift 
   assert.equal(tokenNamed(result, 'builder-font-body')?.dark, 'system-serif');
   assert.equal(tokenNamed(result, 'builder-font-display')?.light, 'system-mono');
   assert.equal(tokenNamed(result, 'builder-font-mono')?.light, 'system-sans');
+});
+
+// Review P2: quoted strings are data, not syntax (braces, semicolons and comment markers).
+test('P10 review: a quoted string cannot close a block or open a fake one', () => {
+  const fakeRoot = parseImportCss('.x::before{content:"} :root{--builder-text:#000000;"}');
+  assert.deepEqual(fakeRoot.ok && fakeRoot.tokens, []);
+
+  const fakeLight = parseImportCss('.dark{content:"} .cms-core{--builder-text:#ffffff;"}');
+  assert.equal(tokenNamed(fakeLight, 'builder-text'), undefined);
+
+  const fakeDeclaration = parseImportCss(':root{--x-note:"a;--builder-text:#000000;"}');
+  assert.deepEqual(fakeDeclaration.ok && fakeDeclaration.tokens, []);
+  assert.ok(fakeDeclaration.ok && fakeDeclaration.ignored.includes('x-note'));
+});
+
+test('P10 review: a quoted brace in a selector does not split the top-level rule', () => {
+  const result = parseImportCss(
+    ':root{--builder-text:#111111} a[x="{"]{color:red} .dark{--builder-text:#eeeeee}',
+  );
+  assert.equal(tokenNamed(result, 'builder-text')?.light, '#111111');
+  assert.equal(tokenNamed(result, 'builder-text')?.dark, '#eeeeee');
+});
+
+test('P10 review: a quoted attribute with /* in it does not start a comment', () => {
+  const result = parseImportCss(
+    ':root{--builder-text:#111111} input[accept="image/*"]{color:red} .dark{--builder-text:#eeeeee}',
+  );
+  assert.equal(tokenNamed(result, 'builder-text')?.light, '#111111');
+  assert.equal(tokenNamed(result, 'builder-text')?.dark, '#eeeeee');
+});
+
+test('P10 review: a quoted brace inside a dark block does not hide its declarations', () => {
+  const result = parseImportCss('.dark{content:"}"; --builder-text:#eeeeee}');
+  assert.equal(tokenNamed(result, 'builder-text')?.dark, '#eeeeee');
+  assert.equal(tokenNamed(result, 'builder-text')?.light, undefined);
+
+  const opening = parseImportCss('.a{content:"{"} :root{--builder-text:#111111}');
+  assert.equal(tokenNamed(opening, 'builder-text')?.light, '#111111');
+});
+
+test('P10 review: an unterminated string ends at its newline; escapes keep a string open', () => {
+  const unterminated = parseImportCss('.a{content:"x\n} :root{--builder-text:#111111}');
+  assert.equal(tokenNamed(unterminated, 'builder-text')?.light, '#111111');
+
+  const escaped = parseImportCss('.a{content:"\\"} :root{--builder-text:#111111}"} :root{--builder-space-1:4px}');
+  assert.equal(tokenNamed(escaped, 'builder-text'), undefined);
+  assert.deepEqual(tokenNamed(escaped, 'builder-space-1')?.light, { value: 4, unit: 'px' });
+});
+
+// Review P3: cheap rows, each chosen so its mutant turns a named row red.
+test('P10 review: a value over 200 characters is ignored, 200 is accepted', () => {
+  const at = parseImportCss(`:root{--builder-space-1: ${'0'.repeat(197)}4px}`);
+  assert.deepEqual(tokenNamed(at, 'builder-space-1')?.light, { value: 4, unit: 'px' });
+  const over = parseImportCss(`:root{--builder-space-1: ${'0'.repeat(198)}4px}`);
+  assert.equal(tokenNamed(over, 'builder-space-1'), undefined);
+});
+
+test('P10 review: hex is lowercased and 3-digit hex expands', () => {
+  const result = parseImportCss(':root{--builder-text: #ABCDEF; --builder-surface: #ABC}');
+  assert.equal(tokenNamed(result, 'builder-text')?.light, '#abcdef');
+  assert.equal(tokenNamed(result, 'builder-surface')?.light, '#aabbcc');
+});
+
+test('P10 review: selector whitespace, including newlines, collapses before matching', () => {
+  const result = parseImportCss(
+    ":where([data-theme='dark'])\n    .cms-core,\n  .dark   .cms-core:not([data-theme]) { --builder-text: #111111; }",
+  );
+  assert.equal(tokenNamed(result, 'builder-text')?.dark, '#111111');
+});
+
+test('P10 review: a stray } resets the statement so the next selector is read cleanly', () => {
+  const result = parseImportCss('}:root{--builder-text:#111111}');
+  assert.equal(tokenNamed(result, 'builder-text')?.light, '#111111');
+});
+
+test('P10 review: double-quoted font names import as the same stack', () => {
+  const result = parseImportCss(
+    ':root{--builder-font-body: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif}',
+  );
+  assert.equal(tokenNamed(result, 'builder-font-body')?.light, 'system-sans');
+});
+
+test('P10 review: url() values are ignored and listed (the validators also reject them)', () => {
+  const result = parseImportCss(':root{--builder-font-body: url(https://example.com/f.woff2)}');
+  assert.equal(tokenNamed(result, 'builder-font-body'), undefined);
+  assert.ok(result.ok && result.ignored.includes('builder-font-body'));
 });
