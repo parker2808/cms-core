@@ -8,55 +8,42 @@ import { actorFromSessionUser } from '../../../src/client/members-table.ts';
 import { NoAssignmentPanel, TokensScreen } from '../../../src/client/tokens-table.ts';
 import { readStudioAuthEnv, sessionCookieName } from '../../../src/server/auth/auth-env.ts';
 import { getStudioSession } from '../../../src/server/auth/index.ts';
-import { can } from '../../../src/server/auth/policy.ts';
 import { getSharedStudioDb } from '../../../src/server/db/studio-db-singleton.ts';
 import { noReleases } from '../../../src/server/projects/project-resource.ts';
-import { projectKeySchema } from '../../../src/server/projects/project-validation.ts';
 import { listProjects } from '../../../src/server/projects/read-projects.ts';
 import { StudioHandlerError } from '../../../src/server/projects/service-error.ts';
-import { readTokens, type TokenReadTarget, type TokenReadView } from '../../../src/server/tokens/read-tokens.ts';
-import { buildTokensScreenView, parseTokenGroup } from '../../../src/server/tokens/tokens-screen.ts';
+import { readTokens, type TokenReadView } from '../../../src/server/tokens/read-tokens.ts';
+import { buildTokensScreenView, decideTokensRequest, parseTokenGroup } from '../../../src/server/tokens/tokens-screen.ts';
 
 /**
  * Theme tokens read page (S4 P13a; WF-4.1 and WF-4.2). Read only: it reads the scope and group from the
- * query string, and no other request input. Authorization is in readTokens (can() before any token row is
- * read). A member with no assignment at /tokens with no scope gets the no-assignment panel and no data.
- * Any scope the actor may not see, and any malformed scope, is a 404 (notFound), the same as an unknown key.
+ * query string, and no other request input. decideTokensRequest settles the redirect, the no-assignment
+ * panel and the 404s before any token row is read. readTokens checks visibility again (can() before any
+ * token row). Any scope the actor may not see, and any malformed scope, is a 404 (notFound), the same as
+ * an unknown key.
  */
 type TokensSearchParams = Record<string, string | string[] | undefined>;
 
 export default async function TokensPage({ searchParams }: { searchParams: Promise<TokensSearchParams> }) {
   const session = await getStudioSession();
   const actor = session === null ? null : actorFromSessionUser(session.user);
-  if (actor === null) {
-    const jar = await cookies();
-    redirect(jar.has(sessionCookieName()) ? '/login?reason=expired' : '/login');
-  }
-
+  const jar = await cookies();
   const params = await searchParams;
-  const rawScope = params.scope;
-  if (rawScope !== undefined && typeof rawScope !== 'string') notFound();
-
-  let target: TokenReadTarget;
-  if (rawScope === undefined) {
-    if (!can(actor, 'project.read', { scope: 'shared' })) {
-      return <NoAssignmentPanel />;
-    }
-    target = { scope: 'shared' };
-  } else if (rawScope === 'shared') {
-    target = { scope: 'shared' };
-  } else {
-    const key = projectKeySchema.safeParse(rawScope);
-    if (!key.success) notFound();
-    target = { scope: 'project', key: key.data };
-  }
+  const decision = decideTokensRequest({
+    actor,
+    hasSessionCookie: jar.has(sessionCookieName()),
+    scope: params.scope,
+  });
+  if (decision.kind === 'redirect') redirect(decision.to);
+  if (decision.kind === 'not-found') notFound();
+  if (decision.kind === 'no-assignment') return <NoAssignmentPanel />;
 
   const db = getSharedStudioDb(readStudioAuthEnv().databaseUrl);
-  const ctx = { db, actor, requestId: randomUUID(), clientIp: null, releases: noReleases };
+  const ctx = { db, actor: decision.actor, requestId: randomUUID(), clientIp: null, releases: noReleases };
 
   let view: TokenReadView;
   try {
-    view = await readTokens(ctx, target);
+    view = await readTokens(ctx, decision.target);
   } catch (error) {
     if (error instanceof StudioHandlerError && error.code === 'NOT_FOUND') notFound();
     throw error;

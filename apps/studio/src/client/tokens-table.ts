@@ -4,8 +4,12 @@
  * builds every string (src/server/tokens/tokens-screen.ts), so this file only lays them out and escapes
  * them as text. Read only: no input, save, import, reset or publish here (P16 onward).
  *
- * Status is text, never colour alone: a contrast verdict names its ratio and its verdict, and a group
- * with contrast issues carries a dot next to a written count.
+ * Status is text, never colour alone: the current tab and group are bold and underlined, a contrast
+ * verdict names its ratio and verdict, a group with contrast issues carries a dot next to a written
+ * count, and an overridden token is bold with its source written out.
+ *
+ * Width: a 430 px phone must not scroll the page. Long names in tabs and captions wrap inside their item;
+ * token names never break mid-word (the framed table scrolls sideways instead).
  */
 
 import { createElement, type ReactNode } from 'react';
@@ -31,6 +35,12 @@ export type TokenRowView = {
   source: string;
   /** One line per contrast check this token takes part in, or one line saying it takes none. */
   contrast: readonly string[];
+  /** Project view: the override layer sets this token. Shown bold. */
+  overridden: boolean;
+  /** Project view: the shared layer's light and dark values for comparison, as text. */
+  shared: string;
+  /** Project view: "Same as shared" when the override changes nothing, else null. */
+  sameAsShared: string | null;
 };
 
 export type TokensScreenView = {
@@ -42,21 +52,44 @@ export type TokensScreenView = {
   /** Notice when the tab list is cut short, or null. */
   tabsNotice: string | null;
   groups: readonly TokenGroupChipView[];
+  /** Project view adds a Shared comparison column. Shared view does not. */
+  showShared: boolean;
   rows: readonly TokenRowView[];
 };
 
-const LINK_STYLE = { display: 'inline-flex', alignItems: 'center', minHeight: '44px', padding: '0 8px' } as const;
-const LIST_STYLE = { listStyle: 'none', margin: '0 0 12px', padding: 0, display: 'flex', flexWrap: 'wrap', gap: '8px' } as const;
-const CHIP_STYLE = { ...LINK_STYLE, border: '1px solid currentColor' } as const;
+const LINK_STYLE = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  minHeight: '44px',
+  padding: '0 8px',
+  minWidth: 0,
+  maxWidth: '100%',
+  overflowWrap: 'anywhere',
+} as const;
+const CURRENT_STYLE = { fontWeight: 700, textDecoration: 'underline', textUnderlineOffset: '4px' } as const;
+const LIST_STYLE = {
+  listStyle: 'none',
+  margin: '0 0 12px',
+  padding: 0,
+  display: 'flex',
+  flexWrap: 'wrap',
+  gap: '8px',
+} as const;
+const ITEM_STYLE = { minWidth: 0, maxWidth: '100%' } as const;
+const CHIP_STYLE = { ...LINK_STYLE, border: '1px solid currentColor', flexWrap: 'wrap', gap: '6px' } as const;
+const CHIP_CURRENT_STYLE = { borderWidth: '2px' } as const;
 const DOT_STYLE = {
   display: 'inline-block',
   width: '8px',
   height: '8px',
   borderRadius: '50%',
   background: 'currentColor',
-  marginRight: '4px',
+  flexShrink: 0,
 } as const;
-const CELL_STYLE = { overflowWrap: 'anywhere' } as const;
+const CAPTION_STYLE = { overflowWrap: 'anywhere', textAlign: 'left', padding: '0 0 8px' } as const;
+const HEAD_STYLE = { padding: '8px', textAlign: 'left', verticalAlign: 'top' } as const;
+const CELL_STYLE = { padding: '8px', textAlign: 'left', verticalAlign: 'top', overflowWrap: 'break-word' } as const;
+const NAME_STYLE = { padding: '8px', textAlign: 'left', verticalAlign: 'top', whiteSpace: 'nowrap' } as const;
 
 function scopeNav(tabs: readonly TokenScopeTabView[], notice: string | null): ReactNode {
   return createElement(
@@ -71,10 +104,14 @@ function scopeNav(tabs: readonly TokenScopeTabView[], notice: string | null): Re
         ...tabs.map((tab) =>
           createElement(
             'li',
-            { key: tab.key },
+            { key: tab.key, style: ITEM_STYLE },
             createElement(
               'a',
-              { href: tab.href, 'aria-current': tab.current ? 'page' : undefined, style: LINK_STYLE },
+              {
+                href: tab.href,
+                'aria-current': tab.current ? 'page' : undefined,
+                style: tab.current ? { ...LINK_STYLE, ...CURRENT_STYLE } : LINK_STYLE,
+              },
               tab.label,
             ),
           ),
@@ -92,38 +129,50 @@ function groupNav(groups: readonly TokenGroupChipView[]): ReactNode {
     createElement(
       'ul',
       { style: LIST_STYLE },
-      ...groups.map((chip) =>
-        createElement(
+      ...groups.map((chip) => {
+        const style = chip.current ? { ...CHIP_STYLE, ...CURRENT_STYLE, ...CHIP_CURRENT_STYLE } : CHIP_STYLE;
+        // The text reads "Color (20) 3 contrast issues". The dot is hidden from assistive technology,
+        // and the space keeps the written text correct when the dot is removed.
+        const note =
+          chip.contrastNote === null
+            ? []
+            : [' ', createElement('span', { key: 'dot', 'aria-hidden': 'true', style: DOT_STYLE }), createElement('span', { key: 'note' }, chip.contrastNote)];
+        return createElement(
           'li',
-          { key: chip.key },
+          { key: chip.key, style: ITEM_STYLE },
           createElement(
             'a',
-            { href: chip.href, 'aria-current': chip.current ? 'true' : undefined, style: CHIP_STYLE },
+            { href: chip.href, 'aria-current': chip.current ? 'true' : undefined, style },
             chip.label,
-            chip.contrastNote === null
-              ? null
-              : [
-                  createElement('span', { key: 'dot', 'aria-hidden': 'true', style: DOT_STYLE }),
-                  createElement('span', { key: 'note' }, chip.contrastNote),
-                ],
+            ...note,
           ),
-        ),
-      ),
+        );
+      }),
     ),
   );
 }
 
-function tokenRow(row: TokenRowView): ReactNode {
+function tokenRow(row: TokenRowView, showShared: boolean): ReactNode {
   return createElement(
     'tr',
     { key: row.name },
-    createElement('th', { scope: 'row', style: CELL_STYLE }, row.name),
-    createElement('td', { style: CELL_STYLE }, row.light),
-    createElement('td', { style: CELL_STYLE }, row.dark),
-    createElement('td', { style: CELL_STYLE }, row.source),
+    createElement('th', { scope: 'row', style: { ...NAME_STYLE, fontWeight: row.overridden ? 700 : 400 } }, row.name),
+    ...(showShared
+      ? [
+          createElement(
+            'td',
+            { key: 'shared', style: CELL_STYLE },
+            row.shared,
+            row.sameAsShared === null ? null : createElement('div', null, row.sameAsShared),
+          ),
+        ]
+      : []),
+    createElement('td', { key: 'light', style: CELL_STYLE }, row.light),
+    createElement('td', { key: 'dark', style: CELL_STYLE }, row.dark),
+    createElement('td', { key: 'source', style: CELL_STYLE }, row.source),
     createElement(
       'td',
-      { style: CELL_STYLE },
+      { key: 'contrast', style: CELL_STYLE },
       ...row.contrast.map((line, index) => createElement('div', { key: index }, line)),
     ),
   );
@@ -134,6 +183,7 @@ function tokenRow(row: TokenRowView): ReactNode {
  * no values, and the table for one group. The shell provides the main landmark.
  */
 export function TokensScreen({ view }: { view: TokensScreenView }): ReactNode {
+  const headers = ['Token', ...(view.showShared ? ['Shared'] : []), 'Light', 'Dark', 'Source', 'Contrast'];
   return createElement(
     'div',
     null,
@@ -152,21 +202,17 @@ export function TokensScreen({ view }: { view: TokensScreenView }): ReactNode {
       createElement(
         'table',
         null,
-        createElement('caption', null, view.tableName),
+        createElement('caption', { style: CAPTION_STYLE }, view.tableName),
         createElement(
           'thead',
           null,
           createElement(
             'tr',
             null,
-            createElement('th', { scope: 'col' }, 'Token'),
-            createElement('th', { scope: 'col' }, 'Light'),
-            createElement('th', { scope: 'col' }, 'Dark'),
-            createElement('th', { scope: 'col' }, 'Source'),
-            createElement('th', { scope: 'col' }, 'Contrast'),
+            ...headers.map((header) => createElement('th', { key: header, scope: 'col', style: HEAD_STYLE }, header)),
           ),
         ),
-        createElement('tbody', null, ...view.rows.map(tokenRow)),
+        createElement('tbody', null, ...view.rows.map((row) => tokenRow(row, view.showShared))),
       ),
     ),
   );

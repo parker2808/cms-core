@@ -49,6 +49,7 @@ import { readTokens, type TokenReadTarget } from '../src/server/tokens/read-toke
 import {
   buildTokensScreenView,
   contrastLines,
+  decideTokensRequest,
   formatTokenValue,
   parseTokenGroup,
   ratioText,
@@ -1438,10 +1439,11 @@ test('tokens: the screen has one h1, a scope nav with one current link, a group 
   assert.equal(html.match(/aria-current="page"/g)?.length, 1);
   assert.equal(html.match(/aria-current="true"/g)?.length, 1);
   assert.match(html, /role="region" tabindex="0" aria-label="Color tokens, Shared"/);
-  assert.match(html, /<caption>Color tokens, Shared<\/caption>/);
+  assert.match(html, /<caption style="[^"]*">Color tokens, Shared<\/caption>/);
   for (const column of ['Token', 'Light', 'Dark', 'Source', 'Contrast']) {
-    assert.ok(html.includes(`<th scope="col">${column}</th>`), column);
+    assert.match(html, new RegExp(`<th scope="col" style="[^"]*">${column}</th>`), column);
   }
+  assert.doesNotMatch(html, /<th scope="col" style="[^"]*">Shared<\/th>/, 'shared view has no comparison column');
   assert.equal(html.match(/<th scope="row"/g)?.length, 20);
   assert.match(html, /min-height:44px/);
   assert.match(html, /aria-hidden="true" style="[^"]*background:currentColor/);
@@ -1496,16 +1498,150 @@ test('tokens-table.ts imports no ./release entry and no next/* module (the relea
   assert.doesNotMatch(source, /from 'next\//);
 });
 
-test('tokens page: the no-assignment return comes before any token read, and a malformed scope is a 404', () => {
-  const source = readFileSync(new URL('../app/(studio)/tokens/page.tsx', import.meta.url), 'utf8');
-  const code = source.replace(/\/\*[\s\S]*?\*\//g, '');
-  assert.doesNotMatch(code, /'use client'/);
-  const gate = code.indexOf('return <NoAssignmentPanel />;');
-  const read = code.indexOf('readTokens(ctx, target)');
-  assert.ok(gate > 0, 'no-assignment return exists');
-  assert.ok(read > gate, 'token rows are read only after the no-assignment return');
-  assert.match(code, /if \(rawScope !== undefined && typeof rawScope !== 'string'\) notFound\(\);/);
-  assert.match(code, /projectKeySchema\.safeParse\(rawScope\)/);
-  assert.match(code, /error\.code === 'NOT_FOUND'\) notFound\(\)/);
-  assert.doesNotMatch(code, /\berror\.(message|digest|stack)\b/);
+// Behaviour of the /tokens gate. The page calls decideTokensRequest before any read, so these rows are the
+// page's redirect, no-assignment and 404 behaviour.
+const SIGNED_IN_MEMBER: AuthenticatedActor = { memberId: 'm-viewer', role: 'member', projects: { 'p-lil': 'viewer' } };
+
+test('tokens request: signed out goes to login, with the expired reason only when a session cookie exists', () => {
+  assert.deepEqual(decideTokensRequest({ actor: null, hasSessionCookie: false, scope: undefined }), {
+    kind: 'redirect',
+    to: '/login',
+  });
+  assert.deepEqual(decideTokensRequest({ actor: null, hasSessionCookie: true, scope: undefined }), {
+    kind: 'redirect',
+    to: '/login?reason=expired',
+  });
+  assert.deepEqual(decideTokensRequest({ actor: null, hasSessionCookie: false, scope: 'lil-p' }), {
+    kind: 'redirect',
+    to: '/login',
+  }, 'the redirect comes before the scope is looked at');
+});
+
+test('tokens request: a member with no assignment and no scope gets the no-assignment panel, not a read', () => {
+  assert.deepEqual(decideTokensRequest({ actor: TOKEN_UNASSIGNED, hasSessionCookie: true, scope: undefined }), {
+    kind: 'no-assignment',
+  });
+});
+
+test('tokens request: a member with no assignment is 404 for scope=shared and for any project key', () => {
+  assert.deepEqual(decideTokensRequest({ actor: TOKEN_UNASSIGNED, hasSessionCookie: true, scope: 'shared' }), {
+    kind: 'not-found',
+  });
+  // A project key is decided by the service (readTokens), which refuses an unassigned project with NOT_FOUND.
+  const decision = decideTokensRequest({ actor: TOKEN_UNASSIGNED, hasSessionCookie: true, scope: 'lil-p' });
+  assert.equal(decision.kind, 'read');
+});
+
+test('tokens request: a signed-in member with no assignment is refused by the service for a project key', async () => {
+  const decision = decideTokensRequest({ actor: TOKEN_UNASSIGNED, hasSessionCookie: true, scope: 'lil-p' });
+  assert.equal(decision.kind, 'read');
+  if (decision.kind !== 'read') return;
+  await assert.rejects(readTokens(tokenCtx(decision.actor, []), decision.target), { code: 'NOT_FOUND' });
+});
+
+test('tokens request: owners and assigned members read shared with no scope, and owners read any project key', () => {
+  assert.deepEqual(decideTokensRequest({ actor: TOKEN_OWNER, hasSessionCookie: true, scope: undefined }), {
+    kind: 'read',
+    actor: TOKEN_OWNER,
+    target: { scope: 'shared' },
+  });
+  assert.deepEqual(decideTokensRequest({ actor: SIGNED_IN_MEMBER, hasSessionCookie: true, scope: undefined }), {
+    kind: 'read',
+    actor: SIGNED_IN_MEMBER,
+    target: { scope: 'shared' },
+  });
+  assert.deepEqual(decideTokensRequest({ actor: TOKEN_OWNER, hasSessionCookie: true, scope: 'lil-p' }), {
+    kind: 'read',
+    actor: TOKEN_OWNER,
+    target: { scope: 'project', key: 'lil-p' },
+  });
+});
+
+test('tokens request: a repeated, unknown or malformed scope is 404 before any read', () => {
+  for (const scope of [['lil-p', 'lil-p'], ['shared'], 'ALPHA', '', 'x'.repeat(200), 'has space', { k: 'v' }]) {
+    assert.equal(decideTokensRequest({ actor: TOKEN_OWNER, hasSessionCookie: true, scope }).kind, 'not-found', String(scope));
+  }
+});
+
+// Width and styling rows (S4 P13a, 430 px): long names wrap inside their item, the current tab and group
+// are bold and underlined (text-level cues, not colour alone), and token names do not break mid-word.
+test('tokens: an 80-character project name cannot widen the page: the tab item, link and caption all wrap', () => {
+  const longName = 'a'.repeat(80);
+  const view = {
+    tableName: 'Color tokens, Shared',
+    noChanges: null,
+    tabs: [{ key: 'long', label: longName, href: '/tokens?scope=long', current: false }],
+    tabsNotice: null,
+    groups: [],
+    showShared: false,
+    rows: [],
+  };
+  const html = renderToStaticMarkup(createElement(TokensScreen, { view }));
+  assert.match(html, /<li style="[^"]*min-width:0[^"]*max-width:100%[^"]*"><a [^>]*overflow-wrap:anywhere[^>]*>a{80}<\/a><\/li>/);
+  assert.match(html, /<caption style="[^"]*overflow-wrap:anywhere[^"]*">Color tokens, Shared<\/caption>/);
+});
+
+test('tokens: the current tab and the current group are bold and underlined, not only coloured', async () => {
+  const model = await tokenScreen(TOKEN_OWNER, [], { scope: 'project', key: 'lil-p' }, 'spacing');
+  const html = renderToStaticMarkup(createElement(TokensScreen, { view: model }));
+  assert.match(html, /<a href="\/tokens\?scope=lil-p" aria-current="page" style="[^"]*font-weight:700[^"]*text-decoration:underline/);
+  assert.match(html, /<a href="\/tokens\?scope=lil-p&amp;group=spacing" aria-current="true" style="[^"]*font-weight:700[^"]*text-decoration:underline/);
+  assert.doesNotMatch(html, /<a href="\/tokens\?scope=lil-p" style="[^"]*font-weight:700/, 'a non-current tab is not bold');
+});
+
+test('tokens: token name cells never break mid-word and every table cell has padding', async () => {
+  const model = await tokenScreen(TOKEN_OWNER, [], { scope: 'shared' });
+  const html = renderToStaticMarkup(createElement(TokensScreen, { view: model }));
+  const names = html.match(/<th scope="row" style="[^"]*">[^<]+<\/th>/g) ?? [];
+  assert.equal(names.length, 20);
+  for (const cell of names) {
+    assert.match(cell, /white-space:nowrap/, cell);
+    assert.doesNotMatch(cell, /overflow-wrap/, cell);
+    assert.match(cell, /padding:8px/, cell);
+  }
+  assert.ok((html.match(/<td style="[^"]*padding:8px/g) ?? []).length >= 20, 'value cells are padded');
+});
+
+test('tokens: a chip with issues reads "Color (N) K contrast issues" as text; a chip without issues is its label alone', async () => {
+  const model = await tokenScreen(TOKEN_OWNER, [SHARED_FAILING], { scope: 'shared' });
+  const html = renderToStaticMarkup(createElement(TokensScreen, { view: model }));
+  const chips = [...html.matchAll(/<a href="[^"]*group=[a-z]+"[^>]*>(.*?)<\/a>/g)].map((match) =>
+    (match[1] ?? '').replace(/<[^>]+>/g, ''),
+  );
+  assert.match(chips[0] ?? '', /^Color \(20\) \d+ contrast issues$/);
+  assert.equal(chips[1], 'Typography (3)');
+  assert.match(html, /<span aria-hidden="true" style="[^"]*"><\/span>/, 'the dot is hidden from assistive technology');
+});
+
+test('tokens: the project view adds a Shared column with the shared values, and marks overridden tokens', async () => {
+  const drafts: StubDraft[] = [
+    { scope: 'shared', revision: 2, doc: { schemaVersion: 1, values: { 'builder-text': { light: '#111111' } } } },
+    { scope: 'lil-p', revision: 3, doc: { schemaVersion: 1, values: { 'builder-text': { light: '#333333' } } } },
+  ];
+  const model = await tokenScreen(TOKEN_OWNER, drafts, { scope: 'project', key: 'lil-p' });
+  assert.equal(model.showShared, true);
+  const text = model.rows.find((row) => row.name === 'builder-text');
+  assert.equal(text?.overridden, true);
+  assert.equal(text?.shared, '#111111 / #111111');
+  assert.equal(text?.sameAsShared, null);
+  const accent = model.rows.find((row) => row.name === 'builder-accent');
+  assert.equal(accent?.overridden, false);
+  assert.equal(accent?.sameAsShared, null);
+  const html = renderToStaticMarkup(createElement(TokensScreen, { view: model }));
+  assert.match(html, /<th scope="col" style="[^"]*">Shared<\/th>/);
+  assert.match(html, /<th scope="row" style="[^"]*font-weight:700[^"]*">builder-text<\/th>/, 'overridden name is bold');
+  assert.match(html, /<th scope="row" style="[^"]*font-weight:400[^"]*">builder-accent<\/th>/);
+});
+
+test('tokens: an override that changes nothing is marked "Same as shared" (P4-E5 comparison; Drop is P16b)', async () => {
+  const drafts: StubDraft[] = [
+    { scope: 'shared', revision: 2, doc: { schemaVersion: 1, values: { 'builder-focus': { light: '#222222', dark: '#eeeeee' } } } },
+    { scope: 'lil-p', revision: 3, doc: { schemaVersion: 1, values: { 'builder-focus': { light: '#222222', dark: '#eeeeee' } } } },
+  ];
+  const model = await tokenScreen(TOKEN_OWNER, drafts, { scope: 'project', key: 'lil-p' });
+  const focus = model.rows.find((row) => row.name === 'builder-focus');
+  assert.equal(focus?.overridden, true);
+  assert.equal(focus?.sameAsShared, 'Same as shared');
+  const html = renderToStaticMarkup(createElement(TokensScreen, { view: model }));
+  assert.ok(html.includes('Same as shared'));
 });

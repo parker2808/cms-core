@@ -6,14 +6,16 @@ import {
   type TokenValue,
 } from '@parker2808/cms-core/release';
 
-import type { TokenGroupChipView, TokenRowView, TokenScopeTabView,TokensScreenView } from '../../client/tokens-table.ts';
+import type { TokenGroupChipView, TokenRowView, TokenScopeTabView, TokensScreenView } from '../../client/tokens-table.ts';
+import { type Actor, type AuthenticatedActor, can } from '../auth/policy.ts';
+import { projectKeySchema } from '../projects/project-validation.ts';
 import { PROJECT_PAGE_SIZE } from '../projects/read-projects.ts';
-import type { TokenReadView } from './read-tokens.ts';
+import type { TokenReadTarget, TokenReadView } from './read-tokens.ts';
 
-// S4 P13a: builds the plain view the tokens screen renders (src/client/tokens-table.ts). Pure: no DB,
-// no route, no React. Every string the screen shows is made here, so the client never imports ./release.
-// Dark and light sources follow resolveTokens (package.ts): project dark, project light, shared dark,
-// shared light, package dark. A layer that holds only a light value supplies the dark value as "uses light".
+// S4 P13a: builds the plain view the tokens screen renders (src/client/tokens-table.ts), and decides what
+// the /tokens request does before any token row is read. Pure: no DB, no route, no React.
+// Dark and light sources follow resolveTokens: project dark, project light, shared dark, shared light,
+// package dark. A layer that holds only a light value supplies the dark value as "uses light".
 
 const GROUP_LABEL: Record<TokenGroup, string> = {
   color: 'Color',
@@ -30,6 +32,38 @@ type Mode = (typeof MODES)[number];
 /** Chooses the group from the query string. Unknown or repeated values fall back to color. */
 export function parseTokenGroup(raw: unknown): TokenGroup {
   return typeof raw === 'string' && (TOKEN_GROUPS as readonly string[]).includes(raw) ? (raw as TokenGroup) : 'color';
+}
+
+/**
+ * What the /tokens request does, decided before any token row is read (S4 P13a).
+ * - No session: redirect to login, with the expired reason only when a session cookie exists.
+ * - A scope that is not one string (repeated or array) or not `shared` or a project key: not found.
+ * - No scope and no shared access (a member with no assignment): the no-assignment panel.
+ * - Otherwise a read. The service still refuses a project the actor may not see with NOT_FOUND.
+ */
+export type TokensRequest =
+  | { kind: 'redirect'; to: '/login' | '/login?reason=expired' }
+  | { kind: 'no-assignment' }
+  | { kind: 'not-found' }
+  | { kind: 'read'; actor: AuthenticatedActor; target: TokenReadTarget };
+
+export function decideTokensRequest(input: { actor: Actor; hasSessionCookie: boolean; scope: unknown }): TokensRequest {
+  const { actor } = input;
+  if (actor === null) {
+    return { kind: 'redirect', to: input.hasSessionCookie ? '/login?reason=expired' : '/login' };
+  }
+  if (input.scope !== undefined && typeof input.scope !== 'string') return { kind: 'not-found' };
+  if (input.scope === undefined) {
+    if (!can(actor, 'project.read', { scope: 'shared' })) return { kind: 'no-assignment' };
+    return { kind: 'read', actor, target: { scope: 'shared' } };
+  }
+  if (input.scope === 'shared') {
+    if (!can(actor, 'project.read', { scope: 'shared' })) return { kind: 'not-found' };
+    return { kind: 'read', actor, target: { scope: 'shared' } };
+  }
+  const key = projectKeySchema.safeParse(input.scope);
+  if (!key.success) return { kind: 'not-found' };
+  return { kind: 'read', actor, target: { scope: 'project', key: key.data } };
 }
 
 type LengthLike = { value: number; unit: 'px' | 'rem' };
@@ -82,10 +116,14 @@ export function contrastLines(name: string, pairs: readonly ContrastPair[], issu
   return lines.length > 0 ? lines : ['Not in a contrast check'];
 }
 
-type Layer = { light?: unknown; dark?: unknown };
+type Layer = { light?: TokenValue; dark?: TokenValue };
 
 /** Where a token's light and dark values come from, as the release resolves them. */
-export function sourcesFor(name: string, override: Record<string, Layer | undefined>, shared: Record<string, Layer | undefined>): { light: string; dark: string } {
+export function sourcesFor(
+  name: string,
+  override: Record<string, Layer | undefined>,
+  shared: Record<string, Layer | undefined>,
+): { light: string; dark: string } {
   const project = override[name];
   const base = shared[name];
   const light = project?.light !== undefined ? 'override' : base?.light !== undefined ? 'shared' : 'package';
@@ -141,12 +179,34 @@ export function buildTokensScreenView(input: TokensScreenInput): TokensScreenVie
     const resolved = view.resolved[name];
     if (entry === undefined || entry.group !== group || resolved === undefined) continue;
     const sources = sourcesFor(name, overrideValues, sharedValues);
+    const light = formatTokenValue(resolved.light);
+    const dark = sources.dark === 'uses light' ? '(uses light)' : formatTokenValue(resolved.dark);
+
+    // Shared layer on its own (package where shared has no value), for the comparison column.
+    const packageValue = view.packageDefaults[name];
+    const sharedEntry = sharedValues[name];
+    const sharedLight = sharedEntry?.light ?? packageValue?.light;
+    const sharedDark = sharedEntry?.dark ?? sharedEntry?.light ?? packageValue?.dark;
+    const sharedText =
+      sharedLight === undefined || sharedDark === undefined
+        ? ''
+        : `${formatTokenValue(sharedLight)} / ${formatTokenValue(sharedDark)}`;
+    const overridden = !isShared && overrideValues[name] !== undefined;
+    const sameAsShared =
+      overridden && sharedLight !== undefined && sharedDark !== undefined &&
+      light === formatTokenValue(sharedLight) && formatTokenValue(resolved.dark) === formatTokenValue(sharedDark)
+        ? 'Same as shared'
+        : null;
+
     rows.push({
       name,
-      light: formatTokenValue(resolved.light),
-      dark: sources.dark === 'uses light' ? '(uses light)' : formatTokenValue(resolved.dark),
+      light,
+      dark,
       source: `Light: ${sources.light}. Dark: ${sources.dark}.`,
       contrast: contrastLines(name, pairs, issues),
+      overridden,
+      shared: isShared ? '' : sharedText,
+      sameAsShared,
     });
   }
 
@@ -170,8 +230,7 @@ export function buildTokensScreenView(input: TokensScreenInput): TokensScreenVie
       label: `${GROUP_LABEL[tokenGroup]} (${tokenCounts.get(tokenGroup) ?? 0})`,
       href: groupHref(view.scope, isShared, tokenGroup),
       current: tokenGroup === group,
-      contrastNote:
-        issueCount === 0 ? null : `${issueCount} contrast ${issueCount === 1 ? 'issue' : 'issues'}`,
+      contrastNote: issueCount === 0 ? null : `${issueCount} contrast ${issueCount === 1 ? 'issue' : 'issues'}`,
     };
   });
 
@@ -194,6 +253,7 @@ export function buildTokensScreenView(input: TokensScreenInput): TokensScreenVie
     tabs,
     tabsNotice: input.projectsTruncated ? PROJECT_TAB_NOTICE : null,
     groups,
+    showShared: !isShared,
     rows,
   };
 }
