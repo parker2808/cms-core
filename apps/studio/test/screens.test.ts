@@ -53,10 +53,13 @@ import {
   cellsFromValues,
   clearedCells,
   COPY,
+  draftExport,
   draftPath,
   type EditorMemory,
   type EditorToken,
   editorTokensFrom,
+  exportNote,
+  exportScopePart,
   hasOwnValue,
   inheritedCells,
   inheritedFromShared,
@@ -3010,4 +3013,126 @@ test('P20 wiring (round 2): blur ends a typing run, a save attempt ends it, and 
   assert.match(source, /historyAfterSave\(prev, reply\.ok,/);
   assert.match(source, /historyAfterLoad\(\{ cells: outcome\.cells, dropped: outcome\.dropped \}\)/);
   assert.match(source, /stepHistory\(history, direction, busy\)/);
+});
+
+// S4 P21: "Export my edits as a JSON file" after a 409. The file is built by draftExport (pure) and tested by behaviour.
+const P21_CELLS = cellsFromTokens(EDITOR_TOKENS);
+
+function p21Export(cells: Cells, overrides: Partial<Parameters<typeof draftExport>[0]> = {}): ReturnType<typeof draftExport> {
+  return draftExport({ scope: 'shared', revision: 3, tokens: EDITOR_TOKENS, cells, fonts: FONTS, storedNotDropped: [], ...overrides });
+}
+
+function p21Of(cells: Cells, overrides: Partial<Parameters<typeof draftExport>[0]> = {}): NonNullable<ReturnType<typeof draftExport>> {
+  const exported = p21Export(cells, overrides);
+  assert.ok(exported !== null, 'the scope and revision are valid');
+  return exported;
+}
+
+test('P21: the export body is exactly the save body when no field has an error; the cells are not changed', () => {
+  const before = structuredClone(P21_CELLS);
+  const built = buildSaveBody(EDITOR_TOKENS, P21_CELLS, 3, FONTS);
+  assert.ok(built.ok, 'the layer is valid, so the save would send it');
+  const exported = p21Of(P21_CELLS);
+  assert.deepEqual(exported.document.body, built.body, 'the body is what the PUT would send');
+  assert.equal(exported.complete, true);
+  assert.deepEqual(exported.document.notExported, []);
+  assert.equal(exported.document.scope, 'shared');
+  assert.equal(exported.document.revision, 3);
+  assert.equal(exported.document.body.expectedRevision, 3, 'the revision is the one the failed save sent');
+  assert.deepEqual(P21_CELLS, before, 'building the file changes no cell');
+});
+
+test('P21: the file holds only the export fields and the PUT body keys: no session, CSRF or user data', () => {
+  const exported = p21Of(P21_CELLS);
+  const parsed = JSON.parse(exported.json) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(parsed).sort(), ['body', 'format', 'formatVersion', 'notExported', 'revision', 'scope', 'storedNotDropped']);
+  assert.deepEqual(parsed, JSON.parse(JSON.stringify(exported.document)), 'the text is the document, parsed back unchanged');
+  assert.equal(parsed.format, 'cms-core-token-draft');
+  assert.equal(parsed.formatVersion, 1);
+  const body = parsed.body as { expectedRevision: number; tokens: Record<string, unknown>[] };
+  assert.deepEqual(Object.keys(body).sort(), ['expectedRevision', 'tokens']);
+  for (const token of body.tokens) {
+    for (const key of Object.keys(token)) assert.ok(['name', 'light', 'dark'].includes(key), `token key ${key} is a PUT key`);
+  }
+  assert.ok(exported.json.endsWith('\n'));
+});
+
+test('P21: a field error is not dropped silently: the cell is listed with the save message and what was typed; other tokens are exported', () => {
+  const key = cellKey('builder-space-1', 'light');
+  const bad: Cells = { ...P21_CELLS, [key]: { v: '1e', u: 'px' } };
+  const built = buildSaveBody(EDITOR_TOKENS, bad, 3, FONTS);
+  assert.equal(built.ok, false, 'the save refuses the layer');
+  const errors = built.ok ? {} : built.errors;
+  const exported = p21Of(bad);
+  assert.equal(exported.complete, false);
+  assert.deepEqual(exported.document.notExported, [
+    { name: 'builder-space-1', mode: 'light', message: errors[key], fields: { v: '1e', u: 'px' } },
+  ]);
+  const names = exported.document.body.tokens.map((token) => token.name);
+  assert.ok(names.includes('builder-accent'), 'a valid token is still exported');
+  assert.ok(!names.includes('builder-space-1'), 'the invalid token is not in the body, and is listed instead');
+});
+
+test('P21: a dark value with no light value is listed with the save message, not exported as a dark-only entry', () => {
+  const lightKey = cellKey('builder-motion-fast', 'light');
+  const darkKey = cellKey('builder-motion-fast', 'dark');
+  const cells: Cells = { ...P21_CELLS, [lightKey]: { v: '' }, [darkKey]: { v: '90' } };
+  const built = buildSaveBody(EDITOR_TOKENS, cells, 3, FONTS);
+  const message = built.ok ? '' : built.errors[darkKey];
+  assert.equal(message, 'Set a light value first. A dark value needs a light one.');
+  const exported = p21Of(cells);
+  assert.deepEqual(exported.document.notExported, [{ name: 'builder-motion-fast', mode: 'dark', message, fields: { v: '90' } }]);
+  assert.ok(!exported.document.body.tokens.some((token) => token.name === 'builder-motion-fast'));
+});
+
+test('P21: the file name comes from a validated scope and an integer revision; anything else gives no file', () => {
+  assert.equal(p21Of(P21_CELLS).filename, 'cms-core-tokens-shared-r3.json');
+  assert.equal(p21Of(P21_CELLS, { scope: 'lil-p', revision: 0 }).filename, 'cms-core-tokens-lil-p-r0.json');
+  assert.equal(p21Of(P21_CELLS, { scope: 'a'.repeat(40) }).filename, `cms-core-tokens-${'a'.repeat(40)}-r3.json`);
+  for (const bad of ['a', 'ab', '../etc', 'Lil-P', 'lil_p', 'a'.repeat(41), '-lil', 'lil--p', 'lil/p', 'lil p', '']) {
+    assert.equal(exportScopePart(bad), null, `"${bad}" is not a file part`);
+    assert.equal(p21Export(P21_CELLS, { scope: bad }), null, `"${bad}" gives no file`);
+  }
+  assert.equal(p21Export(P21_CELLS, { revision: -1 }), null);
+  assert.equal(p21Export(P21_CELLS, { revision: 1.5 }), null);
+  assert.equal(p21Export(P21_CELLS, { revision: Number.MAX_SAFE_INTEGER + 2 }), null);
+  for (const scope of ['shared', 'lil-p', 'a'.repeat(40)]) {
+    assert.match(p21Of(P21_CELLS, { scope }).filename, /^cms-core-tokens-[a-z0-9-]+-r\d+\.json$/);
+  }
+});
+
+test('P21: stored entries not dropped are kept out of the body and named; the status says what the file holds and that nothing was sent', () => {
+  const exported = p21Of(P21_CELLS, { storedNotDropped: ['old-token'] });
+  assert.deepEqual(exported.document.storedNotDropped, ['old-token']);
+  const note = exportNote(exported);
+  assert.match(note, /^Exported to cms-core-tokens-shared-r3\.json\./);
+  assert.match(note, /1 stored entry is not in the file/);
+  assert.match(note, /Nothing was sent to the server\.$/);
+});
+
+test('P21: the status names at most ten values left out, then a count, and says the file lists them with what was typed', () => {
+  const colors = EDITOR_TOKENS.filter((token) => token.type === 'color').slice(0, 12);
+  assert.equal(colors.length, 12, 'the schema has at least 12 colour tokens');
+  const cells: Cells = { ...P21_CELLS };
+  for (const token of colors) cells[cellKey(token.name, 'light')] = { v: 'nope' };
+  const exported = p21Of(cells);
+  assert.equal(exported.document.notExported.length, 12);
+  const note = exportNote(exported);
+  assert.match(note, /12 values are not in the file because of field errors, and the file lists them with what you typed: /);
+  assert.match(note, /, and 2 more\. Nothing was sent to the server\.$/);
+  assert.equal(note.split(', ').filter((part) => part.endsWith(' light')).length, 10, 'ten names are shown');
+});
+
+test('P21 wiring: the export button sits in the 409 group, sends nothing, and the download revokes its object URL', () => {
+  const source = readFileSync(new URL('../src/client/tokens-editor.ts', import.meta.url), 'utf8');
+  const at = source.indexOf("'Export my edits as a JSON file'");
+  assert.ok(source.indexOf("'Newer saved draft'") < at && at < source.indexOf('memory.signIn'), 'the button is inside the 409 group');
+  assert.match(source, /\{ type: 'button', disabled: busy, style: \{ \.\.\.ACTION_STYLE, padding: '0 16px' \}, onClick: exportEdits \}/, '44 px, disabled while busy');
+  const handler = source.match(/function exportEdits\(\): void \{[\s\S]*?\n {2}\}\n/)?.[0] ?? '';
+  assert.ok(handler.includes('draftExport('), 'the handler builds the file from the local cells');
+  assert.doesNotMatch(handler, /apiFetch|fetch\(/, 'nothing is sent');
+  const download = source.match(/function downloadJson\([\s\S]*?\n\}\n/)?.[0] ?? '';
+  assert.match(download, /revokeObjectURL\(url\)/, 'the object URL is revoked');
+  assert.match(download, /link\.download = filename;/, 'the file name is set on the link');
+  assert.doesNotMatch(download, /apiFetch|fetch\(/, 'the download is local');
 });

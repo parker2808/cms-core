@@ -272,6 +272,37 @@ export function valueFromCell(
   return { ok: false, message: `${label} is not an editable type.` };
 }
 
+/** One cell that cannot be sent as a value: its token, its mode, and the fixed message (never the typed text). */
+export type CellProblem = { name: string; mode: EditorMode; message: string };
+
+const NEEDS_LIGHT = 'Set a light value first. A dark value needs a light one.';
+
+/**
+ * The tokens a save sends, and the cells it cannot send. The save body and the export file both read the cells
+ * here, so they agree. A dark value without a light value is a problem of its dark cell (even when it is valid).
+ */
+function entriesFrom(
+  tokens: readonly EditorToken[],
+  cells: Cells,
+  fonts: readonly string[],
+): { tokens: SaveBody['tokens']; problems: CellProblem[] } {
+  const problems: CellProblem[] = [];
+  const out: SaveBody['tokens'] = [];
+  for (const token of tokens) {
+    const label = (mode: EditorMode) => `${token.name} ${mode}`;
+    const light = valueFromCell(token.type, cells[cellKey(token.name, 'light')] ?? {}, token, fonts, label('light'));
+    const dark = valueFromCell(token.type, cells[cellKey(token.name, 'dark')] ?? {}, token, fonts, label('dark'));
+    if (light === null && dark !== null) {
+      problems.push({ name: token.name, mode: 'dark', message: NEEDS_LIGHT });
+      continue;
+    }
+    if (light && !light.ok) problems.push({ name: token.name, mode: 'light', message: light.message });
+    if (dark && !dark.ok) problems.push({ name: token.name, mode: 'dark', message: dark.message });
+    if (light?.ok) out.push(dark?.ok ? { name: token.name, light: light.value, dark: dark.value } : { name: token.name, light: light.value });
+  }
+  return { tokens: out, problems };
+}
+
 /**
  * The save body for the whole layer, or per-cell errors. Every token is checked, not only the group on
  * screen, because the PUT replaces the document. A dark value needs a light value (the stored document
@@ -283,20 +314,98 @@ export function buildSaveBody(
   revision: number,
   fonts: readonly string[],
 ): BuildResult {
-  const errors: Record<string, string> = {};
-  const out: SaveBody['tokens'] = [];
-  for (const token of tokens) {
-    const label = (mode: EditorMode) => `${token.name} ${mode}`;
-    const light = valueFromCell(token.type, cells[cellKey(token.name, 'light')] ?? {}, token, fonts, label('light'));
-    const dark = valueFromCell(token.type, cells[cellKey(token.name, 'dark')] ?? {}, token, fonts, label('dark'));
-    if (light && !light.ok) errors[cellKey(token.name, 'light')] = light.message;
-    if (dark && !dark.ok) errors[cellKey(token.name, 'dark')] = dark.message;
-    if (light?.ok && dark?.ok) out.push({ name: token.name, light: light.value, dark: dark.value });
-    else if (light?.ok) out.push({ name: token.name, light: light.value });
-    else if (!light && dark) errors[cellKey(token.name, 'dark')] = 'Set a light value first. A dark value needs a light one.';
+  const entries = entriesFrom(tokens, cells, fonts);
+  if (entries.problems.length > 0) {
+    return { ok: false, errors: Object.fromEntries(entries.problems.map((item) => [cellKey(item.name, item.mode), item.message])) };
   }
-  if (Object.keys(errors).length > 0) return { ok: false, errors };
-  return { ok: true, body: { expectedRevision: revision, tokens: out } };
+  return { ok: true, body: { expectedRevision: revision, tokens: entries.tokens } };
+}
+
+/** Export file format (P21). Bump formatVersion when the shape changes. */
+export const EXPORT_FORMAT = 'cms-core-token-draft';
+
+export type ExportDocument = {
+  format: typeof EXPORT_FORMAT;
+  formatVersion: 1;
+  /** `shared`, or the project key the draft belongs to. */
+  scope: string;
+  /** The revision the failed save was based on (the same value as body.expectedRevision). */
+  revision: number;
+  /** Exactly the body the PUT would send for the tokens that have no field errors. */
+  body: SaveBody;
+  /** Cells left out of body because of field errors, with the fixed message and the raw fields the user typed. */
+  notExported: { name: string; mode: EditorMode; message: string; fields: Cell }[];
+  /** Stored entries (orphans, invalid values) the user has not dropped. They are not in body. */
+  storedNotDropped: string[];
+};
+
+export type DraftExport = { filename: string; json: string; document: ExportDocument; complete: boolean };
+
+const PROJECT_KEY_SHAPE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+/** The scope as a filename part, or null for a scope that is neither `shared` nor a valid project key. */
+export function exportScopePart(scope: string): string | null {
+  if (scope === 'shared') return 'shared';
+  return PROJECT_KEY_SHAPE.test(scope) && scope.length >= 3 && scope.length <= 40 ? scope : null;
+}
+
+/**
+ * The local draft as a JSON file (P21), built in the browser. Nothing is sent. The body is what the PUT would send;
+ * cells with field errors are listed in notExported with what was typed, so no value is dropped silently. Null when
+ * the scope or the revision is not one the server could have sent.
+ */
+export function draftExport(input: {
+  scope: string;
+  revision: number;
+  tokens: readonly EditorToken[];
+  cells: Cells;
+  fonts: readonly string[];
+  storedNotDropped: readonly string[];
+}): DraftExport | null {
+  const part = exportScopePart(input.scope);
+  if (part === null || !Number.isSafeInteger(input.revision) || input.revision < 0) return null;
+  const entries = entriesFrom(input.tokens, input.cells, input.fonts);
+  const document: ExportDocument = {
+    format: EXPORT_FORMAT,
+    formatVersion: 1,
+    scope: input.scope,
+    revision: input.revision,
+    body: { expectedRevision: input.revision, tokens: entries.tokens },
+    notExported: entries.problems.map((item) => ({
+      name: item.name,
+      mode: item.mode,
+      message: item.message,
+      fields: { ...(input.cells[cellKey(item.name, item.mode)] ?? {}) },
+    })),
+    storedNotDropped: [...input.storedNotDropped],
+  };
+  return {
+    filename: `cms-core-tokens-${part}-r${input.revision}.json`,
+    json: `${JSON.stringify(document, null, 2)}\n`,
+    document,
+    complete: entries.problems.length === 0,
+  };
+}
+
+/** The status text after an export: what the file holds and what it leaves out. Nothing was sent. */
+export function exportNote(exported: DraftExport): string {
+  const { document } = exported;
+  const sentences = [`Exported to ${exported.filename}.`];
+  const count = document.body.tokens.length;
+  sentences.push(`${count} ${count === 1 ? 'token is' : 'tokens are'} in the file with ${count === 1 ? 'its' : 'their'} values.`);
+  const left = document.notExported.map((item) => `${item.name} ${item.mode}`);
+  if (left.length > 0) {
+    const shown = left.slice(0, 10).join(', ');
+    const more = left.length > 10 ? `, and ${left.length - 10} more` : '';
+    sentences.push(
+      `${left.length} ${left.length === 1 ? 'value is' : 'values are'} not in the file because of field errors, and the file lists ${left.length === 1 ? 'it' : 'them'} with what you typed: ${shown}${more}.`,
+    );
+  }
+  if (document.storedNotDropped.length > 0) {
+    sentences.push(`${document.storedNotDropped.length} stored ${document.storedNotDropped.length === 1 ? 'entry is' : 'entries are'} not in the file because not dropped yet.`);
+  }
+  sentences.push('Nothing was sent to the server.');
+  return sentences.join(' ');
 }
 
 const UNKNOWN_OUTCOME: SaveReply = { ok: false, message: COPY.unknown, stale: true, conflict: false, signIn: false };
