@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { disableMember, setMemberStatus } from '../src/server/auth/member-status-service.ts';
+import {
+  disableMember,
+  MemberStatusError,
+  setMemberStatus,
+} from '../src/server/auth/member-status-service.ts';
 import { cleanupExpiredSessions } from '../src/server/auth/session-service.ts';
 import { runOwnerRecoveryAndAllowlist } from '../src/server/auth/sign-in-policy.ts';
 import { createStudioAdapter } from '../src/server/auth/studio-adapter.ts';
@@ -32,21 +36,22 @@ function createIterationBarrier(parties: number) {
   };
 }
 
-function isAcceptableOwnerDisableReject(reason: unknown): boolean {
-  if (!(reason instanceof Error)) return false;
-  if (/last active owner/.test(reason.message)) return true;
-  if (/deadlock|write conflict|write-conflict|9007|8028|1213/i.test(reason.message)) {
-    return true;
-  }
-  return false;
-}
-
 function isAcceptableOwnerResetReject(reason: unknown): boolean {
   if (!(reason instanceof Error)) return false;
   if (/deadlock|write conflict|write-conflict|9007|8028|1213/i.test(reason.message)) {
     return true;
   }
   return false;
+}
+
+/** The exact refusal of the actor re-check under the owner lock (S2g PR9). */
+function isForbiddenActorRefusal(reason: unknown): boolean {
+  return reason instanceof MemberStatusError && reason.code === 'forbidden';
+}
+
+/** The exact refusal of the last-owner guard (system path, no actor check). */
+function isLastOwnerRefusal(reason: unknown): boolean {
+  return reason instanceof MemberStatusError && reason.code === 'last_owner';
 }
 
 let githubIdSeq = 0;
@@ -353,9 +358,105 @@ test(
         );
         const rejectReason =
           rejected[0]!.status === 'rejected' ? rejected[0]!.reason : undefined;
+        // The loser's actor is the winner's target, so the actor re-check refuses it first (S2g PR9).
         assert.ok(
-          isAcceptableOwnerDisableReject(rejectReason),
-          `iteration ${iteration}: unexpected reject reason ${String(rejectReason)}`,
+          isForbiddenActorRefusal(rejectReason),
+          `iteration ${iteration}: expected forbidden, got ${String(rejectReason)}`,
+        );
+
+        await integrationPrisma(db).member.deleteMany({
+          where: { githubId: { in: [ownerAGithubId, ownerBGithubId] } },
+        });
+        await integrationPrisma(db).user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
+        await db.$disconnect();
+      }
+    } finally {
+      const cleanupDb = createDb({ url: tidbUrl });
+      await integrationPrisma(cleanupDb).member.deleteMany({ where: { githubId: { in: ownerIds } } })
+        .catch(() => undefined);
+      await integrationPrisma(cleanupDb).user.deleteMany({ where: { id: { in: userIds } } }).catch(() => undefined);
+      await cleanupDb.$disconnect();
+    }
+  },
+);
+
+test(
+  'concurrent system disables of the last two owners: one last_owner, one owner stays (S2g PR9)',
+  { timeout: CONCURRENT_OWNER_TEST_TIMEOUT_MS },
+  async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for auth integration tests');
+      return;
+    }
+
+    const ownerIds: string[] = [];
+    const userIds: string[] = [];
+    try {
+      for (let iteration = 0; iteration < 20; iteration += 1) {
+        const raceBarrier = createIterationBarrier(2);
+        const db = createDb({ url: tidbUrl });
+        const ownerAGithubId = nextNumericGithubId();
+        const ownerBGithubId = nextNumericGithubId();
+        ownerIds.push(ownerAGithubId, ownerBGithubId);
+        const userA = await db.user.create({ data: { name: 'Owner A' } });
+        const userB = await db.user.create({ data: { name: 'Owner B' } });
+        userIds.push(userA.id, userB.id);
+        const ownerA = await db.member.create({
+          data: {
+            githubId: ownerAGithubId,
+            login: `sa-${iteration}`,
+            role: 'owner',
+            status: 'active',
+            userId: userA.id,
+          },
+        });
+        const ownerB = await db.member.create({
+          data: {
+            githubId: ownerBGithubId,
+            login: `sb-${iteration}`,
+            role: 'owner',
+            status: 'active',
+            userId: userB.id,
+          },
+        });
+
+        const clientA = createDb({ url: tidbUrl });
+        const clientB = createDb({ url: tidbUrl });
+        // Null actor (system path): no actor re-check runs, so only the last-owner guard can refuse the second disable.
+        const results = await Promise.allSettled([
+          disableMember(clientA, ownerB.id, null, new Date(), { awaitRaceBarrier: raceBarrier }).finally(
+            () => clientA.$disconnect(),
+          ),
+          disableMember(clientB, ownerA.id, null, new Date(), { awaitRaceBarrier: raceBarrier }).finally(
+            () => clientB.$disconnect(),
+          ),
+        ]);
+        const activeOwners = await integrationPrisma(db).member.count({
+          where: { role: 'owner', status: 'active' },
+        });
+        const fulfilled = results.filter((result) => result.status === 'fulfilled');
+        const rejected = results.filter((result) => result.status === 'rejected');
+        assert.equal(
+          activeOwners,
+          1,
+          `iteration ${iteration}: expected exactly one active owner, got ${activeOwners}`,
+        );
+        assert.equal(
+          fulfilled.length,
+          1,
+          `iteration ${iteration}: expected exactly one successful disable`,
+        );
+        assert.equal(
+          rejected.length,
+          1,
+          `iteration ${iteration}: expected exactly one rejected disable`,
+        );
+        const rejectReason =
+          rejected[0]!.status === 'rejected' ? rejected[0]!.reason : undefined;
+        assert.ok(
+          isLastOwnerRefusal(rejectReason),
+          `iteration ${iteration}: expected last_owner, got ${String(rejectReason)}`,
         );
 
         await integrationPrisma(db).member.deleteMany({
@@ -388,6 +489,7 @@ test(
     const userIds: string[] = [];
     try {
       let badIterations = 0;
+      let bothRefused = 0;
       for (let iteration = 0; iteration < 20; iteration += 1) {
         const raceBarrier = createIterationBarrier(2);
         const db = createDb({ url: tidbUrl });
@@ -432,15 +534,11 @@ test(
           where: { role: 'owner', status: 'active' },
         });
         const fulfilled = results.filter((result) => result.status === 'fulfilled');
-        const rejected = results.filter((result) => result.status === 'rejected');
-        const strictPass =
-          activeOwners === 1 &&
-          fulfilled.length === 1 &&
-          rejected.length === 1 &&
-          isAcceptableOwnerDisableReject(
-            rejected[0]!.status === 'rejected' ? rejected[0]!.reason : undefined,
-          );
-        if (!strictPass) {
+        if (fulfilled.length === 0) {
+          // Both refused, owners stay: not a broken invariant and not detection; the row fails below.
+          bothRefused += 1;
+        } else if (activeOwners === 0 || fulfilled.length === 2) {
+          // Broken invariant: no active owner left, or both disables succeeded.
           badIterations += 1;
         }
 
@@ -450,9 +548,14 @@ test(
         await integrationPrisma(db).user.deleteMany({ where: { id: { in: [userA.id, userB.id] } } });
         await db.$disconnect();
       }
+      assert.equal(
+        bothRefused,
+        0,
+        `${bothRefused}/20 iterations refused both disables with owners still active: not detection, row fails`,
+      );
       assert.ok(
         badIterations >= 1,
-        `expected at least one failed iteration with plain roster, got ${badIterations}/20 strict passes`,
+        `expected at least one iteration to break the owner invariant with plain roster, got ${badIterations}/20`,
       );
     } finally {
       const cleanupDb = createDb({ url: tidbUrl });
@@ -824,11 +927,12 @@ test(
         );
       }
       if (disableResult.status === 'rejected') {
+        // When the disable is refused, the actor was already demoted by the reset (S2g PR9).
         assert.ok(
-          isAcceptableOwnerDisableReject(
+          isForbiddenActorRefusal(
             disableResult.status === 'rejected' ? disableResult.reason : undefined,
           ),
-          `iteration ${iteration}: unexpected disable reject ${String(disableResult.reason)}`,
+          `iteration ${iteration}: expected forbidden disable refusal, got ${String(disableResult.reason)}`,
         );
       }
       if (resetResult.status === 'rejected') {

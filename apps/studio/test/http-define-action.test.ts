@@ -268,3 +268,63 @@ test('defineAction FormData accepts constructor and toString as first field name
   assert.equal(run.code, 'OK');
   assert.deepEqual(run.input, { constructor: 'a', toString: 'b' });
 });
+
+async function clientIpSeenByAction(
+  extra: Record<string, string>,
+  vercel: string | undefined,
+): Promise<string | null | undefined> {
+  const db = createAuthTestDb(() => BASE);
+  const owner = await seedSession(db, BASE, 'owner');
+  const seen: { ip?: string | null } = {};
+  const action = defineAction(
+    {
+      action: 'settings.manage',
+      input: inputSchema,
+      resolveResource: () => ({}),
+      handler: async ({ clientIp }) => {
+        seen.ip = clientIp;
+        return {};
+      },
+    },
+    {
+      db,
+      studioOrigin: HTTP_TEST_ORIGIN,
+      now: () => BASE,
+      headersForTest: actionHeaders(owner.plain, owner.csrf, extra),
+    },
+  );
+  const saved = process.env.VERCEL;
+  try {
+    if (vercel === undefined) {
+      delete process.env.VERCEL;
+    } else {
+      process.env.VERCEL = vercel;
+    }
+    const result = (await action(owner.csrf, { note: 'ip' })) as { ok: boolean };
+    assert.equal(result.ok, true);
+  } finally {
+    if (saved === undefined) {
+      delete process.env.VERCEL;
+    } else {
+      process.env.VERCEL = saved;
+    }
+  }
+  return seen.ip;
+}
+
+test('defineAction ctx.clientIp reads only the trusted Vercel header (S2g PR9, P2-R54)', async () => {
+  const spoofed = { 'x-forwarded-for': '198.51.100.7', 'x-real-ip': '198.51.100.8' };
+  assert.equal(
+    await clientIpSeenByAction({ ...spoofed, 'x-vercel-forwarded-for': '203.0.113.9' }, '1'),
+    '203.0.113.9',
+  );
+  assert.equal(await clientIpSeenByAction(spoofed, '1'), null);
+  assert.equal(
+    await clientIpSeenByAction({ 'x-vercel-forwarded-for': '203.0.113.9' }, undefined),
+    null,
+  );
+  assert.equal(
+    await clientIpSeenByAction({ 'x-vercel-forwarded-for': '203.0.113.9, 198.51.100.7' }, '1'),
+    null,
+  );
+});

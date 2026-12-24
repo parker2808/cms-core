@@ -10,9 +10,24 @@ import { deleteSessionsForMember } from './session-service.ts';
 
 export type MemberStatus = 'active' | 'disabled';
 
+export type MemberStatusErrorCode = 'not_found' | 'forbidden' | 'last_owner';
+
+/** Typed failure for member status changes; callers catch it by `code` (S2g PR9). */
+export class MemberStatusError extends Error {
+  readonly code: MemberStatusErrorCode;
+
+  constructor(code: MemberStatusErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
 /**
  * Sets allowlist status and revokes sessions in one transaction (P2-R24).
  * Enforces the last-active-owner invariant when disabling.
+ * A non-null actor must still be an active owner under the owner lock (S2g PR9), as removeMember does.
+ * A null actor is the system path, reached only from tests today: no production code calls
+ * setMemberStatus or disableMember yet. No action passes null.
  */
 export async function setMemberStatus(
   db: StudioDb,
@@ -25,30 +40,37 @@ export async function setMemberStatus(
   await db.$transaction(async (tx: StudioTx) => {
     const member = await tx.member.findUnique({ where: { id: memberId } });
     if (!member) {
-      throw new Error('member not found');
+      throw new MemberStatusError('not_found', 'member not found');
     }
 
-    if (status === 'disabled' || status === 'active') {
-      await testHooks.awaitRaceBarrier?.();
-      await testHooks.memberStatusBeforeOwnerLock?.();
-      const lockedOwners = await readLockedOwnerRoleRowsForUpdate(tx, {
-        usePlainRosterForTests: testHooks.usePlainRosterForTests,
-      });
-      const fresh = await tx.member.findUnique({ where: { id: memberId } });
-      if (!fresh) {
-        throw new Error('member not found');
+    await testHooks.awaitRaceBarrier?.();
+    await testHooks.memberStatusBeforeOwnerLock?.();
+    const lockedOwners = await readLockedOwnerRoleRowsForUpdate(tx, {
+      usePlainRosterForTests: testHooks.usePlainRosterForTests,
+    });
+    // The owner lock covers every owner row, so an actor disabled or demoted since the caller's check is not active here.
+    if (actorMemberId !== null) {
+      const actorIsActiveOwner = lockedOwners.some(
+        (row) => row.id === actorMemberId && row.role === 'owner' && row.status === 'active',
+      );
+      if (!actorIsActiveOwner) {
+        throw new MemberStatusError('forbidden', 'actor must be an active owner');
       }
-      if (status === 'disabled' && fresh.role === 'owner') {
-        const inputs: OwnerCountInput[] = lockedOwners
-          .filter((row) => row.status === 'active')
-          .map((row) => ({
-            memberId: row.id,
-            role: row.role === 'owner' ? 'owner' : 'member',
-            status: row.status === 'active' ? 'active' : 'disabled',
-          }));
-        if (wouldRemoveLastActiveOwner(inputs, memberId)) {
-          throw new Error('cannot disable the last active owner');
-        }
+    }
+    const fresh = await tx.member.findUnique({ where: { id: memberId } });
+    if (!fresh) {
+      throw new MemberStatusError('not_found', 'member not found');
+    }
+    if (status === 'disabled' && fresh.role === 'owner') {
+      const inputs: OwnerCountInput[] = lockedOwners
+        .filter((row) => row.status === 'active')
+        .map((row) => ({
+          memberId: row.id,
+          role: row.role === 'owner' ? 'owner' : 'member',
+          status: row.status === 'active' ? 'active' : 'disabled',
+        }));
+      if (wouldRemoveLastActiveOwner(inputs, memberId)) {
+        throw new MemberStatusError('last_owner', 'cannot disable the last active owner');
       }
     }
 

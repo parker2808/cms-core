@@ -134,15 +134,6 @@ function createIterationBarrier(parties: number) {
   };
 }
 
-function isAcceptableOwnerDisableReject(reason: unknown): boolean {
-  if (!(reason instanceof Error)) return false;
-  if (/last active owner/.test(reason.message)) return true;
-  if (/deadlock|write conflict|write-conflict|9007|8028|1213/i.test(reason.message)) {
-    return true;
-  }
-  return false;
-}
-
 test(
   'mutation: setMemberStatus append without tx breaks rollback proof on TiDB',
   { timeout: TIMEOUT_MS },
@@ -529,6 +520,7 @@ test(
     >(sandbox, 'src/server/auth/member-status-service.ts');
 
     let badIterations = 0;
+    let bothRefused = 0;
     for (let iteration = 0; iteration < 20; iteration += 1) {
       const raceBarrier = createIterationBarrier(2);
       const db = createDb({ url: tidbUrl });
@@ -570,15 +562,11 @@ test(
         where: { role: 'owner', status: 'active' },
       });
       const fulfilled = results.filter((result) => result.status === 'fulfilled');
-      const rejected = results.filter((result) => result.status === 'rejected');
-      const strictPass =
-        activeOwners === 1 &&
-        fulfilled.length === 1 &&
-        rejected.length === 1 &&
-        isAcceptableOwnerDisableReject(
-          rejected[0]!.status === 'rejected' ? rejected[0]!.reason : undefined,
-        );
-      if (!strictPass) {
+      if (fulfilled.length === 0) {
+        // Both refused, owners stay: not a broken invariant and not detection; the row fails below.
+        bothRefused += 1;
+      } else if (activeOwners === 0 || fulfilled.length === 2) {
+        // Broken invariant: no active owner left, or both disables succeeded.
         badIterations += 1;
       }
 
@@ -588,9 +576,14 @@ test(
     }
 
     sandbox.cleanup();
+    assert.equal(
+      bothRefused,
+      0,
+      `${bothRefused}/20 iterations refused both disables with owners still active: not detection, row fails`,
+    );
     assert.ok(
       badIterations >= 1,
-      `mutant lock removal must break race proof (bad iterations ${badIterations}/20)`,
+      `mutant lock removal must break race proof (broken invariant ${badIterations}/20)`,
     );
   },
 );
