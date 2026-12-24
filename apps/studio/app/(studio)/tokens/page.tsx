@@ -6,6 +6,7 @@ import { notFound, redirect } from 'next/navigation';
 
 import { actorFromSessionUser } from '../../../src/client/members-table.ts';
 import { editorTokensFrom, inheritedFromShared } from '../../../src/client/tokens-editor-model.ts';
+import { ContrastCard, TokensPreview } from '../../../src/client/tokens-preview.ts';
 import { NoAssignmentPanel, TokensScreen } from '../../../src/client/tokens-table.ts';
 import { readStudioAuthEnv, sessionCookieName } from '../../../src/server/auth/auth-env.ts';
 import { getStudioSession } from '../../../src/server/auth/index.ts';
@@ -14,6 +15,7 @@ import { getSharedStudioDb } from '../../../src/server/db/studio-db-singleton.ts
 import { noReleases } from '../../../src/server/projects/project-resource.ts';
 import { listProjects } from '../../../src/server/projects/read-projects.ts';
 import { StudioHandlerError } from '../../../src/server/projects/service-error.ts';
+import { buildPreviewView } from '../../../src/server/tokens/preview-view.ts';
 import {
   readTokenProjectMeta,
   readTokens,
@@ -83,9 +85,24 @@ export default async function TokensPage({ searchParams }: { searchParams: Promi
   // P16b: Override starts from the shared document alone and the package defaults (what shared sets, else the package).
   // Shared view: none.
   const inherited = view.scope === 'shared' ? null : inheritedFromShared(view.shared.values, view.packageDefaults);
+  // P17: the preview and the contrast card come from the view already read (no new read). The names only label
+  // the contrast blocks. A saved edit refreshes this page (editor-route.tsx), so both show the saved draft.
+  const preview = buildPreviewView({
+    view,
+    pairs: CONTRAST_PAIRS,
+    names: [...projects.projects, ...(project === null ? [] : [{ key: view.scope, name: project.name }])],
+  });
   return (
     <>
       <TokensScreen view={model} />
+      <TokensPreview
+        key={`preview:${view.scope}`}
+        css={preview.css}
+        scopeClass={preview.scopeClass}
+        revision={preview.revision}
+        colorNames={preview.colorNames}
+      />
+      <ContrastCard key={`contrast:${view.scope}`} card={preview.contrast} />
       <TokensEditorRoute
         key={view.scope}
         scope={view.scope}

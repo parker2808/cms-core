@@ -8,6 +8,8 @@ import {
   colorValueSchema,
   CONTRAST_PAIRS,
   readPackageTokenDefaults,
+  renderTokenCss,
+  resolveTokens,
   shadowValueSchema,
   TOKEN_SCHEMA,
   validatorForEntry,
@@ -77,6 +79,14 @@ import {
   undroppedEntries,
   valueFromCell,
 } from '../src/client/tokens-editor-model.ts';
+import {
+  ContrastCard,
+  type ContrastCardView,
+  PreviewFrame,
+  PreviewSection,
+  PreviewToggles,
+  TokensPreview,
+} from '../src/client/tokens-preview.ts';
 import { NoAssignmentPanel, TokensScreen, type TokensScreenView } from '../src/client/tokens-table.ts';
 import { invokeStudioAuthHttp } from '../src/server/auth/auth-http.ts';
 import type { MemberRow } from '../src/server/auth/member-queries.ts';
@@ -91,7 +101,8 @@ import {
 import type { ServiceCtx } from '../src/server/projects/create-project.ts';
 import { noReleases } from '../src/server/projects/project-resource.ts';
 import { listProjects } from '../src/server/projects/read-projects.ts';
-import { readTokenProjectMeta, readTokens, type TokenReadTarget } from '../src/server/tokens/read-tokens.ts';
+import { buildPreviewView, scopeTokenCss } from '../src/server/tokens/preview-view.ts';
+import { readTokenProjectMeta, readTokens, type TokenReadTarget, type TokenReadView } from '../src/server/tokens/read-tokens.ts';
 import {
   buildTokensScreenView,
   contrastLines,
@@ -2707,4 +2718,228 @@ test('P16b review P3f: an expired session during Keep or Discard asks for sign-i
   const good = readLoadReply({ ok: true, data: { revision: 5, shared: { schemaVersion: 1, values: {} }, orphans: [], invalid: [] } }, 'shared');
   assert.equal(good.ok, true);
   if (good.ok) assert.equal(good.snapshot.revision, 5);
+});
+
+// S4 P17: token preview and contrast card (S4-p17-preview-design.md, with its Review notes).
+const P17_PROJECT_TARGET = '.cms-core.studio-token-preview';
+const P17_SHARED = {
+  schemaVersion: 1 as const,
+  values: {
+    // A light-only accent would make dark the same dark-blue, and dark text on it fails; give dark its own accent.
+    'builder-accent': { light: '#1d4fb8', dark: '#98b8ff' },
+    // The schema needs a light value; the package light is kept, so only the dark value differs.
+    'builder-surface': { light: '#ffffff', dark: '#202735' },
+    'builder-motion-fast': { light: 90 },
+  },
+};
+const P17_PROJECT = {
+  schemaVersion: 1 as const,
+  values: { 'builder-accent': { light: '#7a2e9c' } },
+};
+
+test('P17 PV1: light, dark-only and motion overrides give the exact scoped string, with no host selector left', () => {
+  const resolved = resolveTokens(P17_SHARED, undefined, TOKEN_SCHEMA);
+  const css = renderTokenCss(resolved, TOKEN_SCHEMA);
+  const scoped = scopeTokenCss(css);
+  assert.ok(scoped !== null, 'renderer output is accepted');
+  assert.equal(scoped, css.replaceAll('.cms-core.cms-core', P17_PROJECT_TARGET));
+  assert.equal(scoped.includes('.cms-core.cms-core'), false, 'no host selector left');
+  assert.ok(scoped.startsWith(`${P17_PROJECT_TARGET}{--builder-accent:#1d4fb8`), 'light block is scoped');
+  assert.ok(scoped.includes(':where([data-theme=dark]) .cms-core.studio-token-preview,.dark .cms-core.studio-token-preview:not([data-theme]),.cms-core.studio-token-preview[data-theme=dark]{'), 'dark block is scoped');
+  assert.ok(scoped.includes('@media (prefers-reduced-motion: reduce){'), 'reduced-motion block is kept');
+});
+
+test('P17 PV2: anything that is not the renderer shapes returns null, including a `<` inside a declaration', () => {
+  const bad = [
+    ':root{--a:1}',
+    `${P17_PROJECT_TARGET},body{--a:1}`,
+    `@import x;${P17_PROJECT_TARGET}{--a:1}`,
+    `${P17_PROJECT_TARGET}{--a:1}trailing`,
+    `${P17_PROJECT_TARGET}{--a:<x>}`,
+    `body:has(${P17_PROJECT_TARGET}){--a:1}`,
+    `${P17_PROJECT_TARGET} ~ *{--a:1}`,
+    `${P17_PROJECT_TARGET}{--a:1}}`,
+    `${P17_PROJECT_TARGET}{--a:1`,
+  ];
+  for (const css of bad) assert.equal(scopeTokenCss(css), null, css);
+  assert.equal(scopeTokenCss(''), '', 'empty output is valid');
+});
+
+const P17_NAMES = [{ key: 'lil-p', name: 'lil.p' }];
+
+async function p17Read(drafts: StubDraft[], target: TokenReadTarget = { scope: 'shared' }): Promise<TokenReadView> {
+  return readTokens(tokenCtx(TOKEN_OWNER, drafts), target);
+}
+
+function p17Props(built: ReturnType<typeof buildPreviewView>) {
+  return { css: built.css, scopeClass: built.scopeClass, revision: built.revision, colorNames: built.colorNames };
+}
+
+test('P17 PV4: a project override shows over shared, and an all-default view renders the sample with no style element', async () => {
+  const project = await p17Read(
+    [
+      { scope: 'shared', revision: 1, doc: P17_SHARED },
+      { scope: 'lil-p', revision: 2, doc: P17_PROJECT },
+    ],
+    { scope: 'project', key: 'lil-p' },
+  );
+  const built = buildPreviewView({ view: project, pairs: CONTRAST_PAIRS, names: P17_NAMES });
+  assert.ok(built.css?.includes('--builder-accent:#7a2e9c'), 'the project override is in the sample');
+  assert.equal(built.css?.includes('#1d4fb8'), false, 'the shared value it replaces is not in the sample');
+
+  const plain = buildPreviewView({ view: await p17Read([]), pairs: CONTRAST_PAIRS, names: P17_NAMES });
+  assert.equal(plain.css, '', 'no value differs from the package');
+  const html = renderToStaticMarkup(createElement(TokensPreview, p17Props(plain)));
+  assert.equal(html.includes('<style'), false, 'no style element when nothing differs');
+  assert.ok(html.includes(' inert'), 'the sample still renders');
+});
+
+test('P17 PV5: a null css shows "Preview is not available" and no sample; a renderer error gives null, not a throw', async () => {
+  const base = await p17Read([]);
+  const bad: TokenReadView = {
+    ...base,
+    resolved: { ...base.resolved, 'builder-accent': { light: '#fff;}', dark: '#fff;}' } as never },
+  };
+  const built = buildPreviewView({ view: bad, pairs: CONTRAST_PAIRS, names: P17_NAMES });
+  assert.equal(built.css, null, 'a value the renderer cannot print gives null');
+  const html = renderToStaticMarkup(createElement(TokensPreview, p17Props(built)));
+  assert.ok(html.includes('Preview is not available'));
+  assert.equal(html.includes(' inert'), false, 'no sample');
+  assert.equal(html.includes('studio-token-preview'), false, 'no sample wrapper');
+});
+
+test("P17 PV6: the sample's style keeps 'Segoe UI' quotes unescaped", async () => {
+  const view = await p17Read([
+    { scope: 'shared', revision: 1, doc: { schemaVersion: 1, values: { 'builder-font-mono': { light: 'system-sans' } } } },
+  ]);
+  const built = buildPreviewView({ view, pairs: CONTRAST_PAIRS, names: P17_NAMES });
+  const html = renderToStaticMarkup(createElement(TokensPreview, p17Props(built)));
+  const style = /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? '';
+  assert.ok(style.includes("'Segoe UI'"), 'the quotes are text inside the style element');
+  assert.equal(style.includes('&#x27;'), false);
+  assert.equal(style.includes('&quot;'), false);
+});
+
+test('P17 PV8: the revision and "Unsaved edits are not shown." are written beside the sample', () => {
+  const html = renderToStaticMarkup(
+    createElement(TokensPreview, { css: '', scopeClass: 'studio-token-preview', revision: 7, colorNames: [] }),
+  );
+  assert.ok(html.includes('Saved draft r7. Unsaved edits are not shown.'));
+});
+
+// Walks a plain markup tree built by calling the preview's functions directly (no hooks): every host element.
+type P17Element = { type: unknown; props: Record<string, unknown> };
+
+function p17Elements(node: unknown, found: P17Element[] = []): P17Element[] {
+  if (Array.isArray(node)) {
+    for (const item of node) p17Elements(item, found);
+    return found;
+  }
+  if (typeof node !== 'object' || node === null || !('props' in node)) return found;
+  const element = node as P17Element;
+  found.push(element);
+  p17Elements(element.props.children, found);
+  return found;
+}
+
+test('P17 PV7: the frame sets data-theme, width and the scope class; the toggles drive the state through their onClick', () => {
+  const frame = renderToStaticMarkup(
+    createElement(PreviewFrame, { css: '', scopeClass: 'studio-token-preview', mode: 'dark', width: 1440, inputId: 'in', colorNames: [] }),
+  );
+  assert.match(frame, /class="cms-core studio-token-preview"[^>]*data-theme="dark"|data-theme="dark"[^>]*class="cms-core studio-token-preview"/);
+  assert.match(frame, /width:1440px/);
+
+  const calls: string[] = [];
+  const tree = PreviewToggles({ mode: 'dark', width: 1440, onMode: (m) => calls.push(`mode:${m}`), onWidth: (w) => calls.push(`width:${w}`) });
+  const buttons = p17Elements(tree).filter((el) => el.type === 'button');
+  assert.equal(buttons.length, 5, 'two mode toggles and three width toggles');
+  const pressed = buttons.filter((el) => el.props['aria-pressed'] === true).map((el) => el.props.children);
+  assert.deepEqual(pressed, ['Dark', '1440 px'], 'the current mode and width are pressed');
+  for (const button of buttons) (button.props.onClick as () => void)();
+  assert.deepEqual(calls, ['mode:light', 'mode:dark', 'width:390', 'width:768', 'width:1440']);
+});
+
+test('P17 PV9: the sample is inert with no button or frame inside; the toggles sit outside it; a swatch per colour token uses var()', () => {
+  const colorNames = Object.keys(TOKEN_SCHEMA).filter((name) => TOKEN_SCHEMA[name]?.group === 'color');
+  assert.equal(colorNames.length, 20);
+  const tree = PreviewSection({
+    id: 'p17', css: '', scopeClass: 'studio-token-preview', revision: 1, colorNames,
+    mode: 'light', width: 390, onMode: () => {}, onWidth: () => {},
+  });
+  const all = p17Elements(tree);
+  const inert = all.filter((el) => el.props.inert === true);
+  assert.equal(inert.length, 1, 'one inert sample');
+  const inside = p17Elements(inert[0]);
+  assert.equal(inside.filter((el) => el.type === 'button').length, 2, 'only the sample Primary and Default buttons are inside');
+  assert.equal(inside.some((el) => el.props['aria-pressed'] !== undefined), false, 'no toggle inside the sample');
+  assert.equal(inside.some((el) => el.props.role === 'region'), false, 'the scroll frame is not inside the sample');
+  const pressedOutside = all.filter((el) => el.props['aria-pressed'] !== undefined && !inside.includes(el));
+  assert.equal(pressedOutside.length, 5, 'the toggles are outside the sample');
+  for (const name of colorNames) {
+    const swatch = inside.find((el) => el.props['aria-hidden'] === 'true' && (el.props.style as { background?: string } | undefined)?.background === `var(--${name})`);
+    assert.ok(swatch, `swatch for ${name} uses var(--${name})`);
+  }
+});
+
+test('P17 PV10: the client preview file imports no ./release entry and no next/* module', () => {
+  const code = readFileSync(new URL('../src/client/tokens-preview.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(code, /['"](?:@parker2808\/cms-core\/release|next\/[^'"]*|[^'"]*\/release)['"]/);
+  assert.match(code, /^'use client';/);
+});
+
+test('P17 CC1: a dark-only failure is listed with its ratio and verdict; a ratio that would round up is cut down', async () => {
+  const view = await p17Read([
+    { scope: 'shared', revision: 1, doc: { schemaVersion: 1, values: { 'builder-accent-text': { light: '#ffffff', dark: '#7f7f7f' } } } },
+  ]);
+  const shared = buildPreviewView({ view, pairs: CONTRAST_PAIRS, names: P17_NAMES }).contrast.scopes.find((s) => s.scope === 'shared');
+  assert.match(
+    shared?.lines.find((line) => line.startsWith('Dark:')) ?? '',
+    /^Dark: \d\.\d:1 for builder-accent-text on builder-accent, blocks publish \(needs 4\.5:1\)\.$/,
+  );
+  assert.equal(shared?.lines.some((line) => line.startsWith('Light:')), false, 'the light pair passes');
+  const hand: TokenReadView = {
+    ...view,
+    contrast: [{ scope: 'shared', light: [{ pair: CONTRAST_PAIRS[0]!, ratio: 4.46, severity: 'block' }], dark: [] }],
+  };
+  const line = buildPreviewView({ view: hand, pairs: CONTRAST_PAIRS, names: [] }).contrast.scopes[0]?.lines[0];
+  assert.equal(line, 'Light: 4.4:1 for builder-text on builder-surface, blocks publish (needs 4.5:1).');
+});
+
+test('P17 CC2: a failing project is listed under its name before passing scopes, and a clean scope says All checks pass', async () => {
+  const view = await p17Read([
+    { scope: 'shared', revision: 1, doc: P17_SHARED },
+    { scope: 'lil-p', revision: 2, doc: { schemaVersion: 1, values: { 'builder-accent-text': { light: '#5c6b7e' } } } },
+  ]);
+  const card = buildPreviewView({ view, pairs: CONTRAST_PAIRS, names: P17_NAMES }).contrast;
+  assert.equal(card.scopes[0]?.scope, 'lil-p', 'the failing project comes first');
+  assert.equal(card.scopes[0]?.label, 'lil.p');
+  assert.match(card.scopes[0]?.lines[0] ?? '', /^Light: .+ for builder-accent-text on builder-accent, /);
+  const shared = card.scopes.find((scope) => scope.scope === 'shared');
+  assert.equal(shared?.status, 'All checks pass');
+  assert.deepEqual(shared?.lines, []);
+  assert.ok(renderToStaticMarkup(createElement(ContrastCard, { card })).includes('All checks pass'));
+});
+
+test('P17 CC3: 60 failing scopes show 50 and "10 more"', async () => {
+  const base = await p17Read([]);
+  const issue = { pair: CONTRAST_PAIRS[1]!, ratio: 1.2, severity: 'block' as const };
+  const many: TokenReadView = {
+    ...base,
+    contrast: Array.from({ length: 60 }, (_, index) => ({ scope: `p${index}`, light: [issue], dark: [] })),
+  };
+  const card: ContrastCardView = buildPreviewView({ view: many, pairs: CONTRAST_PAIRS, names: [] }).contrast;
+  assert.equal(card.scopes.length, 50);
+  assert.equal(card.more, 10);
+  assert.ok(renderToStaticMarkup(createElement(ContrastCard, { card })).includes('10 more scopes are not listed.'));
+});
+
+test('P17 PV3: swapping the class back gives exactly the renderer output, for shared and for a project override', () => {
+  const shared = resolveTokens(P17_SHARED, undefined, TOKEN_SCHEMA);
+  const withProject = resolveTokens(P17_SHARED, P17_PROJECT, TOKEN_SCHEMA);
+  for (const resolved of [shared, withProject]) {
+    const css = renderTokenCss(resolved, TOKEN_SCHEMA);
+    const scoped = scopeTokenCss(css);
+    assert.ok(scoped !== null);
+    assert.equal(scoped.replaceAll(P17_PROJECT_TARGET, '.cms-core.cms-core'), css);
+  }
 });
