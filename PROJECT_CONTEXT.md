@@ -143,7 +143,8 @@ Every existing gate and ban remains mandatory: green CI or the required local ga
 
 ## 9. Verification and handoff
 
-- Local gate: frozen `pnpm install`, `pnpm typecheck`, `pnpm lint`, `pnpm check:deps`, `pnpm test`, `pnpm build`, and `git diff --check` from the repository root (see [AGENTS.md](AGENTS.md)).
+- Merge condition (Parker t1024u, 24 Dec 2026): green `release-gate.yml` and `studio-gate.yml` pull request runs on the exact head, a light pre-push check for that head (gate log ending `EXIT 0`), a fresh review with no open P0–P2, and a `--match-head-commit` squash. The full local gate (frozen `pnpm install`, `pnpm typecheck`, `pnpm lint`, `pnpm check:deps`, `pnpm test`, `pnpm build`, `git diff --check`) is required only for a PR that changes `.github/` (see [AGENTS.md](AGENTS.md)).
+- Open items (24 Dec 2026): `docs/plans/studio-v2` still says the local gate is mandatory (historical plan text; [AGENTS.md](AGENTS.md) applies). The `studio-gate.yml` path filter does not list `prisma.config.ts` or `tsup.config.ts`, so a change to either needs the local commands listed in [AGENTS.md](AGENTS.md). Follow-up: add both paths to the filter in a separate `.github/` PR.
 - CI: `.github/workflows/release-gate.yml` (`standalone`) mirrors the root package gate;
   `.github/workflows/studio-gate.yml` adds `changes`, conditional `gate`, and required
   `studio-gate-result`; `release-asset.yml` publishes the private tarball on tagged releases.

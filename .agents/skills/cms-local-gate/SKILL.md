@@ -1,9 +1,9 @@
 ---
 name: cms-local-gate
 description: >-
-  Run the cms-core local gate before PR or handoff: frozen pnpm install,
-  typecheck, lint, check:deps, test, build. Report optional Gitleaks as NOT RUN
-  when full history is unavailable locally.
+  Run the cms-core checks before push, PR or handoff: the light pre-push check,
+  plus the full local gate (frozen pnpm install, typecheck, lint, check:deps,
+  test, build) when .github/ changes. Report CI-only scans as NOT RUN.
 ---
 
 # CMS local gate
@@ -11,9 +11,33 @@ description: >-
 Authority: [AGENTS.md](../../../AGENTS.md), [CLAUDE.md](../../../CLAUDE.md).
 Use Node.js 22 and pnpm 10.34.9.
 
-## Root package (mirrors `.github/workflows/release-gate.yml`)
+Green CI replaces the heavy local gate (Parker t1024u). The merge condition is in
+[AGENTS.md](../../../AGENTS.md) § Checks and handoff.
 
-Run from the repository root in a T3 worktree:
+## Light pre-push check (every pull request)
+
+Run from the repository root on the committed head and record it as a gate log
+([COMMON_RULES §8](https://github.com/parker2808/ai-memory/blob/main/rules/COMMON_RULES.md#8-checks-before-opening-a-pr)):
+
+```sh
+git diff --check origin/main...HEAD
+gitleaks git --redact --log-opts=origin/main..HEAD
+```
+
+Also run the secrets and personal-information scan of the diff, and typecheck and
+lint for what changed: `pnpm typecheck` and `pnpm lint` (root),
+`pnpm builder:typecheck` and `pnpm builder:lint` (builder),
+`pnpm studio:typecheck` and `pnpm studio:lint` (Studio). A docs-only diff records
+typecheck and lint as skipped. Run a typecheck under the Mac heavy lock:
+`lockf -k -t 900 ~/ai-tools/state/heavy-gate.lock <command>` (COMMON_RULES §13).
+Browser, e2e and anything else CI does not run stay local, and stay required when
+the change needs them. A change to `prisma.config.ts` or `tsup.config.ts` needs
+the extra local commands in [AGENTS.md](../../../AGENTS.md) § Checks and handoff.
+
+## Full local gate (pull requests that change `.github/`)
+
+Mirrors `.github/workflows/release-gate.yml`. Run from the repository root in a
+T3 worktree:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -41,5 +65,7 @@ separate locks; run only when the task changes renderer/theme behavior.
 ## Handoff hygiene
 
 Run `git diff --check`. Scan the diff for secrets and personal information.
-Paste exact commands and outcomes in the PR body. Load `secrets-hygiene` when
+Paste exact commands and outcomes in the PR body, with the head SHA and the URL
+of each CI run. A new head needs new runs and a new light check. Load
+`secrets-hygiene` when
 staging touches credentials paths or env names.
