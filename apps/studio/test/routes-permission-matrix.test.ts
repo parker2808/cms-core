@@ -5,6 +5,7 @@
 // table directory has no route file. Real route modules, real services and the real wrapper
 // run; only the storage is a small in-memory fake (same overlay pattern as http-channel-resource).
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -12,6 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { setSharedStudioDbForTests } from '../src/server/db/studio-db-singleton.ts';
 import type { StudioDb } from '../src/server/db/studio-db-types.ts';
+import { draftSetChecksum } from '../src/server/releases/release-doc.ts';
 import { createAuthTestDb } from './auth-fixtures.ts';
 import {
   actionHeaders,
@@ -40,6 +42,8 @@ type Row = {
   url: string;
   params: Record<string, string>;
   body?: Json;
+  /** Extra request headers (S5 P9b publish sends its Idempotency-Key here). */
+  headers?: Record<string, string>;
   archived?: true;
   status: Statuses;
   ownerReason?: string;
@@ -47,6 +51,15 @@ type Row = {
 
 const ACTORS: readonly Actor[] = ['anonymous', 'unassigned', 'viewer', 'editor', 'owner', 'other'];
 const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+
+// S5 P9b: the publish body for the matrix's fake world. With no release and no draft, the change set is empty, and the one
+// latest channel of an active project is alpha/production (on no release). The key is fresh per run, not a literal.
+const MATRIX_EMPTY_SET = draftSetChecksum({
+  baseSeq: 0,
+  checksumDrafts: [],
+  channels: [{ projectKey: 'alpha', channelName: 'production', releaseId: null }],
+});
+const MATRIX_PUBLISH_KEY = randomUUID();
 
 /** Routes under app/api that are not project or channel routes, with the reason each is out of this table. */
 const EXCLUDED: Record<string, string> = {
@@ -113,6 +126,10 @@ const ROWS: Row[] = [
   // S5 P9a release review (design section 4): owner only, so every other signed-in actor is 403 with no data read.
   // The owner's answer is 200 with the review body (the fake storage has no drafts, so no change and no publish).
   { dir: 'studio/review', method: 'GET', action: 'release.publish', url: '/api/studio/review', params: {}, status: [401, 403, 403, 403, 200, 403] },
+  // S5 P9b publish (design section 4): owner only, so every other signed-in actor is 403 with no read. The body and the
+  // Idempotency-Key are valid in every cell. The fake has no drafts, so the owner's checksum (no changes, the one latest
+  // channel alpha/production) answers 422 no_changes; the 201 with a real change is in release-publish-route.test.ts.
+  { dir: 'studio/releases', method: 'POST', action: 'release.publish', url: '/api/studio/releases', params: {}, body: { draftSetChecksum: MATRIX_EMPTY_SET }, headers: { 'idempotency-key': MATRIX_PUBLISH_KEY }, status: [401, 403, 403, 403, 422, 403], ownerReason: 'no_changes' },
 ];
 
 const API_DIR = fileURLToPath(new URL('../app/api/', import.meta.url));
@@ -310,6 +327,20 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     readReleaseById: async () => null,
     readReleaseItems: async () => [],
   };
+  // S5 P9b: the publish's locking reads over the same world. With the empty release store, only the projects, the latest
+  // channels of active projects and the drafts are read; there is no idempotency key, so the replay lookup finds nothing.
+  const publishReads = {
+    lockReleaseByIdempotencyKey: async () => null,
+    lockAllProjects: async () => world.projects.map((p) => ({ key: p.key, name: p.name, status: p.status, packageVersion: p.packageVersion })),
+    lockLatestChannels: async () =>
+      world.channels
+        .filter((c) => c.policy === 'latest')
+        .flatMap((c) => {
+          const owner = world.projects.find((p) => p.id === c.projectId);
+          return owner?.status === 'active' ? [{ projectKey: String(owner.key), channelName: String(c.name), releaseId: c.releaseId as string | null }] : [];
+        }),
+    lockAllDrafts: async () => world.drafts.map((d) => ({ ...d })),
+  };
   const authTransaction = auth.$transaction.bind(auth);
   return Object.assign(auth, {
     project,
@@ -318,7 +349,7 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     draft,
     $transaction: (fn: (tx: object) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) =>
       authTransaction((tx) =>
-        fn(Object.assign(tx, { project, channel, channelMove, draft, lockProject, lockReleaseHead, lockReleaseById, ...reviewReads, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
+        fn(Object.assign(tx, { project, channel, channelMove, draft, lockProject, lockReleaseHead, lockReleaseById, ...reviewReads, ...publishReads, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
         options),
   }) as unknown as StudioDb;
 }
@@ -334,6 +365,7 @@ function requestFor(session: SeededSession | null, row: Row): Request {
     session === null
       ? new Headers({ host: 'localhost:3000', 'x-forwarded-proto': 'http', origin: HTTP_TEST_ORIGIN, 'content-type': 'application/json' })
       : actionHeaders(session.plain, session.csrf);
+  for (const [name, value] of Object.entries(row.headers ?? {})) headers.set(name, value);
   const init = { method: row.method, headers, body: row.body === undefined ? undefined : JSON.stringify(row.body) };
   return asStudioRequest(`${HTTP_TEST_ORIGIN}${row.url}`, init) as never;
 }
