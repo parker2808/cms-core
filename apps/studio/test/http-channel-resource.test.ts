@@ -98,6 +98,10 @@ function channelTables(auth: AuthDb, state: { projects: ProjectRow[]; channels: 
   // The fake store has no release rows: an empty head (no newest release) and no release id that exists (S5 P6).
   const lockReleaseHead = async () => ({ releaseId: null, seq: 0 });
   const lockReleaseById = async () => null;
+  // S6 P7: the revision seed counts the stored history of the name; no Outbox rows are read by these routes.
+  const countChannelHistoryForUpdate = async (projectKey: string, channelName: string) =>
+    state.moves.filter((m) => m.projectKey === projectKey && m.channelName === channelName).length;
+  const enqueueOutbox = async () => 0;
   const authTransaction = auth.$transaction.bind(auth);
   return Object.assign(auth, {
     project,
@@ -105,7 +109,7 @@ function channelTables(auth: AuthDb, state: { projects: ProjectRow[]; channels: 
     channelMove,
     $transaction: (fn: (tx: object) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) =>
       authTransaction((tx) =>
-        fn(Object.assign(tx, { project, channel, channelMove, lockProject, lockReleaseHead, lockReleaseById })),
+        fn(Object.assign(tx, { project, channel, channelMove, lockProject, lockReleaseHead, lockReleaseById, countChannelHistoryForUpdate, enqueueOutbox })),
       options),
   }) as unknown as StudioDb;
 }
@@ -338,8 +342,14 @@ test('P14-X7: service outcomes reach the wire: create, duplicate, stale, policy 
     const changed = await one.PATCH!(req(owner, 'PATCH', ONE, { policy: 'latest', expectedRevision: 1 }) as never, channelCtx('alpha', 'staging'));
     assert.equal(changed.status, 200);
     assert.deepEqual(await bodyOf(changed), { name: 'staging', revision: 2, changed: true });
-    assert.equal(state.moves.length, 1, 'policy change writes one history row');
-    assert.equal(state.moves[0]?.reason, 'policy');
+    // S6 P7: the add of qa writes its create row even with no release; the policy change writes one row.
+    assert.deepEqual(
+      state.moves.map((m) => [m.channelName, m.reason]),
+      [
+        ['qa', 'create'],
+        ['staging', 'policy'],
+      ],
+    );
 
     const mismatch = await one.DELETE!(req(owner, 'DELETE', ONE, { confirmName: 'production' }) as never, channelCtx('alpha', 'staging'));
     assert.equal(mismatch.status, 422);

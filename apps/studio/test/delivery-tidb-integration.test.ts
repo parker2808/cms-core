@@ -1,0 +1,501 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+
+import type { TokenSetDoc } from '@parker2808/cms-core/release';
+
+import type { AuthenticatedActor } from '../src/server/auth/policy.ts';
+import { createDb } from '../src/server/db/index.ts';
+import { assertExactDatabaseUrl } from '../src/server/db/studio-db-target.ts';
+import type { OutboxScope, StudioDb, StudioTx } from '../src/server/db/studio-db-types.ts';
+import { moveChannel } from '../src/server/projects/channel-pointer.ts';
+import type { ServiceCtx } from '../src/server/projects/create-project.ts';
+import { releasePort } from '../src/server/projects/project-resource.ts';
+import { StudioHandlerError } from '../src/server/projects/service-error.ts';
+import { type PublishCtx, publishRelease } from '../src/server/releases/publish.ts';
+import { plainReleaseReader, readReleaseSnapshot } from '../src/server/releases/release-snapshot.ts';
+import type { IntegrationPrismaClient } from './studio-integration-db-access.ts';
+import { integrationPrisma } from './studio-integration-prisma.ts';
+
+// S6 P7 (design section 6, Revision 1 R1.2 item 6): real-TiDB rows for the Outbox enqueue inside the publish and
+// move transactions. O1 atomicity, O2 publish versus a rollback on the same channel, O3 a webhook committed
+// after the publish took the head lock. The publish-family rows and their lock-wait probes follow the S5 P8
+// harness (release-tidb-integration.test.ts). A paused holder keeps its transaction open at a named point; the
+// second transaction must show up in information_schema.DATA_LOCK_WAITS. Holders are released in finally.
+// No fixed sleeps decide the order. Global release state is reset, so this suite runs only on the disposable
+// CI database (studio_gate_chain); the guard below refuses any other URL before a connection is made.
+
+const tidbUrl = process.env.STUDIO_TIDB_TEST_URL?.trim();
+const ciEnabled = process.env.CI === 'true' || process.env.CI === '1';
+const TIMEOUT_MS = 180_000;
+const TX_OPTIONS = { maxWait: 5000, timeout: 30_000 };
+const WAIT_POLL_MS = 20;
+const WAIT_LIMIT_MS = 30_000;
+
+const OWNER: AuthenticatedActor = { memberId: 'm-s6p7-owner', role: 'owner', projects: {} };
+const releases = releasePort;
+
+// Doc values chosen to pass the blocking checks: spacing only, so no colour contrast applies.
+const DOC_A: TokenSetDoc = { schemaVersion: 1, values: { 'builder-space-1': { light: { unit: 'rem', value: 0.5 } } } };
+const DOC_B: TokenSetDoc = { schemaVersion: 1, values: { 'builder-space-1': { light: { unit: 'rem', value: 0.75 } } } };
+
+const REQUIRED_DATABASE = 'studio_gate_chain';
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+
+/**
+ * Refuses unless the URL names a loopback host and the CI database (studio_gate_chain). The rows delete release
+ * state, so a URL that is not the disposable CI database must never reach a connection. The message never echoes the URL.
+ */
+export function assertDisposableTidbUrl(url: string): void {
+  // Exact string first: a padded value parses under new URL but reaches the adapter untrimmed.
+  assertExactDatabaseUrl(url);
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error('refusing: STUDIO_TIDB_TEST_URL is not a URL');
+  }
+  // The adapter applies every query parameter over the host, port and database, so the raw string is checked:
+  // no fragment, and no parameter other than sslaccept.
+  if (url.includes('#')) {
+    throw new Error('refusing: STUDIO_TIDB_TEST_URL has a fragment');
+  }
+  for (const name of parsed.searchParams.keys()) {
+    if (name !== 'sslaccept') {
+      throw new Error('refusing: STUDIO_TIDB_TEST_URL has a query parameter other than sslaccept');
+    }
+  }
+  if (!LOOPBACK_HOSTS.has(parsed.hostname)) {
+    throw new Error('refusing: STUDIO_TIDB_TEST_URL host is not loopback');
+  }
+  if (parsed.pathname.replace(/^\//, '') !== REQUIRED_DATABASE) {
+    throw new Error(`refusing: STUDIO_TIDB_TEST_URL database must be ${REQUIRED_DATABASE}`);
+  }
+}
+
+// Pure check: runs with or without a database. It proves the guard refuses before any connection is made.
+test('S6 P7 guard: only a loopback studio_gate_chain URL passes, and a refusal never echoes the URL', () => {
+  assert.doesNotThrow(() => assertDisposableTidbUrl('mysql://root@localhost:4000/studio_gate_chain'));
+  assert.doesNotThrow(() => assertDisposableTidbUrl('mysql://root@[::1]:4000/studio_gate_chain?sslaccept=strict'));
+  const refused = [
+    'mysql://root@db.example.com:4000/studio_gate_chain',
+    'mysql://root@localhost:4000/studio_gate',
+    'mysql://root@localhost:4000/',
+    'not a url',
+    'mysql://root@localhost:4000/studio_gate_chain?database=other_db',
+    'mysql://root@localhost:4000/studio_gate_chain#fragment',
+    ' mysql://root@localhost:4000/studio_gate_chain',
+  ];
+  for (const url of refused) {
+    assert.throws(
+      () => assertDisposableTidbUrl(url),
+      (error: unknown) => error instanceof Error && !error.message.includes(url),
+    );
+  }
+});
+
+type Outcome<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+function settle<T>(work: Promise<T>): Promise<Outcome<T>> {
+  return work.then(
+    (value): Outcome<T> => ({ ok: true, value }),
+    (error: unknown): Outcome<T> => ({ ok: false, error }),
+  );
+}
+
+/** The failure text of a settled outcome, for an assertion message; 'returned' when it succeeded. */
+function failureOf(outcome: Outcome<unknown>): string {
+  if ('error' in outcome) return String(outcome.error);
+  return 'returned';
+}
+
+// Wraps a value: named members are replaced, every other function is bound to the original.
+function overlay<T extends object>(target: T, overrides: Record<string, unknown>): T {
+  return new Proxy(target, {
+    get(obj, prop) {
+      if (typeof prop === 'string' && Object.hasOwn(overrides, prop)) return overrides[prop];
+      const value: unknown = Reflect.get(obj, prop, obj);
+      return typeof value === 'function' ? value.bind(obj) : value;
+    },
+  });
+}
+
+type Gate = { open: () => void; wait: Promise<void> };
+
+function gate(): Gate {
+  const latch: { open?: () => void } = {};
+  const wait = new Promise<void>((resolve) => {
+    latch.open = resolve;
+  });
+  const made: Gate = { open: () => latch.open?.(), wait };
+  activeGates.push(made);
+  return made;
+}
+
+// Every gate made by the current row. The row opens them in finally, so a failed setup never leaves a holder
+// paused with its locks held.
+const activeGates: Gate[] = [];
+
+// Waits for a holder to reach its pause. If the holder finished first, the row fails now with that outcome.
+async function untilPaused(paused: Gate, holder: Promise<Outcome<unknown>>): Promise<void> {
+  const early = await Promise.race([paused.wait.then(() => null), holder]);
+  if (early !== null) {
+    assert.fail(`the holder finished before its pause point: ${failureOf(early)}`);
+  }
+}
+
+/**
+ * Resolves 'blocked' once TiDB reports `table` in DATA_LOCK_WAITS, or 'settled' if the work finished first.
+ * The table is read from KEY_INFO (JSON, documented in TiDB 8.5 as db_name / table_name).
+ */
+async function expectBlocked(prisma: IntegrationPrismaClient, work: Promise<unknown>, table: string): Promise<'blocked' | 'settled'> {
+  let settled = false;
+  void work.then(
+    () => {
+      settled = true;
+    },
+    () => {
+      settled = true;
+    },
+  );
+  const deadline = Date.now() + WAIT_LIMIT_MS;
+  while (Date.now() < deadline) {
+    if (settled) return 'settled';
+    const rows = await prisma.$queryRaw<{ waiting: bigint | number }[]>`
+      SELECT COUNT(*) AS waiting
+      FROM information_schema.DATA_LOCK_WAITS
+      WHERE JSON_UNQUOTE(JSON_EXTRACT(KEY_INFO, '$.table_name')) = ${table}`;
+    if (Number(rows[0]?.waiting ?? 0) >= 1) return 'blocked';
+    await new Promise((resolve) => setTimeout(resolve, WAIT_POLL_MS));
+  }
+  throw new Error(`no transaction waited on ${table} nor settled within ${WAIT_LIMIT_MS} ms`);
+}
+
+/**
+ * Pause points of one publish transaction. Each pause runs after the named call returned, so the locks it took
+ * are held while the holder waits on its gate.
+ */
+type Hooks = {
+  /** After lockReleaseHead returned: the head row is locked and no project lock is taken yet. */
+  afterHead?: () => Promise<void>;
+  /** After the Outbox enqueue returned: the moves and the rows are written, the transaction has not committed. */
+  afterEnqueue?: () => Promise<void>;
+  /** The enqueue throws after its insert, so the whole publish must roll back (O1). */
+  failAfterEnqueue?: boolean;
+  /** Receives the row count each enqueue returned, before any forced failure (O1 proves the insert ran). */
+  enqueued?: number[];
+};
+
+function hookTx(tx: StudioTx, hooks: Hooks): StudioTx {
+  const overrides: Record<string, unknown> = {};
+  if (hooks.afterHead) {
+    const pause = hooks.afterHead;
+    const original = tx.lockReleaseHead.bind(tx);
+    overrides.lockReleaseHead = async () => {
+      const head = await original();
+      await pause();
+      return head;
+    };
+  }
+  if (hooks.afterEnqueue || hooks.failAfterEnqueue) {
+    const original = tx.enqueueOutbox.bind(tx);
+    overrides.enqueueOutbox = async (scope: OutboxScope) => {
+      const inserted = await original(scope);
+      hooks.enqueued?.push(inserted);
+      if (hooks.afterEnqueue) await hooks.afterEnqueue();
+      if (hooks.failAfterEnqueue) throw new Error('forced after enqueue');
+      return inserted;
+    };
+  }
+  return overlay(tx, overrides);
+}
+
+// The real wrapped db, with every transaction's callback receiving hooked tx members.
+function withHooks(db: StudioDb, hooks: Hooks): StudioDb {
+  const transaction = db.$transaction.bind(db) as unknown as (
+    fn: (tx: StudioTx) => Promise<unknown>,
+    options: unknown,
+  ) => Promise<unknown>;
+  return overlay(db, {
+    $transaction: (fn: (tx: StudioTx) => Promise<unknown>, options: unknown) =>
+      transaction((tx) => fn(hookTx(tx, hooks)), options),
+  });
+}
+
+function uniqueKey(prefix: string): string {
+  return `${prefix}-${randomBytes(6).toString('hex')}`;
+}
+
+function ctxFor(db: StudioDb): ServiceCtx {
+  return { db, actor: OWNER, requestId: 'req-s6p7', clientIp: null, releases };
+}
+
+function publishCtx(db: StudioDb): PublishCtx {
+  return { db, actor: OWNER, requestId: 'req-s6p7', clientIp: null, now: () => new Date() };
+}
+
+/** Global release state is reset before each row, so the publish snapshot sees only this row's projects and drafts. */
+async function resetReleaseState(prisma: IntegrationPrismaClient): Promise<void> {
+  assertDisposableTidbUrl(tidbUrl ?? '');
+  await prisma.channelMove.deleteMany({ where: { reason: 'publish' } });
+  await prisma.releaseProjectChecksum.deleteMany({});
+  await prisma.releaseItem.deleteMany({});
+  await prisma.itemBlob.deleteMany({});
+  await prisma.release.deleteMany({});
+  await prisma.$executeRaw`DELETE FROM \`ReleaseHead\` WHERE \`id\` = 'head'`;
+  await prisma.draft.deleteMany({ where: { kind: 'tokens' } });
+}
+
+async function resetHeadToEmpty(prisma: IntegrationPrismaClient): Promise<void> {
+  await prisma.$executeRaw`INSERT INTO \`ReleaseHead\` (\`id\`, \`seq\`) VALUES ('head', 0) ON DUPLICATE KEY UPDATE \`id\` = \`id\``;
+  await prisma.$executeRaw`UPDATE \`ReleaseHead\` SET \`releaseId\` = NULL, \`seq\` = 0 WHERE \`id\` = 'head'`;
+}
+
+/** Removes one row's project and its Outbox, webhook, history and audit rows. Runs only after the URL guard. */
+async function dropTestProject(prisma: IntegrationPrismaClient, key: string): Promise<void> {
+  assertDisposableTidbUrl(tidbUrl ?? '');
+  const project = await prisma.project.findUnique({ where: { key }, select: { id: true } });
+  await prisma.channelMove.deleteMany({ where: { projectKey: key } }).catch(() => undefined);
+  await prisma.draft.deleteMany({ where: { kind: 'tokens', scope: key } }).catch(() => undefined);
+  if (project) {
+    await prisma.outbox.deleteMany({ where: { projectId: project.id } }).catch(() => undefined);
+    await prisma.projectWebhook.deleteMany({ where: { projectId: project.id } }).catch(() => undefined);
+    await prisma.auditLog.deleteMany({ where: { projectId: project.id } }).catch(() => undefined);
+    await prisma.channel.deleteMany({ where: { projectId: project.id } }).catch(() => undefined);
+    await prisma.project.deleteMany({ where: { id: project.id } }).catch(() => undefined);
+  }
+}
+
+async function seedProject(prisma: IntegrationPrismaClient, key: string): Promise<string> {
+  const project = await prisma.project.create({
+    data: { key, name: 'S6 P7 project', imageHosts: [], packageVersion: '0.2.0' },
+  });
+  // A latest production channel with no release yet: revision 1 by the schema default.
+  await prisma.channel.create({ data: { projectId: project.id, name: 'production', policy: 'latest' } });
+  return project.id;
+}
+
+/** A webhook row with synthetic values; the secret cipher is a placeholder, never a real secret. */
+function webhookData(projectId: string) {
+  return {
+    projectId,
+    url: 'https://hooks.example.test/cms',
+    secretCipher: 'synthetic-cipher-for-test',
+    keyVer: 1,
+    enabled: true,
+  };
+}
+
+async function seedDraft(prisma: IntegrationPrismaClient, scope: string, doc: TokenSetDoc, revision: number): Promise<string> {
+  const row = await prisma.draft.create({
+    data: {
+      kind: 'tokens',
+      scope,
+      key: 'default',
+      doc: doc as never,
+      checksum: 's6p7-seed',
+      revision,
+      updatedById: OWNER.memberId,
+    },
+    select: { id: true },
+  });
+  return row.id;
+}
+
+/** The publish's own view of the committed state, read with the plain reader the review uses. */
+async function currentChecksum(db: StudioDb): Promise<string> {
+  const read = await db.$transaction(async (tx) => readReleaseSnapshot(plainReleaseReader(tx)), TX_OPTIONS);
+  return read.draftSetChecksum;
+}
+
+async function headState(prisma: IntegrationPrismaClient): Promise<{ releaseId: string | null; seq: number }> {
+  const rows = await prisma.$queryRaw<Array<{ releaseId: string | null; seq: number }>>`
+    SELECT \`releaseId\`, \`seq\` FROM \`ReleaseHead\` WHERE \`id\` = 'head'`;
+  return rows[0] ?? { releaseId: null, seq: 0 };
+}
+
+async function releaseRowsFor(prisma: IntegrationPrismaClient, idempotencyKey: string) {
+  return prisma.release.findMany({ where: { idempotencyKey }, select: { id: true, seq: true } });
+}
+
+/** Runs one row on a fresh handle, with clean release state and a deterministic head, then drops its keys. */
+function outboxRow(name: string, body: (run: { db: StudioDb; prisma: IntegrationPrismaClient; newKey: (p: string) => string }) => Promise<void>): void {
+  test(name, { timeout: TIMEOUT_MS }, async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for TiDB integration tests');
+      return;
+    }
+    // Refuses before any connection or delete unless the URL is the loopback CI database.
+    assertDisposableTidbUrl(tidbUrl);
+    const db = createDb({ url: tidbUrl });
+    const prisma = integrationPrisma(db);
+    const keys: string[] = [];
+    const newKey = (prefix: string) => {
+      const key = uniqueKey(prefix);
+      keys.push(key);
+      return key;
+    };
+    try {
+      await resetReleaseState(prisma);
+      await resetHeadToEmpty(prisma);
+      await body({ db, prisma, newKey });
+    } finally {
+      for (const paused of activeGates.splice(0)) paused.open();
+      await resetReleaseState(prisma).catch(() => undefined);
+      await resetHeadToEmpty(prisma).catch(() => undefined);
+      for (const key of keys) {
+        await dropTestProject(prisma, key).catch(() => undefined);
+      }
+      await db.$disconnect();
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// O1: atomicity. A publish whose enqueue throws after its insert leaves no release and no Outbox row.
+// ---------------------------------------------------------------------------------------------
+
+outboxRow('S6 P7 O1: a publish that fails after the Outbox insert leaves no release, no head move and no Outbox row', async ({ db, prisma, newKey }) => {
+  const key = newKey('s6p7-o1');
+  const projectId = await seedProject(prisma, key);
+  await prisma.projectWebhook.create({ data: webhookData(projectId) });
+  await seedDraft(prisma, key, DOC_A, 1);
+  const idempotencyKey = randomUUID();
+  const body = { idempotencyKey, draftSetChecksum: await currentChecksum(db), notes: null };
+
+  const enqueued: number[] = [];
+  const failing = withHooks(db, { failAfterEnqueue: true, enqueued });
+  const outcome = await settle(publishRelease(publishCtx(failing), body));
+  assert.equal(outcome.ok, false, 'the publish must fail');
+  if (outcome.ok) return;
+  assert.equal((outcome.error as Error).message, 'forced after enqueue');
+  // The insert really ran before the forced failure: one row for the one channel with a webhook.
+  assert.deepEqual(enqueued, [1], 'the enqueue inserted one row before the publish failed');
+
+  assert.equal((await releaseRowsFor(prisma, idempotencyKey)).length, 0, 'no release row survives the rollback');
+  assert.deepEqual(await headState(prisma), { releaseId: null, seq: 0 }, 'the head does not move');
+  assert.equal(await prisma.outbox.count({ where: { projectId } }), 0, 'no Outbox row survives the rollback');
+});
+
+// ---------------------------------------------------------------------------------------------
+// O2: a publish paused after its enqueue holds the project; a rollback of the same channel waits on that row.
+// The two Outbox rows carry the two revisions the channel passed through, in the order the transactions ran.
+// ---------------------------------------------------------------------------------------------
+
+outboxRow('S6 P7 O2: a move queued behind a publish paused after its enqueue is refused as stale; a move on the new revision then leaves two Outbox rows', async ({ db, prisma, newKey }) => {
+  const key = newKey('s6p7-o2');
+  const projectId = await seedProject(prisma, key);
+  const draftId = await seedDraft(prisma, key, DOC_A, 1);
+  const first = await publishRelease(publishCtx(db), { idempotencyKey: randomUUID(), draftSetChecksum: await currentChecksum(db), notes: null });
+  const firstId = first.id;
+  // The webhook exists only from here, so the first publish wrote no Outbox row.
+  await prisma.projectWebhook.create({ data: webhookData(projectId) });
+  await prisma.draft.update({ where: { id: draftId }, data: { doc: DOC_B as never, checksum: 's6p7-o2-b', revision: 2 } });
+
+  const before = (await prisma.channel.findFirst({ where: { projectId, name: 'production' }, select: { revision: true } }))?.revision;
+  assert.equal(typeof before, 'number');
+  const paused = gate();
+  const release = gate();
+  const holder = withHooks(db, {
+    afterEnqueue: async () => {
+      paused.open();
+      await release.wait;
+    },
+  });
+  const secondBody = { idempotencyKey: randomUUID(), draftSetChecksum: await currentChecksum(db), notes: null };
+  const publish = settle(publishRelease(publishCtx(holder), secondBody));
+  await untilPaused(paused, publish);
+
+  // The publish moves the channel to before + 1 and commits after this move is queued. The queued move names
+  // `before`, the revision its snapshot predates. Once it gets the project lock it sees before + 1 and is refused
+  // as stale, so it writes no history row and no Outbox row.
+  const queued = settle(
+    moveChannel(ctxFor(db), key, 'production', { toReleaseId: firstId, reason: 'manual', expectedRevision: before ?? 0 }),
+  );
+  try {
+    assert.equal(await expectBlocked(prisma, queued, 'Project'), 'blocked', 'the move must wait on the project row the publish holds');
+  } finally {
+    release.open();
+  }
+  const published = await publish;
+  const stale = await queued;
+  assert.equal(published.ok, true, `the publish must succeed: ${failureOf(published)}`);
+  assert.equal(stale.ok, false, 'a move that names the pre-publish revision must be refused');
+  if (stale.ok) return;
+  assert.ok(stale.error instanceof StudioHandlerError, 'the refusal comes from the service, not the database');
+  assert.deepEqual([stale.error.code, stale.error.reason], ['CONFLICT', 'stale']);
+  assert.equal(await prisma.outbox.count({ where: { projectId } }), 1, 'the refused move wrote no Outbox row; only the publish row exists');
+
+  // The move that names the revision the publish left runs now, after the publish committed.
+  const moved = await moveChannel(ctxFor(db), key, 'production', {
+    toReleaseId: firstId,
+    reason: 'manual',
+    expectedRevision: (before ?? 0) + 1,
+  });
+  assert.deepEqual(moved, { name: 'production', revision: (before ?? 0) + 2, changed: true });
+  if (!published.ok) return;
+
+  const rows = await prisma.outbox.findMany({
+    where: { projectId },
+    orderBy: { channelRevision: 'asc' },
+    select: { event: true, channelRevision: true, releaseId: true },
+  });
+  assert.deepEqual(
+    rows.map((row) => [row.event, row.channelRevision, row.releaseId]),
+    [
+      ['release.published', (before ?? 0) + 1, published.value.id],
+      ['channel.moved', (before ?? 0) + 2, firstId],
+    ],
+    'one row per revision, in the order the transactions committed',
+  );
+  const channel = await prisma.channel.findFirst({ where: { projectId, name: 'production' }, select: { revision: true, releaseId: true } });
+  assert.equal(channel?.revision, (before ?? 0) + 2);
+  assert.equal(channel?.releaseId, firstId);
+  const history = await prisma.channelMove.count({ where: { projectKey: key, channelName: 'production' } });
+  assert.equal(history, 3, 'one history row per move: the first publish, the second publish and the manual move');
+});
+
+// ---------------------------------------------------------------------------------------------
+// O3: a webhook committed after the publish took the head lock but before its project locks is seen by the enqueue.
+// The expected result is one Outbox row. A snapshot read that missed the row would leave none.
+// ---------------------------------------------------------------------------------------------
+
+outboxRow('S6 P7 O3: a webhook committed while the publish is paused after the head lock still gets one Outbox row', async ({ db, prisma, newKey }) => {
+  const key = newKey('s6p7-o3');
+  const projectId = await seedProject(prisma, key);
+  await seedDraft(prisma, key, DOC_A, 1);
+  const body = { idempotencyKey: randomUUID(), draftSetChecksum: await currentChecksum(db), notes: null };
+
+  const paused = gate();
+  const release = gate();
+  const holder = withHooks(db, {
+    afterHead: async () => {
+      paused.open();
+      await release.wait;
+    },
+  });
+  const publish = settle(publishRelease(publishCtx(holder), body));
+  await untilPaused(paused, publish);
+
+  // The webhook writer takes the project lock first, as the webhook service does (S6 P8), then writes and commits.
+  // The publish holds only the head lock here, so this does not wait.
+  await prisma.$transaction(
+    async (p) => {
+      await p.$queryRaw`SELECT \`id\` FROM \`Project\` WHERE \`key\` = ${key} FOR UPDATE`;
+      await p.projectWebhook.create({ data: webhookData(projectId) });
+    },
+    TX_OPTIONS,
+  );
+  release.open();
+  const outcome = await publish;
+  assert.equal(outcome.ok, true, `the publish must succeed: ${failureOf(outcome)}`);
+  if (!outcome.ok) return;
+
+  const rows = await prisma.outbox.findMany({ where: { projectId }, select: { event: true, releaseId: true, channelRevision: true } });
+  assert.deepEqual(
+    rows.map((row) => [row.event, row.releaseId, row.channelRevision]),
+    [['release.published', outcome.value.id, 2]],
+    'exactly one row for the channel the publish moved',
+  );
+});

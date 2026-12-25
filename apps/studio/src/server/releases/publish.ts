@@ -229,6 +229,8 @@ async function runPublishAttempt(ctx: PublishCtx, attempt: Attempt): Promise<Pub
     if (moved !== read.channels.length) {
       throw new Error('publish: moved channels differ from the locked channels');
     }
+    // S6 P7: one Outbox row per moved channel with an enabled webhook, after the moves so the revisions are the new ones.
+    await tx.enqueueOutbox({ event: 'release.published', releaseId: created.id });
     return { id: created.id, seq: nextSeq, replayed: false };
   }, { maxWait: PUBLISH_MAX_WAIT_MS, timeout: attempt.timeout });
 }

@@ -23,7 +23,14 @@ type ChannelRow = {
 };
 type Write = { model: string; op: string; where?: Record<string, unknown>; data?: Record<string, unknown> };
 type FailPoint = 'auditLog.create';
-type Seed = { projects?: ProjectRow[]; channels?: ChannelRow[]; newest?: string | null; failOn?: FailPoint };
+type Seed = {
+  projects?: ProjectRow[];
+  channels?: ChannelRow[];
+  newest?: string | null;
+  failOn?: FailPoint;
+  /** Committed ChannelMove rows from earlier lives of a channel (S6 P7 revision seed). */
+  history?: Array<Record<string, unknown>>;
+};
 
 function alpha(overrides: Partial<ProjectRow> = {}): ProjectRow {
   return { id: 'p-alpha', key: 'alpha', name: 'Alpha', status: 'active', archivedAt: null, ...overrides };
@@ -48,7 +55,7 @@ function fourChannels(): ChannelRow[] {
 function fakeStudio(seed: Seed = {}) {
   const projects: ProjectRow[] = (seed.projects ?? [alpha()]).map((row) => ({ ...row }));
   const channels: ChannelRow[] = (seed.channels ?? fourChannels()).map((row) => ({ ...row }));
-  const committed: Write[] = [];
+  const committed: Write[] = (seed.history ?? []).map((data) => ({ model: 'channelMove', op: 'create', data }));
   const reads: string[] = [];
   const locks: string[] = [];
   let transactions = 0;
@@ -122,6 +129,18 @@ function fakeStudio(seed: Seed = {}) {
             pending.push({ model: 'auditLog', op: 'create', data: args.data });
             return { id: `a-${auditSeq}` };
           },
+        },
+        // S6 P7 revision seed: counts the committed history rows of the name (the fake stores them in `committed`).
+        countChannelHistoryForUpdate: async (projectKey: string, channelName: string) => {
+          reads.push('tx.countChannelHistoryForUpdate');
+          return committed.filter(
+            (write) => write.model === 'channelMove' && write.data?.projectKey === projectKey && write.data?.channelName === channelName,
+          ).length;
+        },
+        // S6 P7: recorded under its own model, so the channel and history assertions do not see it.
+        enqueueOutbox: async (scope: Record<string, unknown>) => {
+          pending.push({ model: 'outbox', op: 'enqueue', data: scope });
+          return 0;
         },
       };
       const result = await fn(tx as unknown as StudioTx);
@@ -266,10 +285,70 @@ test('H7: a pinned add gets the newest release; history reason create points at 
   // The release head is locked first (S5 P6), then the project: the head is never taken after a project lock.
   assert.deepEqual(studio.reads.slice(0, 2), ['releases.lockNewest', 'tx.lockProject']);
 
+  // S6 P7 (R1.2 item 7): the create row is written even with no release, so the revision seed sees this life.
   const empty = fakeStudio({ newest: null });
   await addChannel(ctxFor(owner, empty), 'alpha', { name: 'canary', policy: 'latest' });
   assert.equal(nth(writes(empty, 'channel'), 0).releaseId, null);
-  assert.deepEqual(writes(empty, 'channelMove'), []);
+  assert.deepEqual(writes(empty, 'channelMove'), [
+    {
+      projectKey: 'alpha',
+      channelName: 'canary',
+      fromRelease: null,
+      toRelease: null,
+      reason: 'create',
+      actorId: 'm-owner',
+      auditId: 'a-1',
+    },
+  ]);
+});
+
+test('H9 (S6 P7): an add with a release enqueues one channel.moved for that channel, after its history row; a null release enqueues nothing', async () => {
+  const studio = fakeStudio({ newest: 'r-9' });
+  await addChannel(ctxFor(owner, studio), 'alpha', { name: 'canary', policy: 'pinned' });
+  assert.deepEqual(writes(studio, 'outbox'), [{ event: 'channel.moved', projectId: 'p-alpha', channelName: 'canary' }]);
+  const order = studio.committed.map((write) => write.model);
+  assert.ok(order.indexOf('channelMove') < order.indexOf('outbox'), 'the enqueue comes after the history row, in the same transaction');
+
+  const empty = fakeStudio({ newest: null });
+  await addChannel(ctxFor(owner, empty), 'alpha', { name: 'canary', policy: 'latest' });
+  assert.deepEqual(writes(empty, 'outbox'), []);
+});
+
+test('H10 (S6 P7 revision seed): a first add is revision 1; a name with earlier history starts one above its count; other names do not count', async () => {
+  const fresh = fakeStudio({ newest: 'r-9' });
+  await addChannel(ctxFor(owner, fresh), 'alpha', { name: 'canary', policy: 'pinned' });
+  assert.equal(nth(writes(fresh, 'channel'), 0).revision, 1);
+  assert.deepEqual(fresh.reads.slice(0, 3), ['releases.lockNewest', 'tx.lockProject', 'tx.countChannelHistoryForUpdate']);
+
+  // Three earlier revisions of canary (a create and two moves), and a staging row that must not be counted.
+  const history = [
+    { projectKey: 'alpha', channelName: 'canary', fromRelease: null, toRelease: 'r-1', reason: 'create' },
+    { projectKey: 'alpha', channelName: 'canary', fromRelease: 'r-1', toRelease: 'r-2', reason: 'publish' },
+    { projectKey: 'alpha', channelName: 'canary', fromRelease: 'r-2', toRelease: 'r-3', reason: 'manual' },
+    { projectKey: 'alpha', channelName: 'staging', fromRelease: null, toRelease: 'r-1', reason: 'create' },
+  ];
+  const again = fakeStudio({ newest: 'r-9', history });
+  await addChannel(ctxFor(owner, again), 'alpha', { name: 'canary', policy: 'pinned' });
+  assert.equal(nth(writes(again, 'channel'), 0).revision, 4);
+});
+
+test('H11 (S6 P7): a channel deleted and added again gets a higher revision than its first life, and a first life with no release counts too', async () => {
+  const studio = fakeStudio({ newest: 'r-9' });
+  await addChannel(ctxFor(owner, studio), 'alpha', { name: 'canary', policy: 'pinned' });
+  assert.equal(nth(writes(studio, 'channel'), 0).revision, 1);
+  await deleteChannel(ctxFor(owner, studio), 'alpha', 'canary', 'canary');
+  await addChannel(ctxFor(owner, studio), 'alpha', { name: 'canary', policy: 'pinned' });
+  // writes() also returns the delete's where clause, so select the channel creates by op.
+  const creates = studio.committed.filter((write) => write.model === 'channel' && write.op === 'create');
+  assert.equal(creates.length, 2);
+  assert.equal(nth(creates, 1).data?.revision, 2, 'the second life starts above the first life revision 1');
+  assert.equal(nth(creates, 1).data?.releaseId, 'r-9');
+
+  // A first life created before any release leaves a create row with a null toRelease, and that row still counts.
+  const later = fakeStudio({ newest: 'r-9', history: [{ projectKey: 'alpha', channelName: 'canary', fromRelease: null, toRelease: null, reason: 'create' }] });
+  await addChannel(ctxFor(owner, later), 'alpha', { name: 'canary', policy: 'pinned' });
+  assert.equal(nth(writes(later, 'channel'), 0).revision, 2);
+  assert.deepEqual(writes(later, 'outbox'), [{ event: 'channel.moved', projectId: 'p-alpha', channelName: 'canary' }]);
 });
 
 test('H8: an invalid name or policy is rejected by the existing schemas, before the lock', async () => {
