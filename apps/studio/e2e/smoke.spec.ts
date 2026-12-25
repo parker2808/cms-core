@@ -128,21 +128,31 @@ test('delivery screen has no axe violations and creates a token shown once', asy
   await expect(page).toHaveURL(/\/delivery\?project=e2e-tokens$/);
   await expect(page.getByRole('heading', { name: `Delivery · ${E2E_PROJECT_NAME}` })).toBeVisible();
   await expectAccessible(page);
-  const dialog = page.getByRole('dialog', { name: 'Create read token' });
+  // The dialog is named by its title, which changes with the phase: "Create read token" (form), "Creating token"
+  // (sending), then "Token created" (shown). Each locator below names the phase it is used in.
+  const createDialog = page.getByRole('dialog', { name: 'Create read token', exact: true });
   const trigger = page.getByRole('button', { name: 'Create token', exact: true });
   // A click before React hydrates does nothing, so each click is retried until the dialog opens.
   await expect(async () => {
     await trigger.click();
-    await expect(dialog).toBeVisible();
+    await expect(createDialog).toBeVisible();
   }).toPass();
-  await dialog.getByLabel('Label').fill('e2e created');
-  await dialog.getByRole('button', { name: 'Create token', exact: true }).click();
-  const value = dialog.locator('code');
+  await createDialog.getByLabel('Label', { exact: true }).fill('e2e created');
+  await createDialog.getByRole('button', { name: 'Create token', exact: true }).click();
+  const shown = page.getByRole('dialog', { name: 'Token created', exact: true });
+  await expect(shown).toBeVisible();
+  const value = shown.locator('code');
   await expect(value).toHaveText(/^cmsd_[0-9A-Za-z]{43}$/);
   const token = (await value.textContent()) ?? '';
+  // Escape twice with the token on screen. The first is cancelled; a second one may force-close the dialog, and the
+  // close is undone. Both presses must leave the dialog open and the same token in it.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(shown).toBeVisible();
+  await expect(value).toHaveText(token);
   await expectAccessible(page);
-  await dialog.getByRole('button', { name: 'Saved, close' }).click();
-  await expect(dialog).toBeHidden();
+  await shown.getByRole('button', { name: 'Saved, close', exact: true }).click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
   expect(await page.content(), 'token leaves the page after the dialog closes').not.toContain(token);
   await expect(page.getByRole('region', { name: `Read tokens, ${E2E_PROJECT_NAME}` })).toContainText('e2e created');
   await expectAccessible(page);
