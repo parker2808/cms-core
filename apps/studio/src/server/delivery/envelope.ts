@@ -22,6 +22,8 @@ import { SHARED_SCOPE } from '../tokens/read-tokens.ts';
 // Pure: no database, no clock. Every stored doc is verified before anything is served, and the included items are
 // checked against the stored per-project checksum. The size rule is the publish rule: the sum of canonical doc bytes of
 // the included items must not exceed RELEASE_MAX_BYTES. There is no serialized-size limit here.
+// S6 P6b: `imageHosts` (already validated by servedImageHosts) is sent only when the list is not empty, so a project
+// without hosts gets the same envelope as before P6b, which strict older clients accept. The checksum covers it.
 
 export type DeliveryIntegrityCode = 'BLOB_CHECKSUM' | 'MANIFEST' | 'SIZE' | 'MISSING_BLOB' | 'SCOPE_WITHOUT_ROW';
 
@@ -46,6 +48,8 @@ export type BuildEnvelopeInput = {
   hasProjectRow: boolean;
   /** The stored checksum the included items must reproduce. */
   expectedChecksum: string;
+  /** The validated image host list for this project (see servedImageHosts). Empty means the field is left out. */
+  imageHosts: readonly string[];
   items: DeliveryItemRow[];
   blobs: DeliveryBlobRow[];
 };
@@ -108,6 +112,7 @@ export function buildDeliveryEnvelope(input: BuildEnvelopeInput): ReleaseEnvelop
     },
     channelRevision: input.channelRevision,
     items: sorted,
+    ...(input.imageHosts.length > 0 ? { imageHosts: [...input.imageHosts] } : {}),
   };
   // The per-response checksum excludes release.checksum itself, so it is computed on the placeholder-free payload.
   envelope.release.checksum = computeReleaseChecksum(envelope);

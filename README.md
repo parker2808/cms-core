@@ -33,6 +33,8 @@ channel revision decides the ordering: a rollback (lower seq, higher revision) i
 envelope may carry an optional `imageHosts` list. `createDeliveryClient` falls back when a response's
 `project` or `channel` differs from its options. The compatibility promise for unknown fields holds from
 this version on: a client built before it is strict and rejects an envelope that carries `imageHosts`.
+The delivery endpoint leaves `imageHosts` out when a project has no hosts, so an absent field means an
+empty list.
 
 Key `./release` symbols: `ReleaseEnvelope`, `readRelease`, `TOKEN_SCHEMA`, `resolveTokens`,
 `renderTokenCss`, `contrastReport`, `STUDIO_COMPONENTS`, `STUDIO_FIELD_LABELS`,

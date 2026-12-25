@@ -4,6 +4,7 @@ import { SHARED_SCOPE } from '../tokens/read-tokens.ts';
 import { createTokenAuthenticator } from './authenticate.ts';
 import { buildDeliveryEnvelope, DeliveryIntegrityError, deliveryScopes } from './envelope.ts';
 import { deliveryEtag, ifNoneMatchHits } from './etag.ts';
+import { servedImageHosts } from './image-hosts.ts';
 import {
   createOncePerInterval,
   createTokenWindowLimiter,
@@ -15,7 +16,8 @@ import {
 
 // S6 P6 (design section 4; Revision 1 R1.1): GET /api/delivery/v1/{project}/{channel}. Own handler, never defineRoute,
 // no cookies, no CORS. The order is fixed: parse, token (lookup and full compare), IP limit for failures only, per-token
-// limit, project and channel with identical 404s, pointer, checksum row, ETag, then the verified envelope.
+// limit, project and channel with identical 404s, pointer, checksum row, image hosts (P6b), ETag, then the verified
+// envelope.
 
 export type DeliveryParams = { project: string; channel: string };
 
@@ -162,6 +164,16 @@ export function createDeliveryService(deps: DeliveryServiceDeps) {
     return errorResponse('INTEGRITY', requestId);
   }
 
+  /** A stored image host list that fails the served rule: 500, nothing served, no 304 either. Only a code is logged. */
+  function invalidImageHosts(requestId: string): Response {
+    try {
+      deps.log?.({ level: 'error', event: 'delivery.image_hosts', requestId, code: 'IMAGE_HOSTS' });
+    } catch {
+      // A logging failure must not change the answer.
+    }
+    return errorResponse('INTEGRITY', requestId);
+  }
+
   async function respond(request: Request, params: DeliveryParams, requestId: string): Promise<Response> {
     const at = deps.now();
     const nowMs = at.getTime();
@@ -200,11 +212,16 @@ export function createDeliveryService(deps: DeliveryServiceDeps) {
     const checksum = ownChecksum ?? (await db.findProjectChecksum(releaseId, SHARED_SCOPE));
     if (checksum === null) return integrityFailure(db, releaseId, null, ip, requestId, at);
 
+    // S6 P6b: the stored list is checked again before the ETag (which covers it) and the envelope are built.
+    const imageHosts = servedImageHosts(project.imageHosts);
+    if (imageHosts === null) return invalidImageHosts(requestId);
+
     const etag = deliveryEtag({
       project: project.key,
       channel: channel.name,
       checksum,
       channelRevision: channel.revision,
+      imageHosts,
     });
     if (ifNoneMatchHits(request.headers.get('if-none-match'), etag)) {
       return new Response(null, {
@@ -229,6 +246,7 @@ export function createDeliveryService(deps: DeliveryServiceDeps) {
         projectKey: project.key,
         hasProjectRow,
         expectedChecksum: checksum,
+        imageHosts,
         items,
         blobs,
       });

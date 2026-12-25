@@ -252,7 +252,8 @@ export type DeliveryTokenRow = {
   revokedAt: Date | null;
   lastUsedAt: Date | null;
 };
-export type DeliveryProjectRow = { id: string; key: string };
+/** `imageHosts` is the stored Json column, unparsed: the delivery handler validates it again before it is served (P6b). */
+export type DeliveryProjectRow = { id: string; key: string; imageHosts: unknown };
 export type DeliveryChannelRow = { name: string; releaseId: string | null; revision: number };
 export type DeliveryReleaseRow = { id: string; seq: number; checksum: string; minPackage: string; createdAt: Date };
 export type DeliveryItemRow = { kind: string; scope: string; key: string; blobChecksum: string };
