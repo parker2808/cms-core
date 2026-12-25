@@ -6,6 +6,7 @@ import { canonicalStringify, type TokenSetDoc } from '@parker2808/cms-core/relea
 
 import type { AuthenticatedActor } from '../src/server/auth/policy.ts';
 import { createDb } from '../src/server/db/index.ts';
+import { assertExactDatabaseUrl } from '../src/server/db/studio-db-target.ts';
 import type { StudioDb, StudioTx } from '../src/server/db/studio-db-types.ts';
 import { addChannel } from '../src/server/projects/channel-crud.ts';
 import { createProject, type ServiceCtx } from '../src/server/projects/create-project.ts';
@@ -85,11 +86,23 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
  * a connection. The message never includes the URL.
  */
 export function assertDisposableTidbUrl(url: string): void {
+  // Exact string first: a padded value parses under new URL but reaches the adapter untrimmed.
+  assertExactDatabaseUrl(url);
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
     throw new Error('refusing: STUDIO_TIDB_TEST_URL is not a URL');
+  }
+  // The adapter receives the raw string and applies every query parameter over the host, port and database
+  // of the URL, so the guard checks the raw string: no fragment, and no parameter other than sslaccept.
+  if (url.includes('#')) {
+    throw new Error('refusing: STUDIO_TIDB_TEST_URL has a fragment');
+  }
+  for (const name of parsed.searchParams.keys()) {
+    if (name !== 'sslaccept') {
+      throw new Error('refusing: STUDIO_TIDB_TEST_URL has a query parameter other than sslaccept');
+    }
   }
   if (!LOOPBACK_HOSTS.has(parsed.hostname)) {
     throw new Error('refusing: STUDIO_TIDB_TEST_URL host is not loopback');
@@ -104,11 +117,18 @@ test('S5 P8 guard: only a loopback studio_gate_chain URL passes, and a refusal n
   assert.doesNotThrow(() => assertDisposableTidbUrl('mysql://root@localhost:4000/studio_gate_chain'));
   assert.doesNotThrow(() => assertDisposableTidbUrl('mysql://root@127.0.0.1:4000/studio_gate_chain?sslaccept=strict'));
   assert.doesNotThrow(() => assertDisposableTidbUrl('mysql://root@[::1]:4000/studio_gate_chain'));
+  assert.doesNotThrow(() => assertDisposableTidbUrl('mysql://root@localhost:4000/studio_gate_chain?sslaccept=strict'));
   const refused = [
     'mysql://root@db.example.com:4000/studio_gate_chain',
     'mysql://root@localhost:4000/studio_gate',
     'mysql://root@localhost:4000/',
     'not a url',
+    'mysql://root@localhost:4000/studio_gate_chain?database=other_db',
+    'mysql://root@localhost:4000/studio_gate_chain?port=3307',
+    'mysql://root@localhost:4000/studio_gate_chain?host=db.example.com',
+    'mysql://root@localhost:4000/studio_gate_chain?sslaccept=strict&socketPath=/tmp/x.sock',
+    'mysql://root@localhost:4000/studio_gate_chain#fragment',
+    ' mysql://root@localhost:4000/studio_gate_chain',
   ];
   for (const url of refused) {
     assert.throws(
