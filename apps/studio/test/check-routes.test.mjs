@@ -435,7 +435,7 @@ test('symlink non-route file under app', (t) => symAssert(t, 'symlink non-route 
 
 const studioRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const checkRoutesScript = join(studioRoot, 'scripts', 'check-routes.mjs');
-const countsStdoutLine = 'discovered: 20 wrapped: 15 allowlisted: 5 failed: 0';
+const countsStdoutLine = 'discovered: 22 wrapped: 17 allowlisted: 5 failed: 0';
 
 test('check-routes real app tree', () => {
   const r = checkRoutes({ studioRoot, allowlist: ROUTE_ALLOWLIST });
@@ -453,7 +453,9 @@ test('check-routes real app tree', () => {
     'app/api/health/route.ts',
     'app/api/studio/_test/project-read/route.ts',
     'app/api/studio/_test/wrapper/route.ts',
+    'app/api/studio/drafts/tokens/[scope]/default/revert/route.ts',
     'app/api/studio/drafts/tokens/[scope]/default/route.ts',
+    'app/api/studio/drafts/tokens/shared/default/revert/route.ts',
     'app/api/studio/drafts/tokens/shared/default/route.ts',
     'app/api/studio/projects/[key]/archive/route.ts',
     'app/api/studio/projects/[key]/channels/[name]/move/route.ts',
@@ -469,7 +471,7 @@ test('check-routes real app tree', () => {
     'app/api/studio/tokens/shared/import/route.ts',
     'app/preview/route.ts',
   ]);
-  assert.equal(r.counts.wrapped, 15);
+  assert.equal(r.counts.wrapped, 17);
   assert.equal(r.counts.allowlisted, 5);
   assert.equal(r.counts.failed, 0);
 });

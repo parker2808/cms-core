@@ -11,7 +11,7 @@ import { addChannel } from '../src/server/projects/channel-crud.ts';
 import { createProject, type ServiceCtx } from '../src/server/projects/create-project.ts';
 import { releasePort } from '../src/server/projects/project-resource.ts';
 import { archiveProject } from '../src/server/projects/update-project.ts';
-import { type PublishCtx, publishRelease } from '../src/server/releases/publish.ts';
+import { type PublishCtx, publishRelease, type PublishResult } from '../src/server/releases/publish.ts';
 import { draftSetChecksum, hashCanonical } from '../src/server/releases/release-doc.ts';
 import { plainReleaseReader, readReleaseSnapshot } from '../src/server/releases/release-snapshot.ts';
 import { saveTokens, type TokenSaveTarget } from '../src/server/tokens/save-tokens.ts';
@@ -58,8 +58,65 @@ function gate(): Gate {
   const wait = new Promise<void>((resolve) => {
     latch.open = resolve;
   });
-  return { open: () => latch.open?.(), wait };
+  const made: Gate = { open: () => latch.open?.(), wait };
+  activeGates.push(made);
+  return made;
 }
+
+// Every gate made by the current row. publishRow opens them in finally, so a failed setup never leaves a
+// holder paused with its locks held (its cleanup would wait on those locks).
+const activeGates: Gate[] = [];
+
+// Waits for a holder to reach its pause. If the holder finished first (for example it failed), the row fails
+// now with that outcome instead of hanging on a gate that will never open.
+async function untilPaused(paused: Gate, holder: Promise<Outcome<unknown>>): Promise<void> {
+  const early = await Promise.race([paused.wait.then(() => null), holder]);
+  if (early !== null) {
+    assert.fail(`the holder finished before its pause point: ${early.ok ? 'returned' : String(early.error)}`);
+  }
+}
+
+const REQUIRED_DATABASE = 'studio_gate_chain';
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+
+/**
+ * Refuses unless the URL names a loopback host and the CI database (studio_gate_chain). The publish rows
+ * delete every release, head and token draft, so a URL that is not the disposable CI database must never reach
+ * a connection. The message never includes the URL.
+ */
+export function assertDisposableTidbUrl(url: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error('refusing: STUDIO_TIDB_TEST_URL is not a URL');
+  }
+  if (!LOOPBACK_HOSTS.has(parsed.hostname)) {
+    throw new Error('refusing: STUDIO_TIDB_TEST_URL host is not loopback');
+  }
+  if (parsed.pathname.replace(/^\//, '') !== REQUIRED_DATABASE) {
+    throw new Error(`refusing: STUDIO_TIDB_TEST_URL database must be ${REQUIRED_DATABASE}`);
+  }
+}
+
+// Pure check: runs with or without a database. It proves the guard refuses before any connection is made.
+test('S5 P8 guard: only a loopback studio_gate_chain URL passes, and a refusal never echoes the URL', () => {
+  assert.doesNotThrow(() => assertDisposableTidbUrl('mysql://root@localhost:4000/studio_gate_chain'));
+  assert.doesNotThrow(() => assertDisposableTidbUrl('mysql://root@127.0.0.1:4000/studio_gate_chain?sslaccept=strict'));
+  assert.doesNotThrow(() => assertDisposableTidbUrl('mysql://root@[::1]:4000/studio_gate_chain'));
+  const refused = [
+    'mysql://root@db.example.com:4000/studio_gate_chain',
+    'mysql://root@localhost:4000/studio_gate',
+    'mysql://root@localhost:4000/',
+    'not a url',
+  ];
+  for (const url of refused) {
+    assert.throws(
+      () => assertDisposableTidbUrl(url),
+      (error: unknown) => error instanceof Error && !error.message.includes(url),
+    );
+  }
+});
 
 type Outcome<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
@@ -210,6 +267,7 @@ async function expectBlocked(
  * draft, so a leftover release or draft from another row would change the expected checksum.
  */
 async function resetReleaseState(prisma: IntegrationPrismaClient): Promise<void> {
+  assertDisposableTidbUrl(tidbUrl ?? '');
   await prisma.channelMove.deleteMany({ where: { reason: 'publish' } });
   await prisma.releaseProjectChecksum.deleteMany({});
   await prisma.releaseItem.deleteMany({});
@@ -292,6 +350,8 @@ function publishRow(name: string, body: (run: { db: StudioDb; prisma: Integratio
       t.skip('Set STUDIO_TIDB_TEST_URL for TiDB integration tests');
       return;
     }
+    // Refuses before any connection or delete unless the URL is the loopback CI database.
+    assertDisposableTidbUrl(tidbUrl);
     const db = createDb({ url: tidbUrl });
     const prisma = integrationPrisma(db);
     const keys: string[] = [];
@@ -305,6 +365,7 @@ function publishRow(name: string, body: (run: { db: StudioDb; prisma: Integratio
       await resetHeadToEmpty(prisma);
       await body({ db, prisma, newKey });
     } finally {
+      for (const paused of activeGates.splice(0)) paused.open();
       await resetReleaseState(prisma).catch(() => undefined);
       await resetHeadToEmpty(prisma).catch(() => undefined);
       for (const key of keys) {
@@ -336,7 +397,7 @@ publishRow('S5 P8 R1: a same-key publish waits on the head and replays the first
     },
   });
   const first = settle(publishRelease(publishCtx(holder), body));
-  await paused.wait;
+  await untilPaused(paused, first);
   const second = settle(publishRelease(publishCtx(db), body));
   try {
     assert.equal(await expectBlocked(prisma, second, 'ReleaseHead'), 'blocked', 'the replay must wait on the release head');
@@ -419,7 +480,7 @@ publishRow('S5 P8 R2: a different-key publish waits on the head, then is 409 sta
   const firstKey = randomUUID();
   const secondKey = randomUUID();
   const first = settle(publishRelease(publishCtx(holder), { idempotencyKey: firstKey, draftSetChecksum: checksum }));
-  await paused.wait;
+  await untilPaused(paused, first);
   const counter = { writes: 0 };
   const second = settle(
     publishRelease(publishCtx(countedDb(db, counter)), { idempotencyKey: secondKey, draftSetChecksum: checksum }),
@@ -492,7 +553,7 @@ publishRow('S5 P8 R3: a shared save holds the draft lock, the publish waits on D
     await release.wait;
   });
   const save = settle(saveTokens(saveCtx(saver), sharedTarget(), { expectedRevision: 1, doc: DOC_SHARED_NEW }));
-  await paused.wait;
+  await untilPaused(paused, save);
   const publish = settle(
     publishRelease(publishCtx(db), { idempotencyKey: randomUUID(), draftSetChecksum: checksumBeforeSave }),
   );
@@ -528,7 +589,7 @@ publishRow('S5 P8 R4: a publish holds the drafts, the shared save waits on Draft
     },
   });
   const publish = settle(publishRelease(publishCtx(holder), { idempotencyKey: randomUUID(), draftSetChecksum: checksum }));
-  await paused.wait;
+  await untilPaused(paused, publish);
   const save = settle(saveTokens(saveCtx(db), sharedTarget(), { expectedRevision: 1, doc: DOC_SHARED_NEW }));
   try {
     assert.equal(await expectBlocked(prisma, save, 'Draft'), 'blocked', 'the shared save must wait on the draft lock the publish holds');
@@ -620,17 +681,18 @@ publishRow('S5 P8 R5: a publish that began before another publish committed buil
     },
   });
   const a = settle(publishRelease(publishCtx(holder), { idempotencyKey: randomUUID(), draftSetChecksum: pre.draftSetChecksum }));
-  await paused.wait;
-  // A holds its locks and has not committed. d2 is a first shared draft row; the insert blocks on nothing.
-  const d2 = await seedDraft(prisma, 'shared', DOC_SHARED_OLD, 1);
-  // B's expected checksum: baseSeq is A's seq (1), the only change is d2, and every latest channel is on A.
-  const expected = draftSetChecksum({
-    baseSeq: 1,
-    checksumDrafts: [[d2, 1]],
-    channels: pre.channels.map((channel) => ({ ...channel, releaseId: aId })),
-  });
-  const b = settle(publishRelease(publishCtx(db), { idempotencyKey: randomUUID(), draftSetChecksum: expected }));
+  let b!: Promise<Outcome<PublishResult>>;
   try {
+    await untilPaused(paused, a);
+    // A holds its locks and has not committed. d2 is a first shared draft row; the insert blocks on nothing.
+    const d2 = await seedDraft(prisma, 'shared', DOC_SHARED_OLD, 1);
+    // B's expected checksum: baseSeq is A's seq (1), the only change is d2, and every latest channel is on A.
+    const expected = draftSetChecksum({
+      baseSeq: 1,
+      checksumDrafts: [[d2, 1]],
+      channels: pre.channels.map((channel) => ({ ...channel, releaseId: aId })),
+    });
+    b = settle(publishRelease(publishCtx(db), { idempotencyKey: randomUUID(), draftSetChecksum: expected }));
     assert.equal(await expectBlocked(prisma, b, 'ReleaseHead'), 'blocked', 'B must wait on the release head');
   } finally {
     release.open();
@@ -671,7 +733,7 @@ publishRow('S5 P8 R6a: an add-channel paused before commit makes the publish wai
     await release.wait;
   });
   const add = settle(addChannel(ctxFor(adder), key, { name: 'lane-one', policy: 'latest' }));
-  await paused.wait;
+  await untilPaused(paused, add);
   const expected = draftSetChecksum({
     baseSeq: 0,
     checksumDrafts: pre.snapshot.checksumDrafts,
@@ -718,7 +780,7 @@ publishRow('S5 P8 R6b: a create project creates the head first; the first publis
     await release.wait;
   });
   const create = settle(createProject(ctxFor(creator), { key, name: 'S5 P8 R6b' }));
-  await paused.wait;
+  await untilPaused(paused, create);
   const expected = draftSetChecksum({
     baseSeq: 0,
     checksumDrafts: pre.snapshot.checksumDrafts,
@@ -765,7 +827,7 @@ publishRow('S5 P8 R6d: an add-channel waits on a publish paused before commit; i
     },
   });
   const publish = settle(publishRelease(publishCtx(holder), { idempotencyKey: randomUUID(), draftSetChecksum: pre.draftSetChecksum }));
-  await paused.wait;
+  await untilPaused(paused, publish);
   const add = settle(addChannel(ctxFor(db), key, { name: 'lane-d', policy: 'latest' }));
   try {
     assert.equal(await expectBlocked(prisma, add, 'ReleaseHead'), 'blocked', 'the add must wait on the head');
@@ -800,7 +862,7 @@ publishRow('S5 P8 R6d (create project case): a create project waits on a publish
     },
   });
   const publish = settle(publishRelease(publishCtx(holder), { idempotencyKey: randomUUID(), draftSetChecksum: pre.draftSetChecksum }));
-  await paused.wait;
+  await untilPaused(paused, publish);
   const create = settle(createProject(ctxFor(db), { key, name: 'S5 P8 R6d create' }));
   try {
     assert.equal(await expectBlocked(prisma, create, 'ReleaseHead'), 'blocked', 'the create must wait on the head');
@@ -840,7 +902,7 @@ publishRow('S5 P8 R8: archive first: the publish waits on Project; the archived 
     await release.wait;
   });
   const archive = settle(archiveProject(ctxFor(archiver), kp, kp));
-  await paused.wait;
+  await untilPaused(paused, archive);
   // The archived project's draft is ignored (its scope is carried), and its channels leave the latest set.
   const expected = draftSetChecksum({
     baseSeq: 1,
@@ -985,7 +1047,7 @@ publishRow('S5 P8 R10: a failure after the inserts leaves no release, item, blob
   assert.equal(await prisma.releaseItem.count(), 0, 'no item row');
   assert.equal(await prisma.itemBlob.count(), 0, 'no blob row');
   assert.equal(await prisma.releaseProjectChecksum.count(), 0, 'no checksum row');
-  assert.equal(await prisma.channelMove.count({ where: { reason: 'publish' } }), 0, 'no move row');
+  assert.equal(await prisma.channelMove.count({ where: { projectKey: key } }), 0, 'no move row for this project');
   assert.deepEqual(await headState(prisma), { releaseId: null, seq: 0 }, 'the head is unchanged');
   const channel = await prisma.channel.findFirst({
     where: { project: { key }, name: 'production' },
