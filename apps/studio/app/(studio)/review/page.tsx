@@ -4,14 +4,16 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 
 import { actorFromSessionUser } from '../../../src/client/members-table.ts';
-import { ReviewOwnerOnlyPanel, ReviewScreen } from '../../../src/client/review-view.ts';
+import { ReviewOwnerOnlyPanel } from '../../../src/client/review-view.ts';
 import { readStudioAuthEnv, sessionCookieName } from '../../../src/server/auth/auth-env.ts';
 import { getStudioSession } from '../../../src/server/auth/index.ts';
+import { isWorkspaceOwner } from '../../../src/server/auth/policy.ts';
 import { getSharedStudioDb } from '../../../src/server/db/studio-db-singleton.ts';
 import { readReleaseReviewRead } from '../../../src/server/releases/review.ts';
 import { decideReviewPage, releaseIntegrityLogInput } from '../../../src/server/releases/review-page.ts';
 import { buildReviewScreenView } from '../../../src/server/releases/review-screen.ts';
 import { writeStructuredLog } from '../../../src/server/structured-log.ts';
+import { ReviewRoute } from './review-route.tsx';
 
 /**
  * Review and publish read page (S5 U1; WF-8.1 without its actions; S5 U1b adds the before and after sample).
@@ -42,7 +44,10 @@ export default async function ReviewPage({ searchParams }: { searchParams: Promi
   const requestId = randomUUID();
   try {
     const { review, sample } = await readReleaseReviewRead({ db, actor: decision.actor });
-    return <ReviewScreen view={buildReviewScreenView(review, { source: sample, requested })} />;
+    // The page is owner-only (decideReviewPage), so the publish and revert controls are the owner's. The check is
+    // repeated here so the view never offers them to anyone else.
+    const view = buildReviewScreenView(review, { source: sample, requested }, { actions: isWorkspaceOwner(decision.actor) });
+    return <ReviewRoute view={view} />;
   } catch (error) {
     const line = releaseIntegrityLogInput(error, { requestId, actorMemberId: decision.actor.memberId });
     if (line !== null) writeStructuredLog(line);

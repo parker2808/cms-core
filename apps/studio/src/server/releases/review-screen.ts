@@ -1,4 +1,4 @@
-import type { ReviewScreenView } from '../../client/review-view.ts';
+import type { ReviewActionsView, ReviewRevertView, ReviewScreenView } from '../../client/review-view.ts';
 import { SHARED_SCOPE } from '../tokens/read-tokens.ts';
 import { ratioText } from '../tokens/tokens-screen.ts';
 import type { ReleaseCheckIssue } from './release-checks.ts';
@@ -97,7 +97,44 @@ export function checkText(issue: ReleaseCheckIssue, head: Head): string {
 function publishNote(othersBlocking: boolean, nothingToPublish: boolean): string {
   if (othersBlocking) return 'Publishing is blocked until the blocking issues are fixed.';
   if (nothingToPublish) return 'Publishing is blocked: there is nothing to publish.';
-  return 'No blocking issues. Publishing is not available in this view yet.';
+  return 'No blocking issues. Publish is available below.';
+}
+
+/**
+ * The release notes the Publish dialog starts with (S5 U2, WF-8.1 "optional release notes"). They name the changed
+ * scopes from the diff, so the owner can keep or edit them. Empty when nothing changed; bounded when many scopes
+ * changed, so a long list stays a short note.
+ */
+export function suggestedNotes(changes: ReleaseReview['changes']): string {
+  if (changes.length === 0) return '';
+  const labels = [...new Set(changes.map((change) => scopeLabel(change.scope)))];
+  const text = `Token changes in ${labels.join(', ')}.`;
+  return text.length <= 500 ? text : `Token changes in ${labels.length} scopes.`;
+}
+
+/**
+ * The Revert control of one changed row (S5 U2). Revert needs a release to restore from, so with none the row has no
+ * control (the service answers no_release). An item missing from the latest release is emptied by revert, and the text
+ * says so before the owner confirms; an item that is in the release gets that release's values. The draft revision is
+ * the one the review read, so a draft saved since then is refused as stale.
+ */
+function revertFor(change: ReleaseReview['changes'][number], head: Head): ReviewRevertView | null {
+  if (head.releaseId === null) return null;
+  const effect =
+    change.type === 'added'
+      ? `This item is not in r${head.seq}, so reverting empties its draft. Nothing is published.`
+      : `The draft takes the values of r${head.seq}. Nothing is published.`;
+  return { scopeKey: change.scope === SHARED_SCOPE ? null : change.scope, expectedRevision: change.revision, effect };
+}
+
+/** The owner's publish controls: the next release number, the checksum the review computed, and why publish is off. */
+function actionsFor(review: ReleaseReview, disabled: string | null): ReviewActionsView {
+  return {
+    nextSeq: review.head.seq + 1,
+    draftSetChecksum: review.draftSetChecksum,
+    suggestedNotes: suggestedNotes(review.changes),
+    disabledReason: disabled,
+  };
 }
 
 /**
@@ -108,6 +145,7 @@ function publishNote(othersBlocking: boolean, nothingToPublish: boolean): string
 export function buildReviewScreenView(
   review: ReleaseReview,
   sample?: { source: ReviewSampleSource; requested: string | undefined },
+  options: { actions: boolean } = { actions: false },
 ): ReviewScreenView {
   const { head } = review;
   const nothingToPublish = review.checks.blocking.some((issue) => issue.code === 'no_changes');
@@ -133,7 +171,9 @@ export function buildReviewScreenView(
       scope: scopeLabel(change.scope),
       change: CHANGE_LABEL[change.type],
       revision: `revision ${change.revision}`,
+      revert: options.actions ? revertFor(change, head) : null,
     })),
+    actions: options.actions ? actionsFor(review, review.canPublish ? null : publishNote(othersBlocking, nothingToPublish)) : null,
     diffEmpty: diffEmptyText(head, othersBlocking),
     diff: review.diff.map((row) => ({
       scope: scopeLabel(row.scope),
