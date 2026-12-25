@@ -465,6 +465,148 @@ test('readRelease rejects lower channelRevision than last seen', () => {
   );
 });
 
+// Rollback: the channel moves back to an older release, so seq drops and channelRevision rises.
+function rolledBackEnvelope(overrides = {}) {
+  return envelope({
+    channelRevision: 3,
+    release: { id: '01JROLLBACK', seq: 2, minPackage: '0.2.0', createdAt: validCreatedAt() },
+    ...overrides,
+  });
+}
+
+test('S6 P1 readRelease accepts a rollback: lower seq with higher channelRevision (P9-R6)', () => {
+  const rollback = rolledBackEnvelope();
+  const accepted = readRelease(rollback, { lastSeenSeq: 5, lastSeenChannelRevision: 2 });
+  assert.equal(accepted.release.seq, 2);
+  assert.equal(accepted.channelRevision, 3);
+});
+
+test('S6 P1 readRelease refuses an older channelRevision even with a higher seq', () => {
+  const older = envelope({
+    channelRevision: 1,
+    release: { id: '01JOLDREV', seq: 9, minPackage: '0.2.0', createdAt: validCreatedAt() },
+  });
+  assert.throws(
+    () => readRelease(older, { lastSeenSeq: 5, lastSeenChannelRevision: 2 }),
+    (error) => error instanceof ReleaseReadError && error.code === 'STALE_CHANNEL_REVISION',
+  );
+});
+
+test('S6 P1 readRelease refuses a lower seq at the same channelRevision', () => {
+  const sameRevision = envelope({
+    release: { id: '01JSAMEREV', seq: 4, minPackage: '0.2.0', createdAt: validCreatedAt() },
+  });
+  assert.throws(
+    () => readRelease(sameRevision, { lastSeenSeq: 5, lastSeenChannelRevision: 2 }),
+    (error) => error instanceof ReleaseReadError && error.code === 'STALE_SEQ',
+  );
+});
+
+test('S6 P1 readRelease with only lastSeenSeq still refuses a lower seq', () => {
+  assert.throws(
+    () => readRelease(rolledBackEnvelope(), { lastSeenSeq: 5 }),
+    (error) => error instanceof ReleaseReadError && error.code === 'STALE_SEQ',
+  );
+});
+
+test('S6 P1 checksum vector for today\'s fields is unchanged', () => {
+  const vector = {
+    schemaVersion: 1,
+    project: 'demo',
+    channel: 'production',
+    channelRevision: 2,
+    items: [
+      { kind: 'tokens', scope: 'shared', key: 'default', doc: { schemaVersion: 1 } },
+      { kind: 'page', scope: 'demo', key: 'home', doc: { b: [1, 'x'], a: null } },
+    ],
+    release: {
+      id: '01JVECTOR',
+      seq: 5,
+      checksum: '0'.repeat(64),
+      minPackage: '0.2.0',
+      createdAt: '2026-12-09T00:00:00.000Z',
+    },
+  };
+  assert.equal(
+    computeReleaseChecksum(vector),
+    'cd6372bffaa43f4c7fb2527eda8b2c7e306e20d66813ef8bd780ce0f777cd7fe',
+  );
+});
+
+test('S6 P1 readRelease keeps unknown fields and includes them in the checksum (P9-R7)', () => {
+  const future = envelope({
+    futureField: { mode: 'x' },
+    release: {
+      id: '01JFUTURE',
+      seq: 5,
+      minPackage: '0.2.0',
+      createdAt: validCreatedAt(),
+      releaseNote: 'n',
+    },
+    items: [
+      {
+        kind: 'tokens',
+        scope: 'shared',
+        key: 'default',
+        doc: { schemaVersion: 1 },
+        label: 'L',
+      },
+    ],
+  });
+  const accepted = readRelease(future);
+  assert.deepEqual(accepted.futureField, { mode: 'x' });
+  assert.equal(accepted.release.releaseNote, 'n');
+  assert.equal(accepted.items[0].label, 'L');
+});
+
+test('S6 P1 tampered unknown fields fail the checksum', () => {
+  const tamperers = [
+    (copy) => {
+      copy.futureField.mode = 'y';
+    },
+    (copy) => {
+      copy.release.releaseNote = 'changed';
+    },
+    (copy) => {
+      copy.items[0].label = 'changed';
+    },
+  ];
+  for (const tamper of tamperers) {
+    const copy = JSON.parse(
+      JSON.stringify(
+        envelope({
+          futureField: { mode: 'x' },
+          release: { id: '01JTAMPER', seq: 5, minPackage: '0.2.0', createdAt: validCreatedAt(), releaseNote: 'n' },
+          items: [{ kind: 'tokens', scope: 'shared', key: 'default', doc: { schemaVersion: 1 }, label: 'L' }],
+        }),
+      ),
+    );
+    tamper(copy);
+    assert.throws(
+      () => readRelease(copy),
+      (error) => error instanceof ReleaseReadError && error.code === 'CHECKSUM',
+    );
+  }
+});
+
+test('S6 P1 readRelease covers optional imageHosts with the checksum', () => {
+  const hosted = envelope({ imageHosts: ['cdn.example.com'] });
+  assert.deepEqual(readRelease(hosted).imageHosts, ['cdn.example.com']);
+  const tampered = JSON.parse(JSON.stringify(hosted));
+  tampered.imageHosts = ['evil.example.com'];
+  assert.throws(
+    () => readRelease(tampered),
+    (error) => error instanceof ReleaseReadError && error.code === 'CHECKSUM',
+  );
+});
+
+test('S6 P1 readRelease refuses imageHosts that is not an array of strings', () => {
+  assert.throws(
+    () => readRelease(envelope({ imageHosts: 'cdn.example.com' })),
+    (error) => error instanceof ReleaseReadError && error.code === 'INVALID',
+  );
+});
+
 test('P1-R20 readRelease invalid envelope fails zod parse', () => {
   assert.throws(() => readRelease({}), (error) => {
     assert.ok(error instanceof ReleaseReadError);
@@ -990,6 +1132,81 @@ test('P9-R6 createDeliveryClient seeds lastSeenChannelRevision from bundled on c
   const result = await client.get();
   assert.equal(result.source, 'bundled');
   assert.equal(result.envelope.channelRevision, 9);
+});
+
+function clientFor(bundled, fetch, overrides = {}) {
+  return createDeliveryClient({
+    baseUrl: 'https://studio.example',
+    token: 'cmsd_rollback_token',
+    project: 'demo',
+    channel: 'production',
+    packageVersion: '0.2.0',
+    bundledSnapshot: bundled,
+    fetch,
+    ...overrides,
+  });
+}
+
+test('S6 P1 createDeliveryClient accepts a rollback to a lower seq with a higher channelRevision', async () => {
+  const bundled = envelope();
+  const rollback = rolledBackEnvelope();
+  let call = 0;
+  const client = clientFor(bundled, async () => {
+    call += 1;
+    return mockDeliveryResponse(200, call === 1 ? envelope() : rollback);
+  });
+  await client.get();
+  const after = await client.get();
+  assert.equal(after.source, 'network');
+  assert.equal(after.envelope.release.seq, 2);
+  assert.equal(after.envelope.channelRevision, 3);
+});
+
+test('S6 P1 createDeliveryClient refuses a lower seq at the same channelRevision', async () => {
+  const bundled = envelope();
+  const held = envelope();
+  const sameRevisionLower = envelope({
+    release: { id: '01JSAME', seq: 4, minPackage: '0.2.0', createdAt: validCreatedAt() },
+  });
+  let call = 0;
+  const client = clientFor(bundled, async () => {
+    call += 1;
+    return mockDeliveryResponse(200, call === 1 ? held : sameRevisionLower);
+  });
+  await client.get();
+  const after = await client.get();
+  assert.equal(after.source, 'cache');
+  assert.equal(after.envelope.release.seq, 5);
+});
+
+test('S6 P1 createDeliveryClient refuses a response for another project', async () => {
+  const bundled = envelope();
+  const client = clientFor(bundled, async () =>
+    mockDeliveryResponse(200, envelope({ project: 'other' })),
+  );
+  const result = await client.get();
+  assert.equal(result.source, 'bundled');
+  assert.ok((result.warnings ?? []).some((line) => line.includes('project or channel')));
+});
+
+test('S6 P1 createDeliveryClient refuses a response for another channel', async () => {
+  const bundled = envelope();
+  const client = clientFor(bundled, async () =>
+    mockDeliveryResponse(200, envelope({ channel: 'staging' })),
+  );
+  const result = await client.get();
+  assert.equal(result.source, 'bundled');
+  assert.ok((result.warnings ?? []).some((line) => line.includes('project or channel')));
+});
+
+test('S6 P1 createDeliveryClient accepts a response with unknown fields (P9-R7)', async () => {
+  const bundled = envelope();
+  const future = envelope({ futureField: { mode: 'x' }, imageHosts: ['cdn.example.com'] });
+  const client = clientFor(bundled, async () => mockDeliveryResponse(200, future));
+  const result = await client.get();
+  assert.equal(result.source, 'network');
+  assert.deepEqual(result.envelope.imageHosts, ['cdn.example.com']);
+  assert.deepEqual(result.envelope.futureField, { mode: 'x' });
 });
 
 test('P9-T1 createDeliveryClient never leaks token when json() fails', async () => {
