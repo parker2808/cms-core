@@ -242,7 +242,9 @@ export async function publishRelease(ctx: PublishCtx, body: PublishInput): Promi
   if (!can(ctx.actor, 'release.publish')) {
     throw new StudioHandlerError({ code: 'FORBIDDEN' });
   }
-  const input = publishInputSchema.parse(body);
+  const parsed = publishInputSchema.safeParse(body);
+  if (!parsed.success) throw new StudioHandlerError({ code: 'VALIDATION_ERROR', reason: 'invalid_body' });
+  const input = parsed.data;
   const bodyHash = publishBodyHash({ draftSetChecksum: input.draftSetChecksum, notes: input.notes });
   const notes = normalizeNotes(input.notes);
   const startedAt = clock(ctx).getTime();

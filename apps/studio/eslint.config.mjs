@@ -482,6 +482,9 @@ const PRISMA_MESSAGE =
   'Import the narrowed StudioDb from src/server/db only; PrismaClient stays inside server/db factories.';
 
 const PRIVILEGED_IMPORT_SRC = `(${PRIVILEGED_DB_SRC})|(${PRISMA_GENERATED_SRC})`;
+const DB_INDEX_SRC = '(^|/)db(/index(\\.ts)?)?$';
+const RECORDER_MESSAGE =
+  'getOpsErrorRecorderDb is for src/server/releases/integrity.ts only (S5 P7, design R2.3).';
 const BOUNDARY_MESSAGE =
   'Dynamic import() needs a literal specifier; Reflect and $parent access is forbidden in Studio source.';
 const DYNAMIC_PRIVILEGED_MESSAGE =
@@ -739,10 +742,14 @@ const AUTHJS_PATHS = [
 ];
 
 /** Sole producer of no-restricted-imports: each flag adds one ban family. */
-function importBans({ stdio = false, authjs = false, prisma = false, internals = false }) {
+function importBans({ stdio = false, authjs = false, prisma = false, internals = false, recorder = false }) {
   const paths = [];
   const patterns = [];
   if (stdio) paths.push(...STDIO_PATHS);
+  if (recorder) {
+    // S5 P7: the create-only OpsError recorder is handed out to the release integrity module only.
+    patterns.push({ regex: DB_INDEX_SRC, importNamePattern: '^getOpsErrorRecorderDb$', message: RECORDER_MESSAGE });
+  }
   if (authjs) {
     paths.push(...AUTHJS_PATHS);
     patterns.push({ group: ['next-auth/*', '@auth/*'], message: AUTHJS_MESSAGE });
@@ -952,8 +959,17 @@ export default tseslint.config(
   },
   {
     files: ['app/**/*.{ts,tsx}', 'src/**/*.{ts,tsx}'],
-    ignores: [...AUTH_SESSION_SCOPE, 'src/generated/**', 'src/server/db/**'],
-    rules: importBans({ authjs: true, prisma: true, internals: true }),
+    ignores: [
+      ...AUTH_SESSION_SCOPE,
+      'src/generated/**',
+      'src/server/db/**',
+      'src/server/releases/integrity.ts',
+    ],
+    rules: importBans({ authjs: true, prisma: true, internals: true, recorder: true }),
+  },
+  {
+    files: ['src/server/releases/integrity.ts'],
+    rules: importBans({ authjs: true, prisma: true, internals: true, recorder: false }),
   },
   {
     files: [
@@ -962,7 +978,7 @@ export default tseslint.config(
       'src/server/audit/**/*.{ts,tsx}',
       'src/server/ratelimit/**/*.{ts,tsx}',
     ],
-    rules: importBans({ stdio: true, authjs: true, prisma: true, internals: true }),
+    rules: importBans({ stdio: true, authjs: true, prisma: true, internals: true, recorder: true }),
   },
   {
     files: ['src/server/db/**/*.{ts,tsx}'],
@@ -970,7 +986,7 @@ export default tseslint.config(
   },
   {
     files: ['src/server/auth/**/*.{ts,tsx}'],
-    rules: importBans({ stdio: true, prisma: true, internals: true }),
+    rules: importBans({ stdio: true, prisma: true, internals: true, recorder: true }),
   },
   {
     files: ['scripts/**/*.mjs'],

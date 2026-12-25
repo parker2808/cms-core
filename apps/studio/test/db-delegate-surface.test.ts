@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import {
   getAuditIpRetentionDb,
+  getOpsErrorRecorderDb,
   getRateLimitMaintenanceDb,
   getRateLimitServiceDb,
 } from '../src/server/db/capability-handles.ts';
@@ -32,7 +33,7 @@ const ALL_OPS = [
 // Literal expectations, sorted. Not derived from the source under test.
 const DB_TOP = [
   '$disconnect', '$transaction', 'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'member',
-  'opsError', 'project', 'rateLimitBucket', 'session', 'user',
+  'project', 'rateLimitBucket', 'session', 'user',
 ];
 const TX_TOP = [
   'account', 'advanceReleaseHead', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'itemBlob', 'lockAllDrafts',
@@ -49,19 +50,13 @@ const DB_DELEGATES: Record<string, string[]> = {
   channelMove: ['findMany'],
   draft: ['findMany', 'findUnique'],
   member: ['create', 'findUnique', 'update', 'updateMany'],
-  // S5 P7: create-only, for integrity rows written after a failed transaction.
-  opsError: ['create'],
   project: ['findMany', 'findUnique'],
   rateLimitBucket: ['findUnique', 'upsert'],
   session: ['create', 'delete', 'deleteMany', 'findMany', 'findUnique', 'update'],
   user: ['create', 'findUnique', 'update'],
 };
-// opsError is on the db root only (S5 P7), so the tx map starts from the db map without it.
-const TX_BASE_DELEGATES: Record<string, string[]> = Object.fromEntries(
-  Object.entries(DB_DELEGATES).filter(([model]) => model !== 'opsError'),
-);
 const TX_DELEGATES: Record<string, string[]> = {
-  ...TX_BASE_DELEGATES,
+  ...DB_DELEGATES,
   channel: ['create', 'deleteMany', 'findMany', 'updateMany'],
   channelMove: ['create', 'createMany', 'findMany'],
   draft: ['create', 'findMany', 'findUnique', 'updateMany'],
@@ -345,6 +340,23 @@ test('capability handles expose only their own key sets and route to the client 
   assert.deepEqual(sortedKeys(maintenance.rateLimitBucket), ['deleteExpired', 'findExpired']);
 });
 
+test('the integrity recorder is create-only and sends its one create to the client; StudioDb has no opsError (S5 P7)', async () => {
+  const { fakeClient, clientModels } = makeFakeClient();
+  const db = wrapPrismaClientAsStudioDb(fakeClient as never);
+  const recorder = getOpsErrorRecorderDb(db);
+  assert.deepEqual(sortedKeys(recorder), ['opsError']);
+  assert.deepEqual(sortedKeys(recorder.opsError), ['create']);
+
+  calls.length = 0;
+  const row = { id: 'e1', route: 'releases', code: 'RELEASE_INTEGRITY', message: 'release integrity check failed' };
+  await recorder.opsError.create(row);
+  const [call] = calls;
+  assert.ok(call);
+  assertCall(call, { fake: 'client', model: 'opsError', op: 'create', raw: clientModels });
+  assert.deepEqual(call.args, { data: row });
+  assert.equal('opsError' in db, false);
+});
+
 const WRITE_OPS: Array<[string, string]> = [
   ['member', 'create'], ['member', 'update'], ['member', 'updateMany'],
   ['user', 'create'], ['user', 'update'],
@@ -382,8 +394,7 @@ function assertWritesReject(root: object, ops: Array<[string, string]>) {
 test('every write op rejects a nested relation write before the raw op runs', () => {
   const { fakeClient } = makeFakeClient();
   const db = wrapPrismaClientAsStudioDb(fakeClient as never);
-  // S5 P7: opsError exists on the db root only (not on StudioTx), so it is checked here and not in the tx list.
-  assertWritesReject(db, [...WRITE_OPS, ['opsError', 'create']]);
+  assertWritesReject(db, WRITE_OPS);
 });
 
 test('tx write ops reject a nested relation write too', async () => {

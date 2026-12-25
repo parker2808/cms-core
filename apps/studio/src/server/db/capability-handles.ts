@@ -10,6 +10,7 @@ import {
 import type {
   AuditIpRetentionDb,
   OpsErrorMaintenanceDb,
+  OpsErrorRecorderDb,
   RateLimitMaintenanceDb,
   RateLimitServiceDb,
   SessionMaintenanceDb,
@@ -100,6 +101,23 @@ export function getRateLimitServiceDb(studio: StudioDb): RateLimitServiceDb {
     rateLimitBucket: {
       findUnique: studio.rateLimitBucket.findUnique.bind(studio.rateLimitBucket),
       upsert: studio.rateLimitBucket.upsert.bind(studio.rateLimitBucket),
+    },
+  };
+}
+
+/**
+ * Create-only handle for one integrity row (S5 P7, R2.3). Only src/server/releases/integrity.ts may import it
+ * (lint, importBans recorder). It exposes no read and no delete.
+ */
+export function getOpsErrorRecorderDb(studio: StudioDb): OpsErrorRecorderDb {
+  const client = readPrismaClientInStudioDbModule(studio);
+  return {
+    opsError: {
+      async create(row) {
+        await client.opsError.create({
+          data: { id: row.id, route: row.route, code: row.code, message: row.message },
+        });
+      },
     },
   };
 }

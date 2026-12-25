@@ -73,6 +73,20 @@ test('P1 a member is refused before any read, sizing or transaction', async () =
   assert.equal(txOptions.length, 0);
 });
 
+test('P19 an input the schema refuses is 422 invalid_body before any read, sizing or transaction', async () => {
+  const world = baseWorld();
+  const txOptions: unknown[] = [];
+  const error = await rejectionOf(
+    publishRelease(ctxFor(fakeDb(world, { txOptions })), {
+      idempotencyKey: 'NOT-A-LOWERCASE-UUID',
+      draftSetChecksum: expectedChecksum(world),
+    }),
+  );
+  assertHandlerError(error, 'VALIDATION_ERROR', 'invalid_body');
+  assert.equal(txOptions.length, 0);
+  assert.deepEqual(world.log, []);
+});
+
 test('P2 the first publish: head lock first, the review reads in order, and every write once, with the full project list', async () => {
   const world = baseWorld();
   const txOptions: unknown[] = [];

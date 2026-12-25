@@ -13,6 +13,8 @@ const ALLOWED_INDEX_EXPORTS = [
   'StudioDbConfig',
   'getAuditIpRetentionDb',
   'getOpsErrorMaintenanceDb',
+  // S5 P7: the create-only integrity recorder; lint lets only src/server/releases/integrity.ts import it.
+  'getOpsErrorRecorderDb',
   'getRateLimitMaintenanceDb',
   'getRateLimitServiceDb',
   'getSessionMaintenanceDb',
@@ -22,6 +24,7 @@ const ALLOWED_INDEX_EXPORTS = [
   'HealthProbeFactory',
   'LockedOwnerRow',
   'OpsErrorMaintenanceDb',
+  'OpsErrorRecorderDb',
   'OwnerLockReadOptions',
   'RateLimitMaintenanceDb',
   'RateLimitServiceDb',

@@ -59,9 +59,6 @@ export type StudioTxReleaseItem = PickOps<'releaseItem', 'createMany'>;
 
 export type StudioTxReleaseProjectChecksum = PickOps<'releaseProjectChecksum', 'createMany'>;
 
-/** OpsError rows for an integrity failure (S5 P7, R2.3): create-only, on StudioDb, written after the failed transaction. */
-export type StudioOpsError = PickOps<'opsError', 'create'>;
-
 export type LockedOwnerRow = {
   id: string;
   role: string;
@@ -134,7 +131,6 @@ export type StudioDb = {
   channel: StudioChannel;
   channelMove: StudioChannelMove;
   draft: StudioDraft;
-  opsError: StudioOpsError;
   $transaction: <R>(
     fn: (tx: StudioTx) => Promise<R>,
     options?: {
@@ -170,6 +166,16 @@ export type RateLimitMaintenanceDb = {
 export type OpsErrorMaintenanceDb = {
   opsError: {
     trimToNewest: (take: number) => Promise<number>;
+  };
+};
+
+/**
+ * Create-only recorder for integrity rows (S5 P7, design R2.3). Handed out by getOpsErrorRecorderDb only to the
+ * release integrity module, never on StudioDb: StudioDb has no opsError, which the type traps pin.
+ */
+export type OpsErrorRecorderDb = {
+  opsError: {
+    create: (row: { id: string; route: string; code: string; message: string }) => Promise<void>;
   };
 };
 

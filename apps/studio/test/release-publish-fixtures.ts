@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
 import type { AuthenticatedActor } from '../src/server/auth/policy.ts';
+import type { StudioDb } from '../src/server/db/index.ts';
+import { wrapPrismaClientAsStudioDb } from '../src/server/db/wrap-studio-db.ts';
 import {
   buildSnapshot,
   type DraftRow,
@@ -297,13 +299,32 @@ function transactionFor(work: World, controls: Controls) {
   };
 }
 
+const noop = () => Promise.resolve(undefined);
+/** Any model delegate: every op resolves to undefined. The wrap only binds ops at construction. */
+const anyDelegate = new Proxy({}, { get: () => noop });
+
+/** A stub Prisma client. Its opsError.create writes to `live`; every other model is a no-op delegate. */
+function stubClient(live: World) {
+  const opsError = {
+    create: async ({ data }: { data: Record<string, unknown> }) => {
+      live.log.push('opsError.create');
+      live.opsErrors.push(data);
+      return data;
+    },
+  };
+  return new Proxy(
+    {},
+    { get: (_target, prop) => (prop === 'opsError' ? opsError : prop === '$disconnect' ? noop : anyDelegate) },
+  );
+}
+
 /**
- * A fake StudioDb over `live`. `$transaction` runs on a copy; `opsError` and the db-level `auditLog` write to
- * `live` directly, as they do outside a transaction.
+ * A real StudioDb (wrapPrismaClientAsStudioDb over the stub client), so the OpsError recorder reads its client
+ * as production does. `$transaction` runs on a copy; the db-level `auditLog` writes straight to `live`.
  */
-export function fakeDb(live: World, controls: Controls = {}) {
+export function fakeDb(live: World, controls: Controls = {}): StudioDb {
   let transactions = 0;
-  return {
+  const overrides = {
     $transaction: async (fn: (tx: unknown) => Promise<unknown>, options?: unknown) => {
       controls.txOptions?.push(options);
       transactions += 1;
@@ -321,13 +342,6 @@ export function fakeDb(live: World, controls: Controls = {}) {
         throw error;
       }
     },
-    opsError: {
-      create: async ({ data }: { data: Record<string, unknown> }) => {
-        live.log.push('opsError.create');
-        live.opsErrors.push(data);
-        return data;
-      },
-    },
     auditLog: {
       create: async ({ data }: { data: Record<string, unknown> }) => {
         live.log.push('db.auditLog.create');
@@ -336,6 +350,8 @@ export function fakeDb(live: World, controls: Controls = {}) {
       },
     },
   };
+  const studio = wrapPrismaClientAsStudioDb(stubClient(live) as never);
+  return Object.assign(studio, overrides) as unknown as StudioDb;
 }
 
 export function clockAt(calls: { count: number }, lateAfter: number, lateByMs: number): () => Date {

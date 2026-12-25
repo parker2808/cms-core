@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { appendAuditLog } from '../audit/audit-repository.ts';
-import type { StudioDb } from '../db/index.ts';
+import { getOpsErrorRecorderDb, type StudioDb } from '../db/index.ts';
 import { writeStructuredLog } from '../structured-log.ts';
 import { ReleaseDataError } from './release-doc.ts';
 import { ReleaseReviewIntegrityError } from './release-snapshot.ts';
@@ -41,13 +41,11 @@ export function isReleaseIntegrityError(error: unknown): boolean {
  */
 export async function recordReleaseIntegrityFailure(record: IntegrityRecord, seq: number): Promise<void> {
   try {
-    await record.db.opsError.create({
-      data: {
-        id: randomUUID(),
-        route: OPS_ERROR_ROUTE,
-        code: OPS_ERROR_CODE,
-        message: OPS_ERROR_MESSAGE,
-      },
+    await getOpsErrorRecorderDb(record.db).opsError.create({
+      id: randomUUID(),
+      route: OPS_ERROR_ROUTE,
+      code: OPS_ERROR_CODE,
+      message: OPS_ERROR_MESSAGE,
     });
     await appendAuditLog(record.db, {
       action: 'release.integrity_failed',

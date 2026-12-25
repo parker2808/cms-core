@@ -8,13 +8,14 @@ export const CONFLICT_REASONS = [
   'channel_protected',
 ] as const;
 
-// S5 P7: the three 422 answers of publish (new reasons, design section 4).
+// S5 P7: the 422 answers of publish. `invalid_body` is a schema failure of the publish input (never a 500).
 export const VALIDATION_REASONS = [
   'confirm_mismatch',
   'release_not_found',
   'idempotency_mismatch',
   'checks_failed',
   'no_changes',
+  'invalid_body',
 ] as const;
 
 export type ConflictReason = (typeof CONFLICT_REASONS)[number];

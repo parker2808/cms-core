@@ -7,6 +7,7 @@ import {
   getAuditIpRetentionDb,
   getHealthProbeDb,
   getOpsErrorMaintenanceDb,
+  getOpsErrorRecorderDb,
   getRateLimitMaintenanceDb,
   getRateLimitServiceDb,
   getSessionMaintenanceDb,
@@ -61,6 +62,13 @@ async function studioDbAuditSurfaceTraps() {
   void opsErrors.opsError.deleteMany;
   // @ts-expect-error opsError.findMany is not on OpsErrorMaintenanceDb (trimToNewest only)
   void opsErrors.opsError.findMany;
+  // S5 P7: the integrity recorder is create-only; it is the only route to an OpsError create.
+  const recorder = getOpsErrorRecorderDb(db);
+  void recorder.opsError.create;
+  // @ts-expect-error opsError.findMany is not on OpsErrorRecorderDb (create only)
+  void recorder.opsError.findMany;
+  // @ts-expect-error opsError.deleteMany is not on OpsErrorRecorderDb (create only)
+  void recorder.opsError.deleteMany;
 }
 
 void studioDbAuditSurfaceTraps;
