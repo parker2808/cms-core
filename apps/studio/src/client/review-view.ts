@@ -53,6 +53,8 @@ export type ReviewScreenView = {
   /** Notice when no draft differs from the latest release, or null. */
   noChanges: string | null;
   changes: readonly ReviewChangeRowView[];
+  /** Shown instead of the diff table when no value differs (first-release wording is the server's). */
+  diffEmpty: string;
   diff: readonly ReviewDiffRowView[];
   /** Blocking issues as text, excluding the nothing-to-publish case (it has its own notice). */
   blocking: readonly string[];
@@ -74,8 +76,11 @@ const LINK_STYLE = {
 const SECTION_STYLE = { margin: '0 0 24px', minWidth: 0 } as const;
 const CAPTION_STYLE = { overflowWrap: 'anywhere', textAlign: 'left', padding: '0 0 8px' } as const;
 const HEAD_STYLE = { padding: '8px', textAlign: 'left', verticalAlign: 'top' } as const;
-const CELL_STYLE = { padding: '8px', textAlign: 'left', verticalAlign: 'top', overflowWrap: 'anywhere' } as const;
-const NAME_STYLE = { padding: '8px', textAlign: 'left', verticalAlign: 'top', overflowWrap: 'anywhere' } as const;
+// Table cells break only where a word does not fit (break-word), so short words stay whole. A long unspaced
+// name widens its table, and the frame scrolls it: the page itself never scrolls sideways. Prose and lists
+// are not cells, so they wrap anywhere (anywhere lets a long name break inside a narrow block).
+const CELL_STYLE = { padding: '8px', textAlign: 'left', verticalAlign: 'top', overflowWrap: 'break-word' } as const;
+const NAME_STYLE = { padding: '8px', textAlign: 'left', verticalAlign: 'top', overflowWrap: 'break-word' } as const;
 const NOTE_STYLE = { overflowWrap: 'anywhere' } as const;
 const LIST_STYLE = { margin: '0 0 12px', paddingLeft: '1.25em', overflowWrap: 'anywhere' } as const;
 
@@ -121,7 +126,8 @@ function changesSection(view: ReviewScreenView): ReactNode {
     createElement(
       'tr',
       { key: `${row.scope}:${row.item}` },
-      createElement('th', { scope: 'row', style: NAME_STYLE }, row.item),
+      // The row header names the scope too, so each row is distinct to a screen reader.
+      createElement('th', { scope: 'row', style: NAME_STYLE }, `${row.item}, ${row.scope}`),
       createElement('td', { style: CELL_STYLE }, row.scope),
       createElement('td', { style: CELL_STYLE }, row.change),
       createElement('td', { style: CELL_STYLE }, row.revision),
@@ -138,7 +144,8 @@ function diffSection(view: ReviewScreenView): ReactNode {
     createElement(
       'tr',
       { key: index },
-      createElement('th', { scope: 'row', style: NAME_STYLE }, row.token),
+      // The row header names scope and mode too: the same token appears once per mode and per scope.
+      createElement('th', { scope: 'row', style: NAME_STYLE }, `${row.token}, ${row.scope}, ${row.mode}`),
       createElement('td', { style: CELL_STYLE }, row.scope),
       createElement('td', { style: CELL_STYLE }, row.mode),
       createElement('td', { style: CELL_STYLE }, row.before),
@@ -147,7 +154,7 @@ function diffSection(view: ReviewScreenView): ReactNode {
   );
   return section('review-diff-heading', 'Value changes', [
     view.diff.length === 0
-      ? createElement('p', { key: 'none' }, 'No token value differs from the latest release.')
+      ? createElement('p', { key: 'none' }, view.diffEmpty)
       : tableFrame('Token value changes', ['Token', 'Scope', 'Mode', 'Before', 'After'], rows),
   ]);
 }
@@ -174,7 +181,7 @@ function impactSection(view: ReviewScreenView): ReactNode {
     createElement(
       'p',
       { key: 'intro', style: NOTE_STYLE },
-      'Each live channel on the latest pointer moves to the next release when it is published. Pinned channels stay where they are.',
+      'Each live channel on the latest pointer moves to the next release when publish succeeds. Pinned channels stay where they are.',
     ),
     view.channels.length === 0
       ? createElement('p', { key: 'none' }, 'No live channel is on the latest pointer.')

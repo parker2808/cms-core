@@ -21,6 +21,11 @@ export function sizeText(bytes: number): string {
   return bytes >= MIB ? `${(bytes / MIB).toFixed(2)} MiB` : `${(bytes / 1024).toFixed(1)} KiB`;
 }
 
+/** "1 item" or "N items". */
+export function itemsText(count: number): string {
+  return count === 1 ? '1 item' : `${count} items`;
+}
+
 /** "Shared" for the shared layer, otherwise the project key as stored. */
 export function scopeLabel(scope: string): string {
   return scope === SHARED_SCOPE ? 'Shared' : scope;
@@ -33,6 +38,16 @@ function releaseText(head: Head): string {
 function channelNow(channel: Channel, head: Head): string {
   if (channel.releaseId === null) return 'No release';
   return channel.releaseId === head.releaseId ? `r${head.seq}` : 'An earlier release';
+}
+
+/**
+ * The notice for a review with no changed draft. When other blocking issues exist (a held draft, for
+ * example), no draft is "unchanged": the notice says the publishable change is missing and points at Checks.
+ * Otherwise the nothing-to-publish wording applies, with the first-release case named.
+ */
+function nothingText(head: Head, othersBlocking: boolean): string {
+  if (othersBlocking) return 'No publishable change. Fix the blocking issues in Checks first.';
+  return head.releaseId === null ? 'No drafts to publish yet.' : `Nothing to publish: no draft differs from r${head.seq}.`;
 }
 
 /** One check as a sentence. Every field is text the page renders, never a value that is not shown elsewhere. */
@@ -55,7 +70,7 @@ export function checkText(issue: ReleaseCheckIssue, head: Head): string {
         .map((item) => `${item.kind}/${item.key} in ${scopeLabel(item.scope)}`)
         .join('; ')}.`;
     case 'no_changes':
-      return head.releaseId === null ? 'No drafts to publish yet.' : `Nothing to publish: no draft differs from r${head.seq}.`;
+      return nothingText(head, false);
     case 'orphan_names':
       return `${scopeLabel(issue.scope)}: names not in this package, so they are not released: ${issue.names.join(', ')}.`;
     case 'contrast_ui':
@@ -65,9 +80,10 @@ export function checkText(issue: ReleaseCheckIssue, head: Head): string {
   }
 }
 
-function publishNote(blocking: readonly ReleaseCheckIssue[], nothingToPublish: boolean): string {
+/** Whether publish is blocked, as text. Other blocking issues win over the nothing-to-publish reason. */
+function publishNote(othersBlocking: boolean, nothingToPublish: boolean): string {
+  if (othersBlocking) return 'Publishing is blocked until the blocking issues are fixed.';
   if (nothingToPublish) return 'Publishing is blocked: there is nothing to publish.';
-  if (blocking.length > 0) return 'Publishing is blocked until the blocking issues are fixed.';
   return 'No blocking issues. Publishing is not available in this view yet.';
 }
 
@@ -76,18 +92,22 @@ export function buildReviewScreenView(review: ReleaseReview): ReviewScreenView {
   const { head } = review;
   const nothingToPublish = review.checks.blocking.some((issue) => issue.code === 'no_changes');
   const blocking = review.checks.blocking.filter((issue) => issue.code !== 'no_changes');
+  const othersBlocking = blocking.length > 0;
+  // A channel does not move while publish is blocked, for any reason, so the table must not say it will.
+  const blocked = othersBlocking || nothingToPublish;
   const changesEmpty = review.changes.length === 0;
   return {
     latest: releaseText(head),
     next: `The next release is r${head.seq + 1}.`,
-    size: `${review.itemCount} items, ${sizeText(review.sizeBytes)}.`,
-    noChanges: changesEmpty ? checkText({ code: 'no_changes' }, head) : null,
+    size: `${itemsText(review.itemCount)}, ${sizeText(review.sizeBytes)}.`,
+    noChanges: changesEmpty ? nothingText(head, othersBlocking) : null,
     changes: review.changes.map((change) => ({
       item: `${change.kind}/${change.key}`,
       scope: scopeLabel(change.scope),
       change: CHANGE_LABEL[change.type],
       revision: `revision ${change.revision}`,
     })),
+    diffEmpty: head.releaseId === null ? 'No token values to release yet.' : 'No token value differs from the latest release.',
     diff: review.diff.map((row) => ({
       scope: scopeLabel(row.scope),
       token: row.name,
@@ -97,11 +117,11 @@ export function buildReviewScreenView(review: ReleaseReview): ReviewScreenView {
     })),
     blocking: blocking.map((issue) => checkText(issue, head)),
     warnings: review.checks.warnings.map((issue) => checkText(issue, head)),
-    publishNote: publishNote(blocking, nothingToPublish),
+    publishNote: publishNote(othersBlocking, nothingToPublish),
     channels: review.channels.map((channel) => ({
       channel: `${channel.projectKey} ${channel.channelName}`,
       now: channelNow(channel, head),
-      moves: `r${head.seq + 1}`,
+      moves: blocked ? 'Does not move: publish is blocked' : `r${head.seq + 1}`,
     })),
   };
 }
