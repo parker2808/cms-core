@@ -32,6 +32,7 @@ const DELEGATE_OPS: Record<string, string[]> = {
   channel: ['create', 'deleteMany', 'findMany', 'updateMany'],
   channelMove: ['create', 'findMany'],
   projectWebhook: ['create', 'findUnique', 'updateMany'],
+  deliveryToken: ['findMany'],
   draft: ['findUnique', 'findMany', 'create', 'updateMany'],
   project: ['create', 'findMany', 'findUnique', 'update'],
 };

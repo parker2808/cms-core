@@ -435,8 +435,8 @@ test('symlink non-route file under app', (t) => symAssert(t, 'symlink non-route 
 
 const studioRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const checkRoutesScript = join(studioRoot, 'scripts', 'check-routes.mjs');
-// S6 P8 adds the webhook config and test routes (both defineRoute-wrapped): 29 discovered, 23 wrapped.
-const countsStdoutLine = 'discovered: 29 wrapped: 23 allowlisted: 6 failed: 0';
+// S6 P8 adds the webhook config and test routes (both defineRoute-wrapped); S6 P5 adds the token routes. Counts below.
+const countsStdoutLine = 'discovered: 31 wrapped: 25 allowlisted: 6 failed: 0';
 
 test('check-routes real app tree', () => {
   const r = checkRoutes({ studioRoot, allowlist: ROUTE_ALLOWLIST });
@@ -463,6 +463,8 @@ test('check-routes real app tree', () => {
     'app/api/studio/projects/[key]/channels/[name]/move/route.ts',
     'app/api/studio/projects/[key]/channels/[name]/route.ts',
     'app/api/studio/projects/[key]/channels/route.ts',
+    'app/api/studio/projects/[key]/delivery-tokens/[id]/revoke/route.ts',
+    'app/api/studio/projects/[key]/delivery-tokens/route.ts',
     'app/api/studio/projects/[key]/restore/route.ts',
     'app/api/studio/projects/[key]/route.ts',
     'app/api/studio/projects/[key]/webhook/route.ts',
@@ -479,7 +481,7 @@ test('check-routes real app tree', () => {
     'app/api/studio/tokens/shared/import/route.ts',
     'app/preview/route.ts',
   ]);
-  assert.equal(r.counts.wrapped, 23);
+  assert.equal(r.counts.wrapped, 25);
   assert.equal(r.counts.allowlisted, 6);
   assert.equal(r.counts.failed, 0);
 });

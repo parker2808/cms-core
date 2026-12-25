@@ -1,6 +1,7 @@
 import type { PrismaClient } from '../../generated/prisma/client.ts';
 import type { Prisma } from '../../generated/prisma/client.ts';
 import { countChannelHistoryOnTransaction } from './channel-history-lock.ts';
+import { countActiveDeliveryTokensOnTransaction, lockDeliveryTokenOnTransaction } from './delivery-token-lock.ts';
 import { lockDraftOnTransaction } from './draft-lock.ts';
 import { moveLatestRowsOnTransaction } from './move-latest-rows.ts';
 import { enqueueOutboxOnTransaction } from './outbox-enqueue.ts';
@@ -247,7 +248,53 @@ function narrowDelegates(c: PrismaTx) {
     projectWebhook: {
       findUnique: plainArgs(c.projectWebhook.findUnique.bind(c.projectWebhook)),
     },
+    deliveryToken: {
+      findMany: plainArgs(c.deliveryToken.findMany.bind(c.deliveryToken)),
+    },
   } satisfies Omit<StudioDb, '$transaction' | '$disconnect'>;
+}
+
+/**
+ * DeliveryToken.updateMany (S6 P5, revoke) must pin one row of one project and set only revokedAt: `where` carries
+ * `id` and `projectId` (strings) and `revokedAt: null` as scalars, and `data` carries only a Date `revokedAt`. No
+ * operator object can widen it, so a revoke cannot touch another project's token.
+ */
+function guardDeliveryTokenUpdateMany<F>(fn: F): F {
+  const raw = fn as (args: unknown) => unknown;
+  const scoped = (args: unknown): unknown => {
+    if (typeof args !== 'object' || args === null || Array.isArray(args)) {
+      throw new Error('write data must be a plain object');
+    }
+    const { where, data, ...rest } = { ...args } as Record<string, unknown>;
+    const extraArg = Object.keys(rest)[0];
+    if (extraArg !== undefined) {
+      throw new Error(`deliveryToken updateMany only accepts where and data: ${extraArg}`);
+    }
+    if (typeof where !== 'object' || where === null || Array.isArray(where)) {
+      throw new Error('deliveryToken updateMany where must be a plain object');
+    }
+    const keys: Record<string, unknown> = { ...where };
+    const extraWhere = Object.keys(keys).find((key) => key !== 'id' && key !== 'projectId' && key !== 'revokedAt');
+    if (extraWhere !== undefined) {
+      throw new Error(`deliveryToken updateMany where takes only id, projectId and revokedAt: ${extraWhere}`);
+    }
+    if (typeof keys.id !== 'string' || typeof keys.projectId !== 'string' || keys.revokedAt !== null) {
+      throw new Error('deliveryToken updateMany where must pin id, projectId and an unrevoked row');
+    }
+    if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+      throw new Error('deliveryToken updateMany data must be a plain object');
+    }
+    const fields: Record<string, unknown> = { ...(data as Record<string, unknown>) };
+    const extraData = Object.keys(fields).find((key) => key !== 'revokedAt');
+    if (extraData !== undefined || !(fields.revokedAt instanceof Date)) {
+      throw new Error('deliveryToken updateMany data only sets revokedAt');
+    }
+    // A new where and data from the checked values: no caller object reaches Prisma.
+    return raw(
+      plainCopy({ where: { id: keys.id, projectId: keys.projectId, revokedAt: null }, data: { revokedAt: fields.revokedAt } }, ''),
+    );
+  };
+  return scoped as F;
 }
 
 /** Project.imageHosts is a Json column: its array value is the only non-scalar write field allowed. */
@@ -288,6 +335,11 @@ function asStudioTx(tx: PrismaTx): StudioTx {
       create: guard(tx.projectWebhook.create.bind(tx.projectWebhook)),
       updateMany: guard(tx.projectWebhook.updateMany.bind(tx.projectWebhook)),
     },
+    deliveryToken: {
+      ...d.deliveryToken,
+      create: guard(tx.deliveryToken.create.bind(tx.deliveryToken)),
+      updateMany: guardDeliveryTokenUpdateMany(tx.deliveryToken.updateMany.bind(tx.deliveryToken)),
+    },
     lockOwnerRows: (options) => lockOwnerRowsOnTransaction(tx, options),
     lockProject: (key) => lockProjectOnTransaction(tx, key),
     lockProjectWebhook: (projectId) => lockProjectWebhookOnTransaction(tx, projectId),
@@ -323,6 +375,8 @@ function asStudioTx(tx: PrismaTx): StudioTx {
     enqueueOutbox: (scope) => enqueueOutboxOnTransaction(tx, scope),
     countChannelHistoryForUpdate: (projectKey, channelName) =>
       countChannelHistoryOnTransaction(tx, projectKey, channelName),
+    countActiveDeliveryTokensForUpdate: (projectId) => countActiveDeliveryTokensOnTransaction(tx, projectId),
+    lockDeliveryToken: (projectId, tokenId) => lockDeliveryTokenOnTransaction(tx, projectId, tokenId),
   };
 }
 

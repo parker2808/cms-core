@@ -99,6 +99,18 @@ const ROWS: Row[] = [
   { dir: 'studio/projects/[key]/webhook', method: 'PUT', action: 'delivery.manage', url: '/api/studio/projects/alpha/webhook', params: { key: 'alpha' }, body: { enabled: true }, status: [401, 404, 403, 403, 422, 404], ownerReason: 'invalid_body' },
   // S6 P8 test send, owner only. With no stored webhook the owner gets 404 before any send, so the matrix makes no network call.
   { dir: 'studio/projects/[key]/webhook/test', method: 'POST', action: 'delivery.manage', url: '/api/studio/projects/alpha/webhook/test', params: { key: 'alpha' }, status: [401, 404, 403, 403, 404, 404] },
+  // S6 P5 delivery tokens (design section 3): owner only (delivery.manage). An assigned editor or viewer is 403, an unassigned
+  // member or a member of another project is 404, before any read or write. The owner lists (200) and creates (201).
+  { dir: 'studio/projects/[key]/delivery-tokens', method: 'GET', action: 'delivery.manage', url: '/api/studio/projects/alpha/delivery-tokens', params: { key: 'alpha' }, status: [401, 404, 403, 403, 200, 404] },
+  { dir: 'studio/projects/[key]/delivery-tokens', method: 'POST', action: 'delivery.manage', url: '/api/studio/projects/alpha/delivery-tokens', params: { key: 'alpha' }, body: { label: 'Builder', channelName: 'staging' }, status: [401, 404, 403, 403, 201, 404] },
+  // Archived alpha: create is allowed for the owner (design section 3).
+  { dir: 'studio/projects/[key]/delivery-tokens', method: 'POST', action: 'delivery.manage', url: '/api/studio/projects/alpha/delivery-tokens', params: { key: 'alpha' }, archived: true, body: { label: 'Builder' }, status: [401, 404, 403, 403, 201, 404] },
+  // A channel the project does not have is 422 for the owner; the strict body refuses an unknown field for every signed-in actor.
+  { dir: 'studio/projects/[key]/delivery-tokens', method: 'POST', action: 'delivery.manage', url: '/api/studio/projects/alpha/delivery-tokens', params: { key: 'alpha' }, body: { label: 'Builder', channelName: 'nowhere' }, status: [401, 404, 403, 403, 422, 404], ownerReason: 'channel_not_found' },
+  { dir: 'studio/projects/[key]/delivery-tokens', method: 'POST', action: 'delivery.manage', url: '/api/studio/projects/alpha/delivery-tokens', params: { key: 'alpha' }, body: { label: 'Builder', scope: 'all' }, status: [401, 422, 422, 422, 422, 422] },
+  // Revoke: a token of alpha is revoked by the owner (200). A token id of beta, named under alpha, is 404 for the owner: the id matches nothing in alpha.
+  { dir: 'studio/projects/[key]/delivery-tokens/[id]/revoke', method: 'POST', action: 'delivery.manage', url: '/api/studio/projects/alpha/delivery-tokens/dt-alpha-1/revoke', params: { key: 'alpha', id: 'dt-alpha-1' }, body: {}, status: [401, 404, 403, 403, 200, 404] },
+  { dir: 'studio/projects/[key]/delivery-tokens/[id]/revoke', method: 'POST', action: 'delivery.manage', url: '/api/studio/projects/alpha/delivery-tokens/dt-beta-1/revoke', params: { key: 'alpha', id: 'dt-beta-1' }, body: {}, status: [401, 404, 403, 403, 404, 404] },
   // S4 P8 token read. The shared view needs any assignment, so an unassigned member gets 404 and every assigned member 200.
   { dir: 'studio/tokens', method: 'GET', action: 'project.read', url: '/api/studio/tokens?scope=shared', params: {}, status: [401, 404, 200, 200, 200, 200] },
   // Project view: an assignment to alpha is needed. "other" is assigned only to beta, and gamma is no project, so both are 404 like unassigned.
@@ -221,7 +233,7 @@ test('P18 discovery: every route file under app/api is a table directory or excl
 
 // ---- in-memory storage ------------------------------------------------------
 
-type World = { projects: Json[]; channels: Json[]; moves: Json[]; drafts: Json[] };
+type World = { projects: Json[]; channels: Json[]; moves: Json[]; drafts: Json[]; tokens: Json[] };
 let world: World = freshWorld();
 let seq = 0;
 
@@ -237,6 +249,11 @@ function freshWorld(archived = false): World {
     ],
     moves: [],
     drafts: [],
+    // S6 P5: one active token per project. The stored prefix and hash are fixed fakes, never a real token.
+    tokens: [
+      { id: 'dt-alpha-1', projectId: 'p-alpha', prefix: 'cmsd_alpha01', hash: 'a'.repeat(64), label: 'Alpha builder', channelName: null, createdById: 'm-owner', createdAt: '2026-12-01T00:00:00.000Z', lastUsedAt: null, lastPackage: null, revokedAt: null },
+      { id: 'dt-beta-1', projectId: 'p-beta', prefix: 'cmsd_beta001', hash: 'b'.repeat(64), label: 'Beta builder', channelName: null, createdById: 'm-owner', createdAt: '2026-12-01T00:00:00.000Z', lastUsedAt: null, lastPackage: null, revokedAt: null },
+    ],
   };
 }
 
@@ -334,6 +351,29 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
       return { id: `m-${world.moves.length}` };
     },
   };
+  // S6 P5: the token list (plain read), the revoke lookup and the pinned revoke, and the active count of the cap.
+  const deliveryToken = {
+    async findMany({ where = {}, select }: { where?: { projectId?: string }; select?: Record<string, boolean> }) {
+      return world.tokens.filter((t) => where.projectId === undefined || t.projectId === where.projectId).map((t) => pick(t, select));
+    },
+    async create({ data, select }: { data: Json; select?: Record<string, boolean> }) {
+      seq += 1;
+      const row = { id: `dt-new-${seq}`, channelName: null, lastUsedAt: null, lastPackage: null, revokedAt: null, createdAt: '2026-12-25T00:00:00.000Z', ...data };
+      world.tokens.push(row);
+      return pick(row, select);
+    },
+    async updateMany({ where, data }: { where: { id: string; projectId: string; revokedAt: null }; data: Json }) {
+      const hit = world.tokens.filter((t) => t.id === where.id && t.projectId === where.projectId && t.revokedAt === null);
+      for (const row of hit) Object.assign(row, data);
+      return { count: hit.length };
+    },
+  };
+  const countActiveDeliveryTokensForUpdate = async (projectId: string) =>
+    world.tokens.filter((t) => t.projectId === projectId && t.revokedAt === null).length;
+  const lockDeliveryToken = async (projectId: string, tokenId: string) => {
+    const row = world.tokens.find((t) => t.id === tokenId && t.projectId === projectId);
+    return row ? { id: String(row.id), revokedAt: (row.revokedAt as string | null) ?? null } : null;
+  };
   const lockProject = async (key: string) => {
     const row = world.projects.find((p) => p.key === key);
     if (row === undefined) return null;
@@ -381,9 +421,10 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     channelMove,
     draft,
     projectWebhook: { findUnique: projectWebhook.findUnique },
+    deliveryToken,
     $transaction: (fn: (tx: object) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) =>
       authTransaction((tx) =>
-        fn(Object.assign(tx, { project, channel, channelMove, draft, lockProject, lockReleaseHead, lockReleaseById, countChannelHistoryForUpdate, enqueueOutbox, lockProjectWebhook, projectWebhook, auditLog: { ...tx.auditLog, findMany: async () => [] }, ...reviewReads, ...publishReads, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
+        fn(Object.assign(tx, { project, channel, channelMove, draft, deliveryToken, countActiveDeliveryTokensForUpdate, lockDeliveryToken, lockProject, lockReleaseHead, lockReleaseById, countChannelHistoryForUpdate, enqueueOutbox, lockProjectWebhook, projectWebhook, auditLog: { ...tx.auditLog, findMany: async () => [] }, ...reviewReads, ...publishReads, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
         options),
   }) as unknown as StudioDb;
 }
@@ -482,6 +523,55 @@ test('S5 P9a review: the owner GET is no-store JSON with an empty release and no
     assert.deepEqual(body.changes, []);
     assert.equal(body.canPublish, false, 'no change means nothing to publish');
     assert.equal(snapshot(auth), before, 'the review writes no state');
+    world = freshWorld();
+  });
+});
+
+// S6 P5: the whole token is in the create answer, once. The list, the revoke answers and every audit row carry the
+// prefix at most, never the token or its hash. A second revoke answers 200 and writes no audit row.
+test('S6 P5 tokens: create is no-store with the token once; list, revoke and audit never carry the token or its hash', async () => {
+  await withMatrix(async ({ auth, sessions, modules }) => {
+    world = freshWorld();
+    const createRow = ROWS.find((r) => r.dir === 'studio/projects/[key]/delivery-tokens' && r.method === 'POST' && r.status[4] === 201 && r.archived !== true)!;
+    const create = modules.get(createRow.dir)!.POST as Handler;
+    const created = await create(requestFor(sessions.owner, createRow) as never, { params: Promise.resolve(createRow.params) });
+    assert.equal(created.status, 201);
+    assert.equal(created.headers.get('cache-control'), 'no-store');
+    const made = (await created.json()) as { id: string; token: string; prefix: string; hash?: unknown; channelName: string };
+    assert.match(made.token, /^cmsd_[0-9A-Za-z]{43}$/);
+    assert.equal(made.prefix, made.token.slice(0, 12));
+    assert.equal(made.hash, undefined, 'the create answer has no hash');
+    assert.equal(made.channelName, 'staging');
+    const storedHash = String(world.tokens.find((t) => t.id === made.id)?.hash);
+    assert.match(storedHash, /^[0-9a-f]{64}$/);
+    assert.ok(!JSON.stringify(world.tokens).includes(made.token), 'the stored row holds no token');
+
+    const listRow = ROWS.find((r) => r.dir === 'studio/projects/[key]/delivery-tokens' && r.method === 'GET')!;
+    const list = modules.get(listRow.dir)!.GET as Handler;
+    const listed = await list(requestFor(sessions.owner, listRow) as never, { params: Promise.resolve(listRow.params) });
+    const listText = await listed.text();
+    assert.equal(listed.headers.get('cache-control'), 'no-store');
+    assert.ok(listText.includes(made.id), 'the list shows the new token by its id');
+    assert.ok(!listText.includes(made.token) && !listText.includes(storedHash), 'the list never carries the token or its hash');
+
+    const revokeRow = ROWS.find((r) => r.dir === 'studio/projects/[key]/delivery-tokens/[id]/revoke' && r.params.id === 'dt-alpha-1')!;
+    const revoke = modules.get(revokeRow.dir)!.POST as Handler;
+    const target = { ...revokeRow, url: `/api/studio/projects/alpha/delivery-tokens/${made.id}/revoke`, params: { key: 'alpha', id: made.id } };
+    const first = await revoke(requestFor(sessions.owner, target) as never, { params: Promise.resolve(target.params) });
+    const firstText = await first.text();
+    assert.equal(first.status, 200);
+    assert.ok(!firstText.includes(made.token) && !firstText.includes(storedHash), 'the revoke answer carries no token or hash');
+    assert.notEqual(world.tokens.find((t) => t.id === made.id)?.revokedAt, null, 'the first revoke sets revokedAt');
+    const auditsAfterFirst = auth.__audits.length;
+    const second = await revoke(requestFor(sessions.owner, target) as never, { params: Promise.resolve(target.params) });
+    assert.equal(second.status, 200, 'a second revoke of the same token answers 200');
+    assert.equal(auth.__audits.length, auditsAfterFirst, 'a second revoke writes no audit row');
+
+    const tokenAudits = auth.__audits.filter((row) => String(row.action).startsWith('delivery.token.'));
+    assert.deepEqual(tokenAudits.map((row) => row.action), ['delivery.token.create', 'delivery.token.revoke']);
+    assert.deepEqual(tokenAudits[0]!.meta, { operation: 'create', projectId: 'p-alpha' });
+    const auditText = JSON.stringify(tokenAudits);
+    assert.ok(!auditText.includes(made.token) && !auditText.includes(storedHash), 'audit rows carry no token or hash');
     world = freshWorld();
   });
 });
