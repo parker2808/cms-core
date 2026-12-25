@@ -31,7 +31,8 @@ belong there too. If `createDeliveryClient` receives an already-aborted construc
 so additive delivery changes do not break older clients. When `lastSeenChannelRevision` is given, the
 channel revision decides the ordering: a rollback (lower seq, higher revision) is accepted. The
 envelope may carry an optional `imageHosts` list. `createDeliveryClient` falls back when a response's
-`project` or `channel` differs from its options.
+`project` or `channel` differs from its options. The compatibility promise for unknown fields holds from
+this version on: a client built before it is strict and rejects an envelope that carries `imageHosts`.
 
 Key `./release` symbols: `ReleaseEnvelope`, `readRelease`, `TOKEN_SCHEMA`, `resolveTokens`,
 `renderTokenCss`, `contrastReport`, `STUDIO_COMPONENTS`, `STUDIO_FIELD_LABELS`,
