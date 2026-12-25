@@ -2,12 +2,14 @@ import type { ReviewScreenView } from '../../client/review-view.ts';
 import { SHARED_SCOPE } from '../tokens/read-tokens.ts';
 import { ratioText } from '../tokens/tokens-screen.ts';
 import type { ReleaseCheckIssue } from './release-checks.ts';
-import type { ReleaseReview } from './review.ts';
+import type { ReleaseReview, ReviewSampleSource } from './review.ts';
+import { buildReviewSample } from './review-sample.ts';
 
 // S5 U1: the text of the owner's review (ReleaseReview from review.ts) for the Review and publish page.
 // Pure: no DB, route or React import. Every string the page shows is built here, so the client module
 // only lays it out. Blocking issues are named as blocking, warnings as warnings, and nothing is shown by
 // colour alone. The screen shows no notes, checksums or creator, which the review does not return either.
+// S5 U1b: the before and after sample comes from the same transaction (ReviewSampleSource), see review-sample.ts.
 
 type Head = ReleaseReview['head'];
 type Channel = ReleaseReview['channels'][number];
@@ -48,7 +50,7 @@ function channelNow(channel: Channel, head: Head): string {
 function nothingText(head: Head, othersBlocking: boolean): string {
   if (othersBlocking) return 'No publishable change. Fix the blocking issues in Checks first.';
   return head.releaseId === null
-    ? 'Nothing to publish yet: no token value is saved.'
+    ? 'Nothing to publish yet: there is no token value to release.'
     : `Nothing to publish: no draft differs from r${head.seq}.`;
 }
 
@@ -98,8 +100,15 @@ function publishNote(othersBlocking: boolean, nothingToPublish: boolean): string
   return 'No blocking issues. Publishing is not available in this view yet.';
 }
 
-/** The page's view of a review. Pure: the same review always gives the same view. */
-export function buildReviewScreenView(review: ReleaseReview): ReviewScreenView {
+/**
+ * The page's view of a review. Pure: the same review and sample source always give the same view. `sample` is
+ * the S5 U1b input (the documents from the review's transaction and the page's scope query); without it the view
+ * carries no sample.
+ */
+export function buildReviewScreenView(
+  review: ReleaseReview,
+  sample?: { source: ReviewSampleSource; requested: string | undefined },
+): ReviewScreenView {
   const { head } = review;
   const nothingToPublish = review.checks.blocking.some((issue) => issue.code === 'no_changes');
   const blocking = review.checks.blocking.filter((issue) => issue.code !== 'no_changes');
@@ -141,5 +150,6 @@ export function buildReviewScreenView(review: ReleaseReview): ReviewScreenView {
       now: channelNow(channel, head),
       moves: blocked ? 'Does not move: publish is blocked' : `r${head.seq + 1}`,
     })),
+    sample: sample === undefined ? null : buildReviewSample({ review, source: sample.source, requested: sample.requested }),
   };
 }

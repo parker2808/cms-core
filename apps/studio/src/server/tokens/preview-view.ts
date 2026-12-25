@@ -15,25 +15,33 @@ import { ratioText, verdictText } from './tokens-screen.ts';
 export const PREVIEW_SCOPE_CLASS = 'studio-token-preview';
 
 const HOST = '.cms-core.cms-core';
-const TARGET = `.cms-core.${PREVIEW_SCOPE_CLASS}`;
-const DARK = `:where([data-theme=dark]) ${TARGET},.dark ${TARGET}:not([data-theme]),${TARGET}[data-theme=dark]`;
-const ALLOWED = new Set([TARGET, DARK, `${TARGET},${DARK}`]);
+const SCOPE_CLASS = /^[a-z][a-z-]*$/;
 const REDUCED_MOTION = /@media \(prefers-reduced-motion: reduce\)\{([^{}]*\{[^{}]*\})\}/;
 const BLOCK = /([^{}]*)\{[^{}]*\}/g;
 const MAX_SCOPES = 50;
 const CHECKS_PER_SCOPE_MODE = 2;
 
+/** The selector lists the renderer emits for one scope class: the light block, the three dark forms, and both. */
+function allowedSelectors(scopeClass: string): Set<string> {
+  const target = `.cms-core.${scopeClass}`;
+  const dark = `:where([data-theme=dark]) ${target},.dark ${target}:not([data-theme]),${target}[data-theme=dark]`;
+  return new Set([target, dark, `${target},${dark}`]);
+}
+
 /**
- * Rewrites the renderer's host selector to the preview class, or returns null. The output must be made only of
+ * Rewrites the renderer's host selector to the scope class, or returns null. The output must be made only of
  * blocks whose selector list is exactly one of the allowed forms, with at most the reduced-motion wrapper around
- * them. Anything else (an extra rule, `@import`, a trailing `}`, `<`) leaves text behind and fails.
+ * them. Anything else (an extra rule, `@import`, a trailing `}`, `<`) leaves text behind and fails. The class
+ * must be a plain lowercase name (S4 P17 uses the default; S5 U1b uses one class for each side of the sample).
  */
-export function scopeTokenCss(css: string): string | null {
-  const out = css.replaceAll(HOST, TARGET);
+export function scopeTokenCss(css: string, scopeClass: string = PREVIEW_SCOPE_CLASS): string | null {
+  if (!SCOPE_CLASS.test(scopeClass)) return null;
+  const out = css.replaceAll(HOST, `.cms-core.${scopeClass}`);
   if (out.includes('<')) return null;
+  const allowed = allowedSelectors(scopeClass);
   const rest = out
     .replace(REDUCED_MOTION, '$1')
-    .replace(BLOCK, (block: string, prelude: string) => (ALLOWED.has(prelude) ? '' : block));
+    .replace(BLOCK, (block: string, prelude: string) => (allowed.has(prelude) ? '' : block));
   return rest === '' ? out : null;
 }
 

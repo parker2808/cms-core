@@ -120,6 +120,33 @@ test('tokens screen has no axe violations in shared and project views', async ({
   expect(overflow, 'horizontal overflow at 430 px with the 1440 sample').toBeLessThanOrEqual(0);
 });
 
+test('review screen has no axe violations and shows a before and after sample', async ({ context, page }) => {
+  await useSessionCookie(context);
+  await page.goto('/review');
+  await expect(page).toHaveURL(/\/review$/);
+  await expect(page.getByRole('heading', { name: 'Review and publish' })).toBeVisible();
+  // The seeded token override of the project is a change: the review lists it as added (no release yet).
+  await expect(page.getByRole('region', { name: 'Changed items' })).toContainText(E2E_PROJECT_KEY);
+  await expectAccessible(page);
+  await page.goto(`/review?scope=${E2E_PROJECT_KEY}`);
+  await expect(page).toHaveURL(/\/review\?scope=e2e-tokens$/);
+  await expect(page.getByRole('navigation', { name: 'Sample scope' })).toContainText(E2E_PROJECT_NAME);
+  // The sample is inert, so axe does not check it. Its values are read after the scan of each side.
+  const sampleRegion = page.getByRole('region', { name: 'Before and after sample' });
+  const afterSample = sampleRegion.locator('.cms-core.studio-review-after');
+  expect(await customProperty(afterSample, '--builder-accent')).toBe(E2E_ACCENT_OVERRIDE);
+  const beforeToggle = page.getByRole('group', { name: 'Sample side' }).getByRole('button', { name: 'Before', exact: true });
+  // A click before React hydrates does nothing, so each click is retried until its aria-pressed shows it.
+  await expect(async () => {
+    await beforeToggle.click();
+    await expect(beforeToggle).toHaveAttribute('aria-pressed', 'true');
+  }).toPass();
+  // No release yet: the before side has no values of its own, so it shows the package accent.
+  const beforeSample = sampleRegion.locator('.cms-core.studio-review-before');
+  expect(await customProperty(beforeSample, '--builder-accent')).toBe('#255cce');
+  await expectAccessible(page);
+});
+
 test('wrong session token returns to login as expired', async ({ context, page }) => {
   await context.addCookies([
     { name: SESSION_COOKIE, value: randomBytes(32).toString('base64url'), url: STUDIO_ORIGIN },

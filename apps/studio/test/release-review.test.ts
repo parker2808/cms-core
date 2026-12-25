@@ -11,7 +11,7 @@ import {
   readReleaseSnapshot,
   ReleaseReviewIntegrityError,
 } from '../src/server/releases/release-snapshot.ts';
-import { readReleaseReview } from '../src/server/releases/review.ts';
+import { readReleaseReview, readReleaseReviewRead } from '../src/server/releases/review.ts';
 
 // S5 P9a: the review service. Design 2.6: the review reads with PLAIN snapshot reads inside one transaction
 // and takes no lock. The fake transaction makes that testable: every lock helper THROWS unless the test asks
@@ -212,6 +212,48 @@ test('S2 no locking read: the review uses plain reads only, in head, projects, c
     [...calls, ...releasedCalls].every((name) => !name.startsWith('lock:')),
     'no lock helper is called',
   );
+});
+
+test('S5 U1b the sample documents come from the same plain read: before the latest release, after the next snapshot', async () => {
+  const calls: string[] = [];
+  const { review, sample } = await readReleaseReviewRead({ db: fakeDb(baseState(), { calls }), actor: OWNER });
+  assert.deepEqual(calls, ['readReleaseHead', 'project.findMany', 'channel.findMany', 'draft.findMany']);
+  assert.deepEqual(sample.before, [], 'no release yet: nothing before');
+  assert.deepEqual(
+    sample.after.map((row) => [row.kind, row.scope, row.key, row.doc]),
+    [
+      ['tokens', 'alpha', 'default', ALPHA_DOC],
+      ['tokens', 'shared', 'default', SHARED_DOC],
+    ],
+  );
+  assert.equal(review.changes.length, 2, 'the same review as readReleaseReview');
+
+  const releasedCalls: string[] = [];
+  const released = await readReleaseReviewRead({ db: fakeDb(releasedState(), { calls: releasedCalls }), actor: OWNER });
+  assert.deepEqual(
+    released.sample.before.map((row) => [row.scope, row.doc]),
+    [
+      ['alpha', ALPHA_DOC],
+      ['shared', SHARED_DOC],
+    ],
+  );
+  assert.deepEqual(
+    released.sample.after.map((row) => [row.scope, row.doc]),
+    [
+      ['alpha', ALPHA_DOC],
+      ['shared', SHARED_DOC],
+    ],
+  );
+  assert.deepEqual(releasedCalls.slice(0, 4), ['readReleaseHead', 'project.findMany', 'channel.findMany', 'draft.findMany']);
+});
+
+test('S5 U1b a member gets the same FORBIDDEN from the sample read, with no read', async () => {
+  const calls: string[] = [];
+  await assert.rejects(
+    readReleaseReviewRead({ db: fakeDb(baseState(), { calls }), actor: MEMBER }),
+    (error: unknown) => error instanceof StudioHandlerError && error.code === 'FORBIDDEN',
+  );
+  assert.deepEqual(calls, []);
 });
 
 test('S3 one consistent snapshot: a draft that commits after the transaction began is not in the review', async () => {
