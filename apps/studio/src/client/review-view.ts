@@ -80,7 +80,6 @@ const HEAD_STYLE = { padding: '8px', textAlign: 'left', verticalAlign: 'top' } a
 // name widens its table, and the frame scrolls it: the page itself never scrolls sideways. Prose and lists
 // are not cells, so they wrap anywhere (anywhere lets a long name break inside a narrow block).
 const CELL_STYLE = { padding: '8px', textAlign: 'left', verticalAlign: 'top', overflowWrap: 'break-word' } as const;
-const NAME_STYLE = { padding: '8px', textAlign: 'left', verticalAlign: 'top', overflowWrap: 'break-word' } as const;
 const NOTE_STYLE = { overflowWrap: 'anywhere' } as const;
 const LIST_STYLE = { margin: '0 0 12px', paddingLeft: '1.25em', overflowWrap: 'anywhere' } as const;
 
@@ -127,7 +126,7 @@ function changesSection(view: ReviewScreenView): ReactNode {
       'tr',
       { key: `${row.scope}:${row.item}` },
       // The row header names the scope too, so each row is distinct to a screen reader.
-      createElement('th', { scope: 'row', style: NAME_STYLE }, `${row.item}, ${row.scope}`),
+      createElement('th', { scope: 'row', style: CELL_STYLE }, `${row.item}, ${row.scope}`),
       createElement('td', { style: CELL_STYLE }, row.scope),
       createElement('td', { style: CELL_STYLE }, row.change),
       createElement('td', { style: CELL_STYLE }, row.revision),
@@ -145,7 +144,7 @@ function diffSection(view: ReviewScreenView): ReactNode {
       'tr',
       { key: index },
       // The row header names scope and mode too: the same token appears once per mode and per scope.
-      createElement('th', { scope: 'row', style: NAME_STYLE }, `${row.token}, ${row.scope}, ${row.mode}`),
+      createElement('th', { scope: 'row', style: CELL_STYLE }, `${row.token}, ${row.scope}, ${row.mode}`),
       createElement('td', { style: CELL_STYLE }, row.scope),
       createElement('td', { style: CELL_STYLE }, row.mode),
       createElement('td', { style: CELL_STYLE }, row.before),
@@ -172,7 +171,7 @@ function impactSection(view: ReviewScreenView): ReactNode {
     createElement(
       'tr',
       { key: row.channel },
-      createElement('th', { scope: 'row', style: NAME_STYLE }, row.channel),
+      createElement('th', { scope: 'row', style: CELL_STYLE }, row.channel),
       createElement('td', { style: CELL_STYLE }, row.now),
       createElement('td', { style: CELL_STYLE }, row.moves),
     ),

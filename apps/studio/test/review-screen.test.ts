@@ -28,8 +28,8 @@ const HEAD = { releaseId: 'rel-12', seq: 12 };
 test('review view: latest, next and size text for an existing release', () => {
   const view = buildReviewScreenView(review());
   assert.equal(view.latest, 'Latest release r12.');
-  assert.equal(view.next, 'The next release is r13.');
-  assert.equal(view.size, '2 items, 2.0 KiB.');
+  assert.equal(view.next, 'The next release would be r13.');
+  assert.equal(view.size, 'The next release would hold 2 items, 2.0 KiB.');
   assert.equal(view.noChanges, null);
 });
 
@@ -41,7 +41,7 @@ test('review view: with no release yet the next release is r1 and a null channel
     }),
   );
   assert.equal(view.latest, 'No release yet.');
-  assert.equal(view.next, 'The next release is r1.');
+  assert.equal(view.next, 'The next release would be r1.');
   assert.equal(view.channels[0]?.now, 'No release');
   assert.equal(view.channels[0]?.moves, 'r1');
 });
@@ -94,7 +94,7 @@ test('review view: channels say whether they are on the head, an earlier release
   );
 });
 
-test('review view: a nothing-to-publish review shows the notice and blocks, without repeating it as a blocking issue', () => {
+test('review view: a nothing-to-publish review shows the notice, and the same reason is the Blocking entry', () => {
   const view = buildReviewScreenView(
     review({
       changes: [],
@@ -104,7 +104,8 @@ test('review view: a nothing-to-publish review shows the notice and blocks, with
     }),
   );
   assert.equal(view.noChanges, 'Nothing to publish: no draft differs from r12.');
-  assert.deepEqual(view.blocking, []);
+  assert.deepEqual(view.blocking, ['Nothing to publish: no draft differs from r12.']);
+  assert.equal(view.diffEmpty, 'No token value differs from the latest release.');
   assert.equal(view.publishNote, 'Publishing is blocked: there is nothing to publish.');
 });
 
@@ -168,7 +169,7 @@ test('checkText: each issue code gives one sentence with its scope, names and ra
 });
 
 test('checkText: with no release yet, no_changes says there are no drafts', () => {
-  assert.equal(checkText({ code: 'no_changes' }, { releaseId: null, seq: 0 }), 'No drafts to publish yet.');
+  assert.equal(checkText({ code: 'no_changes' }, { releaseId: null, seq: 0 }), 'Nothing to publish yet: no token value is saved.');
 });
 
 test('review view: a held draft with no changes never says nothing differs; it names the blocking issue and does not move channels', () => {
@@ -188,6 +189,7 @@ test('review view: a held draft with no changes never says nothing differs; it n
   assert.equal(view.noChanges, 'No publishable change. Fix the blocking issues in Checks first.');
   assert.doesNotMatch(view.noChanges ?? '', /differs|nothing/i);
   assert.deepEqual(view.blocking, ['lil-p: invalid values: builder-accent.']);
+  assert.equal(view.diffEmpty, 'No publishable value change. See Checks.');
   assert.equal(view.publishNote, 'Publishing is blocked until the blocking issues are fixed.');
   assert.deepEqual(
     view.channels.map((row) => [row.now, row.moves]),
@@ -212,8 +214,11 @@ test('review view: a held draft on a first release (no release yet) uses the sam
     }),
   );
   assert.equal(view.noChanges, 'No publishable change. Fix the blocking issues in Checks first.');
-  assert.equal(view.next, 'The next release is r1.');
+  assert.equal(view.next, 'The next release would be r1.');
   assert.deepEqual(view.blocking, ['Shared: the default document cannot be read.']);
+  assert.equal(view.diffEmpty, 'No publishable value change. See Checks.');
+  assert.equal(view.publishNote, 'Publishing is blocked until the blocking issues are fixed.');
+  assert.equal(view.channels.length, 0);
 });
 
 test('review view: nothing to publish with a release names the release, and channels do not move', () => {
@@ -231,9 +236,9 @@ test('review view: with no blocking issue, channels show the next release as whe
 });
 
 test('review view: one item reads singular; more reads plural', () => {
-  assert.equal(buildReviewScreenView(review({ itemCount: 1 })).size, '1 item, 2.0 KiB.');
-  assert.equal(buildReviewScreenView(review({ itemCount: 0, sizeBytes: 0 })).size, '0 items, 0.0 KiB.');
-  assert.equal(buildReviewScreenView(review({ itemCount: 2 })).size, '2 items, 2.0 KiB.');
+  assert.equal(buildReviewScreenView(review({ itemCount: 1 })).size, 'The next release would hold 1 item, 2.0 KiB.');
+  assert.equal(buildReviewScreenView(review({ itemCount: 0, sizeBytes: 0 })).size, 'The next release would hold 0 items, 0.0 KiB.');
+  assert.equal(buildReviewScreenView(review({ itemCount: 2 })).size, 'The next release would hold 2 items, 2.0 KiB.');
 });
 
 test('review view: an empty diff says no value exists yet on a first release, and no change on a later one', () => {
@@ -241,6 +246,29 @@ test('review view: an empty diff says no value exists yet on a first release, an
   assert.equal(first.diffEmpty, 'No token values to release yet.');
   const later = buildReviewScreenView(review({ diff: [] }));
   assert.equal(later.diffEmpty, 'No token value differs from the latest release.');
+});
+
+test('review view: a held draft beside real changes keeps the real changes and blocks the publish, with no "unchanged" claim', () => {
+  const view = buildReviewScreenView(
+    review({
+      changes: [{ kind: 'tokens', scope: 'lil-p', key: 'default', type: 'changed', draftId: 'd3', revision: 4 }],
+      diff: [{ scope: 'lil-p', key: 'default', name: 'builder-accent', mode: 'light', before: '#aa0000', after: '#bb0000' }],
+      checks: {
+        blocking: [{ code: 'invalid_value', scope: 'shared', key: 'default', draftId: 'd1', names: ['builder-x'] }],
+        warnings: [],
+      },
+    }),
+  );
+  assert.equal(view.latest, 'Latest release r12.');
+  assert.equal(view.next, 'The next release would be r13.');
+  assert.equal(view.size, 'The next release would hold 2 items, 2.0 KiB.');
+  assert.equal(view.noChanges, null, 'a real change is listed, so no no-change notice');
+  assert.deepEqual(view.changes.map((row) => row.item), ['tokens/default']);
+  assert.equal(view.diff.length, 1, 'the diff shows the real change, so its empty notice is not shown');
+  assert.deepEqual(view.blocking, ['Shared: invalid values: builder-x.']);
+  assert.deepEqual(view.warnings, []);
+  assert.equal(view.publishNote, 'Publishing is blocked until the blocking issues are fixed.');
+  assert.equal(view.channels[0]?.moves, 'Does not move: publish is blocked');
 });
 
 test('scopeLabel and sizeText: shared becomes Shared; sizes read in KiB below one MiB and MiB from it', () => {

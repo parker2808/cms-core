@@ -47,7 +47,18 @@ function channelNow(channel: Channel, head: Head): string {
  */
 function nothingText(head: Head, othersBlocking: boolean): string {
   if (othersBlocking) return 'No publishable change. Fix the blocking issues in Checks first.';
-  return head.releaseId === null ? 'No drafts to publish yet.' : `Nothing to publish: no draft differs from r${head.seq}.`;
+  return head.releaseId === null
+    ? 'Nothing to publish yet: no token value is saved.'
+    : `Nothing to publish: no draft differs from r${head.seq}.`;
+}
+
+/**
+ * The notice that replaces the value diff when it is empty. With other blocking issues (a held draft, for
+ * example) "no value differs" would be untrue for the held draft, so the notice points at Checks instead.
+ */
+function diffEmptyText(head: Head, othersBlocking: boolean): string {
+  if (othersBlocking) return 'No publishable value change. See Checks.';
+  return head.releaseId === null ? 'No token values to release yet.' : 'No token value differs from the latest release.';
 }
 
 /** One check as a sentence. Every field is text the page renders, never a value that is not shown elsewhere. */
@@ -96,10 +107,17 @@ export function buildReviewScreenView(review: ReleaseReview): ReviewScreenView {
   // A channel does not move while publish is blocked, for any reason, so the table must not say it will.
   const blocked = othersBlocking || nothingToPublish;
   const changesEmpty = review.changes.length === 0;
+  // The Blocking list must not read "No blocking issues." while publish is blocked. With other issues, those
+  // are the reasons; with only the nothing-to-publish case, that sentence is the reason.
+  const blockingText = othersBlocking
+    ? blocking.map((issue) => checkText(issue, head))
+    : nothingToPublish
+      ? [nothingText(head, false)]
+      : [];
   return {
     latest: releaseText(head),
-    next: `The next release is r${head.seq + 1}.`,
-    size: `${itemsText(review.itemCount)}, ${sizeText(review.sizeBytes)}.`,
+    next: `The next release would be r${head.seq + 1}.`,
+    size: `The next release would hold ${itemsText(review.itemCount)}, ${sizeText(review.sizeBytes)}.`,
     noChanges: changesEmpty ? nothingText(head, othersBlocking) : null,
     changes: review.changes.map((change) => ({
       item: `${change.kind}/${change.key}`,
@@ -107,7 +125,7 @@ export function buildReviewScreenView(review: ReleaseReview): ReviewScreenView {
       change: CHANGE_LABEL[change.type],
       revision: `revision ${change.revision}`,
     })),
-    diffEmpty: head.releaseId === null ? 'No token values to release yet.' : 'No token value differs from the latest release.',
+    diffEmpty: diffEmptyText(head, othersBlocking),
     diff: review.diff.map((row) => ({
       scope: scopeLabel(row.scope),
       token: row.name,
@@ -115,7 +133,7 @@ export function buildReviewScreenView(review: ReleaseReview): ReviewScreenView {
       before: row.before ?? 'Not set',
       after: row.after ?? 'Removed',
     })),
-    blocking: blocking.map((issue) => checkText(issue, head)),
+    blocking: blockingText,
     warnings: review.checks.warnings.map((issue) => checkText(issue, head)),
     publishNote: publishNote(othersBlocking, nothingToPublish),
     channels: review.channels.map((channel) => ({
