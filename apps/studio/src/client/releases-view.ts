@@ -14,6 +14,9 @@
 
 import { createElement, type ReactNode, useEffect, useRef } from 'react';
 
+import { OwnerReleaseActions } from './release-action-dialogs.ts';
+import type { OwnerActionsView } from './release-actions.ts';
+
 export type ReleasesOptionView = { value: string; label: string };
 
 /**
@@ -75,6 +78,8 @@ export type ReleaseDetailView = {
   compare: ReleaseCompareChoicesView;
   /** Shown above the compare form when a compare key was sent with nothing chosen, or null. */
   compareNotice: string | null;
+  /** Owner only (S5 U4): the rollback and restore controls, or null for everyone else. */
+  actions?: OwnerActionsView | null;
   backHref: string;
 };
 
@@ -284,7 +289,7 @@ function ListBody({ view }: { view: ReleasesListView }): ReactNode {
   );
 }
 
-function DetailBody({ view }: { view: ReleaseDetailView }): ReactNode {
+function DetailBody({ view, onChanged }: { view: ReleaseDetailView; onChanged: () => void }): ReactNode {
   return createElement(
     'div',
     null,
@@ -306,6 +311,9 @@ function DetailBody({ view }: { view: ReleaseDetailView }): ReactNode {
     createElement('p', null, `Channels pointing here: ${view.channels}`),
     view.owner ? createElement('p', { style: NOTE_STYLE }, `Notes: ${view.notes ?? 'None'}`) : null,
     createElement(CompareWithForm, { release: view.release, choices: view.compare, notice: view.compareNotice }),
+    view.actions === undefined || view.actions === null
+      ? null
+      : createElement(OwnerReleaseActions, { actions: view.actions, releaseId: view.release, onChanged }),
     view.itemsEmptyText !== null
       ? createElement('p', { role: 'status' }, view.itemsEmptyText)
       : createElement(
@@ -360,7 +368,14 @@ function CompareBody({ view }: { view: ReleaseCompareView }): ReactNode {
  * The release history screen. The one piece of view state is which view shows, and that comes from the URL
  * (the server reads the query). The shell provides the main landmark.
  */
-export function ReleasesScreen({ view }: { view: ReleasesScreenView }): ReactNode {
+export function ReleasesScreen({
+  view,
+  onChanged = () => undefined,
+}: {
+  view: ReleasesScreenView;
+  /** Refreshes the page after an owner action saves (the route wrapper passes router.refresh). */
+  onChanged?: () => void;
+}): ReactNode {
   if (view.kind === 'list') {
     return createElement(
       'div',
@@ -380,7 +395,7 @@ export function ReleasesScreen({ view }: { view: ReleasesScreenView }): ReactNod
       'div',
       null,
       createElement(ReleasesHeading, { focusKey: view.focusKey, text: view.heading }),
-      createElement(DetailBody, { view }),
+      createElement(DetailBody, { view, onChanged }),
     );
   }
   if (view.kind === 'compare') {
