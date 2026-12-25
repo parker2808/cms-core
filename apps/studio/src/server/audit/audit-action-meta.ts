@@ -35,6 +35,7 @@ export const AUDIT_ACTIONS = [
   'channel.delete',
   'settings.change',
   'draft.import',
+  'draft.revert',
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -56,6 +57,7 @@ const META_REQUIRED_ACTIONS = new Set<string>([
   'release.rollback',
   'settings.change',
   'draft.import',
+  'draft.revert',
 ]);
 
 /** Project PATCH fields that `project.update` may name. Field names only, never values. */
@@ -288,6 +290,12 @@ export function validateAuditMeta(action: string, meta: unknown): Record<string,
       rejectUnknownKeys(obj, ['acceptedCount', 'ignoredCount']);
       requireNumber(obj, 'acceptedCount');
       requireNumber(obj, 'ignoredCount');
+      break;
+    case 'draft.revert':
+      rejectUnknownKeys(obj, ['kind', 'scope', 'key']);
+      requireString(obj, 'kind');
+      requireString(obj, 'scope');
+      requireString(obj, 'key');
       break;
     default:
       throw new Error(`unknown audit action: ${action}`);

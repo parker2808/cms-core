@@ -9,6 +9,7 @@ export const CONFLICT_REASONS = [
 ] as const;
 
 // S5 P7: the 422 answers of publish. `invalid_body` is a schema failure of the publish input (never a 500).
+// S5 P11: `no_release` is the 422 answer of revert when the head names no release.
 export const VALIDATION_REASONS = [
   'confirm_mismatch',
   'release_not_found',
@@ -16,6 +17,7 @@ export const VALIDATION_REASONS = [
   'checks_failed',
   'no_changes',
   'invalid_body',
+  'no_release',
 ] as const;
 
 export type ConflictReason = (typeof CONFLICT_REASONS)[number];
