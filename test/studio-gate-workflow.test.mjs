@@ -632,6 +632,7 @@ const E2E_TITLES = [
   'login page has no axe violations',
   'members page has no axe violations',
   'tokens screen has no axe violations in shared and project views',
+  'delivery screen has no axe violations and creates a token shown once',
   'review screen has no axe violations and shows a before and after sample',
   'preview view loads the frame, applies the token sample and reloads a navigated frame',
   'release history screen has no axe violations and shows the empty history',
@@ -922,6 +923,22 @@ test('apps/studio test:e2e is exactly playwright test and no root script name co
 
 test('E2 sources satisfy the harness rules', () => {
   assertE2eSources({ spec: e2eSpecSource, setup: e2eSetupSource, config: e2eConfigSource });
+});
+
+// The delivery e2e locates each dialog by the title of its phase. After Create the form title is gone, so the shown
+// token is found by "Token created"; a locator on "Create read token" there would match nothing and pass trivially.
+test('delivery e2e body names each dialog by its phase title and presses Escape twice with the token shown', () => {
+  const start = e2eSpecSource.indexOf("test('delivery screen has no axe violations");
+  const end = e2eSpecSource.indexOf("test('review screen has no axe violations");
+  assert.ok(start >= 0 && end > start, 'the delivery test sits before the review test');
+  const body = e2eSpecSource.slice(start, end);
+  const shownPart = body.slice(body.indexOf('const shown ='));
+  assert.match(body, /getByRole\('dialog', \{ name: 'Create read token', exact: true \}\)/);
+  assert.match(shownPart, /getByRole\('dialog', \{ name: 'Token created', exact: true \}\)/);
+  assert.doesNotMatch(shownPart, /'Create read token'/, 'no create-form locator after Create');
+  assert.equal(body.match(/keyboard\.press\('Escape'\)/g)?.length, 2, 'two Escape presses with the token shown');
+  assert.match(shownPart, /getByRole\('button', \{ name: 'Saved, close', exact: true \}\)/);
+  assert.match(body, /locator\('dialog\[open\]'\)\)\.toHaveCount\(0\)/, 'no open dialog after Saved, close');
 });
 
 test('studio-gate.yml satisfies the E2 job rules', () => {
