@@ -27,7 +27,8 @@ import {
 // S6 P6 route rows (design sections 4 and 8, Revision 1 R1.1, R1.4 and item 4). Real handler, in-memory read handle.
 
 const ALPHA_PRODUCTION = paramsFor('alpha', 'production');
-const ETAG_PATTERN = /^"v1\.alpha\.production\.[0-9a-f]{32}"$/;
+// S6 P6b: the ETag version is v2 (the serialization now covers the image host list).
+const ETAG_PATTERN = /^"v2\.alpha\.production\.[0-9a-f]{32}"$/;
 
 type Fixture = StandardWorld & { h: ServiceHarness };
 
