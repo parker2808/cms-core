@@ -43,7 +43,7 @@ Figure (proposed): only Draft and channel pointers are mutable. Publish copies e
 - **P8-R11** **Publish all** changes at once (P8.2). To leave an item out, **Revert** it to its version in the latest release.
 - **P8-R12 Blocking checks**: zod, `readTree`, `validateTreeForPublish` (exactly one h1, counts `providesH1`), policy, SEO in two languages, body-text contrast per project (P4.4), size limits, fragment expansion (Part 6). **Warnings**: `minPackage` above a project's declared version, UI-component contrast.
 - **P8-R13 Double-click and races**: `Idempotency-Key` plus a hash of the request body. The same key and the same body return the already created release. The same key with a different body returns 422. `draftSetChecksum` still returns 409 when the draft changed after Review opened. `Release.seq` is unique so of two concurrent publishes only one wins (ADR-35).
-- **P8-R14** Publish relies on unique `Release.seq` and compare-and-swap. That works under TiDB pessimistic mode (the default `tidb_txn_mode` since 3.0.8) and under optimistic mode. S2 verifies `tidb_txn_mode`. On a write conflict or a lock timeout, retry once, then return 409. Concurrency and migration tests run on a TiDB container (P10.3).
+- **P8-R14** Publish relies on unique `Release.seq` and compare-and-swap. That works under TiDB pessimistic mode (the default `tidb_txn_mode` since 3.0.8) and under optimistic mode. S2 verifies `tidb_txn_mode`. On a write conflict or a lock timeout, retry once, then return 409. As built the retry is narrower (busy codes 1205, 1213, 9007 and P2034 only, within 15 s, never P2028); see the drift list in section 5. Concurrency and migration tests run on a TiDB container (P10.3).
 - **P8-R15** Release notes optional; Studio suggests notes from the diff (P8.3).
 - **P8-R16** After commit: the Outbox row is already in the same transaction; webhook delivery per Part 9.
 
@@ -63,7 +63,7 @@ Figure (proposed): only Draft and channel pointers are mutable. Publish copies e
 ```prisma
 // prisma sketch, not runnable. All tables new -> expand migration (question S).
 model Draft {
-  id         String   @id                   // ULID
+  id         String   @id @default(cuid())  // cuid as built
   kind       String   @db.VarChar(16)       // tokens | component | fragment | page
   scope      String   @db.VarChar(40)       // 'shared' | projectKey
   key        String   @db.VarChar(64)
@@ -82,9 +82,9 @@ model ItemBlob {                            // content shared by checksum (ADR-3
   createdAt DateTime @default(now())
 }
 model Release {                             // append-only
-  id          String   @id                  // ULID
+  id          String   @id @default(cuid())
   seq         Int      @unique              // r12, r13
-  checksum    String   @db.VarChar(64)      // sha256 of sorted manifest (kind, scope, key, blobChecksum)
+  checksum    String   @db.VarChar(64)      // sha256 of the canonical manifest { schemaVersion: 1, items: [kind, scope, key, checksum] }, sorted
   notes       String?  @db.VarChar(2000)
   minPackage  String   @db.VarChar(20)
   itemCount   Int
@@ -93,14 +93,11 @@ model Release {                             // append-only
   bodyHash       String @db.VarChar(64)     // sha256 of the request body stored with the key (P8-R13)
   createdById String
   createdAt   DateTime @default(now())
-  items       ReleaseItem[]
-  projectChecksums ReleaseProjectChecksum[]
 }
 model ReleaseProjectChecksum {              // written once per (release, project) at publish (P9-R4)
   releaseId  String
   projectKey String @db.VarChar(40)
-  checksum   String @db.VarChar(64)         // sha256 of items whose scope is shared or this project
-  release    Release @relation(fields: [releaseId], references: [id])
+  checksum   String @db.VarChar(64)         // sha256 of items whose scope is shared or this project; the 'shared' row covers shared items only
   @@id([releaseId, projectKey])
 }
 model ReleaseItem {                         // append-only
@@ -112,35 +109,60 @@ model ReleaseItem {                         // append-only
   @@id([releaseId, kind, scope, key])
   @@index([blobChecksum])
 }
-// Outbox: defined in Part 9 (same transaction as publish).
-// Channel.releaseId foreign key: added in this S5 migration, which also creates Release.
-// Channel rows may already exist. The FK is empty: releaseId is null on every row until the first publish.
-// A non-null releaseId before Release exists cannot occur.
-// The migration asserts the nulls with a guard query comment. Auto-run only with -- fk-check: empty (Part 10).
+// Outbox: defined in Part 9. S5 writes no Outbox row; S6 adds it to publish and to channel moves.
+// Channel.releaseId: no SQL foreign key (as built; relationMode = "prisma"). Services check that a release exists.
+// Release rows are never deleted. The migration has no guard query and no -- fk-check note (see section 5 drift).
+model ReleaseHead {                         // as built (S5 D1, not in the first sketch): the publish serialisation point, one row id 'head'
+  id        String  @id @db.VarChar(16)
+  releaseId String?
+  seq       Int     @default(0)
+}
 ```
 
 ```text
-Publish (one transaction; unique Release.seq and compare-and-swap; retry once on write conflict or lock timeout, then 409)
- 1. check release.publish, CSRF (P2.6), Idempotency-Key plus body hash (same key and body -> previous result; same key, different body -> 422)
- 2. read all Drafts differing from the latest release; compare draftSetChecksum = sha256(sorted (id, revision)) with the client value -> mismatch 409
- 3. expandFragments (Part 6), strip sample (Part 7), validate everything: zod, readTree, validateTreeForPublish, policy,
-    SEO in two languages, contrastReport per active project (Part 4), sizes (doc 256 KiB, release 1 MiB)
- 4. upsert ItemBlob; create Release (seq = max + 1, protected by unique) and ReleaseItem for EVERY published item (full snapshot)
- 5. for each project in the release, write ReleaseProjectChecksum once (sha256 of items whose scope is shared or that project key). Delivery reads this row for 304 and does not load item bodies (P9-R4)
- 6. move Channel latest of active projects (Part 3), write ChannelMove, Outbox (Part 9), AuditLog release.publish
+Publish (as built, S5 P7 and P9b: one transaction; unique seq and key, compare-and-swap; a busy error is retried once within 15 s, then 409 busy)
+ 1. can(release.publish) before any read (owner only); strict body { draftSetChecksum, notes? }; Idempotency-Key is a lowercase UUID (422 otherwise); CSRF and Origin as on every write
+ 2. lock ReleaseHead (INSERT ... ON DUPLICATE KEY UPDATE, then FOR UPDATE); locking read of the release by Idempotency-Key: the same body hash returns { id, seq } (201, replayed), another body 422 idempotency_mismatch; then locking reads of projects, latest channels of active projects, drafts, and the latest release with its items (each doc must hash to its blobChecksum)
+ 3. snapshot: each draft sanitised (orphans only warn; an unreadable or partly invalid value blocks); archived scopes copied from the previous release; draftSetChecksum mismatch 409 stale; a blocking check 422 checks_failed; no change 422 no_changes
+ 4. ItemBlob createMany(skipDuplicates); Release create (seq = head.seq + 1; a unique violation is 409 stale); ReleaseItem createMany for EVERY published item (full snapshot); read back every item with a locking read (each doc re-hashed, manifest compared); ReleaseProjectChecksum createMany (one row per project, archived included, and 'shared'); head advanced by a raw UPDATE with the affected-row count checked
+ 5. audit release.publish { releaseId, seq, itemCount, movedChannels }; then the latest channels of active projects move (one raw UPDATE with the locking read's predicate, affected rows checked against the locked rows) and get one ChannelMove createMany. No Outbox row in S5 (S6 adds it). Any error after the first write rolls the whole transaction back.
 
-GET  /api/studio/drafts?changed=1                 -> changes vs the latest release
-POST /api/studio/drafts/:kind/:scope/:key/revert   { expectedRevision }  -> back to the latest release's version
-GET  /api/studio/review                           -> { changes[], diffs, checks[], affects[], draftSetChecksum }
+GET  /api/studio/review                            -> { review: { head, canPublish, draftSetChecksum, releaseChecksum, itemCount, sizeBytes, changes, diff, checks, channels }, sample } (owner only; replaces the removed GET /api/studio/drafts?changed=1)
+POST /api/studio/drafts/tokens/:scope/default/revert   { expectedRevision }   -> the latest release's document; :scope is a project key, or the /shared/ route; 422 no_release before the first release
 POST /api/studio/releases   Idempotency-Key: <uuid> { draftSetChecksum, notes? }   -> 201 { id, seq }
-GET  /api/studio/releases?cursor=&limit=20         -> { data, nextCursor, hasMore }
-GET  /api/studio/releases/:id   |   GET /api/studio/releases/:a/diff/:b
-POST /api/studio/releases/:id/restore-to-draft     { expectedDraftSetChecksum }   (P8.1)
-Channel rollback = POST /api/studio/projects/:key/channels/:name/move { toReleaseId, reason: 'rollback', expectedRevision } (Part 3)
+GET  /api/studio/releases?cursor=                  -> { releases, nextCursor }, newest first, 20 per page (no limit parameter)
+GET  /api/studio/releases/:id   |   GET /api/studio/releases/:id/diff/:other
+POST /api/studio/releases/:id/restore-to-draft     { expectedDraftSetChecksum }   (owner: release.rollback and draft.edit.shared)
+Channel rollback = POST /api/studio/projects/:key/channels/:name/move { toReleaseId, reason: 'rollback', expectedRevision } (Part 3; the move route)
   reason 'rollback' requires release.rollback. Any other reason requires channel.move.
 ```
 
 - **P8-R24** For a non-owner, every release detail, diff, review, preview-of-release and download response contains only items whose `scope` is `shared` or one of the caller's assigned project keys. Download JSON and Review are owner-only in v1. A viewer of project A sees none of project B's items in any release response.
+
+### S5 as built: drift from this part (D1, 25 Dec 2026)
+
+Checked against `main` at c1038ed (PRs #194 to #213). Where the text above and the code differ, the code ships; this list says how.
+
+- **No SQL foreign key.** `Channel.releaseId`, and every relation in `prisma/schema.prisma`, has no SQL foreign key: `relationMode = "prisma"`, and no migration on `main` has `FOREIGN KEY`. Services check existence; release rows are never deleted. Parts 3 and 10 say the same.
+- **`ReleaseHead`** is in the S5 migration and is not in the first sketch. It has one row, `id = 'head'`, with `releaseId` and `seq` (default 0). It is the publish serialisation point. The lock helper creates it with `INSERT ... ON DUPLICATE KEY UPDATE` and then takes `FOR UPDATE`; only a raw `UPDATE` with an affected-row check writes it, and no Prisma delegate exists for it. Without this row, `max(seq) + 1` can miss a release published while a project or channel is being created.
+- **Head-first order.** Create project, add channel and change policy take the head lock first (`ReleasePort.lockNewest`), then their project. Move, rollback and revert take no head lock: releases are immutable.
+- **Checksums.** The release checksum is sha256 of the canonical manifest `{ schemaVersion: 1, items: [{ kind, scope, key, checksum }] }`, items sorted. `ReleaseProjectChecksum` has one row per project (archived included) and one row with `projectKey = 'shared'` (shared items only). A project with no row, because it was created after that release, falls back to the `shared` row for delivery (Part 9, P9-R4).
+- **`draftSetChecksum`** is sha256 of the canonical `{ baseSeq, changes, channels }`. `changes` is `[draftId, revision]` for each changed, non-archived draft; `channels` is `[projectKey, channelName, releaseId]` for each `latest` channel of an active project. It is not `sha256(sorted (id, revision))`. A channel added or repointed after Review opened therefore answers 409 `stale` (the confirm dialog names those channels).
+- **Busy and timeouts.** A busy error (1205, 1213, 9007, P2034) is retried once, only when less than 15 s have passed since the first attempt. P2028 is never retried. A busy error that remains answers 409 `busy`. The transaction timeout is `min(18000, 10000 + 10 × (items + channels))` with `maxWait` 5000. The route sets `maxDuration = 60`. The duration at 200 items is not measured on Hobby (P8-K1; owner run V1, Part 12).
+- **Checks.** Blocking: an unparseable or invalid stored value, an item kind or key the release does not know, a render failure, body text under 4.5:1 for the shared layer and each active project in light or dark, a document over 256 KiB, a release over 1 MiB (the largest items are named), and no change. Warnings: orphan names, UI contrast under 3:1, and a project whose declared `packageVersion` is missing, not plain semver, or below `0.2.0`. Only token drafts exist; the page, component, fragment, SEO and h1 checks come with S7, S8 and S11.
+- **Integrity (P8-E10).** A stored checksum that does not match answers 500 with no internal text. The failed transaction rolls back first. Then one `OpsError` row (route `releases`, code `RELEASE_INTEGRITY`) and the audit row `release.integrity_failed` with meta `{ seq }` are written. Publish, the history reads and restore use this path. The Operations-screen flag is not built (S9).
+- **Audit.** `draft.revert` and `release.restore_to_draft` are in `AUDIT_ACTIONS`. The `release.publish` meta is `{ releaseId, seq, itemCount, movedChannels }`, with no document and no notes.
+- **Review route.** `GET /api/studio/review` replaces `GET /api/studio/drafts?changed=1`, which does not exist. Its body is `{ review: { ... }, sample }`, as in the endpoint list above, not the earlier list.
+- **Release list.** `GET /api/studio/releases?cursor=` returns `{ releases, nextCursor }`, newest first, 20 per page. There is no `limit` parameter and no `hasMore`.
+- **Revert.** Both revert routes take `{ expectedRevision }`. Before the first release the answer is 422 `no_release` and nothing is written. An archived project is 409. An item absent from the release becomes an empty document.
+- **Restore.** `POST /api/studio/releases/:id/restore-to-draft` takes `{ expectedDraftSetChecksum }`. Archived scopes are skipped and listed. The orphan and invalid names dropped from each restored document are returned.
+- **Non-owner reads** omit `notes`, `checksum` and `createdById`. Every release read verifies blob checksums and the manifest checksum.
+- **Preview.** `/preview` is a route handler (`app/preview/route.ts`), not a page. Its CSP is `script-src 'self'`, `style-src 'self'`, `connect-src 'none'`, `frame-ancestors 'self'` and `sandbox allow-scripts`, with no nonce: the shell has no inline code and loads one static script, `/preview-frame.js`. The parent is `/preview-view?project=KEY` (the WF-8.3 path below is not `/preview?project=`). `can(project.read)` runs before any draft or release read; an unknown or not-allowed project is 404.
+- **Screens.** `/review` has the publish and revert dialogs (owner). `/releases` has compare, the channel rollback dialog and the restore dialog (owner). Download JSON is not built; it is deferred to S9 (WF-8.2 approval). `/review` shows the min-package warning. `/releases` shows the needed package value but no warning.
+- **Carried constraints.** `Release` has no manifest `schemaVersion` column: a future manifest version needs an expand column with default 1. S7 and S8 must refuse `__proto__` keys before hashing, because `canonicalStringify` drops them.
+- **Wireframe values** (`r12`, `minPackage 0.1.0`, 38 items, the times and names) are examples. The package constant is `MIN_PACKAGE = 0.2.0`.
+- **Approval record.** WF-8.1, WF-8.2 and WF-8.3 were approved on 25 Dec 2026 at about 04:33 ICT by the coordinator (lil.T3), relaying Parker's standing authority during the burn, with these choices: token items only; a live sample as the before and after view; Download JSON deferred to S9. This record is that relay, not a message from Parker.
+- **Not run.** The publish duration at 200 items (P8-K1); the TiDB rows (R1 to R13) run only in CI, on a TiDB container in the `studio-gate` job; the owner's Preview run (V1); the Production migrations. See Part 12, S5 status.
 
 ## 6. Permissions (mapped to Part 2)
 
@@ -169,7 +191,7 @@ Channel rollback = POST /api/studio/projects/:key/channels/:name/move { toReleas
 | P8-E7 | Override remains after its shared item was removed (orphan) | Warn; excluded from the release |
 | P8-E8 | Roll back a latest channel then publish | Channel advances; dialog warned and suggests pinned |
 | P8-E9 | Restore to draft with unpublished changes | Warn about overwrite, list items lost; needs confirmation |
-| P8-E10 | Wrong checksum when reading a release | Do not serve; coded 500, audit, flag on Operations screen |
+| P8-E10 | Wrong checksum when reading a release | Do not serve; coded 500 with no internal text; one `OpsError` row and audit `release.integrity_failed` (built in S5); Operations-screen flag not built (S9) |
 
 ## 8. Threats
 
@@ -182,7 +204,7 @@ Channel rollback = POST /api/studio/projects/:key/channels/:name/move { toReleas
 | P8-T5 | XSS in the diff screen (shows user-entered values) | mid | Show as text, not HTML; Markdown rendered only inside the iframe |
 | P8-T6 | Very large draft hangs Review | low | Size limit at save; diff limits visible lines |
 
-## 9. Wireframes (proposed, not human-approved)
+## 9. Wireframes (WF-8.1 to WF-8.3 approved 25 Dec 2026; see the approval record in section 5)
 
 **WF-8.1 Review and publish** (`/review`)
 - Header "Review and publish"; chip "draft r37". Review is owner only in v1 (P8-R24). Editors and viewers do not open this screen. All publishes go through here.
@@ -196,11 +218,11 @@ Channel rollback = POST /api/studio/projects/:key/channels/:name/move { toReleas
 **WF-8.2 Release history** (`/releases`)
 - Header "Releases"; button "Compare two". Shared release line (N); each release immutable with checksum; rollback moves a channel pointer; "Restore to draft" for lasting edits (P8.1).
 - Timeline table: Release | When | Who | Items changed | Channels pointing | Notes | Open or Rollback. Rows: `r13` today 21:10 owner, 4 items, lil-p production, "Change button tone"; `r12` 3 Dec 21:09 owner, 2, none, "New tokens", Rollback channel; `r11` 1 Dec 10:30 owner, 7, lil-p staging and site-hai production. Cursor pagination, 20 rows.
-- Card Detail of r12: chips checksum `9f2c…a1`, minPackage 0.1.0, 38 items, 212 KiB. A non-owner sees only `shared` items plus items of assigned projects (P8-R24). Buttons "Restore to draft" (copies r12 into draft, overwriting changes after confirmation, then publish normally; still goes through Review) and "Download JSON" (owner only in v1).
+- Card Detail of r12: chips checksum `9f2c…a1`, minPackage 0.1.0, 38 items, 212 KiB. A non-owner sees only `shared` items plus items of assigned projects (P8-R24). Buttons "Restore to draft" (copies r12 into draft, overwriting changes after confirmation, then publish normally; still goes through Review) and "Download JSON" (owner only in v1; not built, deferred to S9).
 - States: rollback of a latest channel (warning: next publish moves it again; switch to pinned to hold); release needs newer package than the project declares (warning, not blocking); bad checksum on read (critical error, not served).
 - Modal Roll back channel to r12: channel options lil-p production, lil-p staging; text "This channel is latest: the next publish will advance it again. Switch to pinned to hold at r12?" with chip "switch to pinned". Buttons Roll back (writes `ChannelMove` reason rollback, audit `release.rollback`), Cancel.
 
-**WF-8.3 Preview** (`/preview?project=lil-p`)
+**WF-8.3 Preview** (`/preview-view?project=lil-p`; the frame it embeds is `/preview`)
 - Header "Preview"; select "View as lil.p" or "Shared only"; mode buttons Draft, "Draft vs r13", "Release r12"; widths 390, 768, 1440; Light, Dark. Iframe `/preview` rendered with `renderTree`; sandbox allow-scripts only. Data only after the `ready` handshake, posted to `iframe.contentWindow`, validated by zod (ADR-33, P8-R17). A release preview for a non-owner includes only allowed scopes (P8-R24).
 - Card Preview limits: applies the project's Studio overrides; does not apply code-level project overrides and has no project-specific blocks (U): slots show sample frames. The real site may differ there.
 - States: iframe unresponsive (after 3 seconds "Preview failed to load", Reload button); bad data (the iframe ignores messages failing zod, shows a generic error).

@@ -161,7 +161,7 @@ model Channel {
   updatedAt DateTime @updatedAt
   updatedById String?
   project Project @relation(fields: [projectId], references: [id])
-  // release: relation to Release (Part 8). Foreign key added once Release exists.
+  // releaseId: no SQL foreign key (relationMode = "prisma", as built in S5; see section 6). Services check existence.
   @@unique([projectId, name])
   @@index([releaseId])
   @@index([policy])
@@ -191,10 +191,10 @@ model ChannelMove {                          // history, append-only
 | Unique keys | `Project.key` unique; `(projectId, name)` unique on `Channel` |
 | Indexes | `Channel.releaseId` (find channels using a release), `Channel.policy` (publish finds latest channels), `ChannelMove (projectKey, channelName, at)` for the history screen |
 | Compare-and-swap | `Channel.revision` like `Draft.revision` of Part 1; update `WHERE revision = ?` |
-| No FK to Release initially | `Release` belongs to Part 8. `releaseId` is created first without a foreign key. Release and the FK land in the same S5 migration. Channel rows may already exist. The case is `empty` because `releaseId` is null on every row until the first publish. A non-null `releaseId` before Release exists cannot occur. The migration asserts the nulls with a guard query comment. `ADD FOREIGN KEY` auto-runs only with `-- fk-check: empty` (Part 10) |
-| Part 2 foreign key | `ProjectMember.projectId` references `Project.id`. If Part 2 migrates first, the column has no FK; Part 3's migration adds it (table still empty so safe); may be the same S2 run |
+| No FK to Release | **As built (D1, 25 Dec 2026): no foreign key.** `Channel.releaseId` is a plain indexed column. The S5 migration `20261225000000_s5_release` is CREATE TABLE only, so it has no `ADD FOREIGN KEY`, no `-- fk-check` note and no guard query. Existence is checked by the services: `ReleasePort.exists` is a locking read by id, compared exactly (`releases` are never deleted). This is the `relationMode = "prisma"` fallback in the last row. The original plan put the FK in the S5 migration with `-- fk-check: empty`; that is superseded, and Part 10 section 3 is updated to match |
+| Part 2 foreign key | `ProjectMember.projectId` references `Project.id` in Prisma only. **As built:** no migration on `main` has a SQL foreign key, so this is the same `relationMode = "prisma"` fallback as the Channel row |
 | `ChannelMove` has no FKs | Stores `projectKey` and `channelName` as a snapshot so history survives channel deletion |
-| Real FKs or not | Depends on the TiDB free check in S2 (as in Part 2); fallback `relationMode = prisma` with indexes |
+| Real FKs or not | Depends on the TiDB free check in S2 (as in Part 2); fallback `relationMode = prisma` with indexes. **Result on `main`:** `relationMode = "prisma"` for every table; the owner-run foreign-key check (S2h row T8) is not recorded in this repository |
 | Sample data | Fake only (`demo-site`) for local DB and tests; never seed real projects |
 
 ## 7. Edge cases
@@ -284,7 +284,7 @@ Three grey screens with fake data: WF-3.1 Project list, WF-3.2 Project settings,
 | 10 (Infrastructure) | No new env vars from Part 3 |
 
 - **P3-R25** S2 build order (proposed): (1) constants and key and channel-name validation; (2) schema and migration of the three tables; (3) project and channel services (take `actor`); (4) extend `can()` and tests; (5) routes via `defineRoute`; (6) function that moves latest channels, called by Part 8 inside the publish transaction; (7) 3 screens; (8) e2e.
-- **P3-R26** Migration order: Project, Channel, ChannelMove first; FK to Release in Part 8's migration; the `ProjectMember` FK in the same run as Project (section 6).
+- **P3-R26** Migration order: Project, Channel, ChannelMove first; no FK to Release (as built, section 6: the S5 migration adds none); the `ProjectMember` relation is Prisma-only, with no SQL FK (section 6).
 - **P3-R27** Unmeasured: project and channel list query time (proposed p95 at most 100 ms with 200 projects); measured in S2.
 
 ## 11. ADRs
