@@ -168,6 +168,58 @@ export async function readReleaseByIdOnTransaction(tx: ReleaseLockTx, id: string
   return rows[0] ?? null;
 }
 
+/**
+ * One release row as the history reads need it (S5 P10). Unlike LockedRelease it carries the owner-only fields
+ * (notes, createdById, createdAt, minPackage) and no idempotency key or body hash, which are write-path fields.
+ */
+export type ReleaseRecord = {
+  id: string;
+  seq: number;
+  checksum: string;
+  notes: string | null;
+  minPackage: string;
+  itemCount: number;
+  sizeBytes: number;
+  createdById: string;
+  createdAt: Date;
+};
+
+/**
+ * Plain read of one release row by id (S5 P10). No lock, no insert. The column is case-insensitive, so the
+ * caller compares the returned id exactly before it trusts the row.
+ */
+export async function readReleaseRecordOnTransaction(tx: ReleaseLockTx, id: string): Promise<ReleaseRecord | null> {
+  const rows = await tx.$queryRaw<ReleaseRecord[]>`
+    SELECT \`id\`, \`seq\`, \`checksum\`, \`notes\`, \`minPackage\`, \`itemCount\`, \`sizeBytes\`, \`createdById\`, \`createdAt\`
+    FROM \`Release\`
+    WHERE \`id\` = ${id}`;
+  return rows[0] ?? null;
+}
+
+/**
+ * One page of release rows, newest first: the rows with seq below beforeSeq, or the newest rows when it is null
+ * (S5 P10). The page size is 20 and the query fetches 21, so the caller learns whether another page exists. The
+ * limit is a literal: a bound LIMIT is not needed for a constant. Plain read, no lock.
+ */
+export async function readReleasePageOnTransaction(
+  tx: ReleaseLockTx,
+  beforeSeq: number | null,
+): Promise<ReleaseRecord[]> {
+  if (beforeSeq === null) {
+    return tx.$queryRaw<ReleaseRecord[]>`
+      SELECT \`id\`, \`seq\`, \`checksum\`, \`notes\`, \`minPackage\`, \`itemCount\`, \`sizeBytes\`, \`createdById\`, \`createdAt\`
+      FROM \`Release\`
+      ORDER BY \`seq\` DESC
+      LIMIT 21`;
+  }
+  return tx.$queryRaw<ReleaseRecord[]>`
+    SELECT \`id\`, \`seq\`, \`checksum\`, \`notes\`, \`minPackage\`, \`itemCount\`, \`sizeBytes\`, \`createdById\`, \`createdAt\`
+    FROM \`Release\`
+    WHERE \`seq\` < ${beforeSeq}
+    ORDER BY \`seq\` DESC
+    LIMIT 21`;
+}
+
 /** Plain read of a release's items joined to their blobs; the same join and count check as the locking read. */
 export async function readReleaseItemsOnTransaction(
   tx: ReleaseLockTx,

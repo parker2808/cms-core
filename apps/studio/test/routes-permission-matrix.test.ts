@@ -130,6 +130,17 @@ const ROWS: Row[] = [
   // Idempotency-Key are valid in every cell. The fake has no drafts, so the owner's checksum (no changes, the one latest
   // channel alpha/production) answers 422 no_changes; the 201 with a real change is in release-publish-route.test.ts.
   { dir: 'studio/releases', method: 'POST', action: 'release.publish', url: '/api/studio/releases', params: {}, body: { draftSetChecksum: MATRIX_EMPTY_SET }, headers: { 'idempotency-key': MATRIX_PUBLISH_KEY }, status: [401, 403, 403, 403, 422, 403], ownerReason: 'no_changes' },
+  // S5 P10 release history (design 2.6): project.read on the shared layer. An unassigned member is 404; every assigned
+  // actor (viewer, editor, owner and the member of another project) reads the empty list. Strict query: an unknown key
+  // or a malformed cursor is 422 for every signed-in actor, before authorization.
+  { dir: 'studio/releases', method: 'GET', action: 'project.read', url: '/api/studio/releases', params: {}, status: [401, 404, 200, 200, 200, 200] },
+  { dir: 'studio/releases', method: 'GET', action: 'project.read', url: '/api/studio/releases?bogus=1', params: {}, status: [401, 422, 422, 422, 422, 422] },
+  { dir: 'studio/releases', method: 'GET', action: 'project.read', url: '/api/studio/releases?cursor=0', params: {}, status: [401, 422, 422, 422, 422, 422] },
+  // One release that does not exist: 404 for an unassigned member by the shared-layer check, 404 for every other actor
+  // by the lookup. A malformed id is 422 before any read.
+  { dir: 'studio/releases/[id]', method: 'GET', action: 'project.read', url: '/api/studio/releases/rel-missing', params: { id: 'rel-missing' }, status: [401, 404, 404, 404, 404, 404] },
+  { dir: 'studio/releases/[id]', method: 'GET', action: 'project.read', url: '/api/studio/releases/rel.bad', params: { id: 'rel.bad' }, status: [401, 422, 422, 422, 422, 422] },
+  { dir: 'studio/releases/[id]/diff/[other]', method: 'GET', action: 'project.read', url: '/api/studio/releases/rel-missing/diff/rel-other', params: { id: 'rel-missing', other: 'rel-other' }, status: [401, 404, 404, 404, 404, 404] },
 ];
 
 const API_DIR = fileURLToPath(new URL('../app/api/', import.meta.url));
@@ -326,6 +337,9 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     readReleaseHead: async () => ({ releaseId: null, seq: 0 }),
     readReleaseById: async () => null,
     readReleaseItems: async () => [],
+    // S5 P10: the history reads see an empty release store (no page, no row).
+    readReleasePage: async () => [],
+    readReleaseRecord: async () => null,
   };
   // S5 P9b: the publish's locking reads over the same world. With the empty release store, only the projects, the latest
   // channels of active projects and the drafts are read; there is no idempotency key, so the replay lookup finds nothing.
