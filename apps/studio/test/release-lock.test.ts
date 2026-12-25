@@ -17,6 +17,8 @@ import {
   readReleaseByIdOnTransaction,
   readReleaseHeadOnTransaction,
   readReleaseItemsOnTransaction,
+  readReleasePageOnTransaction,
+  readReleaseRecordOnTransaction,
   ReleaseItemsIntegrityError,
 } from '../src/server/db/release-lock.ts';
 import { createSandboxLinter, createStudioLintSandbox, studioRoot } from './auth-temp-sandbox.ts';
@@ -275,6 +277,45 @@ test('row R6: the review release and item reads are plain SELECTs with the same 
     readReleaseItemsOnTransaction(makeTx(lockingOnly([], items)).tx as never, 'rel-1', 2),
     (error: unknown) => error instanceof ReleaseItemsIntegrityError,
   );
+});
+
+// S5 P10: the history reads. Plain SELECTs only: no lock, no insert. The page reads the newest rows first (DESC),
+// below the cursor when there is one (`seq <` the cursor), and fetches 21 rows so the service can show 20 and learn
+// whether a next page exists. The record read is one row by id, compared exactly by the service.
+const RELEASE_RECORD_COLUMNS =
+  '`id`, `seq`, `checksum`, `notes`, `minPackage`, `itemCount`, `sizeBytes`, `createdById`, `createdAt`';
+const RECORD_BY_ID_SQL = `SELECT ${RELEASE_RECORD_COLUMNS} FROM \`Release\` WHERE \`id\` = ?`;
+const PAGE_FIRST_SQL = `SELECT ${RELEASE_RECORD_COLUMNS} FROM \`Release\` ORDER BY \`seq\` DESC LIMIT 21`;
+const PAGE_BELOW_SQL = `SELECT ${RELEASE_RECORD_COLUMNS} FROM \`Release\` WHERE \`seq\` < ? ORDER BY \`seq\` DESC LIMIT 21`;
+
+test('row P10a: the first history page is a plain SELECT, newest first, 21 rows, no bound cursor', async () => {
+  const rows = [{ id: 'rel-2', seq: 2 }, { id: 'rel-1', seq: 1 }];
+  const { tx, recorded } = makeTx(lockingOnly([], rows));
+  assert.deepEqual(await readReleasePageOnTransaction(tx as never, null), rows);
+  assert.deepEqual(recorded, [{ kind: 'query', sql: PAGE_FIRST_SQL, values: [] }]);
+  assert.match(PAGE_FIRST_SQL, /ORDER BY `seq` DESC LIMIT 21$/);
+  assert.ok(!recorded[0]!.sql.includes('FOR UPDATE'), 'no lock');
+});
+
+test('row P10b: a cursor page reads strictly below the cursor, newest first, 21 rows, the cursor bound', async () => {
+  const rows = [{ id: 'rel-4', seq: 4 }];
+  const { tx, recorded } = makeTx(lockingOnly([], rows));
+  assert.deepEqual(await readReleasePageOnTransaction(tx as never, 5), rows);
+  assert.deepEqual(recorded, [{ kind: 'query', sql: PAGE_BELOW_SQL, values: [5] }]);
+  assert.match(PAGE_BELOW_SQL, /WHERE `seq` < \? ORDER BY `seq` DESC LIMIT 21$/, 'strictly below, not at or below');
+  assert.ok(!recorded[0]!.sql.includes('FOR UPDATE'), 'no lock');
+});
+
+test('row P10c: the record read is one plain SELECT by id, bound once, and a missing row is null', async () => {
+  const row = { id: 'rel-1', seq: 1, checksum: 'c', notes: null, minPackage: '0.2.0', itemCount: 1, sizeBytes: 9, createdById: 'm-owner', createdAt: new Date(0) };
+  const found = makeTx(lockingOnly([], [row]));
+  assert.deepEqual(await readReleaseRecordOnTransaction(found.tx as never, 'rel-1'), row);
+  assert.deepEqual(found.recorded, [{ kind: 'query', sql: RECORD_BY_ID_SQL, values: ['rel-1'] }]);
+  assert.ok(!found.recorded[0]!.sql.includes('FOR UPDATE'), 'no lock');
+
+  const missing = makeTx(lockingOnly([{ id: 'rel-locked', seq: 9 }], []));
+  assert.equal(await readReleaseRecordOnTransaction(missing.tx as never, 'rel-9'), null);
+  assert.ok(missing.recorded.every((c) => c.kind === 'query' && c.sql.startsWith('SELECT ')), 'a plain SELECT only');
 });
 
 test('row P2: latest channels of active projects are one FOR UPDATE read with status and policy bound', async () => {
