@@ -1,0 +1,46 @@
+import { randomUUID } from 'node:crypto';
+
+import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
+
+import { actorFromSessionUser } from '../../../src/client/members-table.ts';
+import { ReviewOwnerOnlyPanel, ReviewScreen } from '../../../src/client/review-view.ts';
+import { readStudioAuthEnv, sessionCookieName } from '../../../src/server/auth/auth-env.ts';
+import { getStudioSession } from '../../../src/server/auth/index.ts';
+import { getSharedStudioDb } from '../../../src/server/db/studio-db-singleton.ts';
+import { readReleaseReview } from '../../../src/server/releases/review.ts';
+import { decideReviewPage, releaseIntegrityLogInput } from '../../../src/server/releases/review-page.ts';
+import { buildReviewScreenView } from '../../../src/server/releases/review-screen.ts';
+import { writeStructuredLog } from '../../../src/server/structured-log.ts';
+
+/**
+ * Review and publish read page (S5 U1; WF-8.1 without its actions). Owner only. The gate and the redirect
+ * are decided by decideReviewPage (src/server/releases/review-page.ts), because pages are not the boundary:
+ * anyone without release.publish gets the owner-only panel before any review read. The review is one
+ * read-only transaction (readReleaseReview). An integrity failure is logged by its stable code, with no
+ * values, and the error boundary (error.tsx) shows the generic message. No loading.tsx: a streamed not-found
+ * would answer 200.
+ */
+export default async function ReviewPage() {
+  const session = await getStudioSession();
+  const jar = await cookies();
+  const actor = session === null ? null : actorFromSessionUser(session.user);
+  const decision = decideReviewPage({
+    actor,
+    hasSession: session !== null,
+    hasSessionCookie: jar.has(sessionCookieName()),
+  });
+  if (decision.kind === 'redirect') redirect(decision.to);
+  if (decision.kind === 'owner-only') return <ReviewOwnerOnlyPanel />;
+
+  const db = getSharedStudioDb(readStudioAuthEnv().databaseUrl);
+  const requestId = randomUUID();
+  try {
+    const review = await readReleaseReview({ db, actor: decision.actor });
+    return <ReviewScreen view={buildReviewScreenView(review)} />;
+  } catch (error) {
+    const line = releaseIntegrityLogInput(error, { requestId, actorMemberId: decision.actor.memberId });
+    if (line !== null) writeStructuredLog(line);
+    throw error;
+  }
+}

@@ -16,6 +16,7 @@ const CURRENT_NAV_STYLE = { fontWeight: 700, textDecoration: 'underline', textUn
 const NAV_ITEMS = [
   { href: '/', label: 'Studio home' },
   { href: '/tokens', label: 'Theme tokens' },
+  { href: '/review', label: 'Review and publish' },
   { href: '/settings/members/sessions', label: 'My sessions' },
 ] as const;
 
