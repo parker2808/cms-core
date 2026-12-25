@@ -176,7 +176,7 @@ function impactSection(view: ReviewScreenView): ReactNode {
       createElement('td', { style: CELL_STYLE }, row.moves),
     ),
   );
-  return section('review-impact-heading', 'Channels that move', [
+  return section('review-impact-heading', 'Live channels', [
     createElement(
       'p',
       { key: 'intro', style: NOTE_STYLE },
@@ -184,7 +184,7 @@ function impactSection(view: ReviewScreenView): ReactNode {
     ),
     view.channels.length === 0
       ? createElement('p', { key: 'none' }, 'No live channel is on the latest pointer.')
-      : tableFrame('Live channels that move', ['Channel', 'Now', 'After publish'], rows),
+      : tableFrame('Live channels', ['Channel', 'Now', 'After publish'], rows),
   ]);
 }
 

@@ -42,7 +42,7 @@ test('review screen: it renders no button, form or input (read only)', () => {
 
 test('review screen: each table sits in a named, focusable scrolling frame and names its columns', () => {
   const html = renderToStaticMarkup(createElement(ReviewScreen, { view: view() }));
-  for (const name of ['Changed items', 'Token value changes', 'Live channels that move']) {
+  for (const name of ['Changed items', 'Token value changes', 'Live channels']) {
     assert.match(html, new RegExp(`class="studio-table-frame" role="region" tabindex="0" aria-label="${name}"`));
   }
   assert.match(html, /<th scope="col"[^>]*>Item<\/th>/);
