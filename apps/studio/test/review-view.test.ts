@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+import { CsrfProvider } from '../src/client/csrf-provider.ts';
 import {
   ReviewOwnerOnlyPanel,
   ReviewSampleSection,
@@ -22,7 +23,7 @@ function view(overrides: Partial<ReviewScreenView> = {}): ReviewScreenView {
     next: 'The next release is r13.',
     size: '2 items, 2.0 KiB.',
     noChanges: null,
-    changes: [{ item: 'tokens/default', scope: 'Shared', change: 'Changed', revision: 'revision 3' }],
+    changes: [{ item: 'tokens/default', scope: 'Shared', change: 'Changed', revision: 'revision 3', revert: null }],
     diffEmpty: 'No token value differs from the latest release.',
     diff: [{ scope: 'Shared', token: 'builder-accent', mode: 'Light', before: '#aa0000', after: '#bb0000' }],
     blocking: [],
@@ -30,8 +31,41 @@ function view(overrides: Partial<ReviewScreenView> = {}): ReviewScreenView {
     publishNote: 'No blocking issues. Publishing is not available in this view yet.',
     channels: [{ channel: 'lil-p production', now: 'r12', moves: 'r13' }],
     sample: null,
+    actions: null,
     ...overrides,
   };
+}
+
+// S5 U2: the owner's view carries actions. Its controls call useApiFetch, so the render sits inside the provider.
+function ownerView(overrides: Partial<ReviewScreenView> = {}): ReviewScreenView {
+  return view({
+    changes: [
+      {
+        item: 'tokens/default',
+        scope: 'Shared',
+        change: 'Changed',
+        revision: 'revision 3',
+        revert: {
+          scopeKey: null,
+          expectedRevision: 3,
+          effect: 'The draft takes the values of r12. Nothing is published.',
+        },
+      },
+    ],
+    actions: {
+      nextSeq: 13,
+      draftSetChecksum: 'a1'.repeat(32),
+      suggestedNotes: 'Token changes in Shared.',
+      disabledReason: null,
+    },
+    ...overrides,
+  });
+}
+
+function renderOwner(screen: ReviewScreenView): string {
+  return renderToStaticMarkup(
+    createElement(CsrfProvider, { initialToken: 'csrf-token' }, createElement(ReviewScreen, { view: screen })),
+  );
 }
 
 test('review screen: one h1, the latest and next release as text, and the status as role status', () => {
@@ -98,7 +132,7 @@ test('review screen: blocking and warning issues are listed as text, and the no-
 test('review screen: a name with markup is escaped and shown as text', () => {
   const html = renderToStaticMarkup(
     createElement(ReviewScreen, {
-      view: view({ changes: [{ item: 'tokens/<img src=x onerror=alert(1)>', scope: 'Shared', change: 'Added', revision: 'revision 1' }] }),
+      view: view({ changes: [{ item: 'tokens/<img src=x onerror=alert(1)>', scope: 'Shared', change: 'Added', revision: 'revision 1', revert: null }] }),
     }),
   );
   assert.doesNotMatch(html, /<img /);
@@ -116,8 +150,8 @@ test('review screen: row headers name scope and mode, so rows are distinct', () 
     createElement(ReviewScreen, {
       view: view({
         changes: [
-          { item: 'tokens/default', scope: 'Shared', change: 'Changed', revision: 'revision 3' },
-          { item: 'tokens/default', scope: 'lil-p', change: 'Added', revision: 'revision 1' },
+          { item: 'tokens/default', scope: 'Shared', change: 'Changed', revision: 'revision 3', revert: null },
+          { item: 'tokens/default', scope: 'lil-p', change: 'Added', revision: 'revision 1', revert: null },
         ],
         diff: [
           { scope: 'Shared', token: 'builder-accent', mode: 'Light', before: '#aa0000', after: '#bb0000' },
@@ -235,4 +269,47 @@ test('studio nav: Review and publish is a 44 px link and is marked current on /r
   assert.match(html, /<a href="\/review" aria-current="page" style="[^"]*min-height:44px[^"]*">Review and publish<\/a>/);
   assert.equal(isCurrentNavPath('/review', '/review'), true);
   assert.equal(isCurrentNavPath('/reviews', '/review'), false);
+});
+
+test('review actions (owner): the Publish trigger names the next release and opens a dialog, not a form', () => {
+  const html = renderOwner(ownerView());
+  assert.match(html, /<button type="button"[^>]*>Publish r13<\/button>/);
+  assert.match(html, /<dialog[^>]*aria-labelledby="[^"]+"/);
+  assert.doesNotMatch(html, /<form/);
+  assert.match(html, /<h2 id="[^"]+"[^>]*>Publish r13\?<\/h2>/);
+  assert.match(html, /Release notes \(optional\)/);
+  assert.match(html, /<textarea[^>]*maxLength="2000"[^>]*>Token changes in Shared\.<\/textarea>/);
+});
+
+test('review actions (owner): the checksum is sent by the dialog, not shown as text on the page', () => {
+  const html = renderOwner(ownerView());
+  assert.doesNotMatch(html, new RegExp('a1'.repeat(32)), 'the checksum stays in the controls, out of the text');
+});
+
+test('review actions (owner): the Revert column appears, with a Revert button named for its row', () => {
+  const html = renderOwner(ownerView());
+  assert.match(html, /<th scope="col"[^>]*>Revert<\/th>/);
+  assert.match(html, /<button type="button" aria-label="Revert tokens\/default in Shared"[^>]*>Revert<\/button>/);
+});
+
+test('review actions (owner): a row with no revert says so in text, and publish is off with its reason', () => {
+  const html = renderOwner(
+    ownerView({
+      changes: [{ item: 'tokens/default', scope: 'Shared', change: 'Added', revision: 'revision 1', revert: null }],
+      actions: { nextSeq: 1, draftSetChecksum: 'a1'.repeat(32), suggestedNotes: '', disabledReason: 'Publishing is blocked until the blocking issues are fixed.' },
+    }),
+  );
+  assert.match(html, /No release to revert to yet\./);
+  assert.match(html, /aria-disabled="true"/);
+  assert.match(html, /Publishing is blocked until the blocking issues are fixed\./);
+});
+
+test('review actions (owner): the Back to editing link goes to the tokens page', () => {
+  const html = renderOwner(ownerView());
+  assert.match(html, /<a href="\/tokens"[^>]*>Back to editing<\/a>/);
+});
+
+test('review actions: a read-only view never shows a publish or revert control', () => {
+  const html = renderToStaticMarkup(createElement(ReviewScreen, { view: view() }));
+  assert.doesNotMatch(html, /Publish r|Revert|Back to editing|dialog/);
 });

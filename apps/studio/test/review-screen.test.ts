@@ -56,8 +56,8 @@ test('review view: changes map kind/key, scope label, change label and draft rev
     }),
   );
   assert.deepEqual(view.changes, [
-    { item: 'tokens/default', scope: 'Shared', change: 'Added', revision: 'revision 1' },
-    { item: 'tokens/default', scope: 'lil-p', change: 'Removed', revision: 'revision 7' },
+    { item: 'tokens/default', scope: 'Shared', change: 'Added', revision: 'revision 1', revert: null },
+    { item: 'tokens/default', scope: 'lil-p', change: 'Removed', revision: 'revision 7', revert: null },
   ]);
 });
 
@@ -123,9 +123,9 @@ test('review view: a blocking issue blocks publish with a written reason and lis
   assert.deepEqual(blocked.warnings, ['Shared: names not in this package, so they are not released: builder-old.']);
 });
 
-test('review view: with no blocking issue the note says so and says publishing is not in this view yet', () => {
+test('review view: with no blocking issue the note says so and points at the Publish control below', () => {
   const view = buildReviewScreenView(review());
-  assert.equal(view.publishNote, 'No blocking issues. Publishing is not available in this view yet.');
+  assert.equal(view.publishNote, 'No blocking issues. Publish is available below.');
   assert.deepEqual(view.blocking, []);
   assert.deepEqual(view.warnings, []);
 });
@@ -269,6 +269,105 @@ test('review view: a held draft beside real changes keeps the real changes and b
   assert.deepEqual(view.warnings, []);
   assert.equal(view.publishNote, 'Publishing is blocked until the blocking issues are fixed.');
   assert.equal(view.channels[0]?.moves, 'Does not move: publish is blocked');
+});
+
+// S5 U2: the owner's actions. Read-only views carry no actions and no revert; the owner's view carries both.
+
+const OWNER = { actions: true } as const;
+
+test('review actions: a read-only view has no actions and no revert control on any row', () => {
+  const view = buildReviewScreenView(review(), undefined, { actions: false });
+  assert.equal(view.actions, null);
+  assert.equal(view.changes[0]?.revert, null);
+});
+
+test('review actions: the default options are read-only (no owner flag, no actions)', () => {
+  const view = buildReviewScreenView(review());
+  assert.equal(view.actions, null);
+});
+
+test('review actions: the owner gets the next release, the checksum the review computed, and the suggested notes', () => {
+  const view = buildReviewScreenView(review(), undefined, OWNER);
+  assert.deepEqual(view.actions, {
+    nextSeq: 13,
+    draftSetChecksum: 'a1'.repeat(32),
+    suggestedNotes: 'Token changes in Shared.',
+    disabledReason: null,
+  });
+});
+
+test('review actions: a shared change revert names the shared layer (null key) and the draft revision read', () => {
+  const view = buildReviewScreenView(review(), undefined, OWNER);
+  assert.deepEqual(view.changes[0]?.revert, {
+    scopeKey: null,
+    expectedRevision: 3,
+    effect: 'The draft takes the values of r12. Nothing is published.',
+  });
+});
+
+test('review actions: a project change revert carries the stored key; an added item says it will be emptied', () => {
+  const view = buildReviewScreenView(
+    review({
+      changes: [{ kind: 'tokens', scope: 'lil-p', key: 'default', type: 'added', draftId: 'd2', revision: 1 }],
+    }),
+    undefined,
+    OWNER,
+  );
+  assert.equal(view.changes[0]?.revert?.scopeKey, 'lil-p');
+  assert.equal(view.changes[0]?.revert?.expectedRevision, 1);
+  assert.equal(
+    view.changes[0]?.revert?.effect,
+    'This item is not in r12, so reverting empties its draft. Nothing is published.',
+  );
+});
+
+test('review actions: with no release yet there is no revert on any row, and publish names r1', () => {
+  const view = buildReviewScreenView(
+    review({ head: { releaseId: null, seq: 0 }, channels: [] }),
+    undefined,
+    OWNER,
+  );
+  assert.equal(view.changes[0]?.revert, null);
+  assert.equal(view.actions?.nextSeq, 1);
+  assert.equal(view.actions?.disabledReason, null);
+});
+
+test('review actions: blocking issues disable publish and say why; no change disables it too', () => {
+  const blocked = buildReviewScreenView(
+    review({
+      canPublish: false,
+      checks: { blocking: [{ code: 'invalid_value', scope: 'lil-p', key: 'default', draftId: 'd2', names: ['x'] }], warnings: [] },
+    }),
+    undefined,
+    OWNER,
+  );
+  assert.equal(blocked.actions?.disabledReason, 'Publishing is blocked until the blocking issues are fixed.');
+  const none = buildReviewScreenView(
+    review({
+      canPublish: false,
+      changes: [],
+      diff: [],
+      checks: { blocking: [{ code: 'no_changes' }], warnings: [] },
+    }),
+    undefined,
+    OWNER,
+  );
+  assert.equal(none.actions?.disabledReason, 'Publishing is blocked: there is nothing to publish.');
+  assert.equal(none.actions?.suggestedNotes, '');
+});
+
+test('review actions: many changed scopes give a short suggestion, and an absent scope list gives none', () => {
+  const many = Array.from({ length: 80 }, (_, index) => ({
+    kind: 'tokens',
+    scope: `project-${String(index).padStart(3, '0')}-with-a-long-key`,
+    key: 'default',
+    type: 'changed' as const,
+    draftId: `d${index}`,
+    revision: 1,
+  }));
+  const text = buildReviewScreenView(review({ changes: many }), undefined, OWNER).actions?.suggestedNotes ?? '';
+  assert.equal(text, 'Token changes in 80 scopes.');
+  assert.ok(text.length <= 2000);
 });
 
 test('scopeLabel and sizeText: shared becomes Shared; sizes read in KiB below one MiB and MiB from it', () => {

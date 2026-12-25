@@ -1,0 +1,223 @@
+/**
+ * Pure client rules for the review actions (S5 U2, WF-8.1): the publish body and its Idempotency-Key, the state of the
+ * two confirm dialogs, and the readers of the publish and revert replies. No React and no next/*, so the tests call
+ * these directly. The components (publish-dialog.ts, revert-dialog.ts) only wire them to the API.
+ *
+ * Publish key rule: the key is created when the dialog opens and kept for every send of the same body (keyFor). A
+ * changed body (new checksum, edited notes) gets a new key. An unknown outcome (network failure, a 5xx, busy, or a
+ * reply that is not a release) is never read as "nothing was written": the same key is sent again, and the server
+ * returns the release it made or makes one. Only a clear refusal (a 4xx with its reason) says nothing was written.
+ *
+ * Revert has no key. Its unknown outcome says so, and the dialog offers no second send: the owner reloads the review.
+ */
+
+import type { StudioClientResult } from './studio-csrf.ts';
+
+export const PUBLISH_PATH = '/api/studio/releases';
+/** The notes column is VARCHAR(2000) and counts characters (code points), as the server schema does. */
+export const PUBLISH_NOTES_MAX_CHARS = 2000;
+
+export type PublishBody = { draftSetChecksum: string; notes?: string };
+
+/** The publish body. Blank notes are left out, so an absent note and a blank one send the same body. */
+export function publishBody(input: { draftSetChecksum: string; notes: string }): PublishBody {
+  const notes = input.notes.trim();
+  return notes === '' ? { draftSetChecksum: input.draftSetChecksum } : { draftSetChecksum: input.draftSetChecksum, notes };
+}
+
+/** The body as sent, as one string: the same body always gives the same fingerprint, so a retry reuses its key. */
+export function bodyFingerprint(body: PublishBody): string {
+  return JSON.stringify(body);
+}
+
+export type KeyState = { fingerprint: string; key: string };
+
+/** The key for this body: the one already held when the body is unchanged, otherwise a new one from make(). */
+export function keyFor(held: KeyState | null, fingerprint: string, make: () => string): KeyState {
+  if (held !== null && held.fingerprint === fingerprint) return held;
+  return { fingerprint, key: make() };
+}
+
+/** Notes over the limit, as text, or null. The server counts the notes it receives, so the client counts the same way. */
+export function notesProblem(notes: string): string | null {
+  return Array.from(notes).length > PUBLISH_NOTES_MAX_CHARS
+    ? `The notes are longer than ${PUBLISH_NOTES_MAX_CHARS} characters. Shorten them to publish.`
+    : null;
+}
+
+/** A failed action, with fixed copy. `unknown` marks an outcome that is not known; `stale` a draft or channel that changed. */
+export type ActionProblem = { message: string; signIn: boolean; stale: boolean; unknown: boolean };
+
+function problem(message: string, options: Partial<Omit<ActionProblem, 'message'>> = {}): ActionProblem {
+  return { message, signIn: options.signIn ?? false, stale: options.stale ?? false, unknown: options.unknown ?? false };
+}
+
+// ---- Dialog state machine --------------------------------------------------------------------------------------
+//
+// closed --open--> open{problem}          (the dialog opens; a fresh key is kept for the body if it is new)
+// open --edit--> open{null}               (a changed field clears the last problem)
+// open --send--> sending                  (the one submit: a second send while sending is ignored)
+// sending --failed(p)--> open{p}          (refused, or unknown: the dialog stays open with the message)
+// sending --done(v)--> done{v}            (success: the dialog closes and the result is announced outside it)
+// sending --close--> sending              (a close while a request is pending is refused)
+// done or open --close--> closed
+
+export type DialogPhase<T> =
+  | { kind: 'closed' }
+  | { kind: 'open'; problem: ActionProblem | null }
+  | { kind: 'sending' }
+  | { kind: 'done'; value: T };
+
+export type DialogEvent<T> =
+  | { type: 'open' }
+  | { type: 'close' }
+  | { type: 'edit' }
+  | { type: 'send' }
+  | { type: 'failed'; problem: ActionProblem }
+  | { type: 'done'; value: T };
+
+export function dialogAfter<T>(phase: DialogPhase<T>, event: DialogEvent<T>): DialogPhase<T> {
+  switch (event.type) {
+    case 'open':
+      return phase.kind === 'closed' ? { kind: 'open', problem: null } : phase;
+    case 'close':
+      return phase.kind === 'sending' ? phase : { kind: 'closed' };
+    case 'edit':
+      return phase.kind === 'open' ? { kind: 'open', problem: null } : phase;
+    case 'send':
+      return phase.kind === 'open' ? { kind: 'sending' } : phase;
+    case 'failed':
+      return phase.kind === 'sending' ? { kind: 'open', problem: event.problem } : phase;
+    case 'done':
+      return phase.kind === 'sending' ? { kind: 'done', value: event.value } : phase;
+  }
+}
+
+/** Escape or any close while a request is pending reopens the dialog, so the result is never written into a closed one. */
+export function closeDecision(pending: boolean): 'reopen' | 'close' {
+  return pending ? 'reopen' : 'close';
+}
+
+/** Whether the confirm button may be used: not while sending, not after an unknown revert, not over the notes limit. */
+export function confirmEnabled(input: { sending: boolean; problem: ActionProblem | null; blocked: boolean }): boolean {
+  return !input.sending && !input.blocked && input.problem?.unknown !== true;
+}
+
+// ---- Publish replies -------------------------------------------------------------------------------------------
+
+export const PUBLISH_COPY = {
+  unauthorized: 'Your session has ended. Sign in again. Nothing was published.',
+  csrf: 'Your page is out of date. Reload the page and try again. Nothing was published.',
+  forbidden: 'You do not have permission to publish. Nothing was published.',
+  stale:
+    'Nothing was published. A draft or a live channel changed after this review opened. Reload the review and check it again.',
+  noChanges: 'Nothing was published. No draft differs from the latest release. Reload the review.',
+  checks: 'Nothing was published. A blocking check fails. Fix the blocking issues in Checks, then reload the review.',
+  mismatch:
+    'Nothing was published. This request does not match an earlier attempt. Reload the review and publish again.',
+  invalid: 'Nothing was published. The server did not accept the request. Reload the review and try again.',
+  unknown:
+    'Could not confirm whether the release was created. Publish again to send the same request: it creates at most one release.',
+} as const;
+
+export type PublishReply =
+  | { ok: true; id: string; seq: number }
+  /** newKey: the key the request used cannot be reused, so the next send makes a new one. */
+  | { ok: false; problem: ActionProblem; newKey: boolean };
+
+/** Maps a failed publish request. Only the refusals below say nothing was published; every other failure is unknown. */
+function publishFailure(error: { code: string; status?: number; reason?: string }): PublishReply {
+  const { code, status, reason } = error;
+  if (code === 'UNAUTHORIZED') return { ok: false, problem: problem(PUBLISH_COPY.unauthorized, { signIn: true }), newKey: false };
+  if (code === 'CSRF_INVALID') return { ok: false, problem: problem(PUBLISH_COPY.csrf), newKey: false };
+  if (code === 'FORBIDDEN') return { ok: false, problem: problem(PUBLISH_COPY.forbidden), newKey: false };
+  if (code === 'CONFLICT' && reason === 'stale') {
+    return { ok: false, problem: problem(PUBLISH_COPY.stale, { stale: true }), newKey: false };
+  }
+  if (code === 'VALIDATION_ERROR') {
+    if (reason === 'no_changes') return { ok: false, problem: problem(PUBLISH_COPY.noChanges, { stale: true }), newKey: false };
+    if (reason === 'checks_failed') return { ok: false, problem: problem(PUBLISH_COPY.checks), newKey: false };
+    if (reason === 'idempotency_mismatch') return { ok: false, problem: problem(PUBLISH_COPY.mismatch), newKey: true };
+    // invalid_body, a body error with no reason (the schema answers that way), or 413: the request was refused before any write.
+    return { ok: false, problem: problem(PUBLISH_COPY.invalid), newKey: false };
+  }
+  if (status === 422) return { ok: false, problem: problem(PUBLISH_COPY.invalid), newKey: false };
+  // Busy, a 5xx, a network failure, or a status the client does not know: the write may have happened.
+  return { ok: false, problem: problem(PUBLISH_COPY.unknown, { unknown: true }), newKey: false };
+}
+
+/** Reads a publish reply. Only a 201 with a release id and seq is success; any other 2xx is an unknown outcome. */
+export function readPublishReply(result: StudioClientResult<unknown>): PublishReply {
+  if (!result.ok) return publishFailure(result.error);
+  const data = result.data as { id?: unknown; seq?: unknown } | null;
+  if (typeof data !== 'object' || data === null || typeof data.id !== 'string' || typeof data.seq !== 'number' || !Number.isInteger(data.seq)) {
+    return { ok: false, problem: problem(PUBLISH_COPY.unknown, { unknown: true }), newKey: false };
+  }
+  return { ok: true, id: data.id, seq: data.seq };
+}
+
+/** The line announced after a publish succeeds, outside the dialog. */
+export function publishedNotice(seq: number): string {
+  return `Published r${seq}.`;
+}
+
+// ---- Revert ----------------------------------------------------------------------------------------------------
+
+export const REVERT_COPY = {
+  unauthorized: 'Your session has ended. Sign in again. Nothing was reverted.',
+  csrf: 'Your page is out of date. Reload the page and try again. Nothing was reverted.',
+  forbidden: 'You do not have permission to revert this draft. Nothing was reverted.',
+  notFound: 'This project is no longer visible to you. Reload to see the current list. Nothing was reverted.',
+  stale:
+    'Nothing was reverted. This draft changed after the review opened. Reload the review and check it again.',
+  archived: 'Nothing was reverted. This project was archived after the review opened.',
+  noRelease: 'Nothing was reverted: there is no release to revert to yet.',
+  invalid: 'Nothing was reverted. The server did not accept the request. Reload the review and try again.',
+  unknown:
+    'Could not confirm whether the revert was saved. Reload the review to see the current draft before you try again.',
+} as const;
+
+export type RevertResult = { revision: number; changed: boolean };
+export type RevertReply = { ok: true; value: RevertResult } | { ok: false; problem: ActionProblem };
+
+function revertFailure(error: { code: string; status?: number; reason?: string }): RevertReply {
+  const { code, status, reason } = error;
+  const refused = (message: string, options: Partial<Omit<ActionProblem, 'message'>> = {}): RevertReply => ({
+    ok: false,
+    problem: problem(message, options),
+  });
+  if (code === 'UNAUTHORIZED') return refused(REVERT_COPY.unauthorized, { signIn: true });
+  if (code === 'CSRF_INVALID') return refused(REVERT_COPY.csrf);
+  if (code === 'FORBIDDEN') return refused(REVERT_COPY.forbidden);
+  if (code === 'NOT_FOUND') return refused(REVERT_COPY.notFound);
+  if (code === 'CONFLICT' && reason === 'stale') return refused(REVERT_COPY.stale, { stale: true });
+  if (code === 'CONFLICT' && reason === 'project_archived') return refused(REVERT_COPY.archived);
+  if (code === 'VALIDATION_ERROR' && reason === 'no_release') return refused(REVERT_COPY.noRelease);
+  if (code === 'VALIDATION_ERROR' || status === 422) return refused(REVERT_COPY.invalid);
+  // Busy, a 5xx, a network failure or an unknown status: the revert may have been written.
+  return refused(REVERT_COPY.unknown, { unknown: true });
+}
+
+/** Reads a revert reply. A reply without the revision and the changed flag is an unknown outcome, never a success. */
+export function readRevertReply(result: StudioClientResult<unknown>): RevertReply {
+  if (!result.ok) return revertFailure(result.error);
+  const data = result.data as { revision?: unknown; changed?: unknown } | null;
+  if (typeof data !== 'object' || data === null || typeof data.revision !== 'number' || typeof data.changed !== 'boolean') {
+    return { ok: false, problem: problem(REVERT_COPY.unknown, { unknown: true }) };
+  }
+  return { ok: true, value: { revision: data.revision, changed: data.changed } };
+}
+
+/** The line announced after a revert succeeds. An unchanged draft says so, rather than claiming a change. */
+export function revertedNotice(input: { item: string; scope: string; result: RevertResult }): string {
+  const { item, scope, result } = input;
+  if (!result.changed) return `No change: the draft for ${item} in ${scope} already matches the latest release. Draft r${result.revision}.`;
+  return `Reverted ${item} in ${scope}. Draft r${result.revision}.`;
+}
+
+/** The draft revert route for one scope: the shared layer, or a project's key (encoded). */
+export function revertPath(scopeKey: string | null): `/api/studio/${string}` {
+  return scopeKey === null
+    ? '/api/studio/drafts/tokens/shared/default/revert'
+    : `/api/studio/drafts/tokens/${encodeURIComponent(scopeKey)}/default/revert`;
+}

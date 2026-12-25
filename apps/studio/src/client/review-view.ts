@@ -13,7 +13,19 @@
 
 import { createElement, type ReactNode, useId, useState } from 'react';
 
+import { PublishControl } from './publish-dialog.ts';
+import { RevertControl } from './revert-dialog.ts';
 import { PreviewFrame, SAMPLE_DESCRIPTION } from './tokens-preview.ts';
+
+/** The Revert control of one changed row (S5 U2). Absent when there is no release to revert to. */
+export type ReviewRevertView = {
+  /** The draft's project key as stored, or null for the shared layer. */
+  scopeKey: string | null;
+  /** The draft revision the review read: the revert names it, so a later save is refused as stale. */
+  expectedRevision: number;
+  /** What revert does, as text, shown before the owner confirms. */
+  effect: string;
+};
 
 export type ReviewChangeRowView = {
   /** Kind and key, for example "tokens/default". */
@@ -24,6 +36,20 @@ export type ReviewChangeRowView = {
   change: string;
   /** Draft revision, for example "revision 3". */
   revision: string;
+  /** The row's Revert control, or null when none is offered (no actions, or no release yet). */
+  revert: ReviewRevertView | null;
+};
+
+/** The owner's publish controls (S5 U2). Null in a read-only view: no control and no checksum is shown. */
+export type ReviewActionsView = {
+  /** The release the publish creates, for example 13. */
+  nextSeq: number;
+  /** The checksum the review computed; the publish sends it back so a changed draft or channel is refused. */
+  draftSetChecksum: string;
+  /** The notes the dialog starts with, suggested from the diff. The owner may edit them. */
+  suggestedNotes: string;
+  /** Why publish is off, as text, or null when it is available. */
+  disabledReason: string | null;
 };
 
 export type ReviewDiffRowView = {
@@ -93,6 +119,8 @@ export type ReviewScreenView = {
   channels: readonly ReviewChannelRowView[];
   /** The before and after sample, or null when no scope changes. */
   sample: ReviewSampleView | null;
+  /** The owner's publish controls and the row Revert controls, or null for a read-only view. */
+  actions: ReviewActionsView | null;
 };
 
 const LINK_STYLE = {
@@ -155,7 +183,8 @@ function issueList(id: string, heading: string, items: readonly string[], empty:
   );
 }
 
-function changesSection(view: ReviewScreenView): ReactNode {
+function changesSection(view: ReviewScreenView, onChanged: () => void): ReactNode {
+  const withRevert = view.actions !== null;
   const rows = view.changes.map((row) =>
     createElement(
       'tr',
@@ -165,11 +194,31 @@ function changesSection(view: ReviewScreenView): ReactNode {
       createElement('td', { style: CELL_STYLE }, row.scope),
       createElement('td', { style: CELL_STYLE }, row.change),
       createElement('td', { style: CELL_STYLE }, row.revision),
+      !withRevert
+        ? null
+        : createElement(
+            'td',
+            { style: CELL_STYLE },
+            row.revert === null
+              ? 'No release to revert to yet.'
+              : createElement(RevertControl, {
+                  item: row.item,
+                  scope: row.scope,
+                  revert: row.revert,
+                  onChanged,
+                }),
+          ),
     ),
   );
   return section('review-changes-heading', 'Changes', [
     view.noChanges === null ? null : createElement('p', { key: 'none', role: 'status' }, view.noChanges),
-    view.changes.length === 0 ? null : tableFrame('Changed items', ['Item', 'Scope', 'Change', 'Draft'], rows),
+    view.changes.length === 0
+      ? null
+      : tableFrame(
+          'Changed items',
+          withRevert ? ['Item', 'Scope', 'Change', 'Draft', 'Revert'] : ['Item', 'Scope', 'Change', 'Draft'],
+          rows,
+        ),
   ]);
 }
 
@@ -321,12 +370,29 @@ export function ReviewSample({ sample }: { sample: ReviewSampleView }): ReactNod
 }
 
 /**
- * The review screen body: heading, the latest and next release, the size, the changes, the flat value
- * diff, the before and after sample, the checks, and the channels that would move. The only controls are the
- * sample's scope links and its Before and After toggle; nothing is published or changed. The shell provides the
- * main landmark.
+ * The Publish section (S5 U2): the notes, the Publish trigger and its confirm dialog, and a link back to editing.
+ * Shown only with actions. The dialog names every live channel that moves, so it is built from the channel rows.
  */
-export function ReviewScreen({ view }: { view: ReviewScreenView }): ReactNode {
+function publishSection(view: ReviewScreenView, onChanged: () => void): ReactNode {
+  if (view.actions === null) return null;
+  return section('review-publish-heading', 'Publish', [
+    createElement(PublishControl, {
+      key: 'publish',
+      actions: view.actions,
+      channels: view.channels.map((row) => row.channel),
+      onChanged,
+    }),
+    createElement('p', { key: 'back' }, createElement('a', { href: '/tokens', style: LINK_STYLE }, 'Back to editing')),
+  ]);
+}
+
+/**
+ * The review screen body: heading, the latest and next release, the size, the changes (with Revert when the owner
+ * has actions), the flat value diff, the before and after sample, the checks, the channels that would move, and the
+ * Publish section. The shell provides the main landmark. `onChanged` runs after a publish or a revert succeeds, so
+ * the page reads the review again (the router refresh is passed in by the route wrapper, which owns next/*).
+ */
+export function ReviewScreen({ view, onChanged = noop }: { view: ReviewScreenView; onChanged?: () => void }): ReactNode {
   return createElement(
     'div',
     null,
@@ -334,17 +400,22 @@ export function ReviewScreen({ view }: { view: ReviewScreenView }): ReactNode {
     createElement(
       'p',
       null,
-      'Review what changed in the drafts before the next release. This page only reads: nothing is published or changed here.',
+      view.actions === null
+        ? 'Review what changed in the drafts before the next release. This page only reads: nothing is published or changed here.'
+        : 'Review what changed in the drafts before the next release. Nothing is published until you confirm Publish.',
     ),
     createElement('p', { role: 'status' }, `${view.latest} ${view.next}`),
     createElement('p', null, view.size),
-    changesSection(view),
+    changesSection(view, onChanged),
     diffSection(view),
     view.sample === null ? null : createElement(ReviewSample, { key: 'sample', sample: view.sample }),
     checksSection(view),
     impactSection(view),
+    publishSection(view, onChanged),
   );
 }
+
+function noop(): void {}
 
 /** Shown to a signed-in member who is not the owner. No review data is read for this panel. */
 export function ReviewOwnerOnlyPanel(): ReactNode {
