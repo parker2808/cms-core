@@ -227,6 +227,13 @@ export function createDeliveryClient(options: DeliveryClientOptions): {
         );
       }
 
+      if (envelope.project !== options.project || envelope.channel !== options.channel) {
+        return fallback(lastGood, bundled, [
+          ...warnings,
+          'release project or channel does not match the client options',
+        ]);
+      }
+
       if (isMinPackageGreater(envelope.release.minPackage, options.packageVersion)) {
         warnings.push(
           `release minPackage ${envelope.release.minPackage} exceeds client ${options.packageVersion}`,
