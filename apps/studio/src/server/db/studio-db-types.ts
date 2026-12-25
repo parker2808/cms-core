@@ -1,4 +1,5 @@
 import type { PrismaClient } from '../../generated/prisma/client.ts';
+import type { LockedDeliveryToken } from './delivery-token-lock.ts';
 import type { DraftLockKey, LockedDraft } from './draft-lock.ts';
 import type { MovedLatestChannel } from './move-latest-rows.ts';
 import type { ProjectLock } from './project-lock.ts';
@@ -50,6 +51,11 @@ export type StudioDraft = PickOps<'draft', 'findUnique' | 'findMany'>;
 
 export type StudioTxDraft = PickOps<'draft', 'findUnique' | 'findMany' | 'create' | 'updateMany'>;
 
+/** Delivery read tokens (S6 P5): the list reads on StudioDb; create and the pinned revoke updateMany on StudioTx only. */
+export type StudioDeliveryToken = PickOps<'deliveryToken', 'findMany'>;
+
+export type StudioTxDeliveryToken = PickOps<'deliveryToken', 'findMany' | 'create' | 'updateMany'>;
+
 /** Publish rows (S5 P5): create and createMany only, on StudioTx. No update, delete or read delegate: reads are locking raw reads. */
 export type StudioTxRelease = PickOps<'release', 'create'>;
 
@@ -83,6 +89,7 @@ export type StudioTx = {
   channel: StudioTxChannel;
   channelMove: StudioTxChannelMove;
   draft: StudioTxDraft;
+  deliveryToken: StudioTxDeliveryToken;
   lockOwnerRows: (options?: OwnerLockReadOptions) => Promise<LockedOwnerRow[]>;
   /** Project row, then its channel rows, both FOR UPDATE (S3 P2b). Transaction-bound only: not on StudioDb. */
   lockProject: (key: string) => Promise<ProjectLock | null>;
@@ -127,6 +134,10 @@ export type StudioTx = {
   enqueueOutbox: (scope: OutboxScope) => Promise<number>;
   /** Count of the ChannelMove rows of one (projectKey, channelName), each locked FOR UPDATE (S6 P7 revision seed). */
   countChannelHistoryForUpdate: (projectKey: string, channelName: string) => Promise<number>;
+  /** Count of the active (unrevoked) DeliveryToken rows of one project, each locked FOR UPDATE (S6 P5 cap of 10). */
+  countActiveDeliveryTokensForUpdate: (projectId: string) => Promise<number>;
+  /** One DeliveryToken of one project, locked FOR UPDATE; null when the id is not in that project (S6 P5 revoke). */
+  lockDeliveryToken: (projectId: string, tokenId: string) => Promise<LockedDeliveryToken | null>;
 };
 
 /**
@@ -149,6 +160,7 @@ export type StudioDb = {
   channel: StudioChannel;
   channelMove: StudioChannelMove;
   draft: StudioDraft;
+  deliveryToken: StudioDeliveryToken;
   $transaction: <R>(
     fn: (tx: StudioTx) => Promise<R>,
     options?: {

@@ -44,6 +44,8 @@ function fakeClient(calls: Call[]): unknown {
     draft: delegate('draft', { findUnique: null, findMany: [] }),
     deliveryToken: delegate('deliveryToken', {
       findUnique: null,
+      // The wrapper binds findMany for the list at construction (S6 P5); the handle never calls it.
+      findMany: [],
       updateMany: { count: 1 },
     }),
     releaseProjectChecksum: delegate('releaseProjectChecksum', { findUnique: () => ({ checksum: 'c'.repeat(64) }) }),

@@ -22,8 +22,8 @@ type Models = Record<string, Record<string, unknown>>;
 const calls: Call[] = [];
 
 const MODELS = [
-  'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'itemBlob', 'member', 'project', 'rateLimitBucket',
-  'opsError', 'release', 'releaseItem', 'releaseProjectChecksum', 'session', 'user',
+  'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'deliveryToken', 'draft', 'itemBlob', 'member', 'project',
+  'rateLimitBucket', 'opsError', 'release', 'releaseItem', 'releaseProjectChecksum', 'session', 'user',
 ];
 const ALL_OPS = [
   'count', 'create', 'createMany', 'delete', 'deleteMany', 'findFirst', 'findMany', 'findUnique', 'update', 'updateMany',
@@ -32,13 +32,13 @@ const ALL_OPS = [
 
 // Literal expectations, sorted. Not derived from the source under test.
 const DB_TOP = [
-  '$disconnect', '$transaction', 'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'member',
-  'project', 'rateLimitBucket', 'session', 'user',
+  '$disconnect', '$transaction', 'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'deliveryToken', 'draft',
+  'member', 'project', 'rateLimitBucket', 'session', 'user',
 ];
 const TX_TOP = [
-  'account', 'advanceReleaseHead', 'auditIp', 'auditLog', 'channel', 'channelMove', 'countChannelHistoryForUpdate', 'draft',
-  'enqueueOutbox', 'itemBlob', 'lockAllDrafts',
-  'lockAllProjects', 'lockDraft', 'lockLatestChannels', 'lockOwnerRows', 'lockProject', 'lockReleaseById',
+  'account', 'advanceReleaseHead', 'auditIp', 'auditLog', 'channel', 'channelMove', 'countActiveDeliveryTokensForUpdate',
+  'countChannelHistoryForUpdate', 'deliveryToken', 'draft', 'enqueueOutbox', 'itemBlob', 'lockAllDrafts',
+  'lockAllProjects', 'lockDeliveryToken', 'lockDraft', 'lockLatestChannels', 'lockOwnerRows', 'lockProject', 'lockReleaseById',
   'lockReleaseByIdempotencyKey', 'lockReleaseHead', 'lockReleaseItems', 'member', 'moveLatestChannels', 'project',
   'rateLimitBucket', 'readReleaseById', 'readReleaseHead', 'readReleaseItems', 'readReleasePage', 'readReleaseRecord',
   'release', 'releaseItem', 'releaseProjectChecksum', 'removeMemberRows', 'session', 'user',
@@ -49,6 +49,7 @@ const DB_DELEGATES: Record<string, string[]> = {
   auditLog: ['create', 'findMany'],
   channel: ['findMany'],
   channelMove: ['findMany'],
+  deliveryToken: ['findMany'],
   draft: ['findMany', 'findUnique'],
   member: ['create', 'findUnique', 'update', 'updateMany'],
   project: ['findMany', 'findUnique'],
@@ -60,6 +61,8 @@ const TX_DELEGATES: Record<string, string[]> = {
   ...DB_DELEGATES,
   channel: ['create', 'deleteMany', 'findMany', 'updateMany'],
   channelMove: ['create', 'createMany', 'findMany'],
+  // S6 P5: create and the pinned revoke updateMany on the transaction only; the revoke's decision row is lockDeliveryToken.
+  deliveryToken: ['create', 'findMany', 'updateMany'],
   draft: ['create', 'findMany', 'findUnique', 'updateMany'],
   member: ['create', 'findMany', 'findUnique', 'update', 'updateMany'],
   project: ['create', 'findMany', 'findUnique', 'update'],
@@ -292,8 +295,10 @@ test('every exposed op runs on its own delegate on the matching fake', async () 
       for (const op of ops) {
         // draft.updateMany refuses a where that is not pinned (S4 P4), so it gets a pinned one.
         // Every createMany needs a data array (S5 P4, P5); an empty one is valid.
+        // deliveryToken.updateMany (S6 P5) refuses any where but the pinned id, projectId and unrevoked row, and any data but revokedAt.
         const args =
           model === 'draft' && op === 'updateMany' ? { where: { id: 'd1', revision: 0 }, data: {} }
+          : model === 'deliveryToken' && op === 'updateMany' ? { where: { id: 't1', projectId: 'p1', revokedAt: null }, data: { revokedAt: new Date(0) } }
           : op === 'createMany' ? { data: [] }
           : {};
         const result = opOf(tx, model, op)(args);
@@ -376,6 +381,38 @@ const TX_WRITE_OPS: Array<[string, string]> = [
   ['draft', 'create'],
   ['release', 'create'],
 ];
+// S6 P5: the revoke updateMany is pinned to one unrevoked token of one project and sets only revokedAt to a Date. A
+// cross-project, operator or extra field never reaches Prisma.
+test('deliveryToken.updateMany runs only when where pins id, projectId and an unrevoked row, and data sets only revokedAt', async () => {
+  const { fakeClient, txModels } = makeFakeClient();
+  const db = wrapPrismaClientAsStudioDb(fakeClient as never);
+  const at = new Date(0);
+  await db.$transaction(async (tx) => {
+    const args = { where: { id: 't1', projectId: 'p1', revokedAt: null }, data: { revokedAt: at } };
+    const ran: unknown = tx.deliveryToken.updateMany(args as never);
+    assertCall(ran, { fake: 'tx', model: 'deliveryToken', op: 'updateMany', raw: txModels });
+    assert.deepStrictEqual((ran as Call).args, { where: { id: 't1', projectId: 'p1', revokedAt: null }, data: { revokedAt: at } });
+
+    const refused: Array<[unknown, RegExp]> = [
+      [{ data: { revokedAt: at } }, /deliveryToken updateMany where must be a plain object$/],
+      [{ where: { id: 't1', projectId: 'p1', revokedAt: null } }, /deliveryToken updateMany data must be a plain object$/],
+      [{ where: { id: 't1', projectId: 'p1' }, data: { revokedAt: at } }, /must pin id, projectId and an unrevoked row$/],
+      [{ where: { projectId: 'p1', revokedAt: null }, data: { revokedAt: at } }, /must pin id, projectId and an unrevoked row$/],
+      [{ where: { id: 't1', revokedAt: null }, data: { revokedAt: at } }, /must pin id, projectId and an unrevoked row$/],
+      [{ where: { id: 't1', projectId: { not: 'p2' }, revokedAt: null }, data: { revokedAt: at } }, /must pin id, projectId and an unrevoked row$/],
+      [{ where: { id: 't1', projectId: 'p1', revokedAt: { not: null } }, data: { revokedAt: at } }, /must pin id, projectId and an unrevoked row$/],
+      [{ where: { id: 't1', projectId: 'p1', revokedAt: null, label: 'x' }, data: { revokedAt: at } }, /takes only id, projectId and revokedAt: label$/],
+      [{ where: { id: 't1', projectId: 'p1', revokedAt: null }, data: { revokedAt: at, hash: 'x' } }, /only sets revokedAt$/],
+      [{ where: { id: 't1', projectId: 'p1', revokedAt: null }, data: { revokedAt: 'now' } }, /only sets revokedAt$/],
+      [{ where: { id: 't1', projectId: 'p1', revokedAt: null }, data: {} }, /only sets revokedAt$/],
+      [{ where: { id: 't1', projectId: 'p1', revokedAt: null }, data: { revokedAt: at }, take: 1 }, /only accepts where and data: take$/],
+    ];
+    for (const [value, message] of refused) {
+      assert.throws(() => tx.deliveryToken.updateMany(value as never), message);
+    }
+  });
+});
+
 // draft.updateMany is not in the lists above: its `where` pin check runs before the nested check (see the draft tests).
 const NESTED = { a: 'x', rel: { deleteMany: {} } };
 

@@ -472,7 +472,7 @@ const SCOPED_STDIO_RULES = {
 };
 
 const PRIVILEGED_DB_SRC =
-  '(^|/)db/((capability-handles|wrap-studio-db|studio-db-internal|remove-member-rows|move-latest-rows|release-lock|publish-lock|outbox-enqueue|channel-history-lock)([.](ts|tsx|js|mjs))?$|testing(/|$))';
+  '(^|/)db/((capability-handles|wrap-studio-db|studio-db-internal|remove-member-rows|move-latest-rows|release-lock|publish-lock|outbox-enqueue|channel-history-lock|delivery-token-lock)([.](ts|tsx|js|mjs))?$|testing(/|$))';
 const PRISMA_GENERATED_SRC = '(^|/)generated/prisma(/|$)';
 
 const AUTHJS_MESSAGE = 'Import Auth.js only via src/server/auth (ADR-13).';
@@ -558,6 +558,8 @@ const MOVE_LATEST_ROWS_FILE = 'src/server/db/move-latest-rows.ts';
 // guards as move-latest-rows.ts. The enqueue is the only Outbox writer; nothing else in src runs raw SQL on Outbox.
 const OUTBOX_ENQUEUE_FILE = 'src/server/db/outbox-enqueue.ts';
 const CHANNEL_HISTORY_LOCK_FILE = 'src/server/db/channel-history-lock.ts';
+// S6 P5: the active delivery-token count (cap of 10). The same narrow block: one tagged $queryRaw on `tx`, a locking SELECT.
+const DELIVERY_TOKEN_LOCK_FILE = 'src/server/db/delivery-token-lock.ts';
 // S4 P7 fix: the draft lock helper, the same narrow block (tagged $queryRaw on `tx` only; no other raw form).
 const DRAFT_LOCK_FILE = 'src/server/db/draft-lock.ts';
 const PROJECT_LOCK_VALUE_IMPORT_MESSAGE =
@@ -884,6 +886,7 @@ export default tseslint.config(
       PUBLISH_LOCK_FILE,
       OUTBOX_ENQUEUE_FILE,
       CHANNEL_HISTORY_LOCK_FILE,
+      DELIVERY_TOKEN_LOCK_FILE,
     ],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
@@ -916,7 +919,7 @@ export default tseslint.config(
     },
   },
   {
-    files: [OUTBOX_ENQUEUE_FILE, CHANNEL_HISTORY_LOCK_FILE],
+    files: [OUTBOX_ENQUEUE_FILE, CHANNEL_HISTORY_LOCK_FILE, DELIVERY_TOKEN_LOCK_FILE],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
