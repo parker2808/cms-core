@@ -4,7 +4,7 @@ import { getClientIp } from '../../../../../../src/server/audit/client-ip.ts';
 import { defineRoute } from '../../../../../../src/server/http/define-route.ts';
 import { studioRouteInputSchema } from '../../../../../../src/server/http/route-structured-input.ts';
 import { addChannel } from '../../../../../../src/server/projects/channel-crud.ts';
-import { noReleases, resolveProjectResource } from '../../../../../../src/server/projects/project-resource.ts';
+import { releasePort, resolveProjectResource } from '../../../../../../src/server/projects/project-resource.ts';
 import {
   channelCreateBodySchema,
   projectKeySchema,
@@ -21,7 +21,7 @@ export const GET = defineRoute({
   resolveResource: ({ params }, { db }) => resolveProjectResource(db, params.key),
   handler: async ({ input, actor, db, requestId, request }) =>
     listChannels(
-      { db, actor, requestId, clientIp: getClientIp(request), releases: noReleases },
+      { db, actor, requestId, clientIp: getClientIp(request), releases: releasePort },
       input.params.key,
     ),
 }).GET;
@@ -33,7 +33,7 @@ export const POST = defineRoute({
   resolveResource: ({ params }, { db }) => resolveProjectResource(db, params.key),
   handler: async ({ input, actor, db, requestId, request }) =>
     addChannel(
-      { db, actor, requestId, clientIp: getClientIp(request), releases: noReleases },
+      { db, actor, requestId, clientIp: getClientIp(request), releases: releasePort },
       input.params.key,
       input.body,
     ),

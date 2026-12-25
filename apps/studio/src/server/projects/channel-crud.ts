@@ -29,8 +29,8 @@ function clock(ctx: ServiceCtx): Date {
 }
 
 /**
- * Adds a channel (S3 P10). The project row is locked first, then the channel names are read from
- * that lock, so the count and the duplicate check see every concurrent add. An archived project is
+ * Adds a channel (S3 P10). The release head is locked first (S5 P6), then the project row, then the
+ * channel names are read from that lock, so the count and the duplicate check see every concurrent add. An archived project is
  * refused (DP). The new channel points at the newest release for both policies (DP); a history row
  * with reason `create` is written only when that pointer is not null. One transaction; any throw
  * rolls back every write, including the audit row.
@@ -46,6 +46,9 @@ export async function addChannel(
   const at = clock(ctx);
 
   await ctx.db.$transaction(async (tx: StudioTx) => {
+    // The release head lock is the first statement (S5 P6). Its release id is the one the new channel
+    // points at: the head stays locked until this transaction ends.
+    const releaseId = await ctx.releases.lockNewest(tx);
     const locked = await tx.lockProject(key);
     if (locked === null) {
       throw new StudioHandlerError({ code: 'NOT_FOUND' });
@@ -61,7 +64,6 @@ export async function addChannel(
       throw new StudioHandlerError({ code: 'CONFLICT', reason: verdict });
     }
 
-    const releaseId = await ctx.releases.newestId(tx);
     const channel = await tx.channel.create({
       data: {
         projectId: locked.project.id,

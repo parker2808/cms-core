@@ -37,8 +37,8 @@ function isUniqueConflict(error: unknown): boolean {
 
 /**
  * Creates a project with its first channel (S3 P7). Owner-only: `can()` runs before any read,
- * lock or transaction. One transaction holds the key check, the rows, the audit row and the
- * history row; any throw rolls all of it back.
+ * lock or transaction. One transaction takes the release head lock first (S5 P6), then holds the key
+ * check, the rows, the audit row and the history row; any throw rolls all of it back.
  */
 export async function createProject(ctx: ServiceCtx, body: CreateProjectBody): Promise<{ key: string }> {
   if (!can(ctx.actor, 'project.manage', { scope: 'project' })) {
@@ -47,12 +47,14 @@ export async function createProject(ctx: ServiceCtx, body: CreateProjectBody): P
   const { key } = body;
   try {
     await ctx.db.$transaction(async (tx: StudioTx) => {
+      // The release head lock is the first statement (S5 P6): a publish that holds the head cannot
+      // be overtaken by a project it does not see, and no project lock is taken before the head.
+      const newestReleaseId = await ctx.releases.lockNewest(tx);
       const existing = await tx.project.findUnique({ where: { key }, select: { id: true } });
       if (existing !== null) {
         throw new StudioHandlerError({ code: 'CONFLICT', reason: 'key_taken' });
       }
 
-      const newestReleaseId = await ctx.releases.newestId(tx);
       const plan = planProjectCreate(key, newestReleaseId);
 
       const project = await tx.project.create({

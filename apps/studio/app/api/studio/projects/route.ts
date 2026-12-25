@@ -4,7 +4,7 @@ import { getClientIp } from '../../../../src/server/audit/client-ip.ts';
 import { defineRoute } from '../../../../src/server/http/define-route.ts';
 import { studioRouteInputSchema } from '../../../../src/server/http/route-structured-input.ts';
 import { createProject } from '../../../../src/server/projects/create-project.ts';
-import { noReleases } from '../../../../src/server/projects/project-resource.ts';
+import { releasePort } from '../../../../src/server/projects/project-resource.ts';
 import {
   projectCreateBodySchema,
   projectKeySchema,
@@ -27,7 +27,7 @@ export const GET = defineRoute({
   resolveResource: () => ({ scope: 'shared' as const }),
   handler: async ({ input, actor, db, requestId, request }) =>
     listProjects(
-      { db, actor, requestId, clientIp: getClientIp(request), releases: noReleases },
+      { db, actor, requestId, clientIp: getClientIp(request), releases: releasePort },
       input.query,
     ),
 }).GET;
@@ -39,7 +39,7 @@ export const POST = defineRoute({
   resolveResource: () => ({}),
   handler: async ({ input, actor, db, requestId, request }) =>
     createProject(
-      { db, actor, requestId, clientIp: getClientIp(request), releases: noReleases },
+      { db, actor, requestId, clientIp: getClientIp(request), releases: releasePort },
       input.body,
     ),
 }).POST;

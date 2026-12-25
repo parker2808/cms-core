@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { getClientIp } from '../../../../../../src/server/audit/client-ip.ts';
 import { defineRoute } from '../../../../../../src/server/http/define-route.ts';
 import { studioRouteInputSchema } from '../../../../../../src/server/http/route-structured-input.ts';
-import { noReleases } from '../../../../../../src/server/projects/project-resource.ts';
+import { releasePort } from '../../../../../../src/server/projects/project-resource.ts';
 import { applyTokenImport, previewTokenImport } from '../../../../../../src/server/tokens/import-tokens.ts';
 import { tokenImportBodySchema } from '../../../../../../src/server/tokens/token-import-body.ts';
 
@@ -27,7 +27,7 @@ export const POST = defineRoute({
   input: studioRouteInputSchema(tokenImportBodySchema, emptySchema, emptySchema),
   resolveResource: () => ({ scope: 'shared' }),
   handler: async ({ input, actor, db, requestId, request }) => {
-    const ctx = { db, actor, requestId, clientIp: getClientIp(request), releases: noReleases };
+    const ctx = { db, actor, requestId, clientIp: getClientIp(request), releases: releasePort };
     const target = { scope: 'shared' } as const;
     const { css, apply } = input.body;
 

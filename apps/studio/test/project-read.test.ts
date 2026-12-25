@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type { AuthenticatedActor } from '../src/server/auth/policy.ts';
 import type { StudioDb } from '../src/server/db/studio-db-types.ts';
 import type { ServiceCtx } from '../src/server/projects/create-project.ts';
-import { noReleases } from '../src/server/projects/project-resource.ts';
+import { releasePort } from '../src/server/projects/project-resource.ts';
 import { getProject, listChannels, listProjects } from '../src/server/projects/read-projects.ts';
 import { StudioHandlerError } from '../src/server/projects/service-error.ts';
 
@@ -138,7 +138,7 @@ function ctxFor(actor: AuthenticatedActor, studio: FakeStudio): ServiceCtx {
     actor,
     requestId: 'req-1',
     clientIp: null,
-    releases: noReleases,
+    releases: releasePort,
     now: () => NOW,
   };
 }

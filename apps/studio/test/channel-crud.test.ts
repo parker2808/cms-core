@@ -132,8 +132,9 @@ function fakeStudio(seed: Seed = {}) {
   };
 
   const releases: ReleasePort = {
-    newestId: async () => {
-      reads.push('releases.newestId');
+    // The head lock: a locking read that the transaction's first statement takes (S5 P6).
+    lockNewest: async () => {
+      reads.push('releases.lockNewest');
       return seed.newest ?? null;
     },
     exists: async () => true,
@@ -262,8 +263,8 @@ test('H7: a pinned add gets the newest release; history reason create points at 
     actorId: 'm-owner',
     auditId: 'a-1',
   });
-  // The newest is read after the lock, inside the transaction.
-  assert.deepEqual(studio.reads.slice(0, 2), ['tx.lockProject', 'releases.newestId']);
+  // The release head is locked first (S5 P6), then the project: the head is never taken after a project lock.
+  assert.deepEqual(studio.reads.slice(0, 2), ['releases.lockNewest', 'tx.lockProject']);
 
   const empty = fakeStudio({ newest: null });
   await addChannel(ctxFor(owner, empty), 'alpha', { name: 'canary', policy: 'latest' });

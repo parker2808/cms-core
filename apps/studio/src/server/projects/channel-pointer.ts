@@ -29,7 +29,7 @@ function clock(ctx: ServiceCtx): Date {
 
 /**
  * Changes a channel's policy (S3 P11). Owner-only (`channel.manage`), checked before any read or lock.
- * Under the project lock: archived is 409, a stale revision is 409 (also when the policy is unchanged),
+ * Under the release head lock, then the project lock (S5 P6): archived is 409, a stale revision is 409 (also when the policy is unchanged),
  * and only then does the planner decide. Every change writes the CAS update, the `channel.policy`
  * audit row and a `policy` history row, even when the pointer does not move. No change writes nothing.
  */
@@ -49,6 +49,9 @@ export async function changePolicy(
   const at = clock(ctx);
 
   return ctx.db.$transaction(async (tx: StudioTx) => {
+    // The release head lock is the first statement (S5 P6): a `latest` policy points at the newest release,
+    // which a publish may be moving. No project lock is taken before the head.
+    const newestReleaseId = await ctx.releases.lockNewest(tx);
     const locked = await tx.lockProject(projectKey);
     if (locked === null) {
       throw new StudioHandlerError({ code: 'NOT_FOUND' });
@@ -64,7 +67,6 @@ export async function changePolicy(
       throw new StudioHandlerError({ code: 'CONFLICT', reason: 'stale' });
     }
 
-    const newestReleaseId = await ctx.releases.newestId(tx);
     const plan = planPolicyChange({
       projectKey: locked.project.key,
       // An archived project was refused above, so the planner's archived branch is never reached here.
@@ -136,7 +138,8 @@ export async function changePolicy(
  * reads nothing. Under the lock: archived is 409, a stale revision is 409 (also when the target is
  * the current release), the target must exist (422 `release_not_found`, read under the lock), then the
  * planner decides. The CAS update, the audit row (same action as the gate) and the history row
- * (from, to, reason) are written in the transaction. A same-target move writes nothing.
+ * (from, to, reason) are written in the transaction. A same-target move writes nothing. No release
+ * head lock: a move only points a channel at an existing, immutable release (S5 P6).
  */
 export async function moveChannel(
   ctx: ServiceCtx,
