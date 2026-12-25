@@ -1,0 +1,120 @@
+/* Studio preview sample (S5 V2; WF-8.3). Loaded by public/preview-frame.js under style-src 'self'. It styles the
+ * fixed sample markup in app/preview/route.ts with the cms-core theme variables only. The token CSS that the
+ * parent sends is applied on top of these variables as a constructable stylesheet. */
+#sample {
+  box-sizing: border-box;
+  min-height: 100vh;
+  margin: 0;
+  padding: var(--builder-space-4);
+  background: var(--builder-canvas);
+  color: var(--builder-text);
+  font: 400 14px/1.5 var(--builder-font-body);
+  overflow-wrap: anywhere;
+}
+#sample * {
+  box-sizing: border-box;
+}
+#sample .sample-stack {
+  display: grid;
+  gap: var(--builder-space-3);
+  max-width: 100%;
+}
+#sample .sample-stack > * {
+  margin: 0;
+  max-width: 100%;
+}
+#sample .sample-eyebrow {
+  color: var(--builder-muted);
+  font: 700 0.75rem/1.4 var(--builder-font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+#sample .sample-heading {
+  color: var(--builder-text);
+  font: 700 1.25rem/1.2 var(--builder-font-display);
+}
+#sample .sample-muted {
+  color: var(--builder-muted);
+}
+#sample .sample-mono {
+  color: var(--builder-text);
+  font-family: var(--builder-font-mono);
+}
+#sample .sample-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--builder-space-2);
+}
+#sample .sample-primary,
+#sample .sample-default {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 0 var(--builder-space-4);
+  border-radius: var(--builder-radius-sm);
+  font: inherit;
+  font-weight: 650;
+  border: 1px solid var(--builder-border);
+}
+#sample .sample-primary {
+  background: var(--builder-accent);
+  color: var(--builder-accent-text);
+  border-color: var(--builder-accent);
+}
+#sample .sample-default {
+  background: var(--builder-raised);
+  color: var(--builder-text);
+}
+#sample .sample-label {
+  display: inline-block;
+  color: var(--builder-text);
+  font-weight: 650;
+}
+#sample .sample-input {
+  min-height: 44px;
+  max-width: 100%;
+  width: 100%;
+  padding: 0 var(--builder-space-3);
+  background: var(--builder-surface);
+  color: var(--builder-text);
+  border: 1px solid var(--builder-border);
+  border-radius: var(--builder-radius-sm);
+  font: inherit;
+}
+#sample .sample-panel {
+  padding: var(--builder-space-4);
+  background: var(--builder-surface);
+  color: var(--builder-text);
+  border: 1px solid var(--builder-border);
+  border-radius: var(--builder-radius);
+  box-shadow: var(--builder-shadow);
+}
+#sample .sample-focus {
+  display: inline-block;
+  align-self: start;
+  padding: 4px var(--builder-space-2);
+  color: var(--builder-text);
+  outline: 2px solid var(--builder-focus);
+  outline-offset: 2px;
+}
+#sample .sample-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 var(--builder-space-2);
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-weight: 600;
+}
+#sample .sample-success {
+  color: var(--builder-success);
+}
+#sample .sample-warning {
+  color: var(--builder-warning);
+}
+#sample .sample-danger {
+  color: var(--builder-danger);
+}
+#sample .sample-info {
+  color: var(--builder-info);
+}

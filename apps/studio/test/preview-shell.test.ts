@@ -38,3 +38,20 @@ test('V1-S5: the route imports nothing (no session, cookie, database or ./releas
   assert.equal(/^\s*import\b/m.test(ROUTE_SOURCE), false);
   assert.equal(/\bcookies\b|getStudioSession|defineRoute|@parker2808\/cms-core/.test(ROUTE_SOURCE), false);
 });
+
+test('V2-S6: the shell carries the fixed token sample inside main#sample, with classes only and an inert wrapper', async () => {
+  const html = await GET().text();
+  const main = html.match(/<main id="sample"[^>]*>([\s\S]*)<\/main>/);
+  assert.ok(main, 'main#sample has content');
+  assert.match(main[1] ?? '', /class="sample-primary"/);
+  assert.match(main[1] ?? '', /class="sample-panel"/);
+  assert.match(main[1] ?? '', /<div class="sample-stack" inert>/);
+  assert.equal(/<a\s/i.test(html), false, 'no anchors in the sample');
+  assert.equal(/<form\b/i.test(html), false, 'no form in the sample');
+});
+
+test('V2-S7: public/preview-theme.css is a byte copy of the package theme (the defaults the frame needs)', () => {
+  const copy = readFileSync(new URL('../public/preview-theme.css', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../../../src/theme/theme.css', import.meta.url), 'utf8');
+  assert.equal(copy, source, 'copy the package theme again when src/theme/theme.css changes');
+});
