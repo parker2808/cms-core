@@ -93,6 +93,12 @@ const ROWS: Row[] = [
   { dir: 'studio/projects/[key]/channels/[name]/move', method: 'POST', action: 'channel.move', url: '/api/studio/projects/alpha/channels/staging/move', params: { key: 'alpha', name: 'staging' }, body: { toReleaseId: 'rel-1', reason: 'manual', expectedRevision: 1 }, status: [401, 404, 403, 403, 422, 404], ownerReason: 'release_not_found' },
   // The rollback reason is checked against release.rollback inside the service; same answers for owner.
   { dir: 'studio/projects/[key]/channels/[name]/move', method: 'POST', action: 'release.rollback', url: '/api/studio/projects/alpha/channels/staging/move', params: { key: 'alpha', name: 'staging' }, body: { toReleaseId: 'rel-1', reason: 'rollback', expectedRevision: 1 }, status: [401, 404, 403, 403, 422, 404], ownerReason: 'release_not_found' },
+  // S6 P8 webhook configuration, owner only (delivery.manage). The owner's PUT sends no url and no stored webhook exists,
+  // so it is a 422 before any key is read or any row is written.
+  { dir: 'studio/projects/[key]/webhook', method: 'GET', action: 'delivery.manage', url: '/api/studio/projects/alpha/webhook', params: { key: 'alpha' }, status: [401, 404, 403, 403, 200, 404] },
+  { dir: 'studio/projects/[key]/webhook', method: 'PUT', action: 'delivery.manage', url: '/api/studio/projects/alpha/webhook', params: { key: 'alpha' }, body: { enabled: true }, status: [401, 404, 403, 403, 422, 404], ownerReason: 'invalid_body' },
+  // S6 P8 test send, owner only. With no stored webhook the owner gets 404 before any send, so the matrix makes no network call.
+  { dir: 'studio/projects/[key]/webhook/test', method: 'POST', action: 'delivery.manage', url: '/api/studio/projects/alpha/webhook/test', params: { key: 'alpha' }, status: [401, 404, 403, 403, 404, 404] },
   // S4 P8 token read. The shared view needs any assignment, so an unassigned member gets 404 and every assigned member 200.
   { dir: 'studio/tokens', method: 'GET', action: 'project.read', url: '/api/studio/tokens?scope=shared', params: {}, status: [401, 404, 200, 200, 200, 200] },
   // Project view: an assignment to alpha is needed. "other" is assigned only to beta, and gamma is no project, so both are 404 like unassigned.
@@ -340,6 +346,10 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
   const countChannelHistoryForUpdate = async (projectKey: string, channelName: string) =>
     world.moves.filter((m) => m.projectKey === projectKey && m.channelName === channelName).length;
   const enqueueOutbox = async () => 0;
+  // S6 P8: no webhook row exists in this world. The owner's GET reads none, and the matrix's webhook writes never reach
+  // a row (a PUT without a url is refused before the write, and the test send stops at the missing row).
+  const lockProjectWebhook = async () => null;
+  const projectWebhook = { findUnique: async () => null, create: async () => null, updateMany: async () => ({ count: 0 }) };
   // S5 P9a: the owner's review reads with plain snapshot reads (no lock). The fake has no releases, so the head
   // is empty and the review reads the in-memory projects, channels and drafts.
   const reviewReads = {
@@ -370,9 +380,10 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     channel,
     channelMove,
     draft,
+    projectWebhook: { findUnique: projectWebhook.findUnique },
     $transaction: (fn: (tx: object) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) =>
       authTransaction((tx) =>
-        fn(Object.assign(tx, { project, channel, channelMove, draft, lockProject, lockReleaseHead, lockReleaseById, countChannelHistoryForUpdate, enqueueOutbox, ...reviewReads, ...publishReads, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
+        fn(Object.assign(tx, { project, channel, channelMove, draft, lockProject, lockReleaseHead, lockReleaseById, countChannelHistoryForUpdate, enqueueOutbox, lockProjectWebhook, projectWebhook, auditLog: { ...tx.auditLog, findMany: async () => [] }, ...reviewReads, ...publishReads, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
         options),
   }) as unknown as StudioDb;
 }

@@ -42,6 +42,14 @@ export const AUDIT_ACTIONS = [
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
 const DELIVERY_TOKEN_PREFIX = 'delivery.token.';
+// S6 P8 (design section 5): webhook configuration, rotation and test send. Meta is `operation` and `projectId`
+// only: never the URL, a secret, a signature or a response.
+const DELIVERY_WEBHOOK_PREFIX = 'delivery.webhook.';
+const DELIVERY_AUDIT_PREFIXES: readonly string[] = [DELIVERY_TOKEN_PREFIX, DELIVERY_WEBHOOK_PREFIX];
+
+function isDeliveryAction(action: string): boolean {
+  return DELIVERY_AUDIT_PREFIXES.some((prefix) => action.startsWith(prefix));
+}
 
 const META_REQUIRED_ACTIONS = new Set<string>([
   'auth.login.denied',
@@ -69,11 +77,11 @@ const CHANNEL_POLICIES = new Set<string>(['latest', 'pinned']);
 
 export function isAuditAction(value: string): value is AuditAction {
   if ((AUDIT_ACTIONS as readonly string[]).includes(value)) return true;
-  return value.startsWith(DELIVERY_TOKEN_PREFIX);
+  return isDeliveryAction(value);
 }
 
 function assertKnownAction(action: string): void {
-  if (action.startsWith(DELIVERY_TOKEN_PREFIX)) return;
+  if (isDeliveryAction(action)) return;
   if (!(AUDIT_ACTIONS as readonly string[]).includes(action)) {
     throw new Error(`unknown audit action: ${action}`);
   }
@@ -200,7 +208,7 @@ export function validateAuditMeta(action: string, meta: unknown): Record<string,
   }
 
   const obj = assertPlainObject(meta);
-  if (action.startsWith(DELIVERY_TOKEN_PREFIX)) {
+  if (isDeliveryAction(action)) {
     validateDeliveryTokenMeta(obj);
     assertMetaSize(obj);
     return obj;

@@ -4,6 +4,7 @@ import type { MovedLatestChannel } from './move-latest-rows.ts';
 import type { ProjectLock } from './project-lock.ts';
 import type { LockedPublishChannel, LockedPublishDraft, LockedPublishProject } from './publish-lock.ts';
 import type { LockedRelease, LockedReleaseHead, LockedReleaseItem, ReleaseRecord } from './release-lock.ts';
+import type { LockedProjectWebhook } from './webhook-lock.ts';
 
 type ModelDelegate<K extends keyof PrismaClient> = PrismaClient[K];
 
@@ -45,6 +46,11 @@ export type StudioChannelMove = PickOps<'channelMove', 'findMany'>;
 /** ChannelMove history (S5 P4): createMany is the publish batch; create stays for the manual move path. */
 export type StudioTxChannelMove = PickOps<'channelMove', 'findMany' | 'create' | 'createMany'>;
 
+/** S6 P8 webhook rows: a plain read on StudioDb (GET); on StudioTx only create and the CAS updateMany, after lockProjectWebhook. */
+export type StudioProjectWebhook = PickOps<'projectWebhook', 'findUnique'>;
+
+export type StudioTxProjectWebhook = PickOps<'projectWebhook', 'create' | 'updateMany'>;
+
 /** Part 8 section 5 Draft (S4 P4): reads on StudioDb; create and revision-pinned updateMany on StudioTx only. */
 export type StudioDraft = PickOps<'draft', 'findUnique' | 'findMany'>;
 
@@ -83,7 +89,13 @@ export type StudioTx = {
   channel: StudioTxChannel;
   channelMove: StudioTxChannelMove;
   draft: StudioTxDraft;
+  projectWebhook: StudioTxProjectWebhook;
   lockOwnerRows: (options?: OwnerLockReadOptions) => Promise<LockedOwnerRow[]>;
+  /**
+   * ProjectWebhook row FOR UPDATE (S6 P8). Webhook writers call it after lockProject, so the project lock comes first
+   * (the enqueue's order, S6 P7). Every rotation decision reads this row, never a plain read. Transaction-bound only.
+   */
+  lockProjectWebhook: (projectId: string) => Promise<LockedProjectWebhook | null>;
   /** Project row, then its channel rows, both FOR UPDATE (S3 P2b). Transaction-bound only: not on StudioDb. */
   lockProject: (key: string) => Promise<ProjectLock | null>;
   /** Draft row FOR UPDATE, a current read for the token save and import revision check (S4 P7, P11). Transaction-bound only. */
@@ -149,6 +161,7 @@ export type StudioDb = {
   channel: StudioChannel;
   channelMove: StudioChannelMove;
   draft: StudioDraft;
+  projectWebhook: StudioProjectWebhook;
   $transaction: <R>(
     fn: (tx: StudioTx) => Promise<R>,
     options?: {

@@ -21,6 +21,7 @@ import {
 } from './release-lock.ts';
 import { removeMemberRowsOnTransaction } from './remove-member-rows.ts';
 import type { StudioDb, StudioTx } from './studio-db-types.ts';
+import { lockProjectWebhookOnTransaction } from './webhook-lock.ts';
 
 type PrismaTx = Prisma.TransactionClient;
 
@@ -243,6 +244,9 @@ function narrowDelegates(c: PrismaTx) {
       findUnique: plainArgs(c.draft.findUnique.bind(c.draft)),
       findMany: plainArgs(c.draft.findMany.bind(c.draft)),
     },
+    projectWebhook: {
+      findUnique: plainArgs(c.projectWebhook.findUnique.bind(c.projectWebhook)),
+    },
   } satisfies Omit<StudioDb, '$transaction' | '$disconnect'>;
 }
 
@@ -279,8 +283,14 @@ function asStudioTx(tx: PrismaTx): StudioTx {
       create: guard(tx.draft.create.bind(tx.draft), ['data'], DRAFT_JSON_EXEMPT),
       updateMany: guardDraftUpdateMany(tx.draft.updateMany.bind(tx.draft)),
     },
+    // S6 P8: the transaction has no plain read of ProjectWebhook; create and the CAS updateMany only.
+    projectWebhook: {
+      create: guard(tx.projectWebhook.create.bind(tx.projectWebhook)),
+      updateMany: guard(tx.projectWebhook.updateMany.bind(tx.projectWebhook)),
+    },
     lockOwnerRows: (options) => lockOwnerRowsOnTransaction(tx, options),
     lockProject: (key) => lockProjectOnTransaction(tx, key),
+    lockProjectWebhook: (projectId) => lockProjectWebhookOnTransaction(tx, projectId),
     lockDraft: (key) => lockDraftOnTransaction(tx, key),
     moveLatestChannels: (releaseId, actorId) => moveLatestRowsOnTransaction(tx, releaseId, actorId),
     removeMemberRows: (memberId) => removeMemberRowsOnTransaction(tx, memberId),
