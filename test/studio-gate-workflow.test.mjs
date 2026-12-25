@@ -634,6 +634,7 @@ const E2E_TITLES = [
   'tokens screen has no axe violations in shared and project views',
   'review screen has no axe violations and shows a before and after sample',
   'preview view loads the frame, applies the token sample and ignores a foreign message',
+  'release history screen has no axe violations and shows the empty history',
   'wrong session token returns to login as expired',
   'axe helper rejects an unlabeled control',
 ];
@@ -993,6 +994,17 @@ const E2E_REQUIRED_BODY = {
     "const beforeSample = sampleRegion.locator('.cms-core.studio-review-before');",
     "expect(await customProperty(beforeSample, '--builder-accent')).toBe('#255cce');",
     'await expectAccessible(page);',
+  ],
+  'release history screen has no axe violations and shows the empty history': [
+    'await useSessionCookie(context);',
+    "await page.goto('/releases');",
+    'await expect(page).toHaveURL(/\\/releases$/);',
+    "await expect(page.getByRole('heading', { name: 'Releases', exact: true })).toBeVisible();",
+    "await expect(page.getByRole('status')).toContainText('No releases yet');",
+    'await expectAccessible(page);',
+    "await page.goto('/releases?release=no-such-release');",
+    "await expect(page.getByRole('status')).toContainText('was not found');",
+    "await expect(page.getByRole('link', { name: 'Back to all releases' })).toBeVisible();",
   ],
   'wrong session token returns to login as expired': [
     "await page.goto('/settings/members');",
