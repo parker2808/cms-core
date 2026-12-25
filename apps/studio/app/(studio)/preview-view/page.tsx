@@ -43,7 +43,8 @@ export default async function PreviewViewPage({ searchParams }: { searchParams: 
   if (decision.kind === 'chooser') {
     const page = await listProjects(ctx, { status: 'active' });
     return (
-      <section aria-labelledby="preview-chooser-heading">
+      // Project names are user text and may be one long word: overflow-wrap is inherited, so every line here wraps.
+      <section aria-labelledby="preview-chooser-heading" style={{ overflowWrap: 'anywhere', maxWidth: '100%' }}>
         <h2 id="preview-chooser-heading">Preview</h2>
         <p>Choose a project to preview its saved tokens.</p>
         {page.projects.length === 0 ? (

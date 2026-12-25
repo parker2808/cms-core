@@ -49,7 +49,8 @@ const BUTTON_STYLE = { minHeight: '44px', minWidth: '44px', padding: '0 12px', m
 const CURRENT_STYLE = { fontWeight: 700, textDecoration: 'underline', textUnderlineOffset: '4px' } as const;
 const GROUP_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', margin: '0 0 12px' } as const;
 const NOTE_STYLE = { overflowWrap: 'anywhere', margin: '0 0 8px' } as const;
-const FRAME_STYLE = { display: 'block', border: '1px solid var(--builder-border, #ccc)', maxWidth: '100%', height: FRAME_HEIGHT } as const;
+// No maxWidth here: the frame keeps its width (390, 768 or 1440 px) and the region above scrolls it.
+const FRAME_STYLE = { display: 'block', border: '1px solid var(--builder-border, #ccc)', height: FRAME_HEIGHT } as const;
 
 function newNonce(): string {
   const bytes = new Uint8Array(16);
@@ -109,7 +110,8 @@ export function PreviewScreen(props: {
   return createElement(
     'section',
     { 'aria-labelledby': props.headingId },
-    createElement('h2', { id: props.headingId }, title),
+    // The project name is user text and can be one long unbroken word: it wraps inside the column, not past it.
+    createElement('h2', { id: props.headingId, style: { overflowWrap: 'anywhere', maxWidth: '100%' } }, title),
     createElement(
       'p',
       { style: NOTE_STYLE },
@@ -154,7 +156,9 @@ export function PreviewScreen(props: {
       ? createElement('p', { role: 'status', style: NOTE_STYLE }, 'Preview is not available. The saved values could not be shown here.')
       : createElement(
           'div',
-          { role: 'region', 'aria-label': 'Preview frame', style: { maxWidth: '100%', overflowX: 'auto' } },
+          // The scroll container for a frame wider than the column (768 and 1440 px). It scrolls inside itself, and it
+          // is focusable so that keyboard users can scroll it (axe: scrollable-region-focusable).
+          { role: 'region', 'aria-label': 'Preview frame', tabIndex: 0, style: { maxWidth: '100%', overflowX: 'auto' } },
           // The frame is created only after the parent's message listener is installed (on the client, after mount).
           // Server markup has no frame, so the frame's `ready` can never arrive before the listener exists.
           props.mounted

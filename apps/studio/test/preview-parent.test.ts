@@ -57,6 +57,16 @@ test('V2-M2: once mounted, the frame is the sandboxed /preview document', () => 
   assert.equal(/Loading preview\./.test(html), false);
 });
 
+test('V2-M7: the frame keeps its width and the focusable region around it scrolls, so the page does not', () => {
+  const html = renderToStaticMarkup(screen(true));
+  const iframe = html.match(/<iframe\b[^>]*>/)?.[0] ?? '';
+  assert.match(iframe, /width:390px/);
+  assert.equal(/max-width/.test(iframe), false, 'no max-width clamp on the frame');
+  assert.match(html, /role="region"[^>]*tabindex="0"|tabindex="0"[^>]*role="region"/);
+  assert.match(html, /overflow-x:auto/);
+  assert.match(html, /<h2[^>]*overflow-wrap:anywhere/);
+});
+
 test('V2-M3: the source installs the message listener before it marks the parent mounted', () => {
   const listener = SOURCE.indexOf("window.addEventListener('message', onMessage);");
   const mounted = SOURCE.indexOf('setMounted(true);');
@@ -69,9 +79,32 @@ test('V2-M4: the frame is rendered only while mounted, and the 3 s timer starts 
   assert.match(SOURCE, /if \(!mounted\) return;\s*\n\s*const timer = window\.setTimeout/);
 });
 
+/**
+ * The source of one handler of the returned props, from its `name: (next) => {` line up to the next property of the
+ * same object (a line indented exactly four spaces). Bounded this way, a check cannot match a neighbouring handler.
+ */
+function handlerBody(name: string): string {
+  const start = SOURCE.indexOf(`${name}: (next) => {`);
+  assert.ok(start > 0, `${name} handler exists`);
+  const next = SOURCE.slice(start + 1).search(/\n {4}\w+: /);
+  assert.ok(next > 0, `${name} is followed by another property`);
+  return SOURCE.slice(start, start + 1 + next);
+}
+
 test('V2-M5: a mode, side or stage change restarts the frame instead of posting into the loaded document', () => {
-  assert.match(SOURCE, /onMode: \(next\) => \{[\s\S]*?restartFrame\(\);\s*\}/);
-  assert.match(SOURCE, /onSide: \(next\) => \{[\s\S]*?restartFrame\(\);\s*\}/);
-  assert.match(SOURCE, /onStage: \(next\) => \{[\s\S]*?restartFrame\(\);\s*\}/);
+  for (const name of ['onStage', 'onSide', 'onMode']) {
+    const body = handlerBody(name);
+    assert.match(body, /\bif \(next === /, `${name} ignores an unchanged value`);
+    assert.match(body, /\brestartFrame\(\);/, `${name} restarts the frame`);
+  }
+  assert.match(SOURCE, /\n {4}onWidth: setWidth,\n/, 'width is a style change: it sets state and does not restart');
   assert.match(SOURCE, /dataRef\.current = data;\s*\n\s*restartFrame\(\);/);
+});
+
+test('V2-M6: each handler body is bounded to itself (the extraction stops at the next property)', () => {
+  const stage = handlerBody('onStage');
+  assert.equal(stage.includes('onSide'), false, 'onStage does not run into onSide');
+  assert.equal(stage.includes('setStage(next)'), true);
+  assert.equal(handlerBody('onMode').includes('setMode(next)'), true);
+  assert.equal(handlerBody('onSide').includes('setSide(next)'), true);
 });
