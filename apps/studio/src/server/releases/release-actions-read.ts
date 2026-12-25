@@ -4,11 +4,11 @@ import { StudioHandlerError } from '../projects/service-error.ts';
 import { readReleaseReview, releaseIntegrityLogCode } from './review.ts';
 
 // S5 U4: the reads the owner's rollback and restore dialogs on /releases need, and nothing more. Owner only: the
-// caller must hold release.rollback and release.publish, checked before any read. Two reads, both existing: every
-// channel with its revision and current pointer (one transaction), and the draft-set checksum from the review's own
-// computation (readReleaseReview, the value restore compares with). The checksum read is separate on purpose: when it
-// fails (an integrity failure in the latest release, for one), restore is unavailable and rollback still works, because
-// a channel move needs only the channel revision. Nothing is written.
+// caller must hold release.rollback and release.publish, checked before any read. Two reads, both existing: the
+// draft-set checksum from the review's own computation (readReleaseReview, the value restore compares with), read first
+// in its own try, and every channel with its revision and current pointer (one transaction). The checksum read is
+// separate on purpose: when it fails (an integrity failure in the latest release, for one), restore is unavailable and
+// rollback still works, because a channel move needs only the channel revision. Nothing is written.
 
 const READ_TX_OPTIONS = { maxWait: 5000, timeout: 10000 } as const;
 
@@ -85,8 +85,8 @@ export async function readOwnerReleaseActions(ctx: OwnerActionsCtx): Promise<Own
   if (!can(ctx.actor, 'release.rollback') || !can(ctx.actor, 'release.publish')) {
     throw new StudioHandlerError({ code: 'FORBIDDEN' });
   }
-  const { projects, channels } = await ctx.db.$transaction((tx) => readChannels(tx), READ_TX_OPTIONS);
   const drafts = await readDraftSetChecksum(ctx);
+  const { projects, channels } = await ctx.db.$transaction((tx) => readChannels(tx), READ_TX_OPTIONS);
   return {
     draftSetChecksum: drafts.draftSetChecksum,
     draftsIntegrityCode: drafts.integrityCode,

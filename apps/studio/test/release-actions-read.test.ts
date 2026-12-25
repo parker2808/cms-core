@@ -35,6 +35,7 @@ function fakeDb(options: {
   head?: { id: string; seq: number; tampered: boolean };
 }) {
   const counter = { transactions: 0 };
+  const order: string[] = [];
   const headItems =
     options.head === undefined
       ? []
@@ -51,8 +52,11 @@ function fakeDb(options: {
     headItems.map((item) => ({ kind: item.kind, scope: item.scope, key: item.key, checksum: item.blobChecksum })),
   );
   const tx = {
-    readReleaseHead: async () =>
-      options.head === undefined ? { releaseId: null, seq: 0 } : { releaseId: options.head.id, seq: options.head.seq },
+    readReleaseHead: async () => {
+      // The review's read starts with the head; the channel read never does. The order is what the test checks.
+      order.push('review');
+      return options.head === undefined ? { releaseId: null, seq: 0 } : { releaseId: options.head.id, seq: options.head.seq };
+    },
     readReleaseById: async (id: string) =>
       options.head !== undefined && id === options.head.id
         ? { id, seq: options.head.seq, checksum: headChecksum, itemCount: headItems.length, sizeBytes: 0 }
@@ -65,6 +69,7 @@ function fakeDb(options: {
     },
     channel: {
       findMany: async (args?: { where?: { policy?: string } }) => {
+        if (args?.where === undefined) order.push('channels');
         const rows = options.channels.filter((row) =>
           args?.where === undefined
             ? true
@@ -93,7 +98,7 @@ function fakeDb(options: {
       return fn(tx);
     },
   };
-  return { db: db as unknown as StudioDb, counter };
+  return { db: db as unknown as StudioDb, counter, order };
 }
 
 const channels: ChannelRow[] = [
@@ -148,6 +153,12 @@ test('a member is refused before any read', async () => {
     return true;
   });
   assert.equal(counter.transactions, 0);
+});
+
+test('the review checksum is read before the channels (P3: the drafts read is first, its failure never reorders the channels)', async () => {
+  const { db, order } = fakeDb({ projects, channels, releases });
+  await readOwnerReleaseActions({ db, actor: OWNER });
+  assert.deepEqual(order, ['review', 'channels']);
 });
 
 test('a healthy latest release gives the checksum and no integrity code', async () => {

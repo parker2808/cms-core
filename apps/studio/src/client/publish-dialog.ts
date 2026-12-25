@@ -19,7 +19,7 @@ import {
   memoryAfter,
   notesLocked,
   planSend,
-  reloadOfferedFor,
+  publishDialogActionsFor,
   SAME_REQUEST_LABEL,
   shownNotes,
   statusText,
@@ -102,8 +102,9 @@ export function PublishControl({
   const problem = phase.kind === 'open' ? (phase.problem ?? dialogProblemFor(memory)) : null;
   // A stable key for the problem: the focus effect must not re-run on every render, which a fresh object would cause.
   const problemKey = problem === null ? '' : `${problem.message}|${problem.stale ? 'stale' : ''}`;
-  // A stale refusal offers a reload, except while a record exists; a refused retry of a record offers one too (see reloadOfferedFor).
-  const reloadOffered = reloadOfferedFor({ problem, memory });
+  // A stale refusal with no record offers a reload only; a refused retry of a record offers the reload and the same request.
+  const actionsOffered = publishDialogActionsFor({ problem, memory });
+  const reloadOffered = actionsOffered.reload;
 
   // The review's checksum: a change drops the record (memoryAfter), so a later send can never repeat an old body.
   useEffect(() => {
@@ -298,7 +299,9 @@ export function PublishControl({
               },
               'Reload the review',
             )
-          : createElement(
+          : null,
+        actionsOffered.send
+          ? createElement(
               'button',
               {
                 type: 'button',
@@ -310,7 +313,8 @@ export function PublishControl({
                 style: { ...TARGET_STYLE, padding: '0 16px', maxWidth: '100%', overflowWrap: 'anywhere' },
               },
               sending ? 'Publishing...' : locked ? SAME_REQUEST_LABEL : label,
-            ),
+            )
+          : null,
         createElement(
           'button',
           {
