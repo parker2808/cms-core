@@ -632,6 +632,7 @@ const E2E_TITLES = [
   'login page has no axe violations',
   'members page has no axe violations',
   'tokens screen has no axe violations in shared and project views',
+  'delivery screen has no axe violations and creates a token shown once',
   'review screen has no axe violations and shows a before and after sample',
   'preview view loads the frame, applies the token sample and reloads a navigated frame',
   'release history screen has no axe violations and shows the empty history',

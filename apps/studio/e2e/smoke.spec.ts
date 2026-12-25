@@ -120,6 +120,34 @@ test('tokens screen has no axe violations in shared and project views', async ({
   expect(overflow, 'horizontal overflow at 430 px with the 1440 sample').toBeLessThanOrEqual(0);
 });
 
+// S6 U1 (WF-9.1): the owner's delivery screen. The created token is read from the dialog once, copied out of the DOM
+// after Saved, and must not be in the page after the dialog closes.
+test('delivery screen has no axe violations and creates a token shown once', async ({ context, page }) => {
+  await useSessionCookie(context);
+  await page.goto(`/delivery?project=${E2E_PROJECT_KEY}`);
+  await expect(page).toHaveURL(/\/delivery\?project=e2e-tokens$/);
+  await expect(page.getByRole('heading', { name: `Delivery · ${E2E_PROJECT_NAME}` })).toBeVisible();
+  await expectAccessible(page);
+  const dialog = page.getByRole('dialog', { name: 'Create read token' });
+  const trigger = page.getByRole('button', { name: 'Create token', exact: true });
+  // A click before React hydrates does nothing, so each click is retried until the dialog opens.
+  await expect(async () => {
+    await trigger.click();
+    await expect(dialog).toBeVisible();
+  }).toPass();
+  await dialog.getByLabel('Label').fill('e2e created');
+  await dialog.getByRole('button', { name: 'Create token', exact: true }).click();
+  const value = dialog.locator('code');
+  await expect(value).toHaveText(/^cmsd_[0-9A-Za-z]{43}$/);
+  const token = (await value.textContent()) ?? '';
+  await expectAccessible(page);
+  await dialog.getByRole('button', { name: 'Saved, close' }).click();
+  await expect(dialog).toBeHidden();
+  expect(await page.content(), 'token leaves the page after the dialog closes').not.toContain(token);
+  await expect(page.getByRole('region', { name: `Read tokens, ${E2E_PROJECT_NAME}` })).toContainText('e2e created');
+  await expectAccessible(page);
+});
+
 test('review screen has no axe violations and shows a before and after sample', async ({ context, page }) => {
   await useSessionCookie(context);
   await page.goto('/review');
