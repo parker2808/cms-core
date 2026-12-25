@@ -8,6 +8,7 @@ import {
   closeDecision,
   dialogAfter,
   type DialogPhase,
+  focusMovesToChanges,
   keyFor,
   notesProblem,
   PUBLISH_NOTES_MAX_CHARS,
@@ -20,7 +21,6 @@ import {
   revertConfirmEnabled,
   revertedNotice,
   revertPath,
-  startingNotes,
   unknownPublishProblem,
 } from '../src/client/review-actions.ts';
 
@@ -330,23 +330,6 @@ test('publish without an earlier unknown outcome keeps the plain refusal wording
   assert.match(reply.problem.message, /^Nothing was published\./);
 });
 
-test('publish reopen after an unknown outcome: the sent notes come back and the held key is kept for the same body', () => {
-  const suggested = 'Token changes in Shared.';
-  let made = 0;
-  const make = () => `key-${++made}`;
-  // The attempt that was sent: its notes and its key.
-  const sentNotes = 'Ship the new button tone';
-  const held = keyFor(null, bodyFingerprint(publishBody({ draftSetChecksum: CHECKSUM, notes: sentNotes })), make);
-  // Closed and reopened: the dialog starts with the sent notes, not the suggestion, and sends the same body.
-  const starting = startingNotes({ notes: sentNotes }, suggested);
-  assert.equal(starting, sentNotes);
-  const reopened = keyFor(held, bodyFingerprint(publishBody({ draftSetChecksum: CHECKSUM, notes: starting })), make);
-  assert.equal(reopened.key, held.key, 'a retry of the same body reuses its key');
-  assert.equal(made, 1, 'no new key was made');
-  // With no unknown attempt, the dialog starts from the suggestion as before.
-  assert.equal(startingNotes(null, suggested), suggested);
-});
-
 test('publish reopen with edited notes after an unknown outcome: a changed body makes a new key', () => {
   let made = 0;
   const make = () => `key-${++made}`;
@@ -359,7 +342,16 @@ test('unknown publish problem: the copy says the release may exist and offers th
   const problem = unknownPublishProblem();
   assert.equal(problem.unknown, true);
   assert.equal(problem.stale, false);
-  assert.match(problem.message, /Publish again to send the same request/);
+  assert.match(problem.message, /Send the same request again/);
+});
+
+// Focus after a refresh: the decision the review screen uses (review-view.ts runs it after every view change).
+test('focus after a change: moves to the Changes heading only when an outcome is held, no dialog is open, and focus is not in the page', () => {
+  const lost = { outcomeHeld: true, dialogOpen: false, focusInPage: false };
+  assert.equal(focusMovesToChanges(lost), true, 'a row left the table and focus fell to the body');
+  assert.equal(focusMovesToChanges({ ...lost, outcomeHeld: false }), false, 'no outcome, nothing to announce');
+  assert.equal(focusMovesToChanges({ ...lost, dialogOpen: true }), false, 'an open modal keeps focus inside itself');
+  assert.equal(focusMovesToChanges({ ...lost, focusInPage: true }), false, 'focus still on a control in the page is left alone');
 });
 
 test('the Changes heading id is the stable focus target used by the review screen and the revert controls', () => {

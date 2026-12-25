@@ -15,7 +15,7 @@ import { createElement, type ReactNode, type RefObject, useEffect, useId, useRef
 
 import { PublishControl } from './publish-dialog.ts';
 import { RevertControl } from './revert-dialog.ts';
-import { CHANGES_HEADING_ID, type RevertOutcome } from './review-actions.ts';
+import { CHANGES_HEADING_ID, focusMovesToChanges, type RevertOutcome } from './review-actions.ts';
 import { PreviewFrame, SAMPLE_DESCRIPTION } from './tokens-preview.ts';
 
 /** The Revert control of one changed row (S5 U2). Absent when there is no release to revert to. */
@@ -428,11 +428,18 @@ export function ReviewScreen({ view, onChanged = noop }: { view: ReviewScreenVie
   const [outcome, setOutcome] = useState<RevertOutcome | null>(null);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   useEffect(() => {
-    // A new outcome moves focus to the Changes heading, unless a dialog is still open (its focus is trapped inside it).
-    if (outcome === null) return;
-    if (document.querySelector('dialog[open]') !== null) return;
-    headingRef.current?.focus();
-  }, [outcome]);
+    // After every change of the view (a refresh) and of the held outcome. A refresh that removes a row also removes its
+    // focused trigger or its open dialog, and focus falls back to the body; then focus goes to the Changes heading. This
+    // does not depend on the dialog's own close handler.
+    const active = document.activeElement;
+    const focusInPage = active !== null && active !== document.body && active.isConnected;
+    const moves = focusMovesToChanges({
+      outcomeHeld: outcome !== null,
+      dialogOpen: document.querySelector('dialog[open]') !== null,
+      focusInPage,
+    });
+    if (moves) headingRef.current?.focus();
+  }, [view, outcome]);
   return createElement(
     'div',
     null,

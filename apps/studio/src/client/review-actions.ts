@@ -119,14 +119,24 @@ export function unknownPublishProblem(): ActionProblem {
   return problem(PUBLISH_COPY.unknown, { unknown: true });
 }
 
-/**
- * What a publish dialog keeps after an unknown outcome: the notes that were sent. A reopened dialog starts with them
- * (and keeps the held key, since the body is unchanged), so the owner retries the same request.
- */
-export type UnknownPublish = { notes: string } | null;
+/** A refusal of a retry of an unknown publish, as the dialog shows it. It never claims that nothing was published. */
+export function afterUnknownProblem(): ActionProblem {
+  return problem(PUBLISH_COPY.afterUnknown);
+}
 
-export function startingNotes(pending: UnknownPublish, suggested: string): string {
-  return pending === null ? suggested : pending.notes;
+/** The record was dropped because the drafts or channels changed: the owner is told to check Release history. */
+export function droppedPublishProblem(): ActionProblem {
+  return problem(PUBLISH_COPY.dropped);
+}
+
+/**
+ * Whether focus must move to the Changes heading after the review screen changed. It moves only when a revert outcome
+ * is held, no dialog is open (an open modal keeps focus inside itself), and focus is not still on a control in the page.
+ * The screen calls this after every change of its view, so a refresh that removes a row (and the focused control with it)
+ * lands focus on the heading, whatever the dialog's own close handler did.
+ */
+export function focusMovesToChanges(input: { outcomeHeld: boolean; dialogOpen: boolean; focusInPage: boolean }): boolean {
+  return input.outcomeHeld && !input.dialogOpen && !input.focusInPage;
 }
 
 /** A revert outcome, held by the review screen above the changes table so it survives the row leaving the table. */
@@ -149,9 +159,11 @@ export const PUBLISH_COPY = {
     'Nothing was published. This request does not match an earlier attempt. Reload the review and publish again.',
   invalid: 'Nothing was published. The server did not accept the request. Reload the review and try again.',
   unknown:
-    'Could not confirm whether the release was created. Publish again to send the same request: it creates at most one release.',
+    'Could not confirm whether the release was created. Send the same request again: it creates at most one release.',
   afterUnknown:
-    'This request was refused. An earlier attempt may have published a release, so reload the review and check the latest release before you publish again.',
+    'This request was refused. An earlier attempt may have published a release, so reload the review and check Release history before you publish again.',
+  dropped:
+    'An earlier attempt may have published a release, because the drafts or channels changed after it. Check Release history before you publish again.',
 } as const;
 
 export type PublishReply =

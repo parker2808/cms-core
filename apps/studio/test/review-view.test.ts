@@ -315,6 +315,21 @@ test('review actions (owner): the Changes heading is the focus target, focusable
   assert.match(html, /<h2 id="review-changes-heading" tabindex="-1">Changes<\/h2>/);
 });
 
+// The focus rule for a refresh that removes a row (its open dialog or its trigger goes with it). The harness has no DOM,
+// so these assertions read the screen's source: the rule runs in ReviewScreen's effect after every view change, and the
+// heading it focuses is the one the section renders with a ref. Removing the wiring fails them.
+test('review screen: the focus rule runs in the screen after every view change and after each held outcome', () => {
+  const source = readFileSync(new URL('../src/client/review-view.ts', import.meta.url), 'utf8');
+  assert.match(
+    source,
+    /useEffect\(\(\) => \{[\s\S]*?focusMovesToChanges\(\{[\s\S]*?\}\);[\s\S]*?if \(moves\) headingRef\.current\?\.focus\(\);[\s\S]*?\}, \[view, outcome\]\);/,
+    'the decision and the heading focus run in the effect keyed on [view, outcome]',
+  );
+  assert.match(source, /const \[outcome, setOutcome\] = useState<RevertOutcome \| null>\(null\);/);
+  assert.match(source, /\], headingRef\);/, 'the Changes section takes the heading ref');
+  assert.match(source, /tabIndex: -1 \}/, 'the ref-carrying heading is focusable from script');
+});
+
 test('review actions: a read-only view never shows a publish or revert control', () => {
   const html = renderToStaticMarkup(createElement(ReviewScreen, { view: view() }));
   assert.doesNotMatch(html, /Publish r|Revert|Back to editing|dialog/);

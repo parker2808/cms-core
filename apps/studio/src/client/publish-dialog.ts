@@ -3,14 +3,26 @@
 /**
  * Publish control and confirm dialog for the review screen (S5 U2, WF-8.1 Publish and Modal Confirm). A trigger
  * "Publish rN" opens a native modal <dialog>: the owner edits the notes (suggested from the diff), reads the live
- * channels that will move, and confirms. The request is POST /api/studio/releases with the checksum the review read
- * and an Idempotency-Key made when the dialog opens (review-actions.ts keyFor). The state and the replies are pure
- * (review-actions.ts); this file wires them to the session and the DOM. No next/*: the route wrapper passes onChanged.
+ * channels that will move, and confirms. The request is POST /api/studio/releases with the checksum the review read and
+ * an Idempotency-Key made when the dialog opens. After an unknown outcome the dialog keeps one pending record (its key,
+ * notes and checksum): the notes are read-only and the only send is that same request again. Every change of that memory
+ * goes through memoryAfter (publish-memory.ts), a reducer this component runs on useReducer. Replies and the dialog state
+ * are pure (review-actions.ts). No next/*: the route wrapper passes onChanged.
  */
 
-import { createElement, type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { createElement, type ReactNode, useEffect, useId, useReducer, useRef, useState } from 'react';
 
 import { useApiFetch } from './csrf-provider.ts';
+import {
+  dialogProblemFor,
+  EMPTY_PUBLISH_MEMORY,
+  memoryAfter,
+  notesLocked,
+  planSend,
+  SAME_REQUEST_LABEL,
+  shownNotes,
+  statusText,
+} from './publish-memory.ts';
 import {
   bodyFingerprint,
   closeDecision,
@@ -25,9 +37,6 @@ import {
   publishConfirmEnabled,
   publishedNotice,
   readPublishReply,
-  startingNotes,
-  type UnknownPublish,
-  unknownPublishProblem,
 } from './review-actions.ts';
 import type { ReviewActionsView } from './review-view.ts';
 import type { StudioClientResult } from './studio-csrf.ts';
@@ -70,21 +79,37 @@ export function PublishControl({
   const reloadRef = useRef<HTMLButtonElement | null>(null);
   const notesRef = useRef<HTMLTextAreaElement | null>(null);
   const wasOpen = useRef(false);
-  // The key and the in-flight guard live in refs: a second click before a render must not send a second request.
+  // The held key for the owner's own body, and the in-flight guard: a second click must not send a second request.
   const keyRef = useRef<KeyState | null>(null);
   const inFlight = useRef(false);
-  // The notes of an attempt whose outcome is unknown. It survives close and reopen, so the retry is the same request.
-  const pendingRef = useRef<UnknownPublish>(null);
   const apiFetch = useApiFetch();
+  const [memory, dispatch] = useReducer(memoryAfter, EMPTY_PUBLISH_MEMORY);
   const [phase, setPhase] = useState<DialogPhase<number>>({ kind: 'closed' });
   const [notes, setNotes] = useState(actions.suggestedNotes);
   const [notice, setNotice] = useState('');
 
+  const locked = notesLocked(memory);
+  const shown = shownNotes(memory, notes);
   const label = `Publish r${actions.nextSeq}`;
   const disabled = actions.disabledReason !== null;
-  const tooLong = notesProblem(notes);
+  const tooLong = locked ? null : notesProblem(notes);
   const sending = phase.kind === 'sending';
-  const problem = phase.kind === 'open' ? phase.problem : null;
+  // A problem a send produced, else the one the memory implies (the record, or a dropped record).
+  const problem = phase.kind === 'open' ? (phase.problem ?? dialogProblemFor(memory)) : null;
+  // A stable key for the problem: the focus effect must not re-run on every render, which a fresh object would cause.
+  const problemKey = problem === null ? '' : `${problem.message}|${problem.stale ? 'stale' : ''}`;
+  // A stale refusal offers a reload, except while a record exists: the record's only send is the same request again.
+  const reloadOffered = problem?.stale === true && !locked;
+
+  // The review's checksum: a change drops the record (memoryAfter), so a later send can never repeat an old body.
+  useEffect(() => {
+    dispatch({ type: 'review', draftSetChecksum: actions.draftSetChecksum });
+  }, [actions.draftSetChecksum]);
+
+  // A dropped record leaves the owner's notes free again, starting from the current suggestion.
+  useEffect(() => {
+    if (memory.dropped) setNotes(actions.suggestedNotes);
+  }, [memory.dropped]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -92,8 +117,8 @@ export function PublishControl({
     if (phase.kind === 'open') {
       wasOpen.current = true;
       if (!dialog.open) dialog.showModal();
-      if (problem === null) notesRef.current?.focus();
-      else if (problem.stale) reloadRef.current?.focus();
+      if (problem === null && !locked) notesRef.current?.focus();
+      else if (reloadOffered) reloadRef.current?.focus();
       else confirmRef.current?.focus();
       return;
     }
@@ -103,55 +128,63 @@ export function PublishControl({
       wasOpen.current = false;
       triggerRef.current?.focus();
     }
-  }, [phase.kind, problem]);
+  }, [phase.kind, problemKey, locked]);
 
   function openDialog(): void {
     if (disabled) return;
-    // After an unknown outcome the dialog starts with the notes that were sent, and shows that outcome again. Otherwise
-    // it starts from the current suggestion, so a later review does not keep an earlier one's text.
-    const pending = pendingRef.current;
-    const starting = startingNotes(pending, actions.suggestedNotes);
-    setNotes(starting);
-    // The held key stays for the same body; a changed body gets a new key (keyFor).
-    keyRef.current = keyFor(keyRef.current, bodyFingerprint(publishBody({ draftSetChecksum: actions.draftSetChecksum, notes: starting })), makeKey);
+    if (!locked) {
+      // A new opening starts from the suggestion. The key for that body is made now, when the dialog opens; the same
+      // body keeps its key (keyFor), and a changed body gets a new one at send time.
+      setNotes(actions.suggestedNotes);
+      keyRef.current = keyFor(
+        keyRef.current,
+        bodyFingerprint(publishBody({ draftSetChecksum: actions.draftSetChecksum, notes: actions.suggestedNotes })),
+        makeKey,
+      );
+    }
     setNotice('');
-    setPhase((prev) => (pending === null ? dialogAfter(prev, { type: 'open' }) : { kind: 'open', problem: unknownPublishProblem() }));
+    setPhase((prev) => dialogAfter(prev, { type: 'open' }));
   }
 
   async function confirm(): Promise<void> {
     if (inFlight.current || tooLong !== null) return;
-    const body = publishBody({ draftSetChecksum: actions.draftSetChecksum, notes });
-    const state = keyFor(keyRef.current, bodyFingerprint(body), makeKey);
-    keyRef.current = state;
+    const plan = planSend({
+      memory,
+      draftSetChecksum: actions.draftSetChecksum,
+      notes,
+      held: keyRef.current,
+      make: makeKey,
+    });
+    keyRef.current = plan.keyState;
     inFlight.current = true;
     setPhase((prev) => dialogAfter(prev, { type: 'send' }));
     let result: StudioClientResult<unknown>;
     try {
       result = (await apiFetch(PUBLISH_PATH, {
         method: 'POST',
-        json: body,
-        headers: { 'Idempotency-Key': state.key },
+        json: plan.body,
+        headers: { 'Idempotency-Key': plan.keyState.key },
       })) as StudioClientResult<unknown>;
     } catch {
       // A thrown request (network failure) is an unknown outcome, never a refusal.
       result = { ok: false, error: { code: 'UNAVAILABLE' } };
     }
     inFlight.current = false;
-    const reply = readPublishReply(result, { priorUnknown: pendingRef.current !== null });
+    const reply = readPublishReply(result, { priorUnknown: memory.pending !== null });
     if (reply.ok) {
       keyRef.current = null;
-      pendingRef.current = null;
+      dispatch({ type: 'success' });
       setNotice(publishedNotice(reply.seq));
       setPhase((prev) => dialogAfter(prev, { type: 'done', value: reply.seq }));
       onChanged();
       return;
     }
     if (reply.problem.unknown) {
-      // Keep the notes and the key: a retry sends this same request, and reopening shows the outcome again.
-      pendingRef.current = { notes };
-      setNotice(reply.problem.message);
-    } else if (reply.newKey) {
-      keyRef.current = null;
+      // The record keeps what was sent: a retry is that same request, and reopening shows the outcome again.
+      dispatch({ type: 'unknown', sent: plan.sent });
+    } else {
+      dispatch({ type: 'refused' });
+      if (reply.newKey && memory.pending === null) keyRef.current = null;
     }
     setPhase((prev) => dialogAfter(prev, { type: 'failed', problem: reply.problem }));
   }
@@ -172,7 +205,11 @@ export function PublishControl({
       label,
     ),
     disabled ? createElement('p', { id: reasonId, style: TEXT_STYLE }, actions.disabledReason) : null,
-    createElement('p', { role: 'status', 'aria-live': 'polite', style: TEXT_STYLE }, sending ? 'Publishing...' : notice),
+    createElement(
+      'p',
+      { role: 'status', 'aria-live': 'polite', style: TEXT_STYLE },
+      sending ? 'Publishing...' : statusText(memory, notice),
+    ),
     createElement(
       'dialog',
       {
@@ -210,12 +247,14 @@ export function PublishControl({
       createElement('textarea', {
         id: notesId,
         ref: notesRef,
-        value: notes,
+        value: shown,
         rows: 3,
+        readOnly: locked,
         disabled: sending,
         'aria-describedby': hintId,
         'aria-invalid': tooLong === null ? undefined : 'true',
         onChange: (event: { target: { value: string } }) => {
+          if (locked) return;
           setNotes(event.target.value);
           setPhase((prev) => dialogAfter(prev, { type: 'edit' }));
         },
@@ -224,7 +263,9 @@ export function PublishControl({
       createElement(
         'p',
         { id: hintId, style: TEXT_STYLE },
-        tooLong ?? `${Array.from(notes).length} of ${PUBLISH_NOTES_MAX_CHARS} characters. The notes are suggested from the diff; edit them as you like.`,
+        locked
+          ? 'These are the notes of the attempt whose outcome is not known. They cannot change until that is settled.'
+          : tooLong ?? `${Array.from(notes).length} of ${PUBLISH_NOTES_MAX_CHARS} characters. The notes are suggested from the diff; edit them as you like.`,
       ),
       createElement('p', { role: 'status', 'aria-live': 'polite', style: TEXT_STYLE }, sending ? 'Publishing...' : ''),
       problem === null ? null : createElement('p', { role: 'alert', style: TEXT_STYLE }, problem.message),
@@ -238,8 +279,7 @@ export function PublishControl({
       createElement(
         'div',
         { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
-        // After a stale refusal the same body would be refused again: the owner reloads the review instead.
-        problem?.stale
+        reloadOffered
           ? createElement(
               'button',
               {
@@ -258,11 +298,13 @@ export function PublishControl({
               {
                 type: 'button',
                 ref: confirmRef,
-                disabled: !publishConfirmEnabled({ sending, problem, notesTooLong: tooLong !== null }),
+                disabled: locked
+                  ? sending
+                  : !publishConfirmEnabled({ sending, problem, notesTooLong: tooLong !== null }),
                 onClick: () => void confirm(),
                 style: { ...TARGET_STYLE, padding: '0 16px', maxWidth: '100%', overflowWrap: 'anywhere' },
               },
-              sending ? 'Publishing...' : label,
+              sending ? 'Publishing...' : locked ? SAME_REQUEST_LABEL : label,
             ),
         createElement(
           'button',

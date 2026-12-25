@@ -173,6 +173,8 @@ export function RevertControl({
                 type: 'button',
                 ref: reloadRef,
                 onClick: () => {
+                  // The stale message is held on the screen, so it stays when the refresh removes this row.
+                  if (problem !== null) onOutcome({ text: problem.message, alert: true });
                   dialogRef.current?.close();
                   onChanged();
                 },
