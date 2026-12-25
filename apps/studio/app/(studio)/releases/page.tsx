@@ -4,7 +4,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 
 import { actorFromSessionUser } from '../../../src/client/members-table.ts';
-import { ReleasesScreen } from '../../../src/client/releases-view.ts';
+import type { OwnerActionsView } from '../../../src/client/release-actions.ts';
 import { readStudioAuthEnv, sessionCookieName } from '../../../src/server/auth/auth-env.ts';
 import { getStudioSession } from '../../../src/server/auth/index.ts';
 import { getSharedStudioDb } from '../../../src/server/db/studio-db-singleton.ts';
@@ -12,9 +12,12 @@ import {
   diffReleases,
   getRelease,
   listReleases,
+  type ReleaseDetail,
   type ReleaseListPage,
   type ReleaseReadCtx,
 } from '../../../src/server/releases/read-releases.ts';
+import { type OwnerActionsRead, readOwnerReleaseActions } from '../../../src/server/releases/release-actions-read.ts';
+import { buildOwnerActionsView } from '../../../src/server/releases/release-actions-screen.ts';
 import {
   decideReleasesPage,
   isMissingReleaseError,
@@ -28,6 +31,9 @@ import {
   buildReleasesListView,
   buildReleasesMessageView,
 } from '../../../src/server/releases/releases-screen.ts';
+import { releaseIntegrityLogCode } from '../../../src/server/releases/review.ts';
+import { writeStructuredLog } from '../../../src/server/structured-log.ts';
+import { ReleasesRoute } from './releases-route.tsx';
 
 /**
  * Release history page (S5 U3; WF-8.2 read and compare). The query picks the view: the list (`?cursor=`, 20 per
@@ -51,6 +57,32 @@ async function readChoices(ctx: ReleaseReadCtx): Promise<ReleaseListPage | null>
   }
 }
 
+/**
+ * The owner's rollback and restore views for this release (S5 U4). Called for the owner only. When the owner's data
+ * cannot be read, both dialogs say they are unavailable and the release still shows. An integrity failure is logged by
+ * its stable code, with no values, as the review page does.
+ */
+async function readActionsView(ctx: ReleaseReadCtx, detail: ReleaseDetail): Promise<OwnerActionsView> {
+  let read: OwnerActionsRead | null = null;
+  try {
+    read = await readOwnerReleaseActions({ db: ctx.db, actor: ctx.actor });
+  } catch (error) {
+    const code = releaseIntegrityLogCode(error);
+    if (code !== null) {
+      writeStructuredLog({
+        level: 'error',
+        event: 'studio.release.integrity',
+        requestId: ctx.requestId,
+        route: RELEASES_ROUTE,
+        actor: ctx.actor.memberId,
+        status: 500,
+        code,
+      });
+    }
+  }
+  return buildOwnerActionsView({ release: { id: detail.id, seq: detail.seq }, items: detail.items, read });
+}
+
 export default async function ReleasesPage({ searchParams }: { searchParams: Promise<ReleasesSearchParams> }) {
   const session = await getStudioSession();
   const jar = await cookies();
@@ -61,10 +93,10 @@ export default async function ReleasesPage({ searchParams }: { searchParams: Pro
     hasSessionCookie: jar.has(sessionCookieName()),
   });
   if (decision.kind === 'redirect') redirect(decision.to);
-  if (decision.kind === 'not-available') return <ReleasesScreen view={buildReleasesMessageView('not-available')} />;
+  if (decision.kind === 'not-available') return <ReleasesRoute view={buildReleasesMessageView('not-available')} />;
 
   const query = parseReleasesQuery(await searchParams);
-  if (query.mode === 'invalid') return <ReleasesScreen view={buildReleasesMessageView('not-found')} />;
+  if (query.mode === 'invalid') return <ReleasesRoute view={buildReleasesMessageView('not-found')} />;
 
   const owner = releasesViewerIsOwner(decision.actor);
   const ctx: ReleaseReadCtx = {
@@ -77,21 +109,22 @@ export default async function ReleasesPage({ searchParams }: { searchParams: Pro
   try {
     if (query.mode === 'list') {
       const page = await listReleases(ctx, { cursor: query.cursor });
-      return <ReleasesScreen view={buildReleasesListView(page, { owner, cursor: query.cursor })} />;
+      return <ReleasesRoute view={buildReleasesListView(page, { owner, cursor: query.cursor })} />;
     }
     const choices = await readChoices(ctx);
     if (query.mode === 'detail') {
       const detail = await getRelease(ctx, query.release);
+      const actions = owner ? await readActionsView(ctx, detail) : null;
       return (
-        <ReleasesScreen
-          view={buildReleaseDetailView(detail, { owner, choices, compareEmpty: query.compareEmpty })}
+        <ReleasesRoute
+          view={buildReleaseDetailView(detail, { owner, choices, compareEmpty: query.compareEmpty, actions })}
         />
       );
     }
     const diff = await diffReleases(ctx, query.release, query.compare);
-    return <ReleasesScreen view={buildReleaseCompareView(diff, { owner, choices })} />;
+    return <ReleasesRoute view={buildReleaseCompareView(diff, { owner, choices })} />;
   } catch (error) {
-    if (isMissingReleaseError(error)) return <ReleasesScreen view={buildReleasesMessageView('not-found')} />;
+    if (isMissingReleaseError(error)) return <ReleasesRoute view={buildReleasesMessageView('not-found')} />;
     throw error;
   }
 }

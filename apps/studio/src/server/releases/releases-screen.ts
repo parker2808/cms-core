@@ -1,3 +1,4 @@
+import type { OwnerActionsView } from '../../client/release-actions.ts';
 import type {
   ReleaseCompareChoicesView,
   ReleaseCompareRowView,
@@ -147,7 +148,7 @@ export function buildReleasesListView(
  */
 export function buildReleaseDetailView(
   detail: ReleaseDetail,
-  opts: { owner: boolean; choices: ReleaseListPage | null; compareEmpty: boolean },
+  opts: { owner: boolean; choices: ReleaseListPage | null; compareEmpty: boolean; actions?: OwnerActionsView | null },
 ): Extract<ReleasesScreenView, { kind: 'detail' }> {
   const label = releaseLabel(detail.seq);
   const chips = [
@@ -175,6 +176,8 @@ export function buildReleaseDetailView(
     release: detail.id,
     compare: buildCompareChoices(opts.choices, { exclude: detail.id, onPage: false }),
     compareNotice: opts.compareEmpty ? 'Choose a release to compare with.' : null,
+    // Owner only: the actions are built for the owner and left out for anyone else.
+    actions: opts.owner ? (opts.actions ?? null) : null,
     backHref: releasesHref(),
   };
 }
