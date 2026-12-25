@@ -95,6 +95,13 @@ const ROWS: Row[] = [
   { dir: 'studio/drafts/tokens/[scope]/default', method: 'PUT', action: 'draft.edit', url: '/api/studio/drafts/tokens/gamma/default', params: { scope: 'gamma' }, body: { expectedRevision: 0, tokens: [{ name: 'builder-text', light: '#101010' }] }, status: [401, 404, 404, 404, 404, 404] },
   // A key that fails projectKeySchema is 422 for every signed-in actor (ALPHA is not a project key).
   { dir: 'studio/drafts/tokens/[scope]/default', method: 'PUT', action: 'draft.edit', url: '/api/studio/drafts/tokens/ALPHA/default', params: { scope: 'ALPHA' }, body: { expectedRevision: 0, tokens: [{ name: 'builder-text', light: '#101010' }] }, status: [401, 422, 422, 422, 422, 422] },
+  // S5 P11 revert, shared layer (owner only, draft.edit.shared; the same answers as the shared save). The fake store has no release,
+  // so the owner's answer is 422 no_release: the head is read after authorization and before any draft is read.
+  { dir: 'studio/drafts/tokens/shared/default/revert', method: 'POST', action: 'draft.edit.shared', url: '/api/studio/drafts/tokens/shared/default/revert', params: {}, body: { expectedRevision: 0 }, status: [401, 403, 403, 403, 422, 403], ownerReason: 'no_release' },
+  // S5 P11 revert, project layer (draft.edit, as the project save). The viewer is 403, an unknown key and an unassigned member are 404.
+  // With no release the editor and the owner are both 422 no_release; a release-backed answer (200) is covered by the revert unit tests.
+  { dir: 'studio/drafts/tokens/[scope]/default/revert', method: 'POST', action: 'draft.edit', url: '/api/studio/drafts/tokens/alpha/default/revert', params: { scope: 'alpha' }, body: { expectedRevision: 0 }, status: [401, 404, 403, 422, 422, 404], ownerReason: 'no_release' },
+  { dir: 'studio/drafts/tokens/[scope]/default/revert', method: 'POST', action: 'draft.edit', url: '/api/studio/drafts/tokens/gamma/default/revert', params: { scope: 'gamma' }, body: { expectedRevision: 0 }, status: [401, 404, 404, 404, 404, 404] },
   // S4 P12a shared token import. Preview and apply both need draft.edit.shared (owner only), so the answers match the shared save. The body is a valid preview in every cell.
   { dir: 'studio/tokens/shared/import', method: 'POST', action: 'draft.edit.shared', url: '/api/studio/tokens/shared/import', params: {}, body: { css: '.cms-core { --builder-text: #101010 }' }, status: [401, 403, 403, 403, 200, 403] },
   // S4 P12b project token import. Preview and apply both need draft.edit on the path's project: an editor of it gets through, a viewer is 403, an unknown key and an unassigned key are both 404 (the matrix's `other` is assigned to p-beta only).

@@ -8,7 +8,7 @@ export const CONFLICT_REASONS = [
   'channel_protected',
 ] as const;
 
-export const VALIDATION_REASONS = ['confirm_mismatch', 'release_not_found'] as const;
+export const VALIDATION_REASONS = ['confirm_mismatch', 'release_not_found', 'no_release'] as const;
 
 export type ConflictReason = (typeof CONFLICT_REASONS)[number];
 export type ValidationReason = (typeof VALIDATION_REASONS)[number];
