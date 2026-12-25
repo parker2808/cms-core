@@ -782,6 +782,30 @@ function importBans({ stdio = false, authjs = false, prisma = false, internals =
   return { 'no-restricted-imports': ['error', { paths, patterns }] };
 }
 
+const DELIVERY_IMPORT_MESSAGE =
+  'The delivery route reads a bearer token only: no cookie, session, Auth.js, or request-wrapper import (S6 P6, design section 4).';
+
+/** The general source bans plus the delivery-only ones. The returned object replaces the file block's rules. */
+function deliveryImportBans() {
+  const base = importBans({ authjs: true, prisma: true, internals: true, recorder: true });
+  const options = base['no-restricted-imports'][1];
+  return {
+    'no-restricted-imports': [
+      'error',
+      {
+        paths: [...options.paths, { name: 'next/headers', message: DELIVERY_IMPORT_MESSAGE }],
+        patterns: [
+          ...options.patterns,
+          {
+            group: ['**/server/auth/**', '**/server/http/**', '**/auth/**', '**/http/**', 'next/headers/*'],
+            message: DELIVERY_IMPORT_MESSAGE,
+          },
+        ],
+      },
+    ],
+  };
+}
+
 /** Rate limit service may upsert/deleteMany RateLimitBucket only. */
 const RATE_LIMIT_SERVICE_GUARDS = [
   ...auditCallSelectors(AUDIT_LOG_IP_MODEL, AUDIT_MUTATION_OPS),
@@ -1014,6 +1038,13 @@ export default tseslint.config(
   {
     files: ['src/server/auth/**/*.{ts,tsx}'],
     rules: importBans({ stdio: true, prisma: true, internals: true, recorder: true }),
+  },
+  // S6 P6 (design section 4): the delivery route reads a bearer token only. Same bans as the general source block,
+  // plus no cookie, session, Auth.js or request-wrapper import. Later blocks replace earlier ones per file, so this
+  // starts from importBans and only adds patterns.
+  {
+    files: ['app/api/delivery/**/*.{ts,tsx}', 'src/server/delivery/**/*.{ts,tsx}'],
+    rules: deliveryImportBans(),
   },
   {
     files: ['scripts/**/*.mjs'],

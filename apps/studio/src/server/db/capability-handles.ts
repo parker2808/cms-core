@@ -9,6 +9,7 @@ import {
 } from './retention-policy.ts';
 import type {
   AuditIpRetentionDb,
+  DeliveryReadDb,
   OpsErrorMaintenanceDb,
   OpsErrorRecorderDb,
   RateLimitMaintenanceDb,
@@ -141,6 +142,64 @@ export function getOpsErrorMaintenanceDb(studio: StudioDb): OpsErrorMaintenanceD
         });
         return result.count;
       },
+    },
+  };
+}
+
+/**
+ * Narrow read handle for GET /api/delivery/v1 (S6 P6, design section 4). Plain findUnique and findMany reads, plus one
+ * conditional DeliveryToken UPDATE (the touch). No create, delete, raw SQL or audit access. Lookups use the stored
+ * unique keys; exact name and key comparisons are done by the caller, because collation may be case-insensitive.
+ */
+export function getDeliveryDb(studio: StudioDb): DeliveryReadDb {
+  const client = readPrismaClientInStudioDbModule(studio);
+  return {
+    async findTokenByPrefix(prefix) {
+      return client.deliveryToken.findUnique({
+        where: { prefix },
+        select: { id: true, projectId: true, hash: true, channelName: true, revokedAt: true, lastUsedAt: true },
+      });
+    },
+    async touchToken(id, staleBefore, now, lastPackage) {
+      await client.deliveryToken.updateMany({
+        where: { id, OR: [{ lastUsedAt: null }, { lastUsedAt: { lt: staleBefore } }] },
+        data: lastPackage === null ? { lastUsedAt: now } : { lastUsedAt: now, lastPackage },
+      });
+    },
+    async findProjectById(id) {
+      return client.project.findUnique({ where: { id }, select: { id: true, key: true } });
+    },
+    async findChannel(projectId, name) {
+      return client.channel.findUnique({
+        where: { projectId_name: { projectId, name } },
+        select: { name: true, releaseId: true, revision: true },
+      });
+    },
+    async findProjectChecksum(releaseId, projectKey) {
+      const row = await client.releaseProjectChecksum.findUnique({
+        where: { releaseId_projectKey: { releaseId, projectKey } },
+        select: { checksum: true },
+      });
+      return row?.checksum ?? null;
+    },
+    async findRelease(id) {
+      return client.release.findUnique({
+        where: { id },
+        select: { id: true, seq: true, checksum: true, minPackage: true, createdAt: true },
+      });
+    },
+    async findItems(releaseId, scopes) {
+      return client.releaseItem.findMany({
+        where: { releaseId, scope: { in: scopes } },
+        select: { kind: true, scope: true, key: true, blobChecksum: true },
+        orderBy: [{ kind: 'asc' }, { scope: 'asc' }, { key: 'asc' }],
+      });
+    },
+    async findBlobs(checksums) {
+      return client.itemBlob.findMany({
+        where: { checksum: { in: checksums } },
+        select: { checksum: true, doc: true },
+      });
     },
   };
 }
