@@ -47,6 +47,21 @@ export type ReleaseReview = {
 
 export type ReviewCtx = { db: StudioDb; actor: AuthenticatedActor };
 
+/** One token document of a snapshot, as the before and after sample reads it (S5 U1b). */
+export type ReviewSampleDoc = { kind: string; scope: string; key: string; doc: unknown };
+
+/**
+ * What the before and after sample needs, from the same transaction as the review (S5 U1b). `before` is the
+ * latest release's items, `after` the next snapshot's items. `projects` gives each project's name for the labels.
+ */
+export type ReviewSampleSource = {
+  before: ReviewSampleDoc[];
+  after: ReviewSampleDoc[];
+  projects: { key: string; name: string }[];
+};
+
+export type ReleaseReviewRead = { review: ReleaseReview; sample: ReviewSampleSource };
+
 function releaseIntegrityCode(error: unknown): string | null {
   if (error instanceof ReleaseReviewIntegrityError) return error.code;
   if (error instanceof ReleaseDataError) return error.code;
@@ -73,20 +88,21 @@ function sortedChannels(channels: LatestChannel[]): LatestChannel[] {
 }
 
 /**
- * The owner's release review (S5 P9a). `can()` runs before any read, so a member gets the same FORBIDDEN
- * whatever the data holds. The route checks the same action first.
+ * The owner's release review (S5 P9a) with the sample source (S5 U1b). `can()` runs before any read, so a member
+ * gets the same FORBIDDEN whatever the data holds. The route checks the same action first. Everything the
+ * review and the sample show comes from one read-only transaction of plain reads, and the computation runs after
+ * it has ended.
  */
-export async function readReleaseReview(ctx: ReviewCtx): Promise<ReleaseReview> {
+export async function readReleaseReviewRead(ctx: ReviewCtx): Promise<ReleaseReviewRead> {
   if (!can(ctx.actor, 'release.publish')) {
     throw new StudioHandlerError({ code: 'FORBIDDEN' });
   }
-  // One read-only transaction of plain reads. The computation below runs after it has ended.
   const inputs = await ctx.db.$transaction(
     (tx) => readReleaseInputs(plainReleaseReader(tx)),
     REVIEW_TX_OPTIONS,
   );
   const read = computeReleaseSnapshot(inputs);
-  return {
+  const review: ReleaseReview = {
     head: read.head,
     canPublish: read.checks.blocking.length === 0,
     draftSetChecksum: read.draftSetChecksum,
@@ -105,4 +121,20 @@ export async function readReleaseReview(ctx: ReviewCtx): Promise<ReleaseReview> 
     checks: read.checks,
     channels: sortedChannels(read.channels),
   };
+  return {
+    review,
+    sample: {
+      before: inputs.items.map(({ kind, scope, key, doc }) => ({ kind, scope, key, doc })),
+      after: read.snapshot.items.map(({ kind, scope, key, doc }) => ({ kind, scope, key, doc })),
+      // The plain reader selects each project's name. Every project of the review has one.
+      projects: inputs.projects.flatMap((project) =>
+        project.name === undefined ? [] : [{ key: project.key, name: project.name }],
+      ),
+    },
+  };
+}
+
+/** The owner's release review (S5 P9a). The API route answers this value unchanged. */
+export async function readReleaseReview(ctx: ReviewCtx): Promise<ReleaseReview> {
+  return (await readReleaseReviewRead(ctx)).review;
 }

@@ -20,10 +20,16 @@ export type ReleaseHeadRow = { releaseId: string | null; seq: number };
 
 export type ReleaseRow = { id: string; seq: number; checksum: string; itemCount: number };
 
+/**
+ * A project row of the snapshot. `name` is read only by the plain (review) reader, for the sample labels; the
+ * publish reader does not read it and the checks and the snapshot never use it.
+ */
+export type ReleaseProjectRow = CheckProject & { name?: string };
+
 /** The reads one snapshot needs, in the order readReleaseInputs calls them. */
 export type ReleaseSnapshotReader = {
   head: () => Promise<ReleaseHeadRow>;
-  projects: () => Promise<CheckProject[]>;
+  projects: () => Promise<ReleaseProjectRow[]>;
   latestChannels: () => Promise<LatestChannel[]>;
   drafts: () => Promise<DraftRow[]>;
   release: (id: string) => Promise<ReleaseRow | null>;
@@ -32,7 +38,7 @@ export type ReleaseSnapshotReader = {
 
 export type ReleaseInputs = {
   head: ReleaseHeadRow;
-  projects: CheckProject[];
+  projects: ReleaseProjectRow[];
   channels: LatestChannel[];
   drafts: DraftRow[];
   release: ReleaseRow | null;
@@ -83,7 +89,7 @@ export function plainReleaseReader(tx: StudioTx): ReleaseSnapshotReader {
     head: () => tx.readReleaseHead(),
     projects: () =>
       tx.project.findMany({
-        select: { key: true, status: true, packageVersion: true },
+        select: { key: true, name: true, status: true, packageVersion: true },
         orderBy: { id: 'asc' },
       }),
     latestChannels: async () => {
