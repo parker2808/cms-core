@@ -27,11 +27,18 @@ import {
 
 const CLIENT_ID = { baseUrl: 'https://studio.test', project: 'alpha', channel: 'production', packageVersion: '0.2.0' };
 
-type Transport = { fetch: DeliveryFetch; served: string[]; replayNext: (body: string) => void };
+type Transport = {
+  fetch: DeliveryFetch;
+  served: string[];
+  /** The HTTP status of every answer the handler gave, in order (a replayed answer is not the handler's, so not recorded). */
+  statuses: number[];
+  replayNext: (body: string) => void;
+};
 
-/** A fetch that calls the handler and records every 200 body. replayNext() makes the next call answer an older body. */
+/** A fetch that calls the handler and records every 200 body and every status. replayNext() makes the next call answer an older body. */
 function transportFor(h: ServiceHarness): Transport {
   const served: string[] = [];
+  const statuses: number[] = [];
   let replay: string | null = null;
   const fetch: DeliveryFetch = async (input, init) => {
     if (replay !== null) {
@@ -44,6 +51,7 @@ function transportFor(h: ServiceHarness): Transport {
     const request = new Request(input, { headers: init?.headers });
     const response = await h.service.handle(request, paramsFor(project ?? '', channel ?? ''));
     const text = await response.text();
+    statuses.push(response.status);
     if (response.status === 200) served.push(text);
     return {
       ok: response.ok,
@@ -55,6 +63,7 @@ function transportFor(h: ServiceHarness): Transport {
   return {
     fetch,
     served,
+    statuses,
     replayNext: (body) => {
       replay = body;
     },
@@ -134,7 +143,12 @@ test('publish, rollback to an older release with a higher revision, a replayed o
   assert.deepEqual(withHosts.envelope.imageHosts, ['cdn.example.test']);
   assert.equal(withHosts.envelope.release.id, 'rel-1');
 
+  // A 304 and a fallback both read as 'cache' to the client, so the status is what proves the 304.
+  const answersBefore = transport.statuses.length;
   const unchanged = await client.get();
+  assert.equal(transport.statuses.length, answersBefore + 1, 'one request was made');
+  assert.equal(transport.statuses.at(-1), 304, 'the unchanged list is answered 304, not a fallback');
   assert.equal(unchanged.source, 'cache');
+  assert.equal(unchanged.warnings, undefined);
   assert.deepEqual(unchanged.envelope.imageHosts, ['cdn.example.test']);
 });

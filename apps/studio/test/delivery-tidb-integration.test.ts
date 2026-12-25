@@ -8,6 +8,9 @@ import type { AuthenticatedActor } from '../src/server/auth/policy.ts';
 import { createDb } from '../src/server/db/index.ts';
 import { assertExactDatabaseUrl } from '../src/server/db/studio-db-target.ts';
 import type { OutboxScope, StudioDb, StudioTx } from '../src/server/db/studio-db-types.ts';
+import { putWebhookConfig, testWebhook, type WebhookCtx } from '../src/server/delivery/webhook-config.ts';
+import { decryptWebhookSecret, type WebhookKeyEnv } from '../src/server/delivery/webhook-secret.ts';
+import type { WebhookRequest } from '../src/server/delivery/webhook-send.ts';
 import { moveChannel } from '../src/server/projects/channel-pointer.ts';
 import type { ServiceCtx } from '../src/server/projects/create-project.ts';
 import { createDeliveryToken, DELIVERY_TOKEN_ACTIVE_LIMIT, type DeliveryTokenCtx, revokeDeliveryToken } from '../src/server/projects/delivery-tokens.ts';
@@ -499,6 +502,182 @@ outboxRow('S6 P7 O3: a webhook committed while the publish is paused after the h
     rows.map((row) => [row.event, row.releaseId, row.channelRevision]),
     [['release.published', outcome.value.id, 2]],
     'exactly one row for the channel the publish moved',
+  );
+});
+
+// ---------------------------------------------------------------------------------------------
+// S6 P8 (Revision 1 R1.2 items 1 and 4): webhook rotation under the project lock, on real TiDB.
+// R1: two callers rotate at once. The first holds the project lock and its ProjectWebhook row, paused after the
+// locking read. The second must wait on the Project row (lock-wait probe). When the first commits, the second reads
+// the window the first opened and answers 409 rotation_pending. One rotation is audited and one previous kept.
+// R2: sequential: a rotation inside the window is 409; dropPrevious rotates and clears the previous secret.
+// ---------------------------------------------------------------------------------------------
+
+// Keys are generated for the run; no key or secret literal is committed.
+const WEBHOOK_ENV: WebhookKeyEnv = { WEBHOOK_KEY_CURRENT: '1', WEBHOOK_KEY_1: randomBytes(32).toString('hex') };
+const WEBHOOK_URL = 'https://hooks.example.test/s6p8';
+
+function webhookCtx(db: StudioDb, at: Date): WebhookCtx {
+  return { db, actor: OWNER, requestId: 'req-s6p8', clientIp: null, now: () => at, env: WEBHOOK_ENV };
+}
+
+/** The db whose webhook transactions pause after the ProjectWebhook locking read returns (the row is held). */
+function pausedAfterWebhookLock(db: StudioDb, afterLock: () => Promise<void>): StudioDb {
+  const transaction = db.$transaction.bind(db) as unknown as (
+    fn: (tx: StudioTx) => Promise<unknown>,
+    options: unknown,
+  ) => Promise<unknown>;
+  return overlay(db, {
+    $transaction: (fn: (tx: StudioTx) => Promise<unknown>, options: unknown) =>
+      transaction((tx) => {
+        const original = tx.lockProjectWebhook.bind(tx);
+        const hooked = overlay(tx, {
+          lockProjectWebhook: async (projectId: string) => {
+            const row = await original(projectId);
+            await afterLock();
+            return row;
+          },
+        });
+        return fn(hooked);
+      }, options),
+  });
+}
+
+outboxRow('S6 P8 R1: two callers rotate at once; the second waits on the project lock and answers 409 rotation_pending', async ({ db, prisma, newKey }) => {
+  const key = newKey('s6p8-race');
+  const projectId = await seedProject(prisma, key);
+  const at = new Date();
+  const created = await putWebhookConfig(webhookCtx(db, at), key, { url: WEBHOOK_URL });
+  assert.match(created.secret ?? '', /^cmsw_/);
+  const before = await prisma.projectWebhook.findUnique({ where: { projectId } });
+  assert.ok(before, 'the webhook row exists before the race');
+
+  const paused = gate();
+  const release = gate();
+  const holderDb = pausedAfterWebhookLock(db, async () => {
+    paused.open();
+    await release.wait;
+  });
+  const holder = settle(putWebhookConfig(webhookCtx(holderDb, at), key, { rotateSecret: true }));
+  await untilPaused(paused, holder);
+
+  const waiter = settle(putWebhookConfig(webhookCtx(db, at), key, { rotateSecret: true }));
+  try {
+    assert.equal(await expectBlocked(prisma, waiter, 'Project'), 'blocked', 'the second rotation must wait on the project row the first holds');
+  } finally {
+    release.open();
+  }
+  const first = await holder;
+  const second = await waiter;
+  assert.equal(first.ok, true, `the first rotation must succeed: ${failureOf(first)}`);
+  assert.equal(second.ok, false, 'the second rotation must be refused inside the window');
+  assert.ok(second.error instanceof StudioHandlerError, 'the refusal comes from the service, not the database');
+  assert.deepEqual([second.error.code, second.error.reason], ['CONFLICT', 'rotation_pending']);
+
+  const after = await prisma.projectWebhook.findUnique({ where: { projectId } });
+  assert.ok(after, 'the webhook row survives the race');
+  assert.equal(after.previousSecretCipher, before.secretCipher, 'the previous secret is the one the first rotation displaced');
+  assert.notEqual(after.secretCipher, before.secretCipher);
+  assert.equal(
+    decryptWebhookSecret(after.secretCipher, projectId, after.keyVer, WEBHOOK_ENV),
+    first.value.secret,
+    'the stored current secret is the one the first caller was shown',
+  );
+  assert.equal(
+    await prisma.auditLog.count({ where: { projectId, action: 'delivery.webhook.rotate' } }),
+    1,
+    'one rotation is audited; the refused one writes no row',
+  );
+});
+
+outboxRow('S6 P8 R2: a rotation inside the window answers 409; dropPrevious rotates and clears the previous secret', async ({ db, prisma, newKey }) => {
+  const key = newKey('s6p8-window');
+  const projectId = await seedProject(prisma, key);
+  const at = new Date();
+  await putWebhookConfig(webhookCtx(db, at), key, { url: WEBHOOK_URL });
+  await putWebhookConfig(webhookCtx(db, at), key, { rotateSecret: true });
+  const inside = await settle(putWebhookConfig(webhookCtx(db, new Date(at.getTime() + 60_000)), key, { rotateSecret: true }));
+  assert.equal(inside.ok, false, 'a second rotation inside the window must be refused');
+  if (inside.ok) return;
+  assert.deepEqual(
+    [(inside.error as StudioHandlerError).code, (inside.error as StudioHandlerError).reason],
+    ['CONFLICT', 'rotation_pending'],
+  );
+  const held = await prisma.projectWebhook.findUnique({ where: { projectId } });
+  assert.ok(held?.previousSecretCipher, 'the refused rotation leaves the previous secret in place');
+
+  const dropped = await putWebhookConfig(webhookCtx(db, new Date(at.getTime() + 60_000)), key, { rotateSecret: true, dropPrevious: true });
+  assert.match(dropped.secret ?? '', /^cmsw_/);
+  assert.equal(dropped.webhook.previousSecretActive, false);
+  const cleared = await prisma.projectWebhook.findUnique({ where: { projectId } });
+  assert.equal(cleared?.previousSecretCipher, null);
+  assert.equal(cleared?.previousKeyVer, null);
+  assert.equal(cleared?.previousExpiresAt, null);
+});
+
+// S6 P8 R3 (review P2 of dd184e5): two test sends at once. The first is paused after its locking count of the window's
+// test-send rows (it holds the project lock). The second must wait on the Project row. After the first commits, the
+// second counts that committed row and is limited (429), so exactly one ping is sent. The sender is injected: no network.
+/** The db whose test sends pause after the FOR UPDATE count returns (the project lock and the count are held). */
+function pausedAfterTestCount(db: StudioDb, afterCount: () => Promise<void>): StudioDb {
+  const transaction = db.$transaction.bind(db) as unknown as (
+    fn: (tx: StudioTx) => Promise<unknown>,
+    options: unknown,
+  ) => Promise<unknown>;
+  return overlay(db, {
+    $transaction: (fn: (tx: StudioTx) => Promise<unknown>, options: unknown) =>
+      transaction((tx) => {
+        const original = tx.countRecentWebhookTestsForUpdate.bind(tx);
+        const hooked = overlay(tx, {
+          countRecentWebhookTestsForUpdate: async (projectId: string, since: Date) => {
+            const count = await original(projectId, since);
+            await afterCount();
+            return count;
+          },
+        });
+        return fn(hooked);
+      }, options),
+  });
+}
+
+outboxRow('S6 P8 R3: two concurrent test sends; the second waits on the project lock and is limited (429), so one ping is sent', async ({ db, prisma, newKey }) => {
+  const key = newKey('s6p8-test');
+  const projectId = await seedProject(prisma, key);
+  const at = new Date();
+  await putWebhookConfig(webhookCtx(db, at), key, { url: WEBHOOK_URL });
+  const sent: string[] = [];
+  const send = async (request: WebhookRequest) => {
+    sent.push(request.url);
+    return { ok: true as const, status: 204 };
+  };
+
+  const paused = gate();
+  const release = gate();
+  const holderDb = pausedAfterTestCount(db, async () => {
+    paused.open();
+    await release.wait;
+  });
+  const holder = settle(testWebhook({ ...webhookCtx(holderDb, at), send }, key));
+  await untilPaused(paused, holder);
+
+  const waiter = settle(testWebhook({ ...webhookCtx(db, at), send }, key));
+  try {
+    assert.equal(await expectBlocked(prisma, waiter, 'Project'), 'blocked', 'the second test send must wait on the project row the first holds');
+  } finally {
+    release.open();
+  }
+  const first = await holder;
+  const second = await waiter;
+  assert.equal(first.ok, true, `the first test send must succeed: ${failureOf(first)}`);
+  assert.deepEqual(first.value, { ok: true });
+  assert.equal(second.ok, false, 'the second test send must be limited');
+  assert.ok(second.error instanceof StudioHandlerError, 'the refusal comes from the service, not the database');
+  assert.deepEqual([second.error.code, second.error.reason], ['RATE_LIMITED', null]);
+  assert.deepEqual(sent, [WEBHOOK_URL], 'exactly one ping is sent');
+  assert.equal(
+    await prisma.auditLog.count({ where: { projectId, action: 'delivery.webhook.test' } }),
+    1,
+    'one test send is audited; the limited one writes no row',
   );
 });
 

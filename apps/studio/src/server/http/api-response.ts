@@ -40,6 +40,8 @@ const HANDLER_ERROR_STATUS: Record<StudioHandlerErrorCode, number> = {
   FORBIDDEN: 403,
   CONFLICT: 409,
   VALIDATION_ERROR: 422,
+  UNAVAILABLE: 503,
+  RATE_LIMITED: 429,
 };
 
 // Prisma P2034 and P2028, and TiDB 1205 (lock wait), 1213 (deadlock), 9007 (write conflict).

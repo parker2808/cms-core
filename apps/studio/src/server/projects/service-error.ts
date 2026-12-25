@@ -6,6 +6,8 @@ export const CONFLICT_REASONS = [
   'busy',
   'project_archived',
   'channel_protected',
+  // S6 P8 (design section 5, R1.2 item 1): a second rotation while the previous secret's window is open.
+  'rotation_pending',
 ] as const;
 
 // S5 P7: the 422 answers of publish. `invalid_body` is a schema failure of the publish input (never a 500).
@@ -24,10 +26,18 @@ export const VALIDATION_REASONS = [
 
 export type ConflictReason = (typeof CONFLICT_REASONS)[number];
 export type ValidationReason = (typeof VALIDATION_REASONS)[number];
-export type StudioHandlerErrorCode = 'NOT_FOUND' | 'FORBIDDEN' | 'CONFLICT' | 'VALIDATION_ERROR';
+// S6 P8: UNAVAILABLE (503) is a missing or unusable webhook encryption key, with no reason; RATE_LIMITED (429)
+// is the test-send limit. Both carry the code only.
+export type StudioHandlerErrorCode =
+  | 'NOT_FOUND'
+  | 'FORBIDDEN'
+  | 'CONFLICT'
+  | 'VALIDATION_ERROR'
+  | 'UNAVAILABLE'
+  | 'RATE_LIMITED';
 
 export type StudioHandlerErrorInit =
-  | { code: 'NOT_FOUND' | 'FORBIDDEN' }
+  | { code: 'NOT_FOUND' | 'FORBIDDEN' | 'UNAVAILABLE' | 'RATE_LIMITED' }
   | { code: 'CONFLICT'; reason: ConflictReason }
   | { code: 'VALIDATION_ERROR'; reason: ValidationReason };
 

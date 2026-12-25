@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { ClientRequest, IncomingMessage } from 'node:http';
 import type { RequestOptions } from 'node:https';
@@ -16,6 +17,9 @@ const quad = (a: number, b: number, c: number, d: number) => [a, b, c, d].join('
 
 const LOOPBACK_ALLOWED = createWebhookBlockPolicy([[[10, 0, 0, 0], 8]], []);
 const BODY = '{"event":"release.published","project":"alpha","channel":"production","releaseSeq":3,"channelRevision":4}';
+// Shaped like the signer's output (`t=<sec>,v1=<64 hex>`), computed at run time; it is not a real signature.
+const SIGNATURE = `t=1,v1=${createHash('sha256').update('signature-shape-only').digest('hex')}`;
+const SIGNED = { body: BODY, signature: SIGNATURE };
 
 class FakeRequest extends EventEmitter {
   ended: string | null = null;
@@ -32,10 +36,12 @@ function fakeResponse(status: number): IncomingMessage {
   return Object.assign(new EventEmitter(), { statusCode: status, destroy: () => undefined }) as unknown as IncomingMessage;
 }
 
-function fakeTransport(status: number, calls: string[], headers: Array<Record<string, unknown>> = []): WebhookTransport {
+type Recorded = { hostname: string; options: RequestOptions };
+
+function fakeTransport(status: number, calls: string[], seen: Recorded[] = []): WebhookTransport {
   return (url, options, callback) => {
     calls.push(url.hostname);
-    headers.push(options.headers as Record<string, unknown>);
+    seen.push({ hostname: url.hostname, options });
     const req = new FakeRequest();
     queueMicrotask(() => callback(fakeResponse(status)));
     return req as unknown as ClientRequest;
@@ -81,7 +87,7 @@ test('invalid URLs never reach the resolver or the transport', async () => {
     'https://webhook.test/hook#x',
     '',
   ]) {
-    const result = await sendWebhook({ url, body: BODY }, { resolve, transport });
+    const result = await sendWebhook({ url, ...SIGNED }, { resolve, transport });
     assert.deepEqual(result, { ok: false, code: 'invalid_url' });
   }
   assert.equal(resolved, 0);
@@ -102,7 +108,7 @@ test('IP literals in blocked ranges are refused with no lookup and no connection
     const calls: string[] = [];
     let resolved = 0;
     const result = await sendWebhook(
-      { url, body: BODY },
+      { url, ...SIGNED },
       {
         resolve: async () => {
           resolved += 1;
@@ -120,7 +126,7 @@ test('IP literals in blocked ranges are refused with no lookup and no connection
 test('a public IPv4 literal is sent (fake transport, 200)', async () => {
   const calls: string[] = [];
   const result = await sendWebhook(
-    { url: 'https://1.1.1.1/hook', body: BODY },
+    { url: 'https://1.1.1.1/hook', ...SIGNED },
     { transport: fakeTransport(200, calls) },
   );
   assert.deepEqual(result, { ok: true, status: 200 });
@@ -130,7 +136,7 @@ test('a public IPv4 literal is sent (fake transport, 200)', async () => {
 test('a name that resolves to any blocked address is refused before connecting', async () => {
   const calls: string[] = [];
   const result = await sendWebhook(
-    { url: 'https://webhook.test/hook', body: BODY },
+    { url: 'https://webhook.test/hook', ...SIGNED },
     {
       resolve: async () => [
         { address: '1.1.1.1', family: 4 },
@@ -167,7 +173,7 @@ test('a name that rebinds from public to private is refused at the lookup, not a
       ? [{ address: '1.1.1.1', family: 4 as const }]
       : [{ address: '10.0.0.1', family: 4 as const }];
   };
-  const result = await sendWebhook({ url: 'https://webhook.test/hook', body: BODY }, { resolve, transport });
+  const result = await sendWebhook({ url: 'https://webhook.test/hook', ...SIGNED }, { resolve, transport });
   assert.equal(calls, 1, 'one resolution per connection');
   assert.deepEqual(result, { ok: true, status: 200 });
   assert.equal(answers.length, 1);
@@ -183,7 +189,7 @@ test('a name that rebinds from public to private is refused at the lookup, not a
     return req as unknown as ClientRequest;
   };
   const blocked = await sendWebhook(
-    { url: 'https://webhook.test/hook', body: BODY },
+    { url: 'https://webhook.test/hook', ...SIGNED },
     { resolve: async () => [{ address: '10.0.0.1', family: 4 }], transport: blockedTransport },
   );
   assert.deepEqual(blocked, { ok: false, code: 'blocked_address' });
@@ -193,7 +199,7 @@ test('a name that rebinds from public to private is refused at the lookup, not a
 test('a resolver failure is reported as dns', async () => {
   const calls: string[] = [];
   const result = await sendWebhook(
-    { url: 'https://webhook.test/hook', body: BODY },
+    { url: 'https://webhook.test/hook', ...SIGNED },
     {
       resolve: async () => {
         throw new Error('lookup failed for webhook.test');
@@ -205,10 +211,35 @@ test('a resolver failure is reported as dns', async () => {
   assert.deepEqual(calls, []);
 });
 
+test('a DNS answer that never arrives hits the overall deadline and destroys the request', async () => {
+  // S6 P8 (R1.5 P4): the deadline covers the lookup as well as the socket. The lookup never calls back here.
+  const requests: FakeRequest[] = [];
+  const transport: WebhookTransport = (url, options) => {
+    const req = new FakeRequest();
+    requests.push(req);
+    const lookup = options.lookup as unknown as Lookup;
+    lookup(url.hostname, { all: true }, () => undefined);
+    return req as unknown as ClientRequest;
+  };
+  const started = Date.now();
+  const result = await sendWebhook(
+    { url: 'https://webhook.test/hook', ...SIGNED },
+    {
+      resolve: () => new Promise<never>(() => undefined),
+      transport,
+      deadlineMs: 50,
+    },
+  );
+  assert.deepEqual(result, { ok: false, code: 'timeout' });
+  assert.ok(Date.now() - started < 2000);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]?.destroyed, true);
+});
+
 test('redirects are not followed: a 302 is a failure and one request is made', async () => {
   const calls: string[] = [];
   const result = await sendWebhook(
-    { url: 'https://1.1.1.1/hook', body: BODY },
+    { url: 'https://1.1.1.1/hook', ...SIGNED },
     { transport: fakeTransport(302, calls) },
   );
   assert.deepEqual(result, { ok: false, code: 'http_302' });
@@ -223,37 +254,82 @@ test('2xx is sent; 3xx, 4xx and 5xx are failures', async () => {
     [500, { ok: false, code: 'http_500' }],
   ] as const) {
     const result = await sendWebhook(
-      { url: 'https://1.1.1.1/hook', body: BODY },
+      { url: 'https://1.1.1.1/hook', ...SIGNED },
       { transport: fakeTransport(status, []) },
     );
     assert.deepEqual(result, expected);
   }
 });
 
-test('the POST carries JSON headers and the caller headers; content-type cannot be overridden', async () => {
-  const headers: Array<Record<string, unknown>> = [];
+test('the POST carries exactly the JSON type, the length and the signer header', async () => {
+  const seen: Recorded[] = [];
   await sendWebhook(
-    { url: 'https://1.1.1.1/hook', body: BODY, headers: { 'X-CMS-Signature': 't=1,v1=ab', 'content-type': 'text/plain' } },
-    { transport: fakeTransport(200, [], headers) },
+    { url: 'https://1.1.1.1/hook', ...SIGNED },
+    { transport: fakeTransport(200, [], seen) },
   );
-  assert.equal(headers.length, 1);
-  const sent = headers[0] ?? {};
+  assert.equal(seen.length, 1);
+  const sent = (seen[0]?.options.headers ?? {}) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(sent).sort(), ['X-CMS-Signature', 'content-length', 'content-type']);
   assert.equal(sent['content-type'], 'application/json');
   assert.equal(sent['content-length'], String(Buffer.byteLength(BODY)));
-  assert.equal(sent['X-CMS-Signature'], 't=1,v1=ab');
+  assert.equal(sent['X-CMS-Signature'], SIGNATURE);
+});
+
+test('a signature that is not the signer shape is refused before any work (no resolve, no connection)', async () => {
+  const calls: string[] = [];
+  let resolved = 0;
+  const transport = fakeTransport(200, calls);
+  const malformed = [
+    'v1=' + 'a'.repeat(64),
+    `t=1,v1=${'a'.repeat(63)}`,
+    `t=1,v1=${'a'.repeat(64)},v1=${'a'.repeat(64)}`,
+    `t=1,v1=${'A'.repeat(64)}`,
+    `t=1,v1=${'a'.repeat(64)}\r\nHost: evil.test`,
+    '',
+  ];
+  for (const signature of malformed) {
+    await assert.rejects(
+      sendWebhook(
+        { url: 'https://webhook.test/hook', body: BODY, signature },
+        {
+          resolve: async () => {
+            resolved += 1;
+            return [{ address: '1.1.1.1', family: 4 }];
+          },
+          transport,
+        },
+      ),
+      /signature header is malformed/,
+    );
+  }
+  assert.equal(resolved, 0);
+  assert.deepEqual(calls, []);
+});
+
+test('every request sets rejectUnauthorized true explicitly', async () => {
+  const seen: Recorded[] = [];
+  await sendWebhook({ url: 'https://1.1.1.1/hook', ...SIGNED }, { transport: fakeTransport(200, [], seen) });
+  await sendWebhook(
+    { url: 'https://webhook.test/hook', ...SIGNED },
+    { resolve: async () => [{ address: '1.1.1.1', family: 4 }], transport: fakeTransport(200, [], seen) },
+  );
+  assert.equal(seen.length, 2);
+  for (const entry of seen) {
+    assert.equal(entry.options.rejectUnauthorized, true, entry.hostname);
+  }
 });
 
 test('no result or error carries the URL, its query, a header value or a response body', async () => {
   const secret = 'sup3rs3cret';
   const results = [
-    await sendWebhook({ url: `https://10.0.0.1/hook?token=${secret}`, body: BODY }, {}),
-    await sendWebhook({ url: `https://webhook.test/hook?token=${secret}#${secret}`, body: BODY }, {}),
+    await sendWebhook({ url: `https://10.0.0.1/hook?token=${secret}`, ...SIGNED }, {}),
+    await sendWebhook({ url: `https://webhook.test/hook?token=${secret}#${secret}`, ...SIGNED }, {}),
     await sendWebhook(
-      { url: `https://1.1.1.1/hook?token=${secret}`, body: BODY, headers: { 'X-CMS-Signature': secret } },
+      { url: `https://1.1.1.1/hook?token=${secret}`, ...SIGNED },
       { transport: fakeTransport(500, []) },
     ),
     await sendWebhook(
-      { url: `https://webhook.test/hook?token=${secret}`, body: BODY },
+      { url: `https://webhook.test/hook?token=${secret}`, ...SIGNED },
       { resolve: async () => [{ address: '10.0.0.1', family: 4 }], transport: fakeTransport(200, []) },
     ),
   ];
@@ -294,7 +370,7 @@ async function withLoopbackListener(
 test('loopback, allowed list: the connection arrives and the result is tls (peer closes)', async () => {
   await withLoopbackListener('close', async (port, hits) => {
     const result = await sendWebhook(
-      { url: `https://webhook.test:${port}/hook?token=sup3rs3cret`, body: BODY },
+      { url: `https://webhook.test:${port}/hook?token=sup3rs3cret`, ...SIGNED },
       {
         port,
         policy: LOOPBACK_ALLOWED,
@@ -311,7 +387,7 @@ test('loopback, allowed list: the connection arrives and the result is tls (peer
 test('loopback, allowed list: junk instead of a handshake is also tls', async () => {
   await withLoopbackListener('junk', async (port, hits) => {
     const result = await sendWebhook(
-      { url: `https://webhook.test:${port}/hook`, body: BODY },
+      { url: `https://webhook.test:${port}/hook`, ...SIGNED },
       {
         port,
         policy: LOOPBACK_ALLOWED,
@@ -327,7 +403,7 @@ test('loopback, allowed list: junk instead of a handshake is also tls', async ()
 test('loopback, default list: a loopback answer is refused and no connection arrives', async () => {
   await withLoopbackListener('close', async (port, hits) => {
     const result = await sendWebhook(
-      { url: `https://webhook.test:${port}/hook`, body: BODY },
+      { url: `https://webhook.test:${port}/hook`, ...SIGNED },
       {
         port,
         policy: WEBHOOK_BLOCK_POLICY,
@@ -343,7 +419,7 @@ test('loopback, default list: a loopback answer is refused and no connection arr
 test('loopback, mixed answer (one allowed, one blocked): refused and no connection arrives', async () => {
   await withLoopbackListener('close', async (port, hits) => {
     const result = await sendWebhook(
-      { url: `https://webhook.test:${port}/hook`, body: BODY },
+      { url: `https://webhook.test:${port}/hook`, ...SIGNED },
       {
         port,
         policy: LOOPBACK_ALLOWED,
@@ -370,7 +446,7 @@ test('loopback, a closed port is a connect failure', async () => {
     });
   });
   const result = await sendWebhook(
-    { url: `https://webhook.test:${port}/hook`, body: BODY },
+    { url: `https://webhook.test:${port}/hook`, ...SIGNED },
     {
       port,
       policy: LOOPBACK_ALLOWED,
@@ -385,7 +461,7 @@ test('loopback, a peer that never answers hits the overall deadline', async () =
   await withLoopbackListener('silent', async (port) => {
     const started = Date.now();
     const result = await sendWebhook(
-      { url: `https://webhook.test:${port}/hook`, body: BODY },
+      { url: `https://webhook.test:${port}/hook`, ...SIGNED },
       {
         port,
         policy: LOOPBACK_ALLOWED,
@@ -407,7 +483,7 @@ test('the request sets agent false and passes the checked lookup', async () => {
     return new FakeRequest() as unknown as ClientRequest;
   };
   const result = await sendWebhook(
-    { url: 'https://webhook.test/hook', body: BODY },
+    { url: 'https://webhook.test/hook', ...SIGNED },
     { resolve: async () => [{ address: '1.1.1.1', family: 4 }], transport },
   );
   assert.deepEqual(result, { ok: true, status: 200 });
