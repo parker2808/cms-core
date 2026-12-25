@@ -20,6 +20,18 @@ const SCRIPT = readFileSync(new URL('../public/preview-frame.js', import.meta.ur
 const STUDIO = 'https://studio.example';
 const NONCE = 'abcdefghijklmnop';
 
+test('V2-F1: a framed frame loads exactly the package theme and the sample stylesheet, same origin, no inline style', () => {
+  const frame = startFrame();
+  assert.deepEqual(
+    frame.document.links.map((link) => [link.rel, link.href]),
+    [
+      ['stylesheet', '/preview-theme.css'],
+      ['stylesheet', '/preview-sample.css'],
+    ],
+  );
+  assert.equal(/\bstyle\s*=|innerHTML|cssText/.test(SCRIPT), false, 'no style attribute, innerHTML or cssText');
+});
+
 type Post = { message: unknown; target: unknown };
 
 function startFrame(options: { framed?: boolean; href?: string; sheetThrows?: boolean; hasStage?: boolean } = {}) {
@@ -39,6 +51,17 @@ function startFrame(options: { framed?: boolean; href?: string; sheetThrows?: bo
   const document = {
     adoptedStyleSheets: [] as { css: string }[],
     documentElement: {},
+    // The package defaults and the sample rules are inserted as stylesheet links (S5 V2); the fake records them.
+    links: [] as { rel: string; href: string }[],
+    head: {
+      appendChild(element: { rel: string; href: string }) {
+        document.links.push(element);
+        return element;
+      },
+    },
+    createElement(tag: string) {
+      return { tagName: tag, rel: '', href: '' };
+    },
     getElementById(id: string) {
       return options.hasStage === false ? null : id === 'sample' ? stage : null;
     },

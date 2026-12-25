@@ -27,6 +27,18 @@
 
   var parent = window.parent;
 
+  // The package defaults and the sample rules are same-origin stylesheets, inserted as <link> elements from this
+  // script (style-src 'self'; the static shell carries no <link>). The token CSS from the parent is applied after
+  // them, as a constructable stylesheet, so it wins over the defaults.
+  function loadStylesheet(href) {
+    var link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = href;
+    document.head.appendChild(link);
+  }
+  loadStylesheet('/preview-theme.css');
+  loadStylesheet('/preview-sample.css');
+
   function post(message) {
     parent.postMessage(message, studioOrigin);
   }
