@@ -10,6 +10,7 @@ export const CONFLICT_REASONS = [
 
 // S5 P7: the 422 answers of publish. `invalid_body` is a schema failure of the publish input (never a 500).
 // S5 P11: `no_release` is the 422 answer of revert when the head names no release.
+// S6 P5: `channel_not_found` is the 422 answer of a token create that names a channel the project does not have.
 export const VALIDATION_REASONS = [
   'confirm_mismatch',
   'release_not_found',
@@ -18,6 +19,7 @@ export const VALIDATION_REASONS = [
   'no_changes',
   'invalid_body',
   'no_release',
+  'channel_not_found',
 ] as const;
 
 export type ConflictReason = (typeof CONFLICT_REASONS)[number];
