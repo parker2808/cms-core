@@ -89,13 +89,21 @@ function releasedState(overrides: Partial<State> = {}): State {
  */
 function fakeDb(
   live: State,
-  options: { calls?: string[]; locking?: boolean; afterFirstPlainRead?: (live: State) => void } = {},
+  options: {
+    calls?: string[];
+    locking?: boolean;
+    afterFirstPlainRead?: (live: State) => void;
+    /** Every `channel.findMany` argument, so a test can assert the filter the plain reader sends. */
+    channelQueries?: unknown[];
+  } = {},
 ): StudioDb {
   const calls = options.calls ?? [];
   let hookPending = options.afterFirstPlainRead !== undefined;
   const tx = (snap: State) => {
     const plain = (name: string) => {
       calls.push(name);
+      // Locking mode is publish: a plain read there would see the start snapshot, not the locked state.
+      if (options.locking === true) throw new Error(`plain read ${name} in a publish`);
       if (hookPending) {
         hookPending = false;
         options.afterFirstPlainRead?.(live);
@@ -123,8 +131,9 @@ function fakeDb(
         },
       },
       channel: {
-        async findMany() {
+        async findMany(args?: unknown) {
           plain('channel.findMany');
+          options.channelQueries?.push(args);
           return snap.channels
             .filter((c) => c.projectStatus === 'active')
             .map((c) => ({ name: c.channelName, releaseId: c.releaseId, project: { key: c.projectKey } }));
@@ -292,6 +301,48 @@ test('S4 the two readers agree: publish (locking) and review (plain) compute the
   assert.equal(locking.releaseChecksum, review.releaseChecksum);
   assert.deepEqual(locking.checks, review.checks);
   assert.deepEqual(plain.checks, review.checks);
+});
+
+test('S13 the locking reader makes exactly the six lock reads, in publish order (release row after the other locks)', async () => {
+  const calls: string[] = [];
+  await fakeDb(releasedState(), { calls, locking: true }).$transaction(async (tx) =>
+    readReleaseSnapshot(lockingReleaseReader(tx)),
+  );
+  assert.deepEqual(calls, [
+    'lock:lockReleaseHead',
+    'lock:lockAllProjects',
+    'lock:lockLatestChannels',
+    'lock:lockAllDrafts',
+    'lock:lockReleaseById',
+    'lock:lockReleaseItems',
+  ]);
+
+  const emptyCalls: string[] = [];
+  await fakeDb(baseState(), { calls: emptyCalls, locking: true }).$transaction(async (tx) =>
+    readReleaseSnapshot(lockingReleaseReader(tx)),
+  );
+  assert.deepEqual(emptyCalls, [
+    'lock:lockReleaseHead',
+    'lock:lockAllProjects',
+    'lock:lockLatestChannels',
+    'lock:lockAllDrafts',
+  ]);
+});
+
+test('S14 the plain reader asks only for latest channels of active projects, in the query itself', async () => {
+  const queries: unknown[] = [];
+  await fakeDb(baseState(), { channelQueries: queries }).$transaction(async (tx) =>
+    readReleaseSnapshot(plainReleaseReader(tx)),
+  );
+  assert.equal(queries.length, 1);
+  assert.deepEqual((queries[0] as { where: unknown }).where, { policy: 'latest', project: { status: 'active' } });
+});
+
+test('S15 the fake refuses a plain read inside a publish transaction (the mode is checked both ways)', async () => {
+  await assert.rejects(
+    fakeDb(baseState(), { locking: true }).$transaction(async (tx) => readReleaseSnapshot(plainReleaseReader(tx))),
+    /plain read readReleaseHead in a publish/,
+  );
 });
 
 test('S5 a member is refused before any read; the refusal does not depend on the data', async () => {

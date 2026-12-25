@@ -24,6 +24,7 @@ export const AUDIT_ACTIONS = [
   'project.member.set',
   'release.publish',
   'release.rollback',
+  'release.integrity_failed',
   'channel.move',
   'project.create',
   'project.update',
@@ -244,10 +245,16 @@ export function validateAuditMeta(action: string, meta: unknown): Record<string,
       rejectUnknownKeys(obj, []);
       break;
     case 'release.publish':
-      rejectUnknownKeys(obj, ['releaseId', 'channel', 'reason']);
-      optionalString(obj, 'releaseId');
-      optionalString(obj, 'channel');
-      optionalString(obj, 'reason');
+      // S5 P7: ids and counts only, never the doc or the notes.
+      rejectUnknownKeys(obj, ['releaseId', 'seq', 'itemCount', 'movedChannels']);
+      requireReleaseId(obj, 'releaseId');
+      requireNumber(obj, 'seq');
+      requireNumber(obj, 'itemCount');
+      requireNumber(obj, 'movedChannels');
+      break;
+    case 'release.integrity_failed':
+      rejectUnknownKeys(obj, ['seq']);
+      requireNumber(obj, 'seq');
       break;
     case 'channel.move':
     case 'release.rollback':

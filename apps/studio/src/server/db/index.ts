@@ -2,6 +2,7 @@ export { assertDatabaseUrl } from './assert-database-url.ts';
 export {
   getAuditIpRetentionDb,
   getOpsErrorMaintenanceDb,
+  getOpsErrorRecorderDb,
   getRateLimitMaintenanceDb,
   getRateLimitServiceDb,
   getSessionMaintenanceDb,
@@ -14,6 +15,7 @@ export type {
   HealthProbeFactory,
   LockedOwnerRow,
   OpsErrorMaintenanceDb,
+  OpsErrorRecorderDb,
   OwnerLockReadOptions,
   RateLimitMaintenanceDb,
   RateLimitServiceDb,
