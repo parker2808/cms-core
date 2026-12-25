@@ -57,6 +57,8 @@ export type DefineRouteDeps = {
 export type DefineRouteConfig<TInput extends RouteStructuredInput> = {
   action: Action;
   methods: readonly ('GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE')[];
+  /** The status of a successful handler result. Defaults to 200; S5 P9b publish creates a release and answers 201. */
+  successStatus?: 200 | 201;
   input: z.ZodType<TInput>;
   resolveResource: (
     parts: RouteResolveParts<TInput>,
@@ -230,9 +232,9 @@ export function defineRoute<TInput extends RouteStructuredInput>(
         route: studioRequestUrl(request).pathname,
         actor: session.actor.memberId,
         ms: Date.now() - started,
-        status: 200,
+        status: config.successStatus ?? 200,
       });
-      return studioJson(result ?? { ok: true }, 200, { authenticated: true });
+      return studioJson(result ?? { ok: true }, config.successStatus ?? 200, { authenticated: true });
     } catch (error) {
       const response = mapError(error);
       logWrite({
