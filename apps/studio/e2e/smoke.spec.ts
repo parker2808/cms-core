@@ -147,6 +147,21 @@ test('review screen has no axe violations and shows a before and after sample', 
   await expectAccessible(page);
 });
 
+test('release history screen has no axe violations and shows the empty history', async ({ context, page }) => {
+  await useSessionCookie(context);
+  await page.goto('/releases');
+  await expect(page).toHaveURL(/\/releases$/);
+  await expect(page.getByRole('heading', { name: 'Releases', exact: true })).toBeVisible();
+  // Nothing is published in the e2e database, so the history says so instead of showing an empty table.
+  await expect(page.getByRole('status')).toContainText('No releases yet');
+  await expectAccessible(page);
+  // An id that names no release is the in-page not-found state, with the same heading and a link back.
+  await page.goto('/releases?release=no-such-release');
+  await expect(page.getByRole('status')).toContainText('was not found');
+  await expect(page.getByRole('link', { name: 'Back to all releases' })).toBeVisible();
+  await expectAccessible(page);
+});
+
 test('wrong session token returns to login as expired', async ({ context, page }) => {
   await context.addCookies([
     { name: SESSION_COOKIE, value: randomBytes(32).toString('base64url'), url: STUDIO_ORIGIN },
