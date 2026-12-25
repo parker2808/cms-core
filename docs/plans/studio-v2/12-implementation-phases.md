@@ -136,11 +136,11 @@ If the repo is private again on GitHub Free, required checks are not enforced. T
 - Reviewer must load: `review-rubric`, `web-api-security-review`, `db-migration-safety`, `test-coverage-review`.
 - Risks: transaction size or duration on free tiers (P8-K1, P8-K2).
 - Status (25 Dec 2026, D1 closing docs): built on `main` in PRs #194 to #214 (the publish tables, checks, release document, locks, publish service and route, review, history, revert, restore, the review, releases and preview screens, and the preview frame). **Not deployed.** Not done:
-  1. The Production migrations `20261224000000_s4_draft` and `20261225000000_s5_release` have not been run. Agents never run them; the owner runs them before the first deploy (Part 10 section 3, and the owner setup runbook section 4).
+  1. The Production migrations `20261224000000_s4_draft` and `20261225000000_s5_release` have not run, because nothing is deployed. The Vercel Production build of `main` runs `prisma migrate deploy` itself (`apps/studio/scripts/vercel-build-plan.mjs`, P10-R4). The owner's step is to approve the S4 and S5 migrations before Production is linked to `main` (Part 10 section 3; owner setup runbook section 4).
   2. Nothing is deployed.
   3. The publish, revert, rollback and restore dialogs are not exercised in a browser; the CI `e2e` job opens the pages only. The preview frame at 768 and 1440 px has no browser check.
   4. The TiDB rows run only in CI: publish rows R1 to R5, R6a, R6b, R6d, R8, R9, R10 and the 0.1 rem row in `release-tidb-integration.test.ts`; revert row R11 in `release-revert-tidb-integration.test.ts`; restore rows R12 and R13 in `release-restore-tidb-integration.test.ts`; and rows R6c and R7 in `project-tidb-integration.test.ts`, on the TiDB container that `studio-gate` starts. They were not run in the workspace that wrote this status. No TiDB row runs a successful restore.
-  5. V1 (publish timing on a Preview deploy, P8-K1) is for the owner to run (`docs/runbooks/studio-s2h-run.md`, section 12). V2 and V3 are not measured.
+  5. V1 (publish timing, P8-K1) is BLOCKED, not run: a Preview build never runs migrations, and no step seeds 200 synthetic items, so both prerequisites are missing (`docs/runbooks/studio-s2h-run.md`, section 12). V2 and V3 are not measured.
   6. Not built: Download JSON (S9), the Operations-screen flag for P8-E10 (S9), the Outbox row and the delivery routes (S6), the component, page, fragment, SEO and h1 checks (S7, S8, S11), and the min-package warning on `/releases`.
 
   Part 8 section 5 lists where the code differs from the design above.

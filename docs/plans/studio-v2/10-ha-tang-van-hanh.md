@@ -192,7 +192,7 @@ GET /api/studio/ops/export/manifest   -> { exportedAt, schemaVersion, files: [{ 
 | ID | Item | Proposal |
 |---|---|---|
 | P10-R15 | Headers | `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, minimal `Permissions-Policy`, `frame-ancestors` only for Studio's own preview |
-| P10-R16 | CSP | Script nonce; no `unsafe-eval`. `/preview` also sets `form-action 'none'`. `img-src` is the per-project image host allowlist from Part 5 (P5-R8), shipped in the envelope |
+| P10-R16 | CSP | Script nonce; no `unsafe-eval`. `/preview` sets `form-action 'none'` and, as built in S5, `script-src 'self'` with no nonce (the shell has no inline code; Part 8 P8-R18). `img-src` is the per-project image host allowlist from Part 5 (P5-R8), shipped in the envelope |
 | P10-R17 | Dependencies | Lockfile pinning; Dependabot or weekly audit; pnpm 10 as in the repo |
 | P10-R18 | Key rotation | Every key has a version; old version readable during transition; rotate on suspected leak |
 | P10-R19 | Account access | Only the owner owns Vercel and TiDB; no personal tokens in CI |
