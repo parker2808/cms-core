@@ -13,6 +13,7 @@ const APPLIED = [
   '20261223000000_s3b_project_channel',
   '20261224000000_s4_draft',
   '20261225000000_s5_release',
+  '20261226000000_s6_delivery',
 ];
 const EXPECTED_SQL = [
   'SELECT 1',

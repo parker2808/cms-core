@@ -23,13 +23,16 @@ const EXPECTED_TABLES = [
   'AuditLog',
   'Channel',
   'ChannelMove',
+  'DeliveryToken',
   'Draft',
   'ItemBlob',
   'Member',
   'OpsCounter',
   'OpsError',
+  'Outbox',
   'Project',
   'ProjectMember',
+  'ProjectWebhook',
   'RateLimitBucket',
   'Release',
   'ReleaseHead',
@@ -40,8 +43,9 @@ const EXPECTED_TABLES = [
 ];
 
 /**
- * Part 3 section 6 indexes on the S3b tables, the Part 8 section 5 Draft table (S4) and the S5
- * publish tables: 5 unique, 7 secondary. Primary keys excluded.
+ * Part 3 section 6 indexes on the S3b tables, the Part 8 section 5 Draft table (S4), the S5
+ * publish tables and the S6 delivery tables (DeliveryToken, Outbox; ProjectWebhook has none
+ * beyond its primary key): 6 unique, 10 secondary. Primary keys excluded.
  */
 const EXPECTED_PROJECT_CHANNEL_INDEXES: Record<string, { unique: boolean; columns: string[] }> = {
   'Project.Project_key_key': { unique: true, columns: ['key'] },
@@ -59,6 +63,10 @@ const EXPECTED_PROJECT_CHANNEL_INDEXES: Record<string, { unique: boolean; column
   'Release.Release_seq_key': { unique: true, columns: ['seq'] },
   'Release.Release_idempotencyKey_key': { unique: true, columns: ['idempotencyKey'] },
   'ReleaseItem.ReleaseItem_blobChecksum_idx': { unique: false, columns: ['blobChecksum'] },
+  'DeliveryToken.DeliveryToken_prefix_key': { unique: true, columns: ['prefix'] },
+  'DeliveryToken.DeliveryToken_projectId_idx': { unique: false, columns: ['projectId'] },
+  'Outbox.Outbox_status_nextAttemptAt_idx': { unique: false, columns: ['status', 'nextAttemptAt'] },
+  'Outbox.Outbox_projectId_createdAt_idx': { unique: false, columns: ['projectId', 'createdAt'] },
 };
 
 const PROJECT_CHANNEL_TEST_KEYS = ['demo-site', 'demo-site-b'];
@@ -165,7 +173,8 @@ async function assertProjectChannelSchemaAndRows(client: IntegrationPrismaClient
     WHERE TABLE_SCHEMA = DATABASE()
       AND TABLE_NAME IN (
         'Project', 'Channel', 'ChannelMove', 'Draft',
-        'ItemBlob', 'Release', 'ReleaseHead', 'ReleaseItem', 'ReleaseProjectChecksum'
+        'ItemBlob', 'Release', 'ReleaseHead', 'ReleaseItem', 'ReleaseProjectChecksum',
+        'DeliveryToken', 'Outbox', 'ProjectWebhook'
       )
       AND INDEX_NAME <> 'PRIMARY'
     ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX
