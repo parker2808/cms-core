@@ -11,6 +11,7 @@ import type { OutboxScope, StudioDb, StudioTx } from '../src/server/db/studio-db
 import { moveChannel } from '../src/server/projects/channel-pointer.ts';
 import type { ServiceCtx } from '../src/server/projects/create-project.ts';
 import { releasePort } from '../src/server/projects/project-resource.ts';
+import { StudioHandlerError } from '../src/server/projects/service-error.ts';
 import { type PublishCtx, publishRelease } from '../src/server/releases/publish.ts';
 import { plainReleaseReader, readReleaseSnapshot } from '../src/server/releases/release-snapshot.ts';
 import type { IntegrationPrismaClient } from './studio-integration-db-access.ts';
@@ -181,6 +182,8 @@ type Hooks = {
   afterEnqueue?: () => Promise<void>;
   /** The enqueue throws after its insert, so the whole publish must roll back (O1). */
   failAfterEnqueue?: boolean;
+  /** Receives the row count each enqueue returned, before any forced failure (O1 proves the insert ran). */
+  enqueued?: number[];
 };
 
 function hookTx(tx: StudioTx, hooks: Hooks): StudioTx {
@@ -198,6 +201,7 @@ function hookTx(tx: StudioTx, hooks: Hooks): StudioTx {
     const original = tx.enqueueOutbox.bind(tx);
     overrides.enqueueOutbox = async (scope: OutboxScope) => {
       const inserted = await original(scope);
+      hooks.enqueued?.push(inserted);
       if (hooks.afterEnqueue) await hooks.afterEnqueue();
       if (hooks.failAfterEnqueue) throw new Error('forced after enqueue');
       return inserted;
@@ -360,11 +364,14 @@ outboxRow('S6 P7 O1: a publish that fails after the Outbox insert leaves no rele
   const idempotencyKey = randomUUID();
   const body = { idempotencyKey, draftSetChecksum: await currentChecksum(db), notes: null };
 
-  const failing = withHooks(db, { failAfterEnqueue: true });
+  const enqueued: number[] = [];
+  const failing = withHooks(db, { failAfterEnqueue: true, enqueued });
   const outcome = await settle(publishRelease(publishCtx(failing), body));
   assert.equal(outcome.ok, false, 'the publish must fail');
   if (outcome.ok) return;
   assert.equal((outcome.error as Error).message, 'forced after enqueue');
+  // The insert really ran before the forced failure: one row for the one channel with a webhook.
+  assert.deepEqual(enqueued, [1], 'the enqueue inserted one row before the publish failed');
 
   assert.equal((await releaseRowsFor(prisma, idempotencyKey)).length, 0, 'no release row survives the rollback');
   assert.deepEqual(await headState(prisma), { releaseId: null, seq: 0 }, 'the head does not move');
@@ -376,7 +383,7 @@ outboxRow('S6 P7 O1: a publish that fails after the Outbox insert leaves no rele
 // The two Outbox rows carry the two revisions the channel passed through, in the order the transactions ran.
 // ---------------------------------------------------------------------------------------------
 
-outboxRow('S6 P7 O2: a move on the same channel waits behind a publish paused after its enqueue; the two Outbox rows carry the two revisions', async ({ db, prisma, newKey }) => {
+outboxRow('S6 P7 O2: a move queued behind a publish paused after its enqueue is refused as stale; a move on the new revision then leaves two Outbox rows', async ({ db, prisma, newKey }) => {
   const key = newKey('s6p7-o2');
   const projectId = await seedProject(prisma, key);
   const draftId = await seedDraft(prisma, key, DOC_A, 1);
@@ -400,21 +407,34 @@ outboxRow('S6 P7 O2: a move on the same channel waits behind a publish paused af
   const publish = settle(publishRelease(publishCtx(holder), secondBody));
   await untilPaused(paused, publish);
 
-  // The publish moves the channel to revision before + 1. The move names that revision: it is checked after the
-  // publish commits, so it succeeds only when it runs after the publish, which the project lock forces.
-  const move = settle(
-    moveChannel(ctxFor(db), key, 'production', { toReleaseId: firstId, reason: 'manual', expectedRevision: (before ?? 0) + 1 }),
+  // The publish moves the channel to before + 1 and commits after this move is queued. The queued move names
+  // `before`, the revision its snapshot predates. Once it gets the project lock it sees before + 1 and is refused
+  // as stale, so it writes no history row and no Outbox row.
+  const queued = settle(
+    moveChannel(ctxFor(db), key, 'production', { toReleaseId: firstId, reason: 'manual', expectedRevision: before ?? 0 }),
   );
   try {
-    assert.equal(await expectBlocked(prisma, move, 'Project'), 'blocked', 'the move must wait on the project row the publish holds');
+    assert.equal(await expectBlocked(prisma, queued, 'Project'), 'blocked', 'the move must wait on the project row the publish holds');
   } finally {
     release.open();
   }
   const published = await publish;
-  const moved = await move;
+  const stale = await queued;
   assert.equal(published.ok, true, `the publish must succeed: ${failureOf(published)}`);
-  assert.equal(moved.ok, true, `the move must succeed after the publish: ${failureOf(moved)}`);
-  if (!published.ok || !moved.ok) return;
+  assert.equal(stale.ok, false, 'a move that names the pre-publish revision must be refused');
+  if (stale.ok) return;
+  assert.ok(stale.error instanceof StudioHandlerError, 'the refusal comes from the service, not the database');
+  assert.deepEqual([stale.error.code, stale.error.reason], ['CONFLICT', 'stale']);
+  assert.equal(await prisma.outbox.count({ where: { projectId } }), 1, 'the refused move wrote no Outbox row; only the publish row exists');
+
+  // The move that names the revision the publish left runs now, after the publish committed.
+  const moved = await moveChannel(ctxFor(db), key, 'production', {
+    toReleaseId: firstId,
+    reason: 'manual',
+    expectedRevision: (before ?? 0) + 1,
+  });
+  assert.deepEqual(moved, { name: 'production', revision: (before ?? 0) + 2, changed: true });
+  if (!published.ok) return;
 
   const rows = await prisma.outbox.findMany({
     where: { projectId },

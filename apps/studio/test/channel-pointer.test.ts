@@ -179,7 +179,7 @@ test('M1: a stale revision is 409 for both ops, also when the target is already 
 
 test('S6 P7 E1: a policy change that keeps the release still bumps the revision and enqueues channel.moved after its history row', async () => {
   const studio = fakeStudio();
-  // production is latest on r-1; pinning keeps r-1 but is a revision change (R1.2 review note a).
+  // production is latest on r-1; pinning keeps r-1 but is a revision change, so it enqueues too.
   const result = await changePolicy(ctxFor(owner, studio), 'alpha', 'production', { policy: 'pinned', expectedRevision: 1 });
   assert.deepEqual(result, { name: 'production', revision: 2, changed: true });
   assert.equal(row(studio, 'production').releaseId, 'r-1');

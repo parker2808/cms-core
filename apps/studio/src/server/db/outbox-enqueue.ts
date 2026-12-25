@@ -9,8 +9,8 @@ import type { OutboxScope } from './studio-db-types.ts';
 // change cannot commit between this read and the commit of the pointer change (TiDB row O3). The row values
 // (revision included) are read in this transaction, after the pointer write, so they are the new values.
 //
-// Two statements per target row: one locking read that picks the targets, then one insert per target. Only
-// the insert writes; nothing here updates or deletes. Times come from the database clock (UTC_TIMESTAMP(3)).
+// One locking read picks the targets, then one insert per target. Only the inserts write; nothing here
+// updates or deletes. Times come from the database clock (UTC_TIMESTAMP(3)).
 
 type EnqueueTx = Pick<Prisma.TransactionClient, '$queryRaw' | '$executeRaw'>;
 
