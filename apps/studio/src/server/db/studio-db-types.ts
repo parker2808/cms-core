@@ -120,7 +120,22 @@ export type StudioTx = {
   lockAllProjects: () => Promise<LockedPublishProject[]>;
   lockLatestChannels: () => Promise<LockedPublishChannel[]>;
   lockAllDrafts: () => Promise<LockedPublishDraft[]>;
+  /**
+   * Outbox enqueue for one pointer change (S6 P7): the rows are inserted in this transaction, after the pointer
+   * write, and only inserts happen. Returns the number of rows inserted. Transaction-bound only: not on StudioDb.
+   */
+  enqueueOutbox: (scope: OutboxScope) => Promise<number>;
+  /** Count of the ChannelMove rows of one (projectKey, channelName), each locked FOR UPDATE (S6 P7 revision seed). */
+  countChannelHistoryForUpdate: (projectKey: string, channelName: string) => Promise<number>;
 };
+
+/**
+ * What one pointer change enqueues (S6 design section 6). `release.published` names the new release (every
+ * active latest channel on it); `channel.moved` names one channel of one project.
+ */
+export type OutboxScope =
+  | { event: 'release.published'; releaseId: string }
+  | { event: 'channel.moved'; projectId: string; channelName: string };
 
 export type StudioDb = {
   member: StudioMember;

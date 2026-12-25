@@ -1,7 +1,9 @@
 import type { PrismaClient } from '../../generated/prisma/client.ts';
 import type { Prisma } from '../../generated/prisma/client.ts';
+import { countChannelHistoryOnTransaction } from './channel-history-lock.ts';
 import { lockDraftOnTransaction } from './draft-lock.ts';
 import { moveLatestRowsOnTransaction } from './move-latest-rows.ts';
+import { enqueueOutboxOnTransaction } from './outbox-enqueue.ts';
 import { lockOwnerRowsOnTransaction } from './owner-lock.ts';
 import { lockProjectOnTransaction } from './project-lock.ts';
 import { lockAllDraftsOnTransaction, lockAllProjectsOnTransaction, lockLatestChannelsOnTransaction } from './publish-lock.ts';
@@ -308,6 +310,9 @@ function asStudioTx(tx: PrismaTx): StudioTx {
     lockAllProjects: () => lockAllProjectsOnTransaction(tx),
     lockLatestChannels: () => lockLatestChannelsOnTransaction(tx),
     lockAllDrafts: () => lockAllDraftsOnTransaction(tx),
+    enqueueOutbox: (scope) => enqueueOutboxOnTransaction(tx, scope),
+    countChannelHistoryForUpdate: (projectKey, channelName) =>
+      countChannelHistoryOnTransaction(tx, projectKey, channelName),
   };
 }
 

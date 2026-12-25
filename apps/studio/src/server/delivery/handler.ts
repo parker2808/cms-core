@@ -34,7 +34,20 @@ export type DeliveryServiceDeps = {
   background: (task: () => Promise<void>) => void;
   recordRevokedUse: (info: DeliveryAuditInfo & { tokenId: string; projectId: string }) => Promise<void>;
   recordIntegrity: (info: DeliveryAuditInfo & { seq: number; releaseId: string }) => Promise<void>;
+  /** Code-only log line for the 503 catch-all. No message, stack, token or URL is ever passed. */
+  log?: (input: { level: 'error'; event: string; requestId: string; code: string }) => void;
 };
+
+const SAFE_CODE_RE = /^[A-Z0-9_]{1,40}$/;
+
+/** A short, fixed-shape code from a thrown value, or `unexpected`. Messages and stacks are never read. */
+export function loggableCode(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = (error as { code: unknown }).code;
+    if (typeof code === 'string' && SAFE_CODE_RE.test(code)) return code;
+  }
+  return 'unexpected';
+}
 
 export type DeliveryAuditInfo = { clientIp: string | null; requestId: string; at: Date };
 
@@ -237,8 +250,13 @@ export function createDeliveryService(deps: DeliveryServiceDeps) {
       const requestId = deps.requestId();
       try {
         return await respond(request, params, requestId);
-      } catch {
-        // Any database or configuration error: 503, with no detail that could leak.
+      } catch (error) {
+        // Any database or configuration error: 503, with no detail that could leak. The log keeps only a code.
+        try {
+          deps.log?.({ level: 'error', event: 'delivery.request', requestId, code: loggableCode(error) });
+        } catch {
+          // A logging failure must not change the answer.
+        }
         return errorResponse('UNAVAILABLE', requestId);
       }
     },

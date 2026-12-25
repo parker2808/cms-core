@@ -59,6 +59,8 @@ export type World = {
   audits: Array<Record<string, unknown>>;
   opsErrors: Array<Record<string, unknown>>;
   channelMoves: Array<Record<string, unknown>>;
+  /** Scopes handed to tx.enqueueOutbox (S6 P7), in call order. */
+  outboxScopes: Array<Record<string, unknown>>;
   releaseChecksums: Array<Record<string, unknown>>;
   releaseCreated: Array<Record<string, unknown>>;
   log: string[];
@@ -97,6 +99,7 @@ export function baseWorld(over: Partial<World> = {}): World {
     audits: [],
     opsErrors: [],
     channelMoves: [],
+    outboxScopes: [],
     releaseChecksums: [],
     releaseCreated: [],
     log: [],
@@ -295,6 +298,13 @@ function transactionFor(work: World, controls: Controls) {
         work.log.push('channelMove.createMany');
         work.channelMoves.push(...data);
       },
+    },
+    // S6 P7: the enqueue runs last, after the moves, on the same transaction; the fixture only records its scope.
+    enqueueOutbox: async (scope: Record<string, unknown>) => {
+      fail('enqueueOutbox');
+      work.log.push('enqueueOutbox');
+      work.outboxScopes.push(scope);
+      return 0;
     },
   };
 }

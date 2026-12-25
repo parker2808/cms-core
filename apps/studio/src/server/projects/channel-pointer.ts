@@ -128,6 +128,9 @@ export async function changePolicy(
         auditId: audit.id,
       },
     });
+    // S6 P7: every revision change enqueues. A re-pin keeps the release but bumps the revision, and without a row a
+    // pending row for the old revision would never be replaced (recorded in PROJECT_CONTEXT, S6 P7).
+    await tx.enqueueOutbox({ event: 'channel.moved', projectId: locked.project.id, channelName: row.name });
     return { name: row.name, revision: change.toRevision, changed: true };
   }, TX_OPTIONS);
 }
@@ -229,6 +232,7 @@ export async function moveChannel(
         auditId: audit.id,
       },
     });
+    await tx.enqueueOutbox({ event: 'channel.moved', projectId: locked.project.id, channelName: row.name });
     return { name: row.name, revision: change.toRevision, changed: true };
   }, TX_OPTIONS);
 }

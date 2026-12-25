@@ -1,7 +1,5 @@
 import { randomUUID } from 'node:crypto';
 
-import { after } from 'next/server';
-
 import {
   type AuditIpPepperConfig,
   hmacIpNormalized,
@@ -17,14 +15,15 @@ import { recordReleaseIntegrityFailure } from '../releases/integrity.ts';
 import { writeStructuredLog } from '../structured-log.ts';
 import { createDeliveryService } from './handler.ts';
 
-// S6 P6: production wiring for the delivery route. The route file imports only getDeliveryService. Pepper and database
+// S6 P6: production wiring for the delivery route. The route file passes Next's after() in. Pepper and database
 // configuration are read on first use, so a missing setting answers 503 for that request and never fails at import.
 
 export const DELIVERY_FAILURE_KEY_PREFIX = 'delivery.fail:';
 
 let pepperConfig: AuditIpPepperConfig | null = null;
 
-function failureKeyFor(ip: string): string | null {
+/** HMAC key for the failure limiter, or null when the IP cannot be normalized or no pepper is configured. */
+export function failureKeyFor(ip: string): string | null {
   const normalized = normalizeIpForAudit(ip);
   if (normalized === null) return null;
   try {
@@ -43,13 +42,14 @@ function studioFromEnv(): StudioDb {
   return getSharedStudioDb(url);
 }
 
-function runAfterResponse(task: () => Promise<void>): void {
-  after(task);
-}
+/** `schedule` is Next's after() from the route file, passed in so this module never imports next (tests run without it). */
+export type AfterResponse = (task: () => Promise<void>) => void;
 
 let service: ReturnType<typeof createDeliveryService> | undefined;
 
-export function getDeliveryService(): ReturnType<typeof createDeliveryService> {
+export function getDeliveryService(
+  schedule: AfterResponse,
+): ReturnType<typeof createDeliveryService> {
   service ??= createDeliveryService({
     db: () => getDeliveryDb(studioFromEnv()),
     limiterDb: () => getRateLimitServiceDb(studioFromEnv()),
@@ -57,7 +57,8 @@ export function getDeliveryService(): ReturnType<typeof createDeliveryService> {
     requestId: () => randomUUID(),
     clientIp: (request) => getClientIp(request),
     failureKey: failureKeyFor,
-    background: runAfterResponse,
+    log: (input) => writeStructuredLog(input),
+    background: schedule,
     recordRevokedUse: async (info) => {
       await appendAuditLog(studioFromEnv(), {
         action: 'delivery.token.revoked_use',

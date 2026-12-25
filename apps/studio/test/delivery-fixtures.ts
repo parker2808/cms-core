@@ -226,6 +226,7 @@ export type ServiceHarness = {
   db: FakeDb;
   clock: { ms: number };
   audits: { revoked: unknown[]; integrity: unknown[] };
+  logs: unknown[];
   flush: () => Promise<void>;
   nextRequest: (headers?: Record<string, string>) => Request;
 };
@@ -237,6 +238,7 @@ export function makeHarness(world: World = newWorld(), options: { ip?: string | 
   const db = fakeDb(world);
   const pending: Promise<void>[] = [];
   const audits = { revoked: [] as unknown[], integrity: [] as unknown[] };
+  const logs: unknown[] = [];
   let counter = 0;
   const limiter = fakeLimiterDb();
   const deps: DeliveryServiceDeps = {
@@ -264,6 +266,9 @@ export function makeHarness(world: World = newWorld(), options: { ip?: string | 
     recordIntegrity: async (info) => {
       audits.integrity.push(info);
     },
+    log: (input) => {
+      logs.push(input);
+    },
   };
   return {
     service: createDeliveryService(deps),
@@ -271,6 +276,7 @@ export function makeHarness(world: World = newWorld(), options: { ip?: string | 
     db,
     clock,
     audits,
+    logs,
     flush: async () => {
       await Promise.all(pending.splice(0));
     },

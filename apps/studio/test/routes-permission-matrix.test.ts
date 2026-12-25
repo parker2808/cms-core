@@ -336,6 +336,10 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
   // The release store is empty (S5 P6): an empty head (no newest release) and no release row for any id.
   const lockReleaseHead = async () => ({ releaseId: null, seq: 0 });
   const lockReleaseById = async () => null;
+  // S6 P7: the revision seed counts the stored history of the name; the matrix checks statuses, not Outbox rows.
+  const countChannelHistoryForUpdate = async (projectKey: string, channelName: string) =>
+    world.moves.filter((m) => m.projectKey === projectKey && m.channelName === channelName).length;
+  const enqueueOutbox = async () => 0;
   // S5 P9a: the owner's review reads with plain snapshot reads (no lock). The fake has no releases, so the head
   // is empty and the review reads the in-memory projects, channels and drafts.
   const reviewReads = {
@@ -368,7 +372,7 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     draft,
     $transaction: (fn: (tx: object) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) =>
       authTransaction((tx) =>
-        fn(Object.assign(tx, { project, channel, channelMove, draft, lockProject, lockReleaseHead, lockReleaseById, ...reviewReads, ...publishReads, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
+        fn(Object.assign(tx, { project, channel, channelMove, draft, lockProject, lockReleaseHead, lockReleaseById, countChannelHistoryForUpdate, enqueueOutbox, ...reviewReads, ...publishReads, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
         options),
   }) as unknown as StudioDb;
 }

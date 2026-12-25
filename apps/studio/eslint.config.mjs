@@ -472,7 +472,7 @@ const SCOPED_STDIO_RULES = {
 };
 
 const PRIVILEGED_DB_SRC =
-  '(^|/)db/((capability-handles|wrap-studio-db|studio-db-internal|remove-member-rows|move-latest-rows|release-lock|publish-lock)([.](ts|tsx|js|mjs))?$|testing(/|$))';
+  '(^|/)db/((capability-handles|wrap-studio-db|studio-db-internal|remove-member-rows|move-latest-rows|release-lock|publish-lock|outbox-enqueue|channel-history-lock)([.](ts|tsx|js|mjs))?$|testing(/|$))';
 const PRISMA_GENERATED_SRC = '(^|/)generated/prisma(/|$)';
 
 const AUTHJS_MESSAGE = 'Import Auth.js only via src/server/auth (ADR-13).';
@@ -554,6 +554,10 @@ const PROJECT_LOCK_FILE = 'src/server/db/project-lock.ts';
 // S3 P16a: the move-latest helper has its own narrow raw-SQL block (S5 P4): tagged $queryRaw and tagged
 // $executeRaw on `tx` only. It is not added to PROJECT_LOCK_GUARDS, which project-lock.ts and draft-lock.ts share.
 const MOVE_LATEST_ROWS_FILE = 'src/server/db/move-latest-rows.ts';
+// S6 P7: the Outbox enqueue and the channel history seed. Each is a narrow tagged-raw block on `tx`, the same
+// guards as move-latest-rows.ts. The enqueue is the only Outbox writer; nothing else in src runs raw SQL on Outbox.
+const OUTBOX_ENQUEUE_FILE = 'src/server/db/outbox-enqueue.ts';
+const CHANNEL_HISTORY_LOCK_FILE = 'src/server/db/channel-history-lock.ts';
 // S4 P7 fix: the draft lock helper, the same narrow block (tagged $queryRaw on `tx` only; no other raw form).
 const DRAFT_LOCK_FILE = 'src/server/db/draft-lock.ts';
 const PROJECT_LOCK_VALUE_IMPORT_MESSAGE =
@@ -878,6 +882,8 @@ export default tseslint.config(
       DRAFT_LOCK_FILE,
       RELEASE_LOCK_FILE,
       PUBLISH_LOCK_FILE,
+      OUTBOX_ENQUEUE_FILE,
+      CHANNEL_HISTORY_LOCK_FILE,
     ],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
@@ -903,6 +909,14 @@ export default tseslint.config(
   },
   {
     files: [MOVE_LATEST_ROWS_FILE],
+    linterOptions: SCOPED_LINTER_OPTS,
+    rules: {
+      ...SCOPED_STDIO_RULES,
+      'no-restricted-syntax': ['error', ...MOVE_LATEST_ROWS_GUARDS],
+    },
+  },
+  {
+    files: [OUTBOX_ENQUEUE_FILE, CHANNEL_HISTORY_LOCK_FILE],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,

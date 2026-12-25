@@ -113,6 +113,11 @@ function fakeStudio(seed: Seed = {}) {
             return { id: `a-${auditSeq}` };
           },
         },
+        // S6 P7: the enqueue is recorded as its own write, so the history and audit assertions are unchanged.
+        enqueueOutbox: async (scope: Record<string, unknown>) => {
+          pending.push({ model: 'outbox', op: 'enqueue', data: scope });
+          return 0;
+        },
       };
       const result = await fn(tx as unknown as StudioTx);
       committed.push(...pending);
@@ -170,6 +175,33 @@ test('M1: a stale revision is 409 for both ops, also when the target is already 
   await assert.rejects(moveChannel(ctx, 'alpha', 'staging', { toReleaseId: 'r-2', reason: 'manual', expectedRevision: 1 }), isStudioError('CONFLICT', 'stale'));
   assert.deepEqual(studio.committed, []);
   assert.equal(row(studio, 'staging').revision, 2);
+});
+
+test('S6 P7 E1: a policy change that keeps the release still bumps the revision and enqueues channel.moved after its history row', async () => {
+  const studio = fakeStudio();
+  // production is latest on r-1; pinning keeps r-1 but is a revision change, so it enqueues too.
+  const result = await changePolicy(ctxFor(owner, studio), 'alpha', 'production', { policy: 'pinned', expectedRevision: 1 });
+  assert.deepEqual(result, { name: 'production', revision: 2, changed: true });
+  assert.equal(row(studio, 'production').releaseId, 'r-1');
+  assert.deepEqual(writes(studio, 'outbox'), [{ event: 'channel.moved', projectId: 'p-alpha', channelName: 'production' }]);
+  const order = studio.committed.map((write) => write.model);
+  assert.ok(order.indexOf('channelMove') < order.indexOf('outbox'));
+});
+
+test('S6 P7 E2: a manual move enqueues channel.moved for that channel only', async () => {
+  const studio = fakeStudio();
+  await moveChannel(ctxFor(owner, studio), 'alpha', 'staging', { toReleaseId: 'r-2', reason: 'manual', expectedRevision: 1 });
+  assert.deepEqual(writes(studio, 'outbox'), [{ event: 'channel.moved', projectId: 'p-alpha', channelName: 'staging' }]);
+});
+
+test('S6 P7 E3: a no-op move or an unchanged policy enqueues nothing', async () => {
+  const moved = fakeStudio();
+  await moveChannel(ctxFor(owner, moved), 'alpha', 'production', { toReleaseId: 'r-1', reason: 'manual', expectedRevision: 1 });
+  assert.deepEqual(moved.committed, []);
+
+  const unchanged = fakeStudio();
+  await changePolicy(ctxFor(owner, unchanged), 'alpha', 'production', { policy: 'latest', expectedRevision: 1 });
+  assert.deepEqual(unchanged.committed, []);
 });
 
 test('M2: a pinned channel changed to latest moves to the newest release and writes one policy history row', async () => {

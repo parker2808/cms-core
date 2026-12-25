@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 
 import { RETRY_AFTER_SECONDS, TOKEN_REQUESTS_PER_WINDOW } from '../src/server/delivery/limits.ts';
-import { formatDeliveryToken } from '../src/server/delivery/token-format.ts';
+import { deliveryTokenPrefix, formatDeliveryToken } from '../src/server/delivery/token-format.ts';
 import {
   bearer,
   CLIENT_IP_HEADER,
@@ -132,6 +132,21 @@ test('a revoked token is 401, and one revoked-use audit is written per token per
   assert.equal((await h.service.handle(h.nextRequest(bearer(revoked)), ALPHA_PRODUCTION)).status, 401);
   await h.flush();
   assert.equal(h.audits.revoked.length, 2);
+});
+
+test('a token revoked after it was cached still passes inside the 60 s window, and is 401 after it (the TTL check is what ends it)', async () => {
+  const { tokenA, world } = standardWorld();
+  const h = makeHarness(world, { ip: null });
+  assert.equal((await h.service.handle(h.nextRequest(bearer(tokenA)), ALPHA_PRODUCTION)).status, 200);
+  const stored = h.world.tokens.get(deliveryTokenPrefix(tokenA));
+  assert.ok(stored, 'the token row exists');
+  stored.revokedAt = new Date(h.clock.ms);
+  // Inside the cache window: the cached snapshot answers (the documented up-to-60 s delay).
+  h.clock.ms += 59_000;
+  assert.equal((await h.service.handle(h.nextRequest(bearer(tokenA)), ALPHA_PRODUCTION)).status, 200);
+  // Past the window: the cache entry has expired, the database row is revoked, so 401.
+  h.clock.ms += 2_000;
+  assert.equal((await h.service.handle(h.nextRequest(bearer(tokenA)), ALPHA_PRODUCTION)).status, 401);
 });
 
 test('the touch writes lastUsedAt and a valid X-CMS-Package, only when due', async () => {

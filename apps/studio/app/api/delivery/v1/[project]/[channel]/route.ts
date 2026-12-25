@@ -1,3 +1,5 @@
+import { after } from 'next/server';
+
 import { getDeliveryService } from '../../../../../../src/server/delivery/service.ts';
 
 export const runtime = 'nodejs';
@@ -10,5 +12,5 @@ export const dynamic = 'force-dynamic';
  */
 export async function GET(request: Request, context: { params: Promise<{ project: string; channel: string }> }) {
   const { project, channel } = await context.params;
-  return getDeliveryService().handle(request, { project, channel });
+  return getDeliveryService((task) => after(task)).handle(request, { project, channel });
 }

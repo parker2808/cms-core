@@ -36,7 +36,8 @@ const DB_TOP = [
   'project', 'rateLimitBucket', 'session', 'user',
 ];
 const TX_TOP = [
-  'account', 'advanceReleaseHead', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'itemBlob', 'lockAllDrafts',
+  'account', 'advanceReleaseHead', 'auditIp', 'auditLog', 'channel', 'channelMove', 'countChannelHistoryForUpdate', 'draft',
+  'enqueueOutbox', 'itemBlob', 'lockAllDrafts',
   'lockAllProjects', 'lockDraft', 'lockLatestChannels', 'lockOwnerRows', 'lockProject', 'lockReleaseById',
   'lockReleaseByIdempotencyKey', 'lockReleaseHead', 'lockReleaseItems', 'member', 'moveLatestChannels', 'project',
   'rateLimitBucket', 'readReleaseById', 'readReleaseHead', 'readReleaseItems', 'readReleasePage', 'readReleaseRecord',
@@ -153,7 +154,7 @@ test('db and tx expose exactly the allow-listed delegate ops and no $parent', as
     for (const name of [
       'lockReleaseHead', 'readReleaseHead', 'readReleaseById', 'readReleaseItems', 'readReleasePage', 'readReleaseRecord',
       'advanceReleaseHead', 'lockReleaseById', 'lockReleaseByIdempotencyKey', 'lockReleaseItems',
-      'lockAllProjects', 'lockLatestChannels', 'lockAllDrafts',
+      'lockAllProjects', 'lockLatestChannels', 'lockAllDrafts', 'enqueueOutbox', 'countChannelHistoryForUpdate',
     ] as const) {
       assert.equal(typeof tx[name], 'function', name);
     }

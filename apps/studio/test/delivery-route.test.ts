@@ -4,6 +4,7 @@ import { test } from 'node:test';
 
 import { canonicalStringify, readRelease } from '@parker2808/cms-core/release';
 
+import { loggableCode } from '../src/server/delivery/handler.ts';
 import {
   deliveryTokenPrefix,
   formatDeliveryToken,
@@ -313,6 +314,27 @@ test('a database or configuration failure is 503 with no detail', async () => {
   f.world.failNext.add('findTokenByPrefix');
   const readResponse = await get(f, f.tokenA);
   assert.equal(readResponse.status, 503);
+});
+
+test('a 503 writes one code-only log line: no message, stack, token or URL', async () => {
+  const f = fixture();
+  f.world.failNext.add('findTokenByPrefix');
+  const response = await get(f, f.tokenA);
+  assert.equal(response.status, 503);
+  assert.equal(f.h.logs.length, 1);
+  const line = JSON.stringify(f.h.logs[0]);
+  assert.deepEqual(Object.keys(f.h.logs[0] as object).sort(), ['code', 'event', 'level', 'requestId']);
+  assert.equal((f.h.logs[0] as { code: string }).code, 'unexpected');
+  assert.ok(!line.includes('armed failure'), 'the error message is never logged');
+  assert.ok(!line.includes(f.tokenA), 'no token in the log');
+});
+
+test('loggableCode keeps only a short upper-case code and never reads a message', () => {
+  assert.equal(loggableCode({ code: 'P2025' }), 'P2025');
+  assert.equal(loggableCode({ code: 'has a space' }), 'unexpected');
+  assert.equal(loggableCode({ code: 'https://example.test/x' }), 'unexpected');
+  assert.equal(loggableCode(new Error('contains https://example.test and a token')), 'unexpected');
+  assert.equal(loggableCode(null), 'unexpected');
 });
 
 test('no response carries a token, a token prefix or a public cache header, across every outcome', async () => {
