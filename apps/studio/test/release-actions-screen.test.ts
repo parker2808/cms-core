@@ -23,6 +23,7 @@ const DOC_ALPHA = {
 
 const read: OwnerActionsRead = {
   draftSetChecksum: 'c'.repeat(64),
+  draftsIntegrityCode: null,
   projects: [
     { key: 'alpha', status: 'active' },
     { key: 'beta-kit', status: 'active' },
@@ -82,7 +83,30 @@ test('a pinned channel says it stays at the target; a latest channel says the ne
 test('with no channel to move, rollback says so and names the target', () => {
   const view = buildOwnerActionsView({ release, items, read: { ...read, channels: [] } });
   assert.equal(view.rollback.options.length, 0);
-  assert.match(view.rollback.unavailableText ?? '', /none can be rolled back to r12/);
+  assert.match(view.rollback.unavailableText ?? '', /none can be moved to r12/);
+});
+
+test('when only the drafts could not be read, restore is unavailable and moving a channel still works', () => {
+  // Item 1: the checksum comes from the review's read. Its integrity failure must not take the channel moves with it.
+  const view = buildOwnerActionsView({
+    release,
+    items,
+    read: { ...read, draftSetChecksum: null, draftsIntegrityCode: 'BLOB_CHECKSUM' },
+  });
+  assert.equal(view.restore.expectedDraftSetChecksum, null);
+  assert.equal(view.restore.unavailableText, RESTORE_UNAVAILABLE_TEXT);
+  assert.deepEqual(view.restore.lines, []);
+  assert.deepEqual(
+    view.rollback.options.map((option) => option.value),
+    ['alpha/preview', 'alpha/staging', 'beta-kit/production'],
+  );
+  assert.equal(view.rollback.unavailableText, null, 'the channels were read, so they are not said to be unreadable');
+});
+
+test('the channels-unreadable text is only for a failed channel read', () => {
+  const view = buildOwnerActionsView({ release, items, read: null });
+  assert.equal(view.rollback.unavailableText, ROLLBACK_UNAVAILABLE_TEXT);
+  assert.match(ROLLBACK_UNAVAILABLE_TEXT, /^The channels could not be read, so moving a channel is not available/);
 });
 
 test('restore names every non-archived scope: overwritten when the release holds it, emptied when it does not', () => {

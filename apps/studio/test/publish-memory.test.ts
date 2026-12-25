@@ -8,6 +8,7 @@ import {
   notesLocked,
   planSend,
   type PublishMemory,
+  reloadOfferedFor,
   SAME_REQUEST_LABEL,
   shownNotes,
   statusText,
@@ -111,6 +112,24 @@ test('unknown, then a refusal of the retry: the record is unchanged, the wording
   // The record still names the same key and body if the owner sends it again.
   const retry = planSend({ memory: refused, draftSetChecksum: C1, notes: 'typed by the owner', held: null, make: () => 'nope' });
   assert.equal(retry.keyState.key, sentKey);
+});
+
+test('reload is offered after a stale refusal with no record, and after a refused retry; a stale refusal with a record is not reloaded past', () => {
+  // Item 3: the refused-retry message says to reload before publishing again. It used to have no reload action at all.
+  const stale = readPublishReply(fail('CONFLICT', { status: 409, reason: 'stale' }));
+  if (stale.ok) assert.fail('expected a refusal');
+  assert.equal(reloadOfferedFor({ problem: stale.problem, memory: EMPTY_PUBLISH_MEMORY }), true);
+
+  const { memory } = unknownAttempt('Ship the new tone', C1);
+  assert.equal(reloadOfferedFor({ problem: dialogProblemFor(memory), memory }), false, 'an unknown outcome offers the same request, not a reload');
+  assert.equal(
+    reloadOfferedFor({ problem: { message: 'stale', signIn: false, stale: true, unknown: false }, memory }),
+    false,
+    'with a record, a stale refusal keeps the record (its only send is the same request)',
+  );
+
+  const refused = memoryAfter(memory, { type: 'refused' });
+  assert.equal(reloadOfferedFor({ problem: dialogProblemFor(refused), memory: refused }), true);
 });
 
 test('a refusal with no record changes nothing: the plain refusal is shown by the dialog, and the memory is the same object', () => {

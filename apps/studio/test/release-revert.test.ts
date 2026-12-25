@@ -6,10 +6,11 @@ import type { TokenSetDoc } from '@parker2808/cms-core/release';
 import { validateAuditMeta } from '../src/server/audit/audit-action-meta.ts';
 import type { AuthenticatedActor } from '../src/server/auth/policy.ts';
 import type { StudioDb, StudioTx } from '../src/server/db/studio-db-types.ts';
+import { wrapPrismaClientAsStudioDb } from '../src/server/db/wrap-studio-db.ts';
 import type { ServiceCtx } from '../src/server/projects/create-project.ts';
 import { releasePort } from '../src/server/projects/project-resource.ts';
 import { StudioHandlerError } from '../src/server/projects/service-error.ts';
-import { hashCanonical } from '../src/server/releases/release-doc.ts';
+import { hashCanonical, ReleaseDataError } from '../src/server/releases/release-doc.ts';
 import { revertTokens } from '../src/server/releases/revert.ts';
 import { revertBodySchema } from '../src/server/releases/revert-body.ts';
 
@@ -74,6 +75,25 @@ const FIXED_NOW = new Date('2026-12-25T10:00:00Z');
 
 function copy<T>(value: T): T {
   return structuredClone(value);
+}
+
+/**
+ * The Prisma client under the fake db. The integrity recorder reads it through a real StudioDb (wrapPrismaClientAsStudioDb),
+ * so this stub takes the OpsError create and every other model is an inert delegate.
+ */
+function recorderClient(recorded: { opsErrors: Row[] }) {
+  const noop = () => Promise.resolve(undefined);
+  const inert = new Proxy({}, { get: () => noop });
+  const opsError = {
+    create: async ({ data }: { data: Row }) => {
+      recorded.opsErrors.push(copy(data));
+      return data;
+    },
+  };
+  return new Proxy(
+    {},
+    { get: (_target, prop) => (prop === 'opsError' ? opsError : prop === '$disconnect' ? noop : inert) },
+  );
 }
 
 function fakeStudio(options: FakeOptions = {}) {
@@ -155,12 +175,20 @@ function fakeStudio(options: FakeOptions = {}) {
     },
   } as unknown as StudioTx;
 
-  const db = {
+  // The recorder's rows: the OpsError create and the db-level audit row, written outside the transaction.
+  const recorded: { opsErrors: Row[]; dbAudits: Row[] } = { opsErrors: [], dbAudits: [] };
+  const db = Object.assign(wrapPrismaClientAsStudioDb(recorderClient(recorded) as never), {
     project: {
       findUnique: async ({ where }: { where: { key: string } }) => {
         reads.push(`project.findUnique:${where.key}`);
         const row = projects.find((p) => p.key.toLowerCase() === where.key.toLowerCase());
         return row === undefined ? null : { id: row.id };
+      },
+    },
+    auditLog: {
+      create: async ({ data }: { data: Row }) => {
+        recorded.dbAudits.push(copy(data));
+        return { id: 'a-db' };
       },
     },
     $transaction: async <R>(fn: (t: StudioTx) => Promise<R>) => {
@@ -174,7 +202,7 @@ function fakeStudio(options: FakeOptions = {}) {
         throw error;
       }
     },
-  };
+  });
 
   return {
     db: db as unknown as StudioDb,
@@ -183,6 +211,8 @@ function fakeStudio(options: FakeOptions = {}) {
     transactions: () => transactions,
     audits: () => audits,
     draftRows: () => drafts,
+    opsErrors: () => recorded.opsErrors,
+    dbAudits: () => recorded.dbAudits,
   };
 }
 
@@ -347,15 +377,40 @@ test('the owner reverts the shared layer to the release shared document', async 
   assert.deepEqual(studio.audits()[0]?.meta, { kind: 'tokens', scope: 'shared', key: 'default' });
 });
 
-test('a tampered release blob is refused with a plain error: nothing is written and nothing is audited', async () => {
+test('a tampered release blob is an integrity error (BLOB_CHECKSUM, not a StudioHandlerError): nothing is written and nothing is audited in the transaction', async () => {
   const studio = fakeStudio({ tamperScope: 'beta' });
   await assert.rejects(
     revertTokens(ctxFor(owner, studio), BETA, { expectedRevision: 3 }),
-    (error: unknown) => error instanceof Error && !(error instanceof StudioHandlerError) && error.message.includes('checksum'),
+    (error: unknown) => error instanceof ReleaseDataError && error.code === 'BLOB_CHECKSUM',
   );
   assert.equal(studio.writes.length, 0);
   assert.equal(studio.audits().length, 0);
   assert.deepEqual(rowOf(studio, 'beta')?.doc, BETA_DRAFT_DOC);
+});
+
+test('a tampered release blob is recorded after the rollback: one OpsError row and one release.integrity_failed audit at the release seq read', async () => {
+  // Item 5: revert used to throw a plain error, so no integrity failure was recorded. Restore records it outside the transaction.
+  const studio = fakeStudio({ tamperScope: 'beta' });
+  await assert.rejects(revertTokens(ctxFor(owner, studio), BETA, { expectedRevision: 3 }));
+  assert.deepEqual(
+    studio.opsErrors().map((row) => [row.route, row.code, row.message]),
+    [['releases', 'RELEASE_INTEGRITY', 'release integrity check failed']],
+  );
+  assert.equal(studio.dbAudits().length, 1);
+  const audit = studio.dbAudits()[0]!;
+  assert.equal(audit.action, 'release.integrity_failed');
+  assert.equal(audit.outcome, 'error');
+  assert.equal(audit.actorId, 'm-owner');
+  assert.equal(audit.requestId, 'req-1');
+  assert.deepEqual(audit.meta, { seq: 1 });
+  assert.equal(studio.writes.length, 0);
+});
+
+test('an ordinary failure is not an integrity failure: an audit write error rolls back and records nothing', async () => {
+  const studio = fakeStudio({ auditFails: true });
+  await assert.rejects(revertTokens(ctxFor(owner, studio), BETA, { expectedRevision: 3 }), /audit write failed/);
+  assert.deepEqual(studio.opsErrors(), []);
+  assert.deepEqual(studio.dbAudits(), []);
 });
 
 test('an audit write failure rolls the draft write back: the stored document and revision are unchanged', async () => {

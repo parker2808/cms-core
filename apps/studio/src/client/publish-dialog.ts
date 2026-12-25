@@ -19,6 +19,7 @@ import {
   memoryAfter,
   notesLocked,
   planSend,
+  reloadOfferedFor,
   SAME_REQUEST_LABEL,
   shownNotes,
   statusText,
@@ -63,10 +64,13 @@ export function PublishControl({
   actions,
   channels,
   onChanged,
+  onPublished,
 }: {
   actions: ReviewActionsView;
   channels: readonly string[];
   onChanged: () => void;
+  /** Runs only when a publish succeeds, before the page refreshes (the review drops its earlier notices). */
+  onPublished?: () => void;
 }): ReactNode {
   const titleId = useId();
   const detailId = useId();
@@ -98,8 +102,8 @@ export function PublishControl({
   const problem = phase.kind === 'open' ? (phase.problem ?? dialogProblemFor(memory)) : null;
   // A stable key for the problem: the focus effect must not re-run on every render, which a fresh object would cause.
   const problemKey = problem === null ? '' : `${problem.message}|${problem.stale ? 'stale' : ''}`;
-  // A stale refusal offers a reload, except while a record exists: the record's only send is the same request again.
-  const reloadOffered = problem?.stale === true && !locked;
+  // A stale refusal offers a reload, except while a record exists; a refused retry of a record offers one too (see reloadOfferedFor).
+  const reloadOffered = reloadOfferedFor({ problem, memory });
 
   // The review's checksum: a change drops the record (memoryAfter), so a later send can never repeat an old body.
   useEffect(() => {
@@ -176,6 +180,7 @@ export function PublishControl({
       dispatch({ type: 'success' });
       setNotice(publishedNotice(reply.seq));
       setPhase((prev) => dialogAfter(prev, { type: 'done', value: reply.seq }));
+      onPublished?.();
       onChanged();
       return;
     }

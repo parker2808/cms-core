@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import type { AuthenticatedActor } from '../src/server/auth/policy.ts';
 import type { StudioDb } from '../src/server/db/index.ts';
 import { readOwnerReleaseActions } from '../src/server/releases/release-actions-read.ts';
-import { draftSetChecksum, type LatestChannel } from '../src/server/releases/release-doc.ts';
+import { draftSetChecksum, hashCanonical, type LatestChannel, releaseChecksum } from '../src/server/releases/release-doc.ts';
 
 // S5 U4: the owner's read for the rollback and restore dialogs. The read reuses the review's checksum and reads every
 // channel (archived and pinned too) with its revision and the seq of the release it points at. A member gets FORBIDDEN
@@ -22,10 +22,42 @@ type ChannelRow = {
   projectStatus: string;
 };
 
-function fakeDb(options: { projects: Array<{ key: string; status: string }>; channels: ChannelRow[]; releases: Array<{ id: string; seq: number }> }) {
+const HEAD_DOC = { schemaVersion: 1, values: { 'builder-accent': { light: '#aa0000' } } };
+
+/**
+ * `head` makes the head name a release with one stored item. `tampered` stores a blob checksum that is not the
+ * document's hash: the review's read of the latest release then fails its integrity check (BLOB_CHECKSUM).
+ */
+function fakeDb(options: {
+  projects: Array<{ key: string; status: string }>;
+  channels: ChannelRow[];
+  releases: Array<{ id: string; seq: number }>;
+  head?: { id: string; seq: number; tampered: boolean };
+}) {
   const counter = { transactions: 0 };
+  const headItems =
+    options.head === undefined
+      ? []
+      : [
+          {
+            kind: 'tokens',
+            scope: 'alpha',
+            key: 'default',
+            doc: HEAD_DOC,
+            blobChecksum: options.head.tampered ? 'f'.repeat(64) : hashCanonical(HEAD_DOC),
+          },
+        ];
+  const headChecksum = releaseChecksum(
+    headItems.map((item) => ({ kind: item.kind, scope: item.scope, key: item.key, checksum: item.blobChecksum })),
+  );
   const tx = {
-    readReleaseHead: async () => ({ releaseId: null, seq: 0 }),
+    readReleaseHead: async () =>
+      options.head === undefined ? { releaseId: null, seq: 0 } : { releaseId: options.head.id, seq: options.head.seq },
+    readReleaseById: async (id: string) =>
+      options.head !== undefined && id === options.head.id
+        ? { id, seq: options.head.seq, checksum: headChecksum, itemCount: headItems.length, sizeBytes: 0 }
+        : null,
+    readReleaseItems: async () => headItems,
     readReleaseRecord: async (id: string) => options.releases.find((release) => release.id === id) ?? null,
     project: {
       findMany: async () =>
@@ -47,7 +79,13 @@ function fakeDb(options: { projects: Array<{ key: string; status: string }>; cha
         }));
       },
     },
-    draft: { findMany: async () => [] },
+    // With a head, its one item needs its draft (a previous item with no draft is MISSING_DRAFT); the draft matches the item.
+    draft: {
+      findMany: async () =>
+        options.head === undefined
+          ? []
+          : [{ id: 'd-alpha', kind: 'tokens', scope: 'alpha', key: 'default', doc: HEAD_DOC, revision: 1 }],
+    },
   };
   const db = {
     $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => {
@@ -110,4 +148,22 @@ test('a member is refused before any read', async () => {
     return true;
   });
   assert.equal(counter.transactions, 0);
+});
+
+test('a healthy latest release gives the checksum and no integrity code', async () => {
+  const { db } = fakeDb({ projects, channels, releases, head: { id: 'rel-12', seq: 12, tampered: false } });
+  const read = await readOwnerReleaseActions({ db, actor: OWNER });
+  assert.equal(read.draftsIntegrityCode, null);
+  assert.equal(typeof read.draftSetChecksum, 'string');
+});
+
+test('an integrity failure of the latest release leaves rollback readable: the channels are read, restore has no checksum', async () => {
+  // Item 1: the review's integrity failure used to fail the whole read, so both dialogs said the channels could not be read.
+  const { db, counter } = fakeDb({ projects, channels, releases, head: { id: 'rel-12', seq: 12, tampered: true } });
+  const read = await readOwnerReleaseActions({ db, actor: OWNER });
+  assert.equal(read.draftSetChecksum, null, 'restore has no checksum to send');
+  assert.equal(read.draftsIntegrityCode, 'BLOB_CHECKSUM', 'the code is kept for the page to log, never a value');
+  assert.equal(read.channels.length, 5, 'every channel is still read, so rollback still has its options');
+  assert.equal(read.projects.length, 3);
+  assert.equal(counter.transactions, 2, 'the channel transaction and the review transaction both ran');
 });

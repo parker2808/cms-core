@@ -20,6 +20,7 @@ import {
   readRevertReply,
   revertConfirmEnabled,
   revertedNotice,
+  revertOutcomeAfter,
   revertPath,
   unknownPublishProblem,
 } from '../src/client/review-actions.ts';
@@ -352,6 +353,16 @@ test('focus after a change: moves to the Changes heading only when an outcome is
   assert.equal(focusMovesToChanges({ ...lost, outcomeHeld: false }), false, 'no outcome, nothing to announce');
   assert.equal(focusMovesToChanges({ ...lost, dialogOpen: true }), false, 'an open modal keeps focus inside itself');
   assert.equal(focusMovesToChanges({ ...lost, focusInPage: true }), false, 'focus still on a control in the page is left alone');
+});
+
+test('the held revert notice: a revert replaces it, and a successful publish clears it (a stale notice would describe the old latest release)', () => {
+  // Item 3: the notice used to stay on screen after a later publish, because nothing cleared it.
+  const reverted = { text: 'Reverted Accent in Shared. Draft r4.', alert: false };
+  assert.deepEqual(revertOutcomeAfter(null, { type: 'revert', outcome: reverted }), reverted);
+  const replaced = { text: 'Nothing was reverted.', alert: true };
+  assert.deepEqual(revertOutcomeAfter(reverted, { type: 'revert', outcome: replaced }), replaced);
+  assert.equal(revertOutcomeAfter(reverted, { type: 'published' }), null);
+  assert.equal(revertOutcomeAfter(null, { type: 'published' }), null);
 });
 
 test('the Changes heading id is the stable focus target used by the review screen and the revert controls', () => {

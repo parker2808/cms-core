@@ -29,7 +29,7 @@ export type RollbackView = {
   /** "r12". */
   targetLabel: string;
   options: readonly RollbackOptionView[];
-  /** Shown instead of the trigger when no channel can be rolled back, or the channels could not be read. */
+  /** Shown instead of the trigger when no channel can be moved, or the channels could not be read. */
   unavailableText: string | null;
 };
 
@@ -89,7 +89,7 @@ export function parseRollbackValue(value: string): { projectKey: string; channel
 export const ROLLBACK_COPY = {
   unauthorized: 'Your session has ended. Sign in again. Nothing was moved.',
   csrf: 'Your page is out of date. Reload the page and try again. Nothing was moved.',
-  forbidden: 'You do not have permission to roll back a channel. Nothing was moved.',
+  forbidden: 'You do not have permission to move a channel. Nothing was moved.',
   notFound: 'That channel is no longer listed. Reload the page to see the current channels. Nothing was moved.',
   stale: 'Nothing was moved. This channel changed after the page loaded. Reload the page and check it again.',
   archived: 'Nothing was moved. The project was archived after the page loaded.',
@@ -279,7 +279,8 @@ export type OwnerActionEvent =
 
 /**
  * done clears the lock; unknown sets it (no send until a reload); a refusal shows its text and keeps whatever lock there
- * is; reloaded (fresh server data arrived) lifts the lock. The held text stays until the next action replaces it.
+ * is; reloaded (fresh server data arrived) lifts the lock and clears the held text, which told the owner to reload. A
+ * held text otherwise stays until the next action replaces it.
  */
 export function ownerActionAfter(state: OwnerActionsState, event: OwnerActionEvent): OwnerActionsState {
   switch (event.type) {
@@ -290,8 +291,24 @@ export function ownerActionAfter(state: OwnerActionsState, event: OwnerActionEve
     case 'refused':
       return { held: { text: event.text, alert: true }, priorUnknown: state.priorUnknown };
     case 'reloaded':
-      return { held: state.held, priorUnknown: false };
+      return { held: null, priorUnknown: false };
   }
+}
+
+/** The control that acted, which takes focus when the refreshed page is in place. */
+export type ActedControl = 'rollback' | 'restore';
+
+/**
+ * Where focus goes after the page refreshes following an action: the control that acted, when it is still in the
+ * page, otherwise the section heading. Focus never falls to the other control: after a restore it stays on restore.
+ */
+export function focusAfterChange(input: {
+  acted: ActedControl;
+  rollbackInPage: boolean;
+  restoreInPage: boolean;
+}): ActedControl | 'heading' {
+  const inPage = input.acted === 'rollback' ? input.rollbackInPage : input.restoreInPage;
+  return inPage ? input.acted : 'heading';
 }
 
 /**

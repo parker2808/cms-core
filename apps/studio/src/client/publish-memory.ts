@@ -119,6 +119,16 @@ export function dialogProblemFor(memory: PublishMemory): ActionProblem | null {
 }
 
 /**
+ * Whether the dialog offers a reload instead of a send. After a stale refusal it does, unless a record exists (the record's
+ * only send is the same request again). After a refused retry of a record it does too: the refusal said an earlier attempt
+ * may have published, so the owner reloads and checks Release history before publishing again, as the message says.
+ */
+export function reloadOfferedFor(input: { problem: ActionProblem | null; memory: PublishMemory }): boolean {
+  if (input.memory.refusedRetry) return true;
+  return input.problem?.stale === true && input.memory.pending === null;
+}
+
+/**
  * The line outside the dialog. It follows the record: while the record exists and no retry was refused it says the
  * same request can be sent again; after a refused retry, or once the record is dropped, it never does.
  */

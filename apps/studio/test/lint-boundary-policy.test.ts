@@ -80,6 +80,7 @@ const SRC_SCOPES: Probe[] = [...NON_DB_SCOPES, 'db', 'auditRetention', 'rateLimi
 const DYN_PRIV_SCOPES: Probe[] = [...NON_DB_SCOPES, 'auditRetention', 'rateLimitBucket', 'auditRepository'];
 const BOUNDARY_MSG = /Dynamic import\(\) needs a literal specifier; Reflect and \$parent access/;
 const DYN_PRIV_MSG = /must not be imported dynamically/;
+const DYN_RECORDER_MSG = /Dynamic import\(\) of the db index could reach getOpsErrorRecorderDb/;
 const syntaxRed: Case[] = [
   { id: 'template import()', probes: SRC_SCOPES, source: dyn('`../db/${n}.ts`'), rule: BOUNDARY_MSG },
   { id: 'template import() no substitution', probes: SRC_SCOPES, source: dyn('`x`'), rule: BOUNDARY_MSG },
@@ -94,6 +95,9 @@ const syntaxRed: Case[] = [
   { id: 'dynamic privileged db', probes: DYN_PRIV_SCOPES, source: dyn("'../db/capability-handles.ts'"), rule: DYN_PRIV_MSG },
   { id: 'dynamic privileged db uppercase', probes: DYN_PRIV_SCOPES, source: dyn("'../DB/Capability-Handles.TS'"), rule: DYN_PRIV_MSG },
   { id: 'dynamic generated prisma', probes: DYN_PRIV_SCOPES, source: dyn("'../../generated/prisma/client.ts'"), rule: DYN_PRIV_MSG },
+  // S5 P7 (item 7): a literal import() of the db index reaches getOpsErrorRecorderDb, so it is banned where the recorder is.
+  { id: 'dynamic recorder db index', probes: DYN_PRIV_SCOPES, source: dyn("'../db/index.ts'"), rule: DYN_RECORDER_MSG },
+  { id: 'dynamic recorder db index, no extension', probes: DYN_PRIV_SCOPES, source: dyn("'../db'"), rule: DYN_RECORDER_MSG },
   // J2a: capability-handles.ts has its own no-restricted-syntax block; BOUNDARY_GUARDS must stay in it.
   { id: 'capability-handles Reflect identifier call', probes: ['capabilityHandles'], source: 'export const g = Reflect.get({}, "a");\n', rule: BOUNDARY_MSG },
   { id: 'capability-handles Reflect bracket get', probes: ['capabilityHandles'], source: "export const g = Reflect['get'];\n", rule: BOUNDARY_MSG },
@@ -207,6 +211,7 @@ const MUTANTS: Mutant[] = [
   { id: 'authsession authjs off (F4)', from: 'rules: importBans({ stdio: true, authjs: true, prisma: true, internals: true, recorder: true }),', to: 'rules: importBans({ stdio: true, prisma: true, internals: true, recorder: true }),', probe: 'http', source: imp('next-auth') },
   { id: 'auth internals off (F4)', from: 'rules: importBans({ stdio: true, prisma: true, internals: true, recorder: true }),', to: 'rules: importBans({ stdio: true, prisma: true, recorder: true }),', probe: 'auth', source: imp('../db/capability-handles.ts') },
   { id: 'recorder ban off (S5 P7)', from: 'rules: importBans({ authjs: true, prisma: true, internals: true, recorder: true }),', to: 'rules: importBans({ authjs: true, prisma: true, internals: true }),', probe: 'app', source: "import { getOpsErrorRecorderDb } from '../db/index.ts';\ngetOpsErrorRecorderDb();\n" },
+  { id: 'dynamic recorder db index guard off (S5 P7)', from: '  ...RECORDER_DYNAMIC_GUARDS,\n', to: '', probe: 'app', source: "export const f = () => import('../db/index.ts');\n" },
   { id: 'node:fs/promises path (P3)', from: "  'node:fs/promises',\n  'fs/promises',\n", to: '', probe: 'http', source: imp('node:fs/promises') },
   { id: 'static privileged DB regex (F3/F5)', from: "const PRIVILEGED_DB_SRC =\n  '(^|/)db/((capability-handles|wrap-studio-db|studio-db-internal|remove-member-rows|move-latest-rows|release-lock|publish-lock)([.](ts|tsx|js|mjs))?$|testing(/|$))';", to: "const PRIVILEGED_DB_SRC =\n  '(?!)';", probe: 'http', source: imp('../db/capability-handles.ts') },
   { id: 'prisma generated regex (F1)', from: "const PRISMA_GENERATED_SRC = '(^|/)generated/prisma(/|$)';", to: "const PRISMA_GENERATED_SRC = '(?!)';", probe: 'app', source: imp('../../generated/prisma/client.ts') },

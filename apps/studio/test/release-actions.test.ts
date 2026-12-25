@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import {
   actionConfirmEnabled,
   actionNeedsReload,
+  focusAfterChange,
   OWNER_ACTIONS_INITIAL,
   ownerActionAfter,
   parseRollbackValue,
@@ -168,7 +169,7 @@ test('done lines say what changed and that nothing was published', () => {
   assert.match(restoreDoneText({ targetLabel: 'r12', changed: 1, dropped: [], skippedArchived: [] }), /1 draft changed\./);
 });
 
-test('the held outcome: done clears the lock; unknown sets it; a refusal keeps it; a reload lifts it and keeps the text', () => {
+test('the held outcome: done clears the lock; unknown sets it; a refusal keeps it; a reload lifts it and clears the text', () => {
   const unknown = ownerActionAfter(OWNER_ACTIONS_INITIAL, { type: 'unknown', text: ROLLBACK_COPY.unknown });
   assert.deepEqual(unknown, { held: { text: ROLLBACK_COPY.unknown, alert: true }, priorUnknown: true });
 
@@ -178,10 +179,22 @@ test('the held outcome: done clears the lock; unknown sets it; a refusal keeps i
 
   const reloaded = ownerActionAfter(refused, { type: 'reloaded' });
   assert.equal(reloaded.priorUnknown, false);
-  assert.equal(reloaded.held?.text, ROLLBACK_COPY.afterUnknown, 'the held text stays until the next action');
+  // Item 2: the alert said to reload this page. After the reload the fresh page has its own state, so the alert goes.
+  assert.equal(reloaded.held, null, 'the reload alert does not remain after the reload');
+
+  const acted = ownerActionAfter(reloaded, { type: 'done', text: 'Moved lil-p production to r12. Nothing was published.' });
+  assert.equal(acted.held?.alert, false, 'the next action still holds its own text');
 
   const done = ownerActionAfter(unknown, { type: 'done', text: 'Moved lil-p production to r12. Nothing was published.' });
   assert.deepEqual(done, { held: { text: 'Moved lil-p production to r12. Nothing was published.', alert: false }, priorUnknown: false });
+});
+
+test('focus after a change goes to the control that acted, when it is still in the page; never to the other control', () => {
+  // Item 2: a restore used to send focus to the rollback trigger, which is in the page whenever a channel can move.
+  assert.equal(focusAfterChange({ acted: 'restore', rollbackInPage: true, restoreInPage: true }), 'restore');
+  assert.equal(focusAfterChange({ acted: 'rollback', rollbackInPage: true, restoreInPage: true }), 'rollback');
+  assert.equal(focusAfterChange({ acted: 'restore', rollbackInPage: true, restoreInPage: false }), 'heading');
+  assert.equal(focusAfterChange({ acted: 'rollback', rollbackInPage: false, restoreInPage: true }), 'heading');
 });
 
 test('confirm is on only with a choice, no request pending, no unknown outcome and no stale refusal', () => {
