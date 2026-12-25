@@ -204,6 +204,6 @@ test('S5 P9b header: the Idempotency-Key is one lowercase UUID; anything else is
   assert.equal(read(KEY), KEY);
   assert.equal(read(null), 'invalid_body');
   assert.equal(read(KEY.toUpperCase()), 'invalid_body');
-  assert.equal(read('6f1c2e9a-0000-4000-8000-00000000000g'), 'invalid_body');
-  assert.equal(read('6f1c2e9a0000400080000000000000000'), 'invalid_body');
+  assert.equal(read('bf1c2e9a-aaaa-4bbb-8ccc-dddddddddddg'), 'invalid_body');
+  assert.equal(read('bf1c2e9aaaaabbbbcccceeeeeeeeeeee'), 'invalid_body');
 });
