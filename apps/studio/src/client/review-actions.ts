@@ -98,10 +98,42 @@ export function closeDecision(pending: boolean): 'reopen' | 'close' {
   return pending ? 'reopen' : 'close';
 }
 
-/** Whether the confirm button may be used: not while sending, not after an unknown revert, not over the notes limit. */
-export function confirmEnabled(input: { sending: boolean; problem: ActionProblem | null; blocked: boolean }): boolean {
-  return !input.sending && !input.blocked && input.problem?.unknown !== true;
+/**
+ * Publish confirm: off while sending, over the notes limit, or after a stale refusal (the same body would be refused
+ * again, so the dialog offers a reload instead). An unknown outcome leaves it on: the same key is sent again.
+ */
+export function publishConfirmEnabled(input: { sending: boolean; problem: ActionProblem | null; notesTooLong: boolean }): boolean {
+  return !input.sending && !input.notesTooLong && input.problem?.stale !== true;
 }
+
+/**
+ * Revert confirm: off while sending, after an unknown outcome (the revert may have been written, so the owner reloads
+ * the review first), or after a stale refusal. Revert has no key, so a second send is never offered after unknown.
+ */
+export function revertConfirmEnabled(input: { sending: boolean; problem: ActionProblem | null }): boolean {
+  return !input.sending && input.problem?.unknown !== true && input.problem?.stale !== true;
+}
+
+/** The copy and flags of an unknown publish outcome, as the dialog shows it when it is reopened. */
+export function unknownPublishProblem(): ActionProblem {
+  return problem(PUBLISH_COPY.unknown, { unknown: true });
+}
+
+/**
+ * What a publish dialog keeps after an unknown outcome: the notes that were sent. A reopened dialog starts with them
+ * (and keeps the held key, since the body is unchanged), so the owner retries the same request.
+ */
+export type UnknownPublish = { notes: string } | null;
+
+export function startingNotes(pending: UnknownPublish, suggested: string): string {
+  return pending === null ? suggested : pending.notes;
+}
+
+/** A revert outcome, held by the review screen above the changes table so it survives the row leaving the table. */
+export type RevertOutcome = { text: string; alert: boolean };
+
+/** The id of the Changes heading: the stable focus target when a row, and its controls, leave the table. */
+export const CHANGES_HEADING_ID = 'review-changes-heading';
 
 // ---- Publish replies -------------------------------------------------------------------------------------------
 
@@ -118,6 +150,8 @@ export const PUBLISH_COPY = {
   invalid: 'Nothing was published. The server did not accept the request. Reload the review and try again.',
   unknown:
     'Could not confirm whether the release was created. Publish again to send the same request: it creates at most one release.',
+  afterUnknown:
+    'This request was refused. An earlier attempt may have published a release, so reload the review and check the latest release before you publish again.',
 } as const;
 
 export type PublishReply =
@@ -146,9 +180,19 @@ function publishFailure(error: { code: string; status?: number; reason?: string 
   return { ok: false, problem: problem(PUBLISH_COPY.unknown, { unknown: true }), newKey: false };
 }
 
-/** Reads a publish reply. Only a 201 with a release id and seq is success; any other 2xx is an unknown outcome. */
-export function readPublishReply(result: StudioClientResult<unknown>): PublishReply {
-  if (!result.ok) return publishFailure(result.error);
+/**
+ * Reads a publish reply. Only a 201 with a release id and seq is success; any other 2xx is an unknown outcome.
+ * priorUnknown: an earlier attempt of this dialog had an unknown outcome. A refusal of this request then says the
+ * earlier attempt may have published, and never that nothing was published.
+ */
+export function readPublishReply(result: StudioClientResult<unknown>, options: { priorUnknown?: boolean } = {}): PublishReply {
+  if (!result.ok) {
+    const reply = publishFailure(result.error);
+    if (!reply.ok && options.priorUnknown === true && !reply.problem.unknown) {
+      return { ok: false, problem: { ...reply.problem, message: PUBLISH_COPY.afterUnknown }, newKey: reply.newKey };
+    }
+    return reply;
+  }
   const data = result.data as { id?: unknown; seq?: unknown } | null;
   if (typeof data !== 'object' || data === null || typeof data.id !== 'string' || typeof data.seq !== 'number' || !Number.isInteger(data.seq)) {
     return { ok: false, problem: problem(PUBLISH_COPY.unknown, { unknown: true }), newKey: false };

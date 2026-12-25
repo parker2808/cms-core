@@ -14,7 +14,6 @@ import { useApiFetch } from './csrf-provider.ts';
 import {
   bodyFingerprint,
   closeDecision,
-  confirmEnabled,
   dialogAfter,
   type DialogPhase,
   keyFor,
@@ -23,8 +22,12 @@ import {
   PUBLISH_NOTES_MAX_CHARS,
   PUBLISH_PATH,
   publishBody,
+  publishConfirmEnabled,
   publishedNotice,
   readPublishReply,
+  startingNotes,
+  type UnknownPublish,
+  unknownPublishProblem,
 } from './review-actions.ts';
 import type { ReviewActionsView } from './review-view.ts';
 import type { StudioClientResult } from './studio-csrf.ts';
@@ -64,11 +67,14 @@ export function PublishControl({
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const confirmRef = useRef<HTMLButtonElement | null>(null);
+  const reloadRef = useRef<HTMLButtonElement | null>(null);
   const notesRef = useRef<HTMLTextAreaElement | null>(null);
   const wasOpen = useRef(false);
   // The key and the in-flight guard live in refs: a second click before a render must not send a second request.
   const keyRef = useRef<KeyState | null>(null);
   const inFlight = useRef(false);
+  // The notes of an attempt whose outcome is unknown. It survives close and reopen, so the retry is the same request.
+  const pendingRef = useRef<UnknownPublish>(null);
   const apiFetch = useApiFetch();
   const [phase, setPhase] = useState<DialogPhase<number>>({ kind: 'closed' });
   const [notes, setNotes] = useState(actions.suggestedNotes);
@@ -87,6 +93,7 @@ export function PublishControl({
       wasOpen.current = true;
       if (!dialog.open) dialog.showModal();
       if (problem === null) notesRef.current?.focus();
+      else if (problem.stale) reloadRef.current?.focus();
       else confirmRef.current?.focus();
       return;
     }
@@ -100,13 +107,15 @@ export function PublishControl({
 
   function openDialog(): void {
     if (disabled) return;
-    // The notes start from the current suggestion, so a later review does not keep an earlier one's text.
-    const starting = actions.suggestedNotes;
+    // After an unknown outcome the dialog starts with the notes that were sent, and shows that outcome again. Otherwise
+    // it starts from the current suggestion, so a later review does not keep an earlier one's text.
+    const pending = pendingRef.current;
+    const starting = startingNotes(pending, actions.suggestedNotes);
     setNotes(starting);
-    // A fresh key for a new body; the held key stays for the same body, so reopening never changes a retry's key.
+    // The held key stays for the same body; a changed body gets a new key (keyFor).
     keyRef.current = keyFor(keyRef.current, bodyFingerprint(publishBody({ draftSetChecksum: actions.draftSetChecksum, notes: starting })), makeKey);
     setNotice('');
-    setPhase((prev) => dialogAfter(prev, { type: 'open' }));
+    setPhase((prev) => (pending === null ? dialogAfter(prev, { type: 'open' }) : { kind: 'open', problem: unknownPublishProblem() }));
   }
 
   async function confirm(): Promise<void> {
@@ -128,15 +137,22 @@ export function PublishControl({
       result = { ok: false, error: { code: 'UNAVAILABLE' } };
     }
     inFlight.current = false;
-    const reply = readPublishReply(result);
+    const reply = readPublishReply(result, { priorUnknown: pendingRef.current !== null });
     if (reply.ok) {
       keyRef.current = null;
+      pendingRef.current = null;
       setNotice(publishedNotice(reply.seq));
       setPhase((prev) => dialogAfter(prev, { type: 'done', value: reply.seq }));
       onChanged();
       return;
     }
-    if (reply.newKey) keyRef.current = null;
+    if (reply.problem.unknown) {
+      // Keep the notes and the key: a retry sends this same request, and reopening shows the outcome again.
+      pendingRef.current = { notes };
+      setNotice(reply.problem.message);
+    } else if (reply.newKey) {
+      keyRef.current = null;
+    }
     setPhase((prev) => dialogAfter(prev, { type: 'failed', problem: reply.problem }));
   }
 
@@ -196,7 +212,6 @@ export function PublishControl({
         ref: notesRef,
         value: notes,
         rows: 3,
-        maxLength: PUBLISH_NOTES_MAX_CHARS,
         disabled: sending,
         'aria-describedby': hintId,
         'aria-invalid': tooLong === null ? undefined : 'true',
@@ -223,17 +238,32 @@ export function PublishControl({
       createElement(
         'div',
         { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
-        createElement(
-          'button',
-          {
-            type: 'button',
-            ref: confirmRef,
-            disabled: !confirmEnabled({ sending, problem, blocked: tooLong !== null }),
-            onClick: () => void confirm(),
-            style: { ...TARGET_STYLE, padding: '0 16px', maxWidth: '100%', overflowWrap: 'anywhere' },
-          },
-          sending ? 'Publishing...' : label,
-        ),
+        // After a stale refusal the same body would be refused again: the owner reloads the review instead.
+        problem?.stale
+          ? createElement(
+              'button',
+              {
+                type: 'button',
+                ref: reloadRef,
+                onClick: () => {
+                  dialogRef.current?.close();
+                  onChanged();
+                },
+                style: { ...TARGET_STYLE, padding: '0 16px', maxWidth: '100%', overflowWrap: 'anywhere' },
+              },
+              'Reload the review',
+            )
+          : createElement(
+              'button',
+              {
+                type: 'button',
+                ref: confirmRef,
+                disabled: !publishConfirmEnabled({ sending, problem, notesTooLong: tooLong !== null }),
+                onClick: () => void confirm(),
+                style: { ...TARGET_STYLE, padding: '0 16px', maxWidth: '100%', overflowWrap: 'anywhere' },
+              },
+              sending ? 'Publishing...' : label,
+            ),
         createElement(
           'button',
           {

@@ -11,10 +11,11 @@
  * own scrolling frame, and long names wrap inside their cells.
  */
 
-import { createElement, type ReactNode, useId, useState } from 'react';
+import { createElement, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
 
 import { PublishControl } from './publish-dialog.ts';
 import { RevertControl } from './revert-dialog.ts';
+import { CHANGES_HEADING_ID, type RevertOutcome } from './review-actions.ts';
 import { PreviewFrame, SAMPLE_DESCRIPTION } from './tokens-preview.ts';
 
 /** The Revert control of one changed row (S5 U2). Absent when there is no release to revert to. */
@@ -168,8 +169,13 @@ function tableFrame(name: string, headers: readonly string[], rows: readonly Rea
   );
 }
 
-function section(id: string, heading: string, children: ReactNode[]): ReactNode {
-  return createElement('section', { 'aria-labelledby': id, style: SECTION_STYLE }, createElement('h2', { id }, heading), ...children);
+/**
+ * A section with its heading. A heading with a ref is focusable from script (tabIndex -1): the Changes heading is the
+ * focus target when a revert's row leaves the table, so it stays reachable after a refresh.
+ */
+function section(id: string, heading: string, children: ReactNode[], headingRef?: RefObject<HTMLHeadingElement | null>): ReactNode {
+  const headingProps = headingRef === undefined ? { id } : { id, ref: headingRef, tabIndex: -1 };
+  return createElement('section', { 'aria-labelledby': id, style: SECTION_STYLE }, createElement('h2', headingProps, heading), ...children);
 }
 
 function issueList(id: string, heading: string, items: readonly string[], empty: string): ReactNode {
@@ -183,7 +189,19 @@ function issueList(id: string, heading: string, items: readonly string[], empty:
   );
 }
 
-function changesSection(view: ReviewScreenView, onChanged: () => void): ReactNode {
+/**
+ * What the Changes section needs from the screen: the refresh after a change, the held revert outcome and its setter,
+ * and the heading ref that takes focus when an outcome lands.
+ */
+type ChangesProps = {
+  onChanged: () => void;
+  outcome: RevertOutcome | null;
+  onOutcome: (outcome: RevertOutcome) => void;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+};
+
+function changesSection(view: ReviewScreenView, props: ChangesProps): ReactNode {
+  const { onChanged, outcome, onOutcome, headingRef } = props;
   const withRevert = view.actions !== null;
   const rows = view.changes.map((row) =>
     createElement(
@@ -206,12 +224,25 @@ function changesSection(view: ReviewScreenView, onChanged: () => void): ReactNod
                   scope: row.scope,
                   revert: row.revert,
                   onChanged,
+                  onOutcome,
                 }),
           ),
     ),
   );
-  return section('review-changes-heading', 'Changes', [
+  // The outcome of a revert is held here, above the table, so it stays on screen when the row is removed by a refresh.
+  const held =
+    outcome === null
+      ? null
+      : createElement(
+          'p',
+          outcome.alert
+            ? { key: 'outcome', role: 'alert', style: NOTE_STYLE }
+            : { key: 'outcome', role: 'status', 'aria-live': 'polite', style: NOTE_STYLE },
+          outcome.text,
+        );
+  return section(CHANGES_HEADING_ID, 'Changes', [
     view.noChanges === null ? null : createElement('p', { key: 'none', role: 'status' }, view.noChanges),
+    held,
     view.changes.length === 0
       ? null
       : tableFrame(
@@ -219,7 +250,7 @@ function changesSection(view: ReviewScreenView, onChanged: () => void): ReactNod
           withRevert ? ['Item', 'Scope', 'Change', 'Draft', 'Revert'] : ['Item', 'Scope', 'Change', 'Draft'],
           rows,
         ),
-  ]);
+  ], headingRef);
 }
 
 function diffSection(view: ReviewScreenView): ReactNode {
@@ -393,6 +424,15 @@ function publishSection(view: ReviewScreenView, onChanged: () => void): ReactNod
  * the page reads the review again (the router refresh is passed in by the route wrapper, which owns next/*).
  */
 export function ReviewScreen({ view, onChanged = noop }: { view: ReviewScreenView; onChanged?: () => void }): ReactNode {
+  // The revert outcome is held here, so the row that reported it can leave the table without taking its message along.
+  const [outcome, setOutcome] = useState<RevertOutcome | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => {
+    // A new outcome moves focus to the Changes heading, unless a dialog is still open (its focus is trapped inside it).
+    if (outcome === null) return;
+    if (document.querySelector('dialog[open]') !== null) return;
+    headingRef.current?.focus();
+  }, [outcome]);
   return createElement(
     'div',
     null,
@@ -406,7 +446,7 @@ export function ReviewScreen({ view, onChanged = noop }: { view: ReviewScreenVie
     ),
     createElement('p', { role: 'status' }, `${view.latest} ${view.next}`),
     createElement('p', null, view.size),
-    changesSection(view, onChanged),
+    changesSection(view, { onChanged, outcome, onOutcome: setOutcome, headingRef }),
     diffSection(view),
     view.sample === null ? null : createElement(ReviewSample, { key: 'sample', sample: view.sample }),
     checksSection(view),

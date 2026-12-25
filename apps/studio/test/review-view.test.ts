@@ -278,7 +278,8 @@ test('review actions (owner): the Publish trigger names the next release and ope
   assert.doesNotMatch(html, /<form/);
   assert.match(html, /<h2 id="[^"]+"[^>]*>Publish r13\?<\/h2>/);
   assert.match(html, /Release notes \(optional\)/);
-  assert.match(html, /<textarea[^>]*maxLength="2000"[^>]*>Token changes in Shared\.<\/textarea>/);
+  // No maxLength: the browser counts UTF-16 units, the server counts characters. The client check counts characters.
+  assert.match(html, /<textarea(?![^>]*maxLength)[^>]*>Token changes in Shared\.<\/textarea>/);
 });
 
 test('review actions (owner): the checksum is sent by the dialog, not shown as text on the page', () => {
@@ -307,6 +308,11 @@ test('review actions (owner): a row with no revert says so in text, and publish 
 test('review actions (owner): the Back to editing link goes to the tokens page', () => {
   const html = renderOwner(ownerView());
   assert.match(html, /<a href="\/tokens"[^>]*>Back to editing<\/a>/);
+});
+
+test('review actions (owner): the Changes heading is the focus target, focusable from script, and keeps its id', () => {
+  const html = renderOwner(ownerView());
+  assert.match(html, /<h2 id="review-changes-heading" tabindex="-1">Changes<\/h2>/);
 });
 
 test('review actions: a read-only view never shows a publish or revert control', () => {

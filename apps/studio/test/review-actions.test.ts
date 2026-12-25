@@ -4,8 +4,8 @@ import { test } from 'node:test';
 import { channelsSentence } from '../src/client/publish-dialog.ts';
 import {
   bodyFingerprint,
+  CHANGES_HEADING_ID,
   closeDecision,
-  confirmEnabled,
   dialogAfter,
   type DialogPhase,
   keyFor,
@@ -13,11 +13,15 @@ import {
   PUBLISH_NOTES_MAX_CHARS,
   PUBLISH_PATH,
   publishBody,
+  publishConfirmEnabled,
   publishedNotice,
   readPublishReply,
   readRevertReply,
+  revertConfirmEnabled,
   revertedNotice,
   revertPath,
+  startingNotes,
+  unknownPublishProblem,
 } from '../src/client/review-actions.ts';
 
 // S5 U2: the pure rules of the review actions. The publish key, the dialog state machine, and each reply reader.
@@ -100,14 +104,25 @@ test('closeDecision: pending reopens, otherwise the dialog closes', () => {
   assert.equal(closeDecision(false), 'close');
 });
 
-test('confirmEnabled: off while sending, after an unknown revert, or when blocked; on otherwise', () => {
-  assert.equal(confirmEnabled({ sending: false, problem: null, blocked: false }), true);
-  assert.equal(confirmEnabled({ sending: true, problem: null, blocked: false }), false);
-  assert.equal(confirmEnabled({ sending: false, problem: null, blocked: true }), false);
-  const unknown = { message: 'm', signIn: false, stale: false, unknown: true };
-  assert.equal(confirmEnabled({ sending: false, problem: unknown, blocked: false }), false);
-  const refused = { message: 'm', signIn: false, stale: true, unknown: false };
-  assert.equal(confirmEnabled({ sending: false, problem: refused, blocked: false }), true, 'a clear refusal may be sent again');
+const UNKNOWN = { message: 'm', signIn: false, stale: false, unknown: true };
+const STALE = { message: 'm', signIn: false, stale: true, unknown: false };
+const REFUSED = { message: 'm', signIn: false, stale: false, unknown: false };
+
+test('publish confirm: stays on after an unknown outcome (the same key is sent again), off while sending, over the limit, or after stale', () => {
+  assert.equal(publishConfirmEnabled({ sending: false, problem: null, notesTooLong: false }), true);
+  assert.equal(publishConfirmEnabled({ sending: false, problem: UNKNOWN, notesTooLong: false }), true, 'unknown publish is retryable');
+  assert.equal(publishConfirmEnabled({ sending: false, problem: REFUSED, notesTooLong: false }), true);
+  assert.equal(publishConfirmEnabled({ sending: true, problem: null, notesTooLong: false }), false);
+  assert.equal(publishConfirmEnabled({ sending: false, problem: null, notesTooLong: true }), false);
+  assert.equal(publishConfirmEnabled({ sending: false, problem: STALE, notesTooLong: false }), false, 'a stale body would be refused again');
+});
+
+test('revert confirm: off after an unknown outcome (no key to retry with), after stale, and while sending; on otherwise', () => {
+  assert.equal(revertConfirmEnabled({ sending: false, problem: null }), true);
+  assert.equal(revertConfirmEnabled({ sending: false, problem: UNKNOWN }), false);
+  assert.equal(revertConfirmEnabled({ sending: false, problem: STALE }), false);
+  assert.equal(revertConfirmEnabled({ sending: false, problem: REFUSED }), true, 'a clear refusal may be sent again');
+  assert.equal(revertConfirmEnabled({ sending: true, problem: null }), false);
 });
 
 test('publish reply: a 201 with an id and seq is success', () => {
@@ -262,4 +277,91 @@ test('revert path: the shared layer, and a project key encoded as one segment', 
 test('channels sentence: names the release when channels move, and says none moves otherwise', () => {
   assert.equal(channelsSentence(['lil-p production'], 13), 'It moves these live channels to r13:');
   assert.equal(channelsSentence([], 13), 'No live channel is on the latest pointer, so no channel moves.');
+});
+
+// Review fixes (P1, P2a, P2b): an earlier unknown publish changes what a later refusal may claim, and the dialog keeps
+// the sent notes and the held key across close and reopen.
+
+test('publish after an unknown outcome: no later refusal says nothing was published, and each says an earlier attempt may have', () => {
+  const refusals = [
+    fail('CONFLICT', { status: 409, reason: 'stale' }),
+    fail('UNAUTHORIZED', { status: 401 }),
+    fail('CSRF_INVALID', { status: 403 }),
+    fail('FORBIDDEN', { status: 403 }),
+    fail('VALIDATION_ERROR', { status: 422, reason: 'no_changes' }),
+    fail('VALIDATION_ERROR', { status: 422, reason: 'checks_failed' }),
+    fail('VALIDATION_ERROR', { status: 422, reason: 'idempotency_mismatch' }),
+    fail('VALIDATION_ERROR', { status: 422, reason: 'invalid_body' }),
+  ];
+  for (const result of refusals) {
+    const reply = readPublishReply(result, { priorUnknown: true });
+    assert.equal(reply.ok, false);
+    if (!reply.ok) {
+      assert.equal(reply.problem.unknown, false);
+      assert.doesNotMatch(reply.problem.message, /Nothing was published/);
+      assert.match(reply.problem.message, /earlier attempt may have published a release/);
+      assert.match(reply.problem.message, /reload the review/);
+    }
+  }
+});
+
+test('publish after an unknown outcome: a stale refusal keeps its stale flag and a new key (a mismatch still resets the key)', () => {
+  const stale = readPublishReply(fail('CONFLICT', { status: 409, reason: 'stale' }), { priorUnknown: true });
+  const mismatch = readPublishReply(fail('VALIDATION_ERROR', { status: 422, reason: 'idempotency_mismatch' }), { priorUnknown: true });
+  if (stale.ok || mismatch.ok) assert.fail('expected refusals');
+  assert.equal(stale.problem.stale, true);
+  assert.equal(stale.newKey, false);
+  assert.equal(mismatch.newKey, true);
+});
+
+test('publish after an unknown outcome: an outcome that is again unknown stays unknown, with its own copy', () => {
+  const reply = readPublishReply(fail('CONFLICT', { status: 409, reason: 'busy' }), { priorUnknown: true });
+  assert.equal(reply.ok, false);
+  if (!reply.ok) {
+    assert.equal(reply.problem.unknown, true);
+    assert.match(reply.problem.message, /Could not confirm whether the release was created/);
+    assert.doesNotMatch(reply.problem.message, /earlier attempt may have published/);
+  }
+});
+
+test('publish without an earlier unknown outcome keeps the plain refusal wording', () => {
+  const reply = readPublishReply(fail('CONFLICT', { status: 409, reason: 'stale' }), { priorUnknown: false });
+  if (reply.ok) assert.fail('expected a refusal');
+  assert.match(reply.problem.message, /^Nothing was published\./);
+});
+
+test('publish reopen after an unknown outcome: the sent notes come back and the held key is kept for the same body', () => {
+  const suggested = 'Token changes in Shared.';
+  let made = 0;
+  const make = () => `key-${++made}`;
+  // The attempt that was sent: its notes and its key.
+  const sentNotes = 'Ship the new button tone';
+  const held = keyFor(null, bodyFingerprint(publishBody({ draftSetChecksum: CHECKSUM, notes: sentNotes })), make);
+  // Closed and reopened: the dialog starts with the sent notes, not the suggestion, and sends the same body.
+  const starting = startingNotes({ notes: sentNotes }, suggested);
+  assert.equal(starting, sentNotes);
+  const reopened = keyFor(held, bodyFingerprint(publishBody({ draftSetChecksum: CHECKSUM, notes: starting })), make);
+  assert.equal(reopened.key, held.key, 'a retry of the same body reuses its key');
+  assert.equal(made, 1, 'no new key was made');
+  // With no unknown attempt, the dialog starts from the suggestion as before.
+  assert.equal(startingNotes(null, suggested), suggested);
+});
+
+test('publish reopen with edited notes after an unknown outcome: a changed body makes a new key', () => {
+  let made = 0;
+  const make = () => `key-${++made}`;
+  const held = keyFor(null, bodyFingerprint(publishBody({ draftSetChecksum: CHECKSUM, notes: 'first' })), make);
+  const edited = keyFor(held, bodyFingerprint(publishBody({ draftSetChecksum: CHECKSUM, notes: 'second' })), make);
+  assert.notEqual(edited.key, held.key);
+});
+
+test('unknown publish problem: the copy says the release may exist and offers the same-request retry, with no stale flag', () => {
+  const problem = unknownPublishProblem();
+  assert.equal(problem.unknown, true);
+  assert.equal(problem.stale, false);
+  assert.match(problem.message, /Publish again to send the same request/);
+});
+
+test('the Changes heading id is the stable focus target used by the review screen and the revert controls', () => {
+  assert.equal(CHANGES_HEADING_ID, 'review-changes-heading');
 });

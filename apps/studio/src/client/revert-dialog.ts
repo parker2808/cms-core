@@ -11,12 +11,14 @@ import { createElement, type ReactNode, useEffect, useId, useRef, useState } fro
 
 import { useApiFetch } from './csrf-provider.ts';
 import {
+  CHANGES_HEADING_ID,
   closeDecision,
-  confirmEnabled,
   dialogAfter,
   type DialogPhase,
   readRevertReply,
+  revertConfirmEnabled,
   revertedNotice,
+  type RevertOutcome,
   revertPath,
   type RevertResult,
 } from './review-actions.ts';
@@ -27,27 +29,39 @@ const TARGET_STYLE = { minHeight: '44px', minWidth: '44px' } as const;
 const TEXT_STYLE = { overflowWrap: 'anywhere' } as const;
 const SIGN_IN_STYLE = { display: 'inline-flex', alignItems: 'center', minHeight: '44px' } as const;
 
+/**
+ * Focus goes back to the trigger when it is still on the page. When the row has left the table (a refresh removed it),
+ * focus goes to the Changes heading, which stays put.
+ */
+function returnFocus(trigger: HTMLButtonElement | null): void {
+  if (trigger?.isConnected === true) trigger.focus();
+  else document.getElementById(CHANGES_HEADING_ID)?.focus();
+}
+
 export function RevertControl({
   item,
   scope,
   revert,
   onChanged,
+  onOutcome,
 }: {
   item: string;
   scope: string;
   revert: ReviewRevertView;
   onChanged: () => void;
+  /** The outcome is held by the review screen, above the table, so it survives this row leaving the table. */
+  onOutcome: (outcome: RevertOutcome) => void;
 }): ReactNode {
   const titleId = useId();
   const detailId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const confirmRef = useRef<HTMLButtonElement | null>(null);
+  const reloadRef = useRef<HTMLButtonElement | null>(null);
   const wasOpen = useRef(false);
   const inFlight = useRef(false);
   const apiFetch = useApiFetch();
   const [phase, setPhase] = useState<DialogPhase<RevertResult>>({ kind: 'closed' });
-  const [notice, setNotice] = useState('');
 
   const sending = phase.kind === 'sending';
   const problem = phase.kind === 'open' ? phase.problem : null;
@@ -59,14 +73,16 @@ export function RevertControl({
     if (phase.kind === 'open') {
       wasOpen.current = true;
       if (!dialog.open) dialog.showModal();
-      confirmRef.current?.focus();
+      if (problem?.stale === true) reloadRef.current?.focus();
+      else confirmRef.current?.focus();
       return;
     }
     if (phase.kind === 'sending') return;
     if (dialog.open) dialog.close();
     if (wasOpen.current) {
       wasOpen.current = false;
-      triggerRef.current?.focus();
+      // After a saved revert the review screen moves focus itself (its outcome is held there), so this does not return it.
+      if (phase.kind !== 'done') returnFocus(triggerRef.current);
     }
   }, [phase.kind]);
 
@@ -86,13 +102,15 @@ export function RevertControl({
     inFlight.current = false;
     const reply = readRevertReply(result);
     if (reply.ok) {
-      setNotice(revertedNotice({ item, scope, result: reply.value }));
+      onOutcome({ text: revertedNotice({ item, scope, result: reply.value }), alert: false });
       setPhase((prev) => dialogAfter(prev, { type: 'done', value: reply.value }));
       onChanged();
       return;
     }
+    // An unknown outcome is held on the screen and the review reloads, so the owner sees the saved draft. The dialog
+    // keeps the alert and offers no second send (revertConfirmEnabled), because a revert has no key to retry with.
+    if (reply.problem.unknown) onOutcome({ text: reply.problem.message, alert: true });
     setPhase((prev) => dialogAfter(prev, { type: 'failed', problem: reply.problem }));
-    // An unknown outcome reloads the review, so the owner sees the saved draft; the dialog then offers no second send.
     if (reply.problem.unknown) onChanged();
   }
 
@@ -105,15 +123,11 @@ export function RevertControl({
         type: 'button',
         ref: triggerRef,
         'aria-label': `Revert ${name}`,
-        onClick: () => {
-          setNotice('');
-          setPhase((prev) => dialogAfter(prev, { type: 'open' }));
-        },
+        onClick: () => setPhase((prev) => dialogAfter(prev, { type: 'open' })),
         style: { ...TARGET_STYLE, padding: '0 12px', maxWidth: '100%', overflowWrap: 'anywhere' },
       },
       'Revert',
     ),
-    notice === '' ? null : createElement('p', { role: 'status', 'aria-live': 'polite', style: TEXT_STYLE }, notice),
     createElement(
       'dialog',
       {
@@ -151,17 +165,32 @@ export function RevertControl({
       createElement(
         'div',
         { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' } },
-        createElement(
-          'button',
-          {
-            type: 'button',
-            ref: confirmRef,
-            disabled: !confirmEnabled({ sending, problem, blocked: false }),
-            onClick: () => void confirm(),
-            style: { ...TARGET_STYLE, padding: '0 16px', maxWidth: '100%' },
-          },
-          sending ? 'Reverting...' : 'Revert draft',
-        ),
+        // After a stale refusal the same revision would be refused again: the owner reloads the review instead.
+        problem?.stale
+          ? createElement(
+              'button',
+              {
+                type: 'button',
+                ref: reloadRef,
+                onClick: () => {
+                  dialogRef.current?.close();
+                  onChanged();
+                },
+                style: { ...TARGET_STYLE, padding: '0 16px', maxWidth: '100%' },
+              },
+              'Reload the review',
+            )
+          : createElement(
+              'button',
+              {
+                type: 'button',
+                ref: confirmRef,
+                disabled: !revertConfirmEnabled({ sending, problem }),
+                onClick: () => void confirm(),
+                style: { ...TARGET_STYLE, padding: '0 16px', maxWidth: '100%' },
+              },
+              sending ? 'Reverting...' : 'Revert draft',
+            ),
         createElement(
           'button',
           {
