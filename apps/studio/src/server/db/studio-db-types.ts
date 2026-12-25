@@ -3,7 +3,7 @@ import type { DraftLockKey, LockedDraft } from './draft-lock.ts';
 import type { MovedLatestChannel } from './move-latest-rows.ts';
 import type { ProjectLock } from './project-lock.ts';
 import type { LockedPublishChannel, LockedPublishDraft, LockedPublishProject } from './publish-lock.ts';
-import type { LockedRelease, LockedReleaseHead, LockedReleaseItem } from './release-lock.ts';
+import type { LockedRelease, LockedReleaseHead, LockedReleaseItem, ReleaseRecord } from './release-lock.ts';
 
 type ModelDelegate<K extends keyof PrismaClient> = PrismaClient[K];
 
@@ -106,6 +106,9 @@ export type StudioTx = {
   readReleaseHead: () => Promise<LockedReleaseHead>;
   readReleaseById: (id: string) => Promise<LockedRelease | null>;
   readReleaseItems: (releaseId: string, itemCount: number) => Promise<LockedReleaseItem[]>;
+  /** Plain reads for the history API (S5 P10): one release row by id, and one page of rows newest first (20 + 1 probe). */
+  readReleaseRecord: (id: string) => Promise<ReleaseRecord | null>;
+  readReleasePage: (beforeSeq: number | null) => Promise<ReleaseRecord[]>;
   /** Raw UPDATE of the locked head to a new release; the affected-row count must be exactly 1. */
   advanceReleaseHead: (releaseId: string, seq: number) => Promise<void>;
   /** Current reads of one release by id, or by its idempotency key (FOR UPDATE). */

@@ -14,6 +14,8 @@ import {
   readReleaseByIdOnTransaction,
   readReleaseHeadOnTransaction,
   readReleaseItemsOnTransaction,
+  readReleasePageOnTransaction,
+  readReleaseRecordOnTransaction,
 } from './release-lock.ts';
 import { removeMemberRowsOnTransaction } from './remove-member-rows.ts';
 import type { StudioDb, StudioTx } from './studio-db-types.ts';
@@ -297,6 +299,8 @@ function asStudioTx(tx: PrismaTx): StudioTx {
     readReleaseHead: () => readReleaseHeadOnTransaction(tx),
     readReleaseById: (id) => readReleaseByIdOnTransaction(tx, id),
     readReleaseItems: (releaseId, itemCount) => readReleaseItemsOnTransaction(tx, releaseId, itemCount),
+    readReleaseRecord: (id) => readReleaseRecordOnTransaction(tx, id),
+    readReleasePage: (beforeSeq) => readReleasePageOnTransaction(tx, beforeSeq),
     advanceReleaseHead: (releaseId, seq) => advanceReleaseHeadOnTransaction(tx, releaseId, seq),
     lockReleaseById: (id) => lockReleaseByIdOnTransaction(tx, id),
     lockReleaseByIdempotencyKey: (idempotencyKey) => lockReleaseByIdempotencyKeyOnTransaction(tx, idempotencyKey),
