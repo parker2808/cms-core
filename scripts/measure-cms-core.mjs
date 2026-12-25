@@ -11,7 +11,8 @@ const packageFile = join(root, 'package.json');
 const caps = {
   browser: 60 * 1024,
   react: 35 * 1024,
-  release: 8 * 1024,
+  /** Approved cap 9216 bytes gzip for `./release` (owner-approved 25 Dec 2026, S6 P1; was 8192). */
+  release: 9 * 1024,
   blocks: 8 * 1024,
   /** Approved cap: 1958 gzip measured times 1.25 rounded up (P1-N3), set after S1d measurement. */
   blocksServer: 2448,

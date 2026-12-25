@@ -27,6 +27,12 @@ checksums. It is server runtime only: use it from Node.js 22+ (see `engines` in
 belong there too. If `createDeliveryClient` receives an already-aborted construction-time
 `signal`, later `get()` calls ignore it and use a fresh per-request timeout signal instead.
 
+`readRelease` keeps unknown envelope, `release` and item fields, and includes them in the checksum,
+so additive delivery changes do not break older clients. When `lastSeenChannelRevision` is given, the
+channel revision decides the ordering: a rollback (lower seq, higher revision) is accepted. The
+envelope may carry an optional `imageHosts` list. `createDeliveryClient` falls back when a response's
+`project` or `channel` differs from its options.
+
 Key `./release` symbols: `ReleaseEnvelope`, `readRelease`, `TOKEN_SCHEMA`, `resolveTokens`,
 `renderTokenCss`, `contrastReport`, `STUDIO_COMPONENTS`, `STUDIO_FIELD_LABELS`,
 `getStudioLabel`, `ComponentConfigDoc`, `ComponentOverrideDoc`, `parseComponentConfigDoc`,
