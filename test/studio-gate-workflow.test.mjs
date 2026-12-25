@@ -633,6 +633,7 @@ const E2E_TITLES = [
   'members page has no axe violations',
   'tokens screen has no axe violations in shared and project views',
   'review screen has no axe violations and shows a before and after sample',
+  'preview view loads the frame, applies the token sample and ignores a foreign message',
   'wrong session token returns to login as expired',
   'axe helper rejects an unlabeled control',
 ];
@@ -996,6 +997,17 @@ const E2E_REQUIRED_BODY = {
   'wrong session token returns to login as expired': [
     "await page.goto('/settings/members');",
     'await expect(page).toHaveURL(/\\/login\\?reason=expired$/);',
+  ],
+  'preview view loads the frame, applies the token sample and ignores a foreign message': [
+    'await useSessionCookie(context);',
+    "await page.goto(`/preview-view?project=${E2E_PROJECT_KEY}`);",
+    'await expect(page).toHaveURL(/\\/preview-view\\?project=e2e-tokens$/);',
+    "const frame = page.frameLocator(`iframe[title=\"Preview of ${E2E_PROJECT_NAME}\"]`);",
+    "await expect(sample).toHaveAttribute('data-theme', 'light');",
+    "await expect(primary).toHaveCSS('background-color', 'rgb(29, 79, 184)');",
+    "await page.evaluate(() => window.postMessage({ channel: 'cms-core-studio-preview', type: 'ready' }, '*'));",
+    "await framed?.goto('about:blank');",
+    'await expectAccessible(page);',
   ],
   'axe helper rejects an unlabeled control': [
     'await openLogin(page);',

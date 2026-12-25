@@ -1418,7 +1418,7 @@ test('S4 P15: StudioShell marks no item without a pathname, and marks the one it
 test('S4 P15: StudioNav wraps on a narrow screen and keeps every item at a 44 px target', () => {
   const html = renderToStaticMarkup(createElement(StudioNav, { pathname: '/' }));
   assert.match(html, /<nav aria-label="Studio" style="[^"]*flex-wrap:wrap/);
-  assert.equal(html.match(/min-height:44px/g)?.length, 4);
+  assert.equal(html.match(/min-height:44px/g)?.length, 5);
 });
 
 test('S4 P15: studio-shell.ts imports no next/* module; the route wrapper reads the path and the layout renders it', () => {

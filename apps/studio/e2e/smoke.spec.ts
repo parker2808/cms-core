@@ -147,6 +147,32 @@ test('review screen has no axe violations and shows a before and after sample', 
   await expectAccessible(page);
 });
 
+test('preview view loads the frame, applies the token sample and ignores a foreign message', async ({ context, page }) => {
+  await useSessionCookie(context);
+  await page.setViewportSize({ width: 430, height: 900 });
+  await page.goto(`/preview-view?project=${E2E_PROJECT_KEY}`);
+  await expect(page).toHaveURL(/\/preview-view\?project=e2e-tokens$/);
+  await expect(page.getByRole('heading', { name: `View as ${E2E_PROJECT_NAME}` })).toBeVisible();
+  const frame = page.frameLocator(`iframe[title="Preview of ${E2E_PROJECT_NAME}"]`);
+  // The frame loads its own script and its two stylesheets under style-src 'self'. The parent posts the saved CSS
+  // only after the frame's ready, so the sample shows the seeded accent only when the whole handshake worked.
+  const sample = frame.locator('#sample');
+  await expect(sample).toHaveAttribute('data-theme', 'light');
+  await expect(sample).toHaveCSS('color-scheme', 'light');
+  await expect(frame.locator('#sample .sample-chip').first()).toHaveCSS('border-top-style', 'solid');
+  const primary = frame.locator('#sample .sample-primary');
+  await expect(primary).toHaveCSS('background-color', 'rgb(29, 79, 184)');
+  // A message from this page, not from the frame, is ignored: the sample keeps its values.
+  await page.evaluate(() => window.postMessage({ channel: 'cms-core-studio-preview', type: 'ready' }, '*'));
+  await expect(primary).toHaveCSS('background-color', 'rgb(29, 79, 184)');
+  // A navigated frame is stopped and reloaded: the frame comes back with the sample and the saved values.
+  const framed = page.frames().find((candidate) => candidate.url().endsWith('/preview'));
+  expect(framed, 'the preview frame document').toBeDefined();
+  await framed?.goto('about:blank');
+  await expect(primary).toHaveCSS('background-color', 'rgb(29, 79, 184)');
+  await expectAccessible(page);
+});
+
 test('wrong session token returns to login as expired', async ({ context, page }) => {
   await context.addCookies([
     { name: SESSION_COOKIE, value: randomBytes(32).toString('base64url'), url: STUDIO_ORIGIN },

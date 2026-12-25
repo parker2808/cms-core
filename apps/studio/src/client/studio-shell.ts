@@ -17,6 +17,7 @@ const NAV_ITEMS = [
   { href: '/', label: 'Studio home' },
   { href: '/tokens', label: 'Theme tokens' },
   { href: '/review', label: 'Review and publish' },
+  { href: '/preview-view', label: 'Preview' },
   { href: '/settings/members/sessions', label: 'My sessions' },
 ] as const;
 
