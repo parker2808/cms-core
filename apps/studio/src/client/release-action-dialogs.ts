@@ -12,8 +12,10 @@ import { createElement, type ReactNode, type RefObject, useEffect, useId, useRed
 
 import { useApiFetch } from './csrf-provider.ts';
 import {
+  type ActedControl,
   actionConfirmEnabled,
   actionNeedsReload,
+  focusAfterChange,
   OWNER_ACTIONS_INITIAL,
   ownerActionAfter,
   type OwnerActionsView,
@@ -172,16 +174,16 @@ function RollbackDialog({
             },
             style: BUTTON_STYLE,
           },
-          `Roll back a channel to ${view.targetLabel}`,
+          `Move a channel to ${view.targetLabel}`,
         ),
     createElement(
       'dialog',
       { ref: dialogRef, 'aria-labelledby': titleId, 'aria-describedby': detailId, ...closeProps, style: { width: 'min(42rem, calc(100vw - 32px))', maxWidth: '100%' } },
-      createElement('h2', { id: titleId, style: TEXT_STYLE }, `Roll back a channel to ${view.targetLabel}?`),
+      createElement('h2', { id: titleId, style: TEXT_STYLE }, `Move a channel to ${view.targetLabel}?`),
       createElement(
         'p',
         { id: detailId, style: TEXT_STYLE },
-        'Rolling back moves one channel to the older release. The release itself does not change, and nothing is published.',
+        'Moving a channel changes which release it points at. The release itself does not change, and nothing is published.',
       ),
       createElement(
         'div',
@@ -249,7 +251,7 @@ function RollbackDialog({
                 onClick: () => void confirm(),
                 style: BUTTON_STYLE,
               },
-              sending ? 'Moving...' : `Roll back to ${view.targetLabel}`,
+              sending ? 'Moving...' : `Move to ${view.targetLabel}`,
             ),
         createElement(
           'button',
@@ -444,19 +446,26 @@ export function OwnerReleaseActions({
   const [state, dispatch] = useReducer(ownerActionAfter, OWNER_ACTIONS_INITIAL);
   const rollbackTrigger = useRef<HTMLButtonElement | null>(null);
   const restoreTrigger = useRef<HTMLButtonElement | null>(null);
-  const pendingFocus = useRef(false);
+  const pendingFocus = useRef<ActedControl | null>(null);
   const reloadPending = useRef(false);
 
-  // A new page render (fresh server data) ends a reload: the lock lifts, and focus moves to a control still in the page.
+  // A new page render (fresh server data) ends a reload: the lock lifts, and focus moves to the control that acted when
+  // it is still in the page, else to the section heading.
   useEffect(() => {
     if (reloadPending.current) {
       reloadPending.current = false;
       dispatch({ type: 'reloaded' });
     }
-    if (pendingFocus.current) {
-      pendingFocus.current = false;
-      if (rollbackTrigger.current?.isConnected === true) rollbackTrigger.current.focus();
-      else if (restoreTrigger.current?.isConnected === true) restoreTrigger.current.focus();
+    const acted = pendingFocus.current;
+    if (acted !== null) {
+      pendingFocus.current = null;
+      const target = focusAfterChange({
+        acted,
+        rollbackInPage: rollbackTrigger.current?.isConnected === true,
+        restoreInPage: restoreTrigger.current?.isConnected === true,
+      });
+      if (target === 'rollback') rollbackTrigger.current?.focus();
+      else if (target === 'restore') restoreTrigger.current?.focus();
       else document.getElementById(RELEASE_ACTIONS_HEADING_ID)?.focus();
     }
   }, [actions]);
@@ -464,12 +473,12 @@ export function OwnerReleaseActions({
   const onOutcome = (kind: Outcome, text: string): void => {
     dispatch({ type: kind, text });
   };
-  const changed = (): void => {
-    pendingFocus.current = true;
+  const changed = (acted: ActedControl): void => {
+    pendingFocus.current = acted;
     onChanged();
   };
-  const reload = (): void => {
-    pendingFocus.current = true;
+  const reload = (acted: ActedControl): void => {
+    pendingFocus.current = acted;
     reloadPending.current = true;
     onChanged();
   };
@@ -482,7 +491,7 @@ export function OwnerReleaseActions({
     createElement(
       'p',
       { style: TEXT_STYLE },
-      'Rolling back and restoring change Studio state only. Nothing is published, and this release does not change.',
+      'Moving a channel and restoring drafts change Studio state only. Nothing is published, and this release does not change.',
     ),
     held === null
       ? null
@@ -496,15 +505,15 @@ export function OwnerReleaseActions({
       { style: { display: 'flex', flexDirection: 'column', gap: '16px', alignItems: 'flex-start' } },
       createElement(
         'section',
-        { 'aria-label': 'Roll back a channel' },
+        { 'aria-label': 'Move a channel' },
         createElement(RollbackDialog, {
           view: actions.rollback,
           releaseId,
           priorUnknown: state.priorUnknown,
           triggerRef: rollbackTrigger,
           onOutcome,
-          onChanged: changed,
-          onReload: reload,
+          onChanged: () => changed('rollback'),
+          onReload: () => reload('rollback'),
         }),
       ),
       createElement(
@@ -516,8 +525,8 @@ export function OwnerReleaseActions({
           priorUnknown: state.priorUnknown,
           triggerRef: restoreTrigger,
           onOutcome,
-          onChanged: changed,
-          onReload: reload,
+          onChanged: () => changed('restore'),
+          onReload: () => reload('restore'),
         }),
       ),
     ),

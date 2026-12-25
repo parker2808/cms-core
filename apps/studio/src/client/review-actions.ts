@@ -142,6 +142,18 @@ export function focusMovesToChanges(input: { outcomeHeld: boolean; dialogOpen: b
 /** A revert outcome, held by the review screen above the changes table so it survives the row leaving the table. */
 export type RevertOutcome = { text: string; alert: boolean };
 
+/** What changes the held revert outcome: a revert reports one, and a successful publish clears it. */
+export type RevertOutcomeEvent = { type: 'revert'; outcome: RevertOutcome } | { type: 'published' };
+
+/**
+ * The held revert outcome after an event. A revert replaces it. A successful publish clears it: the outcome describes a
+ * draft against the release that was latest before the publish, so once the publish has made a new latest release the
+ * notice would describe an earlier state. A reload does not clear it.
+ */
+export function revertOutcomeAfter(outcome: RevertOutcome | null, event: RevertOutcomeEvent): RevertOutcome | null {
+  return event.type === 'revert' ? event.outcome : null;
+}
+
 /** The id of the Changes heading: the stable focus target when a row, and its controls, leave the table. */
 export const CHANGES_HEADING_ID = 'review-changes-heading';
 

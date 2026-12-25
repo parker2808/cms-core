@@ -5,12 +5,13 @@ import type { OwnerActionsRead } from './release-actions-read.ts';
 import { compareText } from './release-doc.ts';
 import { scopeLabel } from './review-screen.ts';
 
-// S5 U4: the text of the owner's rollback and restore dialogs, built from the read in release-actions-read.ts. Pure:
-// no DB, route or React import. Every sentence a dialog shows is built here, so the client module only lays them out
-// and the tests check the wording against the rules (a latest channel advances again; restore overwrites every
-// non-archived draft; a scope the release lacks is emptied; names the restore drops are named).
+// S5 U4: the text of the owner's move and restore dialogs, built from the read in release-actions-read.ts. Pure: no DB,
+// route or React import. Every sentence a dialog shows is built here, so the client module only lays them out and the
+// tests check the wording against the rules (a latest channel advances again; restore overwrites every non-archived
+// draft; a scope the release lacks is emptied; names the restore drops are named). A channel move can point a channel
+// forward or back, so the dialog says "move", never "roll back".
 
-export const ROLLBACK_UNAVAILABLE_TEXT = 'The channels could not be read, so rolling back is not available right now.';
+export const ROLLBACK_UNAVAILABLE_TEXT = 'The channels could not be read, so moving a channel is not available right now.';
 export const RESTORE_UNAVAILABLE_TEXT = 'The drafts could not be read, so restoring is not available right now.';
 
 export type OwnerActionsScreenInput = {
@@ -93,19 +94,21 @@ function restoreView(input: OwnerActionsScreenInput, read: OwnerActionsRead): Ow
   };
 }
 
-/** The owner's rollback and restore views for one release. Built only for the owner: the page never calls it otherwise. */
+function unavailableRestore(target: string, text: string): OwnerActionsView['restore'] {
+  return { targetLabel: target, lines: [], archivedText: null, expectedDraftSetChecksum: null, unavailableText: text };
+}
+
+/**
+ * The owner's move and restore views for one release. Built only for the owner: the page never calls it otherwise.
+ * The channels and the drafts are read apart: when the channels cannot be read, both dialogs are unavailable; when only
+ * the drafts cannot be read, restore is unavailable and the move dialog still works.
+ */
 export function buildOwnerActionsView(input: OwnerActionsScreenInput): OwnerActionsView {
   const target = `r${input.release.seq}`;
   if (input.read === null) {
     return {
       rollback: { targetLabel: target, options: [], unavailableText: ROLLBACK_UNAVAILABLE_TEXT },
-      restore: {
-        targetLabel: target,
-        lines: [],
-        archivedText: null,
-        expectedDraftSetChecksum: null,
-        unavailableText: RESTORE_UNAVAILABLE_TEXT,
-      },
+      restore: unavailableRestore(target, RESTORE_UNAVAILABLE_TEXT),
     };
   }
   const options = rollbackOptions(input.read, input.release);
@@ -115,9 +118,12 @@ export function buildOwnerActionsView(input: OwnerActionsScreenInput): OwnerActi
       options,
       unavailableText:
         options.length === 0
-          ? `No channel in an active project points at another release, so none can be rolled back to ${target}.`
+          ? `No channel in an active project points at another release, so none can be moved to ${target}.`
           : null,
     },
-    restore: restoreView(input, input.read),
+    restore:
+      input.read.draftSetChecksum === null
+        ? unavailableRestore(target, RESTORE_UNAVAILABLE_TEXT)
+        : restoreView(input, input.read),
   };
 }

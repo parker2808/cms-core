@@ -57,10 +57,23 @@ async function readChoices(ctx: ReleaseReadCtx): Promise<ReleaseListPage | null>
   }
 }
 
+/** An integrity failure is logged by its stable code only, never a value, as the review page does. */
+function logIntegrityFailure(ctx: ReleaseReadCtx, code: string): void {
+  writeStructuredLog({
+    level: 'error',
+    event: 'studio.release.integrity',
+    requestId: ctx.requestId,
+    route: RELEASES_ROUTE,
+    actor: ctx.actor.memberId,
+    status: 500,
+    code,
+  });
+}
+
 /**
- * The owner's rollback and restore views for this release (S5 U4). Called for the owner only. When the owner's data
- * cannot be read, both dialogs say they are unavailable and the release still shows. An integrity failure is logged by
- * its stable code, with no values, as the review page does.
+ * The owner's rollback and restore views for this release (S5 U4). Called for the owner only. When the channels cannot
+ * be read, both dialogs say so and the release still shows. When only the drafts cannot be read (an integrity failure in
+ * the latest release, for one), restore says so and rollback still works, since a channel move needs no checksum.
  */
 async function readActionsView(ctx: ReleaseReadCtx, detail: ReleaseDetail): Promise<OwnerActionsView> {
   let read: OwnerActionsRead | null = null;
@@ -68,18 +81,9 @@ async function readActionsView(ctx: ReleaseReadCtx, detail: ReleaseDetail): Prom
     read = await readOwnerReleaseActions({ db: ctx.db, actor: ctx.actor });
   } catch (error) {
     const code = releaseIntegrityLogCode(error);
-    if (code !== null) {
-      writeStructuredLog({
-        level: 'error',
-        event: 'studio.release.integrity',
-        requestId: ctx.requestId,
-        route: RELEASES_ROUTE,
-        actor: ctx.actor.memberId,
-        status: 500,
-        code,
-      });
-    }
+    if (code !== null) logIntegrityFailure(ctx, code);
   }
+  if (read?.draftsIntegrityCode) logIntegrityFailure(ctx, read.draftsIntegrityCode);
   return buildOwnerActionsView({ release: { id: detail.id, seq: detail.seq }, items: detail.items, read });
 }
 

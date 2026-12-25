@@ -144,6 +144,8 @@ function fakeStudio(options: FakeOptions = {}) {
     }));
 
   const tx = {
+    // The restore's target check on the stale path (an unknown id is 404): a plain read, as the sizing read is.
+    readReleaseById: async (id: string) => (id === 'rel-1' || id === 'rel-2' ? releaseOf(id) : null),
     lockReleaseHead: async () => {
       reads.push('lockReleaseHead');
       return { releaseId: HEAD_ID, seq: 2 };
@@ -395,6 +397,26 @@ test('a unique violation on a created row is 409 stale, and the write is rolled 
   assert.equal(error.code, 'CONFLICT');
   assert.equal(error.reason, 'stale');
   assert.equal(studio.audits().length, 0);
+});
+
+test('an unknown release id is 404 even with a stale checksum (the route promises 404), and nothing is written', async () => {
+  // Item 4: the checksum compare used to run first, so this was 409 stale.
+  const studio = fakeStudio();
+  const error = await errorOf(
+    restoreReleaseToDrafts(ctxFor(owner, studio), { releaseId: 'rel-missing', expectedDraftSetChecksum: '0'.repeat(64) }),
+  );
+  assert.equal(error.code, 'NOT_FOUND');
+  assert.deepEqual(studio.writes, []);
+  assert.equal(studio.audits().length, 0);
+});
+
+test('a known release id with a stale checksum is still 409 stale', async () => {
+  const studio = fakeStudio();
+  const error = await errorOf(
+    restoreReleaseToDrafts(ctxFor(owner, studio), { releaseId: 'rel-1', expectedDraftSetChecksum: '0'.repeat(64) }),
+  );
+  assert.equal(error.code, 'CONFLICT');
+  assert.equal(error.reason, 'stale');
 });
 
 test('a non-token item in the target release is a data error, not written', async () => {
