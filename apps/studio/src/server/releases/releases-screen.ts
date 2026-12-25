@@ -86,6 +86,8 @@ export function buildCompareChoices(
   let note: string;
   if (count === 0) {
     note = opts.onPage ? 'There are no releases on this page to choose from.' : 'There are no releases to choose from.';
+  } else if (count === 1) {
+    note = opts.onPage ? `There is one release on this page.${olderNote}` : 'There is one release to choose from.';
   } else if (opts.onPage) {
     note = `Choices are the ${releaseCountText(count)} on this page.${olderNote}`;
   } else if (page.nextCursor === null) {

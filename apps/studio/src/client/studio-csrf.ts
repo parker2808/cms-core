@@ -13,7 +13,11 @@ export type StudioClientResult<T> =
       refreshFailure?: RefreshFailureReason;
     };
 export type StudioMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-export type StudioApiInit = { method?: StudioMethod; json?: unknown; signal?: AbortSignal };
+/**
+ * Request options. `Idempotency-Key` is the only header a caller may set (S5 U2 publish): the CSRF header and the
+ * content type are always written by this module, so a caller cannot replace them.
+ */
+export type StudioApiInit = { method?: StudioMethod; json?: unknown; signal?: AbortSignal; headers?: { 'Idempotency-Key': string } };
 
 type Outcome = StudioClientResult<unknown>;
 const BASE = 'http://studio.invalid';
@@ -76,6 +80,7 @@ export function createStudioCsrfSession(options: StudioCsrfTransportOptions) {
       const body = init.json === undefined ? undefined : JSON.stringify(init.json);
       const send = async (csrf: string | null): Promise<Outcome> => {
         const headers: Record<string, string> = csrf === null ? {} : { 'x-studio-csrf': csrf };
+        if (init.headers !== undefined) headers['Idempotency-Key'] = init.headers['Idempotency-Key'];
         if (body !== undefined) headers['content-type'] = 'application/json';
         const response = await fetchFn(path, { method, headers, body, credentials: 'same-origin', redirect: 'error', signal: init.signal });
         const parsed: unknown = await response.json().catch((error: unknown) => {

@@ -72,7 +72,7 @@ test('choices, list page with two releases: the note names them, both are offere
 
 test('choices, list page with one release: the note says so and the form is replaced by the reason', () => {
   const choices = buildCompareChoices(page([summary(13)], null), { exclude: null, onPage: true });
-  assert.equal(choices.note, 'Choices are the 1 release on this page.');
+  assert.equal(choices.note, 'There is one release on this page.');
   assert.equal(choices.unavailableText, 'Comparing needs at least two releases on this page.');
 });
 
@@ -93,7 +93,7 @@ test('choices, detail: the release itself is not offered, and it names the newes
 test('choices, detail of the only release: there is no other release to compare with', () => {
   const choices = buildCompareChoices(page([summary(12)], null), { exclude: 'rel-12', onPage: false });
   assert.deepEqual(choices.options, []);
-  assert.equal(choices.note, 'Choices are all 1 release.');
+  assert.equal(choices.note, 'There is one release to choose from.');
   assert.equal(choices.unavailableText, 'There is no other release to compare with.');
 });
 

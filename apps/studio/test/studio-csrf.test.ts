@@ -52,6 +52,20 @@ test('write methods send the token header; GET never does, even with a token', a
   assert.equal(f.calls[4]?.init.method, 'GET');
 });
 
+// S5 U2: the publish request sends its Idempotency-Key header; the CSRF header and the content type are still written here.
+test('idempotency key: a write sends the key with the token; a GET never does', async () => {
+  const f = scripted([{ status: 201, body: { id: 'rel', seq: 1 } }]);
+  const s = createStudioCsrfSession({ initialToken: 'tok', fetch: f.fetch });
+  const key = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+  await within(s.apiFetch('/api/studio/releases', { method: 'POST', json: { draftSetChecksum: 'c' }, headers: { 'Idempotency-Key': key } }), 'post');
+  const headers = new Headers(f.calls[0]?.init.headers);
+  assert.equal(headers.get('idempotency-key'), key);
+  assert.equal(headers.get('x-studio-csrf'), 'tok');
+  assert.equal(headers.get('content-type'), 'application/json');
+  await within(s.apiFetch(PATH, { method: 'GET' }), 'get');
+  assert.equal(new Headers(f.calls[1]?.init.headers).get('idempotency-key'), null);
+});
+
 test('method is case-folded: lowercase post sends the token as POST, lowercase get sends none', async () => {
   const f = scripted([{ status: 200, body: { ok: true } }]);
   const s = createStudioCsrfSession({ initialToken: 'tok', fetch: f.fetch });
