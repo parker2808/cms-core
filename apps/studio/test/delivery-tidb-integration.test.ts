@@ -873,7 +873,7 @@ tokenRow('S6 P5 revoke race: two revokes of one token write one audit row and on
 type DrainHooks = { afterCandidates?: () => Promise<void> };
 
 /** Drain dependencies on the real handle. `afterCandidates` pauses one drainer between its candidate read and its claim. */
-function drainDepsFor(db: StudioDb, send: OutboxSend, hooks: DrainHooks = {}): OutboxDrainDeps {
+function drainDepsFor(db: StudioDb, send: OutboxSend, hooks: DrainHooks = {}, claimToken?: string): OutboxDrainDeps {
   const real = getOutboxDrainDb(db);
   const drainDb: OutboxDrainDb = hooks.afterCandidates
     ? {
@@ -885,7 +885,9 @@ function drainDepsFor(db: StudioDb, send: OutboxSend, hooks: DrainHooks = {}): O
         },
       }
     : real;
-  return { drainDb, env: WEBHOOK_ENV, send, log: () => undefined };
+  const deps: OutboxDrainDeps = { drainDb, env: WEBHOOK_ENV, send, log: () => undefined };
+  // A fixed token names the claim in the rows (O5); otherwise each claim gets a fresh one.
+  return claimToken === undefined ? deps : { ...deps, newClaimToken: () => claimToken };
 }
 
 /**
@@ -951,48 +953,80 @@ outboxRow('S6 P9 O4: two drainers read the same candidates; the one that claims 
   assert.deepEqual(await prisma.outbox.findUnique({ where: { id: rowId }, select: { status: true, attempts: true } }), { status: 'sent', attempts: 1 });
 });
 
-outboxRow('S6 P9 O5: a drainer whose lease expired loses its finish; the second drainer result stands', async ({ db, prisma, newKey }) => {
+outboxRow('S6 P9 O5: a drainer whose lease expired finishes while the second drainer holds the claim; its finish changes nothing',async ({ db, prisma, newKey }) => {
   const key = newKey('s6p9-o5');
   const { projectId } = await seedWebhookedRelease(db, prisma, key);
   const rowId = (await prisma.outbox.findFirst({ where: { projectId }, select: { id: true } }))?.id ?? '';
   assert.notEqual(rowId, '', 'the publish queued the row');
 
-  const paused = gate();
-  const release = gate();
+  // The first drainer claims with token A and pauses inside its send, holding the claim.
+  const pausedA = gate();
+  const releaseA = gate();
   let sendsFromFirst = 0;
-  let sendsFromSecond = 0;
   const first = settle(
     runOutboxDrain(
-      drainDepsFor(db, async () => {
-        sendsFromFirst += 1;
-        // The first drainer holds its claim while its send is in flight, then reports a failure after the second one sent.
-        paused.open();
-        await release.wait;
-        return { ok: false, code: 'http_500' };
-      }),
+      drainDepsFor(
+        db,
+        async () => {
+          sendsFromFirst += 1;
+          pausedA.open();
+          await releaseA.wait;
+          return { ok: false, code: 'http_500' };
+        },
+        {},
+        'token-s6p9-a',
+      ),
     ),
   );
-  await untilPaused(paused, first);
-  // The lease passes: the row is claimable again. The test moves lockedUntil into the past rather than injecting a clock.
+  await untilPaused(pausedA, first);
+
+  // The lease passes (lockedUntil moves into the past; the test sets no clock). The second drainer takes the row with
+  // token B and pauses inside its own send, so it still holds the claim when the first drainer finishes.
   await prisma.outbox.update({ where: { id: rowId }, data: { lockedUntil: new Date(Date.now() - 60_000) } });
-  let winner: Awaited<ReturnType<typeof runOutboxDrain>>;
+  const pausedB = gate();
+  const releaseB = gate();
+  let sendsFromSecond = 0;
+  const second = settle(
+    runOutboxDrain(
+      drainDepsFor(
+        db,
+        async () => {
+          sendsFromSecond += 1;
+          pausedB.open();
+          await releaseB.wait;
+          return { ok: true, status: 200 };
+        },
+        {},
+        'token-s6p9-b',
+      ),
+    ),
+  );
   try {
-    winner = await runOutboxDrain(
-      drainDepsFor(db, async () => {
-        sendsFromSecond += 1;
-        return { ok: true, status: 200 };
-      }),
+    await untilPaused(pausedB, second);
+    // The first drainer's failure now finishes while B holds the row: its guarded finish must change nothing.
+    releaseA.open();
+    const loser = await first;
+    assert.equal(loser.ok, true, `the first drainer finishes: ${failureOf(loser)}`);
+    const held = await prisma.outbox.findUnique({
+      where: { id: rowId },
+      select: { status: true, attempts: true, claimToken: true, lastError: true },
+    });
+    assert.deepEqual(
+      held,
+      { status: 'sending', attempts: 2, claimToken: 'token-s6p9-b', lastError: null },
+      'the lost claim wrote nothing: the row is still the second drainer\'s',
     );
   } finally {
-    release.open();
+    releaseB.open();
   }
-  const loser = await first;
-  assert.equal(winner.sent, 1, 'the second drainer takes the expired lease and sends');
-  assert.equal(loser.ok, true, `the first drainer finishes: ${failureOf(loser)}`);
+  const winner = await second;
+  assert.equal(winner.ok, true, `the second drainer finishes: ${failureOf(winner)}`);
+  if (!winner.ok) return;
+  assert.equal(winner.value.sent, 1, 'the second drainer takes the expired lease and sends');
   assert.equal(sendsFromFirst, 1);
   assert.equal(sendsFromSecond, 1);
   const stored = await prisma.outbox.findUnique({ where: { id: rowId }, select: { status: true, attempts: true, claimToken: true, lastError: true, sentAt: true } });
-  assert.equal(stored?.status, 'sent', 'the late failure of the first drainer changes nothing');
+  assert.equal(stored?.status, 'sent', 'the second drainer\'s result stands');
   assert.equal(stored?.attempts, 2, 'the attempts are the two claims');
   assert.equal(stored?.claimToken, null);
   assert.equal(stored?.lastError, null, 'no failure code was written by the lost claim');

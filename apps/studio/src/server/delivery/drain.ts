@@ -9,7 +9,13 @@ import {
   type StudioDb,
 } from '../db/index.ts';
 import { type StructuredLogInput, writeStructuredLog } from '../structured-log.ts';
-import { isAttemptsExhausted, OUTBOX_BATCH, OUTBOX_DRAIN_INTERVAL_MS, retryDelaySeconds } from './outbox-policy.ts';
+import {
+  isAttemptsExhausted,
+  OUTBOX_BATCH,
+  OUTBOX_DRAIN_INTERVAL_MS,
+  OUTBOX_RELEASE_DELAY_SECONDS,
+  retryDelaySeconds,
+} from './outbox-policy.ts';
 import { decryptWebhookSecret, type WebhookKeyEnv, WebhookSecretError } from './webhook-secret.ts';
 import { sendWebhook, type WebhookRequest, type WebhookSendResult } from './webhook-send.ts';
 import { signWebhookBody } from './webhook-sign.ts';
@@ -86,7 +92,7 @@ async function processClaim(deps: OutboxDrainDeps, claim: Claim): Promise<Outcom
   try {
     decision = await drainDb.readSendTarget(claim.row);
   } catch {
-    await finishQuietly(deps, claim, { kind: 'release', code: 'read_failed' });
+    await finishQuietly(deps, claim, { kind: 'release', delaySeconds: OUTBOX_RELEASE_DELAY_SECONDS, code: 'read_failed' });
     return 'deferred';
   }
   if (decision.kind === 'stale') {
@@ -99,7 +105,11 @@ async function processClaim(deps: OutboxDrainDeps, claim: Claim): Promise<Outcom
     secret = decryptWebhookSecret(decision.cipher, decision.projectId, decision.keyVer, deps.env);
   } catch (error) {
     if (isKeyUnavailable(error)) {
-      await finishQuietly(deps, claim, { kind: 'release', code: 'key_unavailable' });
+      await finishQuietly(deps, claim, {
+        kind: 'release',
+        delaySeconds: OUTBOX_RELEASE_DELAY_SECONDS,
+        code: 'key_unavailable',
+      });
       return 'deferred';
     }
     return failAttempt(deps, claim, 'secret_unavailable');

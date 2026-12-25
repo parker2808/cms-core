@@ -225,7 +225,7 @@ test('S6 P9 SQL: every finish kind names the claim token and needs the sending s
     { kind: 'stale' },
     { kind: 'retry', delaySeconds: 300, code: 'http_500' },
     { kind: 'failed', code: 'http_500' },
-    { kind: 'release', code: 'key_unavailable' },
+    { kind: 'release', delaySeconds: 300, code: 'key_unavailable' },
   ] as const;
   for (const finish of kinds) {
     const tx = recordingTx({ execute: () => 1, query: () => [] });
@@ -251,10 +251,17 @@ test('S6 P9 SQL: a retry sets the next attempt from the database clock plus the 
 
 test('S6 P9 SQL: a release gives the attempt back and only from a sending row that has one', async () => {
   const tx = recordingTx({ execute: () => 1, query: () => [] });
-  await finishOutboxRowOnTransaction(tx, 'ob-sql-1', 'token-sql-1', { kind: 'release', code: 'key_unavailable' });
-  const sql = tx.recorded[0]?.sql ?? '';
+  await finishOutboxRowOnTransaction(tx, 'ob-sql-1', 'token-sql-1', {
+    kind: 'release',
+    delaySeconds: 300,
+    code: 'key_unavailable',
+  });
+  const entry = tx.recorded[0];
+  const sql = entry?.sql ?? '';
   assert.ok(sql.includes('`attempts` = `attempts` - 1'));
   assert.ok(sql.includes('`attempts` >= 1'));
+  assert.ok(sql.includes('`nextAttemptAt` = DATE_ADD(UTC_TIMESTAMP(3), INTERVAL '), 'the row waits on the database clock');
+  assert.ok(entry?.values.includes(300), 'the wait is the release delay');
 });
 
 test('S6 P9 SQL: an expired lease after the last attempt is failed, never claimed again', async () => {

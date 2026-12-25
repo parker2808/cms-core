@@ -226,7 +226,9 @@ test('S6 P9 drain: a missing key gives the attempt back (release) and sends noth
 
   assert.equal(report.deferred, 1);
   assert.equal(transport.requests.length, 0, 'no key, no send');
-  assert.deepEqual(fake.finished, [{ id: 'ob-1', token: 'claim-token-1', finish: { kind: 'release', code: 'key_unavailable' } }]);
+  assert.deepEqual(fake.finished, [
+    { id: 'ob-1', token: 'claim-token-1', finish: { kind: 'release', delaySeconds: 300, code: 'key_unavailable' } },
+  ]);
   assert.deepEqual(logs, [], 'a missing key is not logged by the drain');
 });
 
@@ -285,7 +287,86 @@ test('S6 P9 drain: a failed decision read gives the attempt back and sends nothi
 
   assert.equal(report.deferred, 1);
   assert.equal(transport.requests.length, 0);
-  assert.deepEqual(fake.finished[0]?.finish, { kind: 'release', code: 'read_failed' });
+  assert.deepEqual(fake.finished[0]?.finish, { kind: 'release', delaySeconds: 300, code: 'read_failed' });
+});
+
+test('S6 P9 drain: rows that cannot be tried wait, so a healthy row behind them is still sent', async () => {
+  // A table stand-in applies the finishes. Five older rows have a key this drainer cannot open; the newest row is
+  // healthy. Pass one takes the five and releases them; a release moves nextAttemptAt forward, so pass two must reach
+  // the healthy row. Without the wait pass two would claim the same five again and send nothing.
+  const clock = { ms: NOW_MS };
+  const sealedWithMissingKey = (secret: string) => {
+    const sealed = encryptWebhookSecret(secret, PROJECT_ID, ENV);
+    return { cipher: sealed.cipher, keyVer: 9 };
+  };
+  const secret = generateWebhookSecret();
+  type Stored = OutboxRow & { status: string; dueAt: number };
+  const stored: Stored[] = Array.from({ length: 6 }, (_, index) => ({
+    ...row({ id: `ob-starve-${index}`, channelRevision: 3 }),
+    status: 'pending',
+    dueAt: NOW_MS - (6 - index) * 1000,
+  }));
+  const healthyId = 'ob-starve-5';
+  const find = (id: string): Stored => {
+    const found = stored.find((candidate) => candidate.id === id);
+    if (found === undefined) throw new Error('unknown row in fake');
+    return found;
+  };
+  const drainDb: OutboxDrainDb = {
+    async findCandidates(limit) {
+      return stored
+        .filter((candidate) => candidate.status === 'pending' && candidate.dueAt <= clock.ms)
+        .sort((a, b) => a.dueAt - b.dueAt)
+        .slice(0, limit);
+    },
+    async failExhaustedLeases() {
+      return 0;
+    },
+    async claim(id) {
+      const current = find(id);
+      if (current.status !== 'pending' || current.dueAt > clock.ms) return null;
+      current.status = 'sending';
+      current.attempts += 1;
+      return current.attempts;
+    },
+    async readSendTarget(current) {
+      if (current.id === healthyId) return sendTarget(secret);
+      return sendTarget(secret, sealedWithMissingKey(secret));
+    },
+    async finish(id, _token, finish) {
+      const current = find(id);
+      if (current.status !== 'sending') return false;
+      if (finish.kind === 'sent') current.status = 'sent';
+      if (finish.kind === 'stale') current.status = 'stale';
+      if (finish.kind === 'failed') current.status = 'failed';
+      if (finish.kind === 'retry') {
+        current.status = 'pending';
+        current.dueAt = clock.ms + finish.delaySeconds * 1000;
+      }
+      if (finish.kind === 'release') {
+        current.status = 'pending';
+        current.attempts -= 1;
+        current.dueAt = clock.ms + finish.delaySeconds * 1000;
+      }
+      return true;
+    },
+  };
+  const transport = fakeSend({ ok: true, status: 200 });
+
+  const first = await runOutboxDrain(deps(drainDb, transport.send));
+  assert.equal(first.deferred, 5, 'the five older rows are released');
+  assert.equal(first.sent, 0);
+
+  const second = await runOutboxDrain(deps(drainDb, transport.send));
+  assert.equal(second.candidates, 1, 'the released rows are not due again yet');
+  assert.equal(second.sent, 1, 'the healthy row behind them is sent');
+  assert.deepEqual(
+    transport.requests.map((request) => (JSON.parse(request.body) as { channelRevision: number }).channelRevision),
+    [3],
+    'one send, for the healthy row',
+  );
+  assert.equal(find(healthyId).status, 'sent');
+  assert.equal(find('ob-starve-0').attempts, 0, 'a released row gives its attempt back');
 });
 
 test('S6 P9 drain: a failing finish is logged as a code and the run still completes', async () => {

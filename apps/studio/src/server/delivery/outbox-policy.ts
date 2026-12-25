@@ -20,6 +20,12 @@ export const OUTBOX_DRAIN_INTERVAL_MS = 60_000;
  */
 export const OUTBOX_BACKOFF_SECONDS: readonly number[] = [60, 300, 1800, 7200, 43200, 43200, 43200];
 
+/**
+ * A row that could not be tried (missing or unusable key, failed decision read) gives its attempt back and waits this
+ * long before the next try. Without the wait such rows stay the oldest due and fill every batch, starving healthy rows.
+ */
+export const OUTBOX_RELEASE_DELAY_SECONDS = 300;
+
 /** Retention: housekeeping deletes `sent` and `stale` rows older than this (design section 6). */
 export const OUTBOX_RETENTION_DAYS = 30;
 const OUTBOX_RETENTION_MS = OUTBOX_RETENTION_DAYS * 24 * 60 * 60 * 1000;

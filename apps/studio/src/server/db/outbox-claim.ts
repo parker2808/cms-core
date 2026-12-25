@@ -51,7 +51,7 @@ export type OutboxFinish =
   | { kind: 'stale' }
   | { kind: 'retry'; delaySeconds: number; code: string }
   | { kind: 'failed'; code: string }
-  | { kind: 'release'; code: string };
+  | { kind: 'release'; delaySeconds: number; code: string };
 
 type OutboxTx = Pick<Prisma.TransactionClient, '$queryRaw' | '$executeRaw'>;
 
@@ -201,7 +201,8 @@ export async function readOutboxSendTargetOnTransaction(tx: OutboxTx, row: Outbo
 /**
  * Moves one claimed row out of `sending`. Guarded by the claim token and `sending`: a row whose lease moved on is
  * untouched and the call returns false. A `release` finish gives the attempt back (attempts minus one), so a row that
- * could not be tried (a missing key) does not spend one.
+ * could not be tried (a missing key) does not spend one, and holds the row for `delaySeconds` on the database clock so
+ * it cannot starve the rows behind it.
  */
 export async function finishOutboxRowOnTransaction(
   tx: OutboxTx,
@@ -240,7 +241,8 @@ export async function finishOutboxRowOnTransaction(
       changed = await tx.$executeRaw`
         UPDATE \`Outbox\`
         SET \`status\` = 'pending', \`claimToken\` = NULL, \`lockedUntil\` = NULL, \`lastError\` = ${finish.code},
-          \`attempts\` = \`attempts\` - 1
+          \`attempts\` = \`attempts\` - 1,
+          \`nextAttemptAt\` = DATE_ADD(UTC_TIMESTAMP(3), INTERVAL ${finish.delaySeconds} SECOND)
         WHERE \`id\` = ${id} AND \`claimToken\` = ${claimToken} AND \`status\` = 'sending' AND \`attempts\` >= 1`;
       break;
   }

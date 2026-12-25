@@ -238,7 +238,7 @@ export function getDeliveryDb(studio: StudioDb): DeliveryReadDb {
       });
     },
     async findProjectById(id) {
-      return client.project.findUnique({ where: { id }, select: { id: true, key: true } });
+      return client.project.findUnique({ where: { id }, select: { id: true, key: true, imageHosts: true } });
     },
     async findChannel(projectId, name) {
       return client.channel.findUnique({

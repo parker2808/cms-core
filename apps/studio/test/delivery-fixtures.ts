@@ -61,9 +61,16 @@ export function newWorld(): World {
     touches: [],
     failNext: new Set(),
   };
-  world.projects.set('p-alpha', { id: 'p-alpha', key: 'alpha' });
-  world.projects.set('p-beta', { id: 'p-beta', key: 'beta' });
+  world.projects.set('p-alpha', { id: 'p-alpha', key: 'alpha', imageHosts: [] });
+  world.projects.set('p-beta', { id: 'p-beta', key: 'beta', imageHosts: [] });
   return world;
+}
+
+/** Sets a project's stored image host list, the Json column the read serves. Any value, so invalid stored data can be tested. */
+export function setImageHosts(world: World, projectId: string, hosts: unknown): void {
+  const row = world.projects.get(projectId);
+  if (row === undefined) throw new Error(`no project ${projectId}`);
+  world.projects.set(projectId, { ...row, imageHosts: hosts });
 }
 
 /** A fresh token (run-time CSPRNG), stored as the server does: prefix plus sha256. */

@@ -145,7 +145,12 @@ test('S6 P9 list: the query selects only the listed fields and filters by the pr
 
 test('S6 P9 list: a malformed cursor is a 422 invalid_body before any row is read', async () => {
   const { db, findArgs } = fakeDb([rowAt(0)]);
-  const bad = [Buffer.from('not json', 'utf8').toString('base64url'), Buffer.from('{"t":"x","i":"ob"}', 'utf8').toString('base64url')];
+  const bad = [
+    Buffer.from('not json', 'utf8').toString('base64url'),
+    Buffer.from('{"t":"x","i":"ob"}', 'utf8').toString('base64url'),
+    // A whole number outside the Date range: a 422, never a 500 from the database driver.
+    Buffer.from(JSON.stringify({ t: 1e20, i: 'ob-1' }), 'utf8').toString('base64url'),
+  ];
   for (const cursor of bad) {
     await assert.rejects(
       () => listOutbox({ ...CTX, db }, 'list-project', cursor),

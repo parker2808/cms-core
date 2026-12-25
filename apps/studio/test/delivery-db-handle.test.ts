@@ -106,6 +106,14 @@ test('item and blob reads are scoped to the given scopes and checksums only', as
   });
 });
 
+test('the project lookup selects the id, the key and the stored image host list (P6b), and nothing else', async () => {
+  const calls: Call[] = [];
+  await handleFor(calls).findProjectById('p-alpha');
+  assert.equal(calls[0]?.model, 'project');
+  assert.equal(calls[0]?.op, 'findUnique');
+  assert.deepEqual(calls[0]?.args, { where: { id: 'p-alpha' }, select: { id: true, key: true, imageHosts: true } });
+});
+
 test('the touch is one conditional update: only when never used or stale, and the package only when given', async () => {
   const calls: Call[] = [];
   const db = handleFor(calls);

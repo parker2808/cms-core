@@ -58,7 +58,10 @@ function decodeCursor(cursor: string): Position {
   if (typeof parsed !== 'object' || parsed === null) throw invalidCursor();
   const { t, i } = parsed as { t?: unknown; i?: unknown };
   if (!Number.isInteger(t) || typeof i !== 'string' || i.length < 1 || i.length > 36) throw invalidCursor();
-  return { createdAt: new Date(t as number), id: i };
+  // A time outside JavaScript's Date range (for example 1e20) is not a position; Prisma would fail on it with a 500.
+  const createdAt = new Date(t as number);
+  if (Number.isNaN(createdAt.getTime())) throw invalidCursor();
+  return { createdAt, id: i };
 }
 
 /** Newest first, 20 per page. The page after `cursor` is strictly older by (createdAt, id). */
