@@ -15,8 +15,10 @@ import {
 import { StudioHandlerError } from '../src/server/projects/service-error.ts';
 
 // S6 P5 service rows (design section 3, Revision 1 R1.2 item 4). A fake studio whose transactions stage writes and
-// commit them only when the callback resolves, so a throw discards them, as the database does. The cap race itself
-// needs real TiDB locks; that row is in delivery-tidb-integration.test.ts (CI only).
+// commit them only when the callback resolves, so a throw discards them, as the database does. The fake is serial, so
+// these rows prove the decisions (cap threshold, revoke outcomes), not the locks. The two races (cap, revoke) need
+// real TiDB locks: their rows are the S6 P5 section of delivery-tidb-integration.test.ts (CI, disposable database).
+// The SQL of the locking reads is pinned in delivery-token-lock.test.ts.
 
 const NOW = new Date('2026-12-25T02:00:00.000Z');
 const OWNER: AuthenticatedActor = { memberId: 'm-owner', role: 'owner', projects: {} };
@@ -140,11 +142,11 @@ function fakeStudio(seed: Seed = {}) {
             for (const item of hit) item.revokedAt = data.revokedAt;
             return { count: hit.length };
           },
-          findFirst: async ({ where }: { where: { id: string; projectId: string } }) => {
-            reads.push('deliveryToken.findFirst');
-            const found = staged.find((item) => item.id === where.id && item.projectId === where.projectId);
-            return found ? { revokedAt: found.revokedAt } : null;
-          },
+        },
+        lockDeliveryToken: async (projectId: string, tokenId: string) => {
+          reads.push('lockDeliveryToken');
+          const found = staged.find((item) => item.id === tokenId && item.projectId === projectId);
+          return found ? { id: found.id, revokedAt: found.revokedAt } : null;
         },
         auditLog: {
           create: async ({ data }: { data: Record<string, unknown> }) => {

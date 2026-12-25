@@ -38,7 +38,7 @@ const DB_TOP = [
 const TX_TOP = [
   'account', 'advanceReleaseHead', 'auditIp', 'auditLog', 'channel', 'channelMove', 'countActiveDeliveryTokensForUpdate',
   'countChannelHistoryForUpdate', 'deliveryToken', 'draft', 'enqueueOutbox', 'itemBlob', 'lockAllDrafts',
-  'lockAllProjects', 'lockDraft', 'lockLatestChannels', 'lockOwnerRows', 'lockProject', 'lockReleaseById',
+  'lockAllProjects', 'lockDeliveryToken', 'lockDraft', 'lockLatestChannels', 'lockOwnerRows', 'lockProject', 'lockReleaseById',
   'lockReleaseByIdempotencyKey', 'lockReleaseHead', 'lockReleaseItems', 'member', 'moveLatestChannels', 'project',
   'rateLimitBucket', 'readReleaseById', 'readReleaseHead', 'readReleaseItems', 'readReleasePage', 'readReleaseRecord',
   'release', 'releaseItem', 'releaseProjectChecksum', 'removeMemberRows', 'session', 'user',
@@ -61,8 +61,8 @@ const TX_DELEGATES: Record<string, string[]> = {
   ...DB_DELEGATES,
   channel: ['create', 'deleteMany', 'findMany', 'updateMany'],
   channelMove: ['create', 'createMany', 'findMany'],
-  // S6 P5: create and the pinned revoke updateMany on the transaction only; findFirst is the revoke's lookup.
-  deliveryToken: ['create', 'findFirst', 'findMany', 'updateMany'],
+  // S6 P5: create and the pinned revoke updateMany on the transaction only; the revoke's decision row is lockDeliveryToken.
+  deliveryToken: ['create', 'findMany', 'updateMany'],
   draft: ['create', 'findMany', 'findUnique', 'updateMany'],
   member: ['create', 'findMany', 'findUnique', 'update', 'updateMany'],
   project: ['create', 'findMany', 'findUnique', 'update'],

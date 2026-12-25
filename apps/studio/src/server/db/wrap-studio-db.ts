@@ -1,7 +1,7 @@
 import type { PrismaClient } from '../../generated/prisma/client.ts';
 import type { Prisma } from '../../generated/prisma/client.ts';
 import { countChannelHistoryOnTransaction } from './channel-history-lock.ts';
-import { countActiveDeliveryTokensOnTransaction } from './delivery-token-lock.ts';
+import { countActiveDeliveryTokensOnTransaction, lockDeliveryTokenOnTransaction } from './delivery-token-lock.ts';
 import { lockDraftOnTransaction } from './draft-lock.ts';
 import { moveLatestRowsOnTransaction } from './move-latest-rows.ts';
 import { enqueueOutboxOnTransaction } from './outbox-enqueue.ts';
@@ -328,7 +328,6 @@ function asStudioTx(tx: PrismaTx): StudioTx {
     },
     deliveryToken: {
       ...d.deliveryToken,
-      findFirst: plainArgs(tx.deliveryToken.findFirst.bind(tx.deliveryToken)),
       create: guard(tx.deliveryToken.create.bind(tx.deliveryToken)),
       updateMany: guardDeliveryTokenUpdateMany(tx.deliveryToken.updateMany.bind(tx.deliveryToken)),
     },
@@ -367,6 +366,7 @@ function asStudioTx(tx: PrismaTx): StudioTx {
     countChannelHistoryForUpdate: (projectKey, channelName) =>
       countChannelHistoryOnTransaction(tx, projectKey, channelName),
     countActiveDeliveryTokensForUpdate: (projectId) => countActiveDeliveryTokensOnTransaction(tx, projectId),
+    lockDeliveryToken: (projectId, tokenId) => lockDeliveryTokenOnTransaction(tx, projectId, tokenId),
   };
 }
 

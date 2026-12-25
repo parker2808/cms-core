@@ -194,9 +194,12 @@ async function createOnce(
 }
 
 /**
- * Revokes one token of one project (S6 P5). The update pins the id, the project and an unrevoked row, so a token id
- * from another project matches nothing: the answer is 404, the same as an unknown id. A token that is already
- * revoked answers 200 with no write and no audit row. Revocation reaches the delivery endpoint within its 60 s cache.
+ * Revokes one token of one project (S6 P5). The project lock is taken first, then the token row is read FOR UPDATE
+ * by id and project (Revision 1 R1.2 item 4, review of e972067). The decision comes from that locked row, not from a
+ * snapshot: null is 404 (not in this project, the same answer as an unknown id); a row already revoked answers 200
+ * with the stored time, no write and no audit row, so two concurrent revokes write one audit row and one time. Only
+ * an unrevoked locked row is updated, by the pinned update, and audited. Revocation reaches the delivery endpoint
+ * within its 60 s cache.
  */
 export async function revokeDeliveryToken(
   ctx: DeliveryTokenCtx,
@@ -211,34 +214,34 @@ export async function revokeDeliveryToken(
     if (locked === null) {
       throw new StudioHandlerError({ code: 'NOT_FOUND' });
     }
+    const token = await tx.lockDeliveryToken(locked.project.id, tokenId);
+    if (token === null) {
+      throw new StudioHandlerError({ code: 'NOT_FOUND' });
+    }
+    if (token.revokedAt !== null) {
+      return { id: tokenId, revokedAt: token.revokedAt };
+    }
+
+    // The row is locked and unrevoked, so this update matches it; anything else means the lock did not hold.
     const { count } = await tx.deliveryToken.updateMany({
       where: { id: tokenId, projectId: locked.project.id, revokedAt: null },
       data: { revokedAt: at },
     });
-    if (count === 1) {
-      await appendAuditLog(tx, {
-        action: 'delivery.token.revoke',
-        outcome: 'ok',
-        actorId: ctx.actor.memberId,
-        targetType: 'deliveryToken',
-        targetId: tokenId,
-        projectId: locked.project.id,
-        requestId: ctx.requestId,
-        clientIp: ctx.clientIp,
-        meta: { operation: 'revoke', projectId: locked.project.id },
-        at,
-      });
-      return { id: tokenId, revokedAt: at };
+    if (count !== 1) {
+      throw new Error('delivery token revoke lost its locked row');
     }
-
-    // No row changed: either the token is not in this project (404), or it was revoked before (same answer, no write).
-    const row = await tx.deliveryToken.findFirst({
-      where: { id: tokenId, projectId: locked.project.id },
-      select: { revokedAt: true },
+    await appendAuditLog(tx, {
+      action: 'delivery.token.revoke',
+      outcome: 'ok',
+      actorId: ctx.actor.memberId,
+      targetType: 'deliveryToken',
+      targetId: tokenId,
+      projectId: locked.project.id,
+      requestId: ctx.requestId,
+      clientIp: ctx.clientIp,
+      meta: { operation: 'revoke', projectId: locked.project.id },
+      at,
     });
-    if (row === null) {
-      throw new StudioHandlerError({ code: 'NOT_FOUND' });
-    }
-    return { id: tokenId, revokedAt: row.revokedAt ?? at };
+    return { id: tokenId, revokedAt: at };
   }, TX_OPTIONS);
 }

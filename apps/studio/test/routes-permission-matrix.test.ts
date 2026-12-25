@@ -348,10 +348,6 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     async findMany({ where = {}, select }: { where?: { projectId?: string }; select?: Record<string, boolean> }) {
       return world.tokens.filter((t) => where.projectId === undefined || t.projectId === where.projectId).map((t) => pick(t, select));
     },
-    async findFirst({ where, select }: { where: { id: string; projectId: string }; select?: Record<string, boolean> }) {
-      const row = world.tokens.find((t) => t.id === where.id && t.projectId === where.projectId);
-      return row ? pick(row, select) : null;
-    },
     async create({ data, select }: { data: Json; select?: Record<string, boolean> }) {
       seq += 1;
       const row = { id: `dt-new-${seq}`, channelName: null, lastUsedAt: null, lastPackage: null, revokedAt: null, createdAt: '2026-12-25T00:00:00.000Z', ...data };
@@ -366,6 +362,10 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
   };
   const countActiveDeliveryTokensForUpdate = async (projectId: string) =>
     world.tokens.filter((t) => t.projectId === projectId && t.revokedAt === null).length;
+  const lockDeliveryToken = async (projectId: string, tokenId: string) => {
+    const row = world.tokens.find((t) => t.id === tokenId && t.projectId === projectId);
+    return row ? { id: String(row.id), revokedAt: (row.revokedAt as string | null) ?? null } : null;
+  };
   const lockProject = async (key: string) => {
     const row = world.projects.find((p) => p.key === key);
     if (row === undefined) return null;
@@ -411,7 +411,7 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     deliveryToken,
     $transaction: (fn: (tx: object) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) =>
       authTransaction((tx) =>
-        fn(Object.assign(tx, { project, channel, channelMove, draft, deliveryToken, countActiveDeliveryTokensForUpdate, lockProject, lockReleaseHead, lockReleaseById, countChannelHistoryForUpdate, enqueueOutbox, ...reviewReads, ...publishReads, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
+        fn(Object.assign(tx, { project, channel, channelMove, draft, deliveryToken, countActiveDeliveryTokensForUpdate, lockDeliveryToken, lockProject, lockReleaseHead, lockReleaseById, countChannelHistoryForUpdate, enqueueOutbox, ...reviewReads, ...publishReads, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
         options),
   }) as unknown as StudioDb;
 }

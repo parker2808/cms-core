@@ -19,3 +19,23 @@ export async function countActiveDeliveryTokensOnTransaction(
     FOR UPDATE`;
   return rows.length;
 }
+
+export type LockedDeliveryToken = { id: string; revokedAt: Date | null };
+
+// S6 P5 (R1.2 item 4, review of e972067): the revoke decision is taken from this row. A plain snapshot read of the
+// token could predate a concurrent revoke that committed after this transaction began, so the row is read FOR UPDATE
+// by id and project. Null means the token is not in this project (404). The caller decides from revokedAt.
+/** The one token of one project, locked FOR UPDATE, or null when no row of that id belongs to the project. */
+export async function lockDeliveryTokenOnTransaction(
+  tx: ActiveTokenLockTx,
+  projectId: string,
+  tokenId: string,
+): Promise<LockedDeliveryToken | null> {
+  const rows = await tx.$queryRaw<LockedDeliveryToken[]>`
+    SELECT \`id\`, \`revokedAt\`
+    FROM \`DeliveryToken\`
+    WHERE \`id\` = ${tokenId} AND \`projectId\` = ${projectId}
+    FOR UPDATE`;
+  const row = rows[0];
+  return row ? { id: row.id, revokedAt: row.revokedAt } : null;
+}

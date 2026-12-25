@@ -8,6 +8,7 @@ import type { AuthenticatedActor } from '../src/server/auth/policy.ts';
 import { createDb } from '../src/server/db/index.ts';
 import { assertExactDatabaseUrl } from '../src/server/db/studio-db-target.ts';
 import type { OutboxScope, StudioDb, StudioTx } from '../src/server/db/studio-db-types.ts';
+import { createDeliveryToken, DELIVERY_TOKEN_ACTIVE_LIMIT, type DeliveryTokenCtx, revokeDeliveryToken } from '../src/server/delivery/tokens.ts';
 import { moveChannel } from '../src/server/projects/channel-pointer.ts';
 import type { ServiceCtx } from '../src/server/projects/create-project.ts';
 import { releasePort } from '../src/server/projects/project-resource.ts';
@@ -258,6 +259,7 @@ async function dropTestProject(prisma: IntegrationPrismaClient, key: string): Pr
   await prisma.channelMove.deleteMany({ where: { projectKey: key } }).catch(() => undefined);
   await prisma.draft.deleteMany({ where: { kind: 'tokens', scope: key } }).catch(() => undefined);
   if (project) {
+    await prisma.deliveryToken.deleteMany({ where: { projectId: project.id } }).catch(() => undefined);
     await prisma.outbox.deleteMany({ where: { projectId: project.id } }).catch(() => undefined);
     await prisma.projectWebhook.deleteMany({ where: { projectId: project.id } }).catch(() => undefined);
     await prisma.auditLog.deleteMany({ where: { projectId: project.id } }).catch(() => undefined);
@@ -498,4 +500,182 @@ outboxRow('S6 P7 O3: a webhook committed while the publish is paused after the h
     [['release.published', outcome.value.id, 2]],
     'exactly one row for the channel the publish moved',
   );
+});
+
+// ---------------------------------------------------------------------------------------------
+// S6 P5 (Revision 1 R1.2 item 4, R1.5 P5 row): two callers race for the token cap and for one revoke. The first
+// caller is paused inside its transaction, after its locked read. The second caller must show up in
+// DATA_LOCK_WAITS on the Project row before the first may commit, so its transaction had begun before that commit:
+// the snapshot condition under which a plain read would still see the old state. Real service calls throughout;
+// only the pause is a hook. Without the lock (a plain count, or no project lock), both callers succeed.
+// ---------------------------------------------------------------------------------------------
+
+const TOKEN_OWNER: AuthenticatedActor = { memberId: 'm-s6p5-owner', role: 'owner', projects: {} };
+
+type TokenHooks = {
+  /** After the active-count read returned: the project lock and the counted rows are held. */
+  afterCount?: () => Promise<void>;
+  /** After the locked token read returned: the project lock and the token row are held. */
+  afterTokenLock?: () => Promise<void>;
+};
+
+function hookTokenTx(tx: StudioTx, hooks: TokenHooks): StudioTx {
+  const overrides: Record<string, unknown> = {};
+  if (hooks.afterCount) {
+    const pause = hooks.afterCount;
+    const original = tx.countActiveDeliveryTokensForUpdate.bind(tx);
+    overrides.countActiveDeliveryTokensForUpdate = async (projectId: string) => {
+      const count = await original(projectId);
+      await pause();
+      return count;
+    };
+  }
+  if (hooks.afterTokenLock) {
+    const pause = hooks.afterTokenLock;
+    const original = tx.lockDeliveryToken.bind(tx);
+    overrides.lockDeliveryToken = async (projectId: string, tokenId: string) => {
+      const row = await original(projectId, tokenId);
+      await pause();
+      return row;
+    };
+  }
+  return overlay(tx, overrides);
+}
+
+/** The real wrapped db, with every transaction's callback receiving the hooked tx members. */
+function withTokenHooks(db: StudioDb, hooks: TokenHooks): StudioDb {
+  const transaction = db.$transaction.bind(db) as unknown as (
+    fn: (tx: StudioTx) => Promise<unknown>,
+    options: unknown,
+  ) => Promise<unknown>;
+  return overlay(db, {
+    $transaction: (fn: (tx: StudioTx) => Promise<unknown>, options: unknown) =>
+      transaction((tx) => fn(hookTokenTx(tx, hooks)), options),
+  });
+}
+
+function tokenCtx(db: StudioDb): DeliveryTokenCtx {
+  return { db, actor: TOKEN_OWNER, requestId: 'req-s6p5', clientIp: null };
+}
+
+/** One active token row with synthetic values: the prefix is 12 characters, the hash is random, never a real token. */
+async function seedToken(prisma: IntegrationPrismaClient, projectId: string, label: string): Promise<string> {
+  const row = await prisma.deliveryToken.create({
+    data: {
+      projectId,
+      prefix: `cmsd_${randomBytes(4).toString('hex').slice(0, 7)}`,
+      hash: randomBytes(32).toString('hex'),
+      label,
+      createdById: TOKEN_OWNER.memberId,
+    },
+    select: { id: true },
+  });
+  return row.id;
+}
+
+/** Runs one token row on a fresh handle. Its project and tokens are removed in finally, after the holders are released. */
+function tokenRow(name: string, body: (run: { db: StudioDb; prisma: IntegrationPrismaClient; newKey: (p: string) => string }) => Promise<void>): void {
+  test(name, { timeout: TIMEOUT_MS }, async (t) => {
+    if (!tidbUrl) {
+      if (ciEnabled) throw new Error('STUDIO_TIDB_TEST_URL is required in CI');
+      t.skip('Set STUDIO_TIDB_TEST_URL for TiDB integration tests');
+      return;
+    }
+    // Refuses before any connection or delete unless the URL is the loopback CI database.
+    assertDisposableTidbUrl(tidbUrl);
+    const db = createDb({ url: tidbUrl });
+    const prisma = integrationPrisma(db);
+    const keys: string[] = [];
+    const newKey = (prefix: string) => {
+      const key = uniqueKey(prefix);
+      keys.push(key);
+      return key;
+    };
+    try {
+      await body({ db, prisma, newKey });
+    } finally {
+      for (const paused of activeGates.splice(0)) paused.open();
+      for (const key of keys) {
+        await dropTestProject(prisma, key).catch(() => undefined);
+      }
+      await db.$disconnect();
+    }
+  });
+}
+
+tokenRow('S6 P5 cap race: with nine active tokens, of two creators the first is created and the second is 409 limit_reached; ten stay active', async ({ db, prisma, newKey }) => {
+  const key = newKey('s6p5-cap');
+  const projectId = await seedProject(prisma, key);
+  for (let index = 0; index < DELIVERY_TOKEN_ACTIVE_LIMIT - 1; index += 1) {
+    await seedToken(prisma, projectId, `seed ${index}`);
+  }
+
+  const paused = gate();
+  const release = gate();
+  const first = settle(
+    createDeliveryToken(
+      tokenCtx(withTokenHooks(db, {
+        afterCount: async () => {
+          paused.open();
+          await release.wait;
+        },
+      })),
+      key,
+      { label: 'first' },
+    ),
+  );
+  await untilPaused(paused, first);
+  const second = settle(createDeliveryToken(tokenCtx(db), key, { label: 'second' }));
+  try {
+    assert.equal(await expectBlocked(prisma, second, 'Project'), 'blocked', 'the second creator must wait on the project row the first holds');
+  } finally {
+    release.open();
+  }
+  const [created, refused] = await Promise.all([first, second]);
+  assert.equal(created.ok, true, `the first creator must succeed: ${failureOf(created)}`);
+  assert.equal(refused.ok, false, 'the second creator must be refused');
+  if (refused.ok) return;
+  assert.ok(refused.error instanceof StudioHandlerError, `the refusal must be a handler error: ${failureOf(refused)}`);
+  assert.equal(refused.error.code, 'CONFLICT');
+  assert.equal(refused.error.reason, 'limit_reached');
+  assert.equal(await prisma.deliveryToken.count({ where: { projectId, revokedAt: null } }), DELIVERY_TOKEN_ACTIVE_LIMIT, 'exactly the cap stays active');
+  assert.equal(await prisma.auditLog.count({ where: { projectId, action: 'delivery.token.create' } }), 1, 'one create audit row');
+});
+
+tokenRow('S6 P5 revoke race: two revokes of one token write one audit row and one revokedAt, and both answers carry that time', async ({ db, prisma, newKey }) => {
+  const key = newKey('s6p5-revoke');
+  const projectId = await seedProject(prisma, key);
+  const tokenId = await seedToken(prisma, projectId, 'to revoke');
+
+  const paused = gate();
+  const release = gate();
+  const first = settle(
+    revokeDeliveryToken(
+      tokenCtx(withTokenHooks(db, {
+        afterTokenLock: async () => {
+          paused.open();
+          await release.wait;
+        },
+      })),
+      key,
+      tokenId,
+    ),
+  );
+  await untilPaused(paused, first);
+  const second = settle(revokeDeliveryToken(tokenCtx(db), key, tokenId));
+  try {
+    assert.equal(await expectBlocked(prisma, second, 'Project'), 'blocked', 'the second revoke must wait on the project row the first holds');
+  } finally {
+    release.open();
+  }
+  const [revoked, again] = await Promise.all([first, second]);
+  assert.equal(revoked.ok, true, `the first revoke must succeed: ${failureOf(revoked)}`);
+  assert.equal(again.ok, true, `the second revoke answers from the locked row: ${failureOf(again)}`);
+  if (!revoked.ok || !again.ok) return;
+
+  const stored = await prisma.deliveryToken.findUnique({ where: { id: tokenId }, select: { revokedAt: true } });
+  assert.equal(stored?.revokedAt?.getTime(), revoked.value.revokedAt.getTime(), 'the stored time is the first revoke\'s');
+  assert.equal(again.value.revokedAt.getTime(), revoked.value.revokedAt.getTime(), 'the second answer carries the same time');
+  const audits = await prisma.auditLog.findMany({ where: { projectId, action: 'delivery.token.revoke' }, select: { targetId: true } });
+  assert.deepEqual(audits.map((row) => row.targetId), [tokenId], 'one revoke audit row, for the one token');
 });

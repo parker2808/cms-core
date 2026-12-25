@@ -1,4 +1,5 @@
 import type { PrismaClient } from '../../generated/prisma/client.ts';
+import type { LockedDeliveryToken } from './delivery-token-lock.ts';
 import type { DraftLockKey, LockedDraft } from './draft-lock.ts';
 import type { MovedLatestChannel } from './move-latest-rows.ts';
 import type { ProjectLock } from './project-lock.ts';
@@ -50,10 +51,10 @@ export type StudioDraft = PickOps<'draft', 'findUnique' | 'findMany'>;
 
 export type StudioTxDraft = PickOps<'draft', 'findUnique' | 'findMany' | 'create' | 'updateMany'>;
 
-/** Delivery read tokens (S6 P5): the list reads on StudioDb; create, the revoke updateMany and its lookup on StudioTx only. */
+/** Delivery read tokens (S6 P5): the list reads on StudioDb; create and the pinned revoke updateMany on StudioTx only. */
 export type StudioDeliveryToken = PickOps<'deliveryToken', 'findMany'>;
 
-export type StudioTxDeliveryToken = PickOps<'deliveryToken', 'findMany' | 'findFirst' | 'create' | 'updateMany'>;
+export type StudioTxDeliveryToken = PickOps<'deliveryToken', 'findMany' | 'create' | 'updateMany'>;
 
 /** Publish rows (S5 P5): create and createMany only, on StudioTx. No update, delete or read delegate: reads are locking raw reads. */
 export type StudioTxRelease = PickOps<'release', 'create'>;
@@ -135,6 +136,8 @@ export type StudioTx = {
   countChannelHistoryForUpdate: (projectKey: string, channelName: string) => Promise<number>;
   /** Count of the active (unrevoked) DeliveryToken rows of one project, each locked FOR UPDATE (S6 P5 cap of 10). */
   countActiveDeliveryTokensForUpdate: (projectId: string) => Promise<number>;
+  /** One DeliveryToken of one project, locked FOR UPDATE; null when the id is not in that project (S6 P5 revoke). */
+  lockDeliveryToken: (projectId: string, tokenId: string) => Promise<LockedDeliveryToken | null>;
 };
 
 /**
