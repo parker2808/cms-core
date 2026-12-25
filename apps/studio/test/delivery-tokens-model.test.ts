@@ -7,14 +7,17 @@ import {
   channelBody,
   copyNotice,
   createAfter,
+  createCloseDecision,
   type CreatePhase,
   readCreateReply,
   readRevokeReply,
   revokeAfter,
+  revokeCloseDecision,
   revokePath,
   type RevokePhase,
   tokensPath,
   UNKNOWN_CREATE_MESSAGE,
+  unloadWarningActive,
   validateLabel,
 } from '../src/client/delivery-tokens-model.ts';
 
@@ -151,10 +154,30 @@ test('create dialog: an unknown outcome stays on the check message until closed'
   assert.deepEqual(createAfter(unknown, { type: 'close' }), { kind: 'closed' });
 });
 
-test('create dialog: a shown token is removed by close as well as by saved', () => {
-  const shown: CreatePhase = { kind: 'shown', token: fakeToken(), label: 'x' };
-  assert.deepEqual(createAfter(shown, { type: 'close' }), { kind: 'closed' });
+test('create dialog: close does not drop a shown token (an Escape must not destroy the one-time value)', () => {
+  const token = fakeToken();
+  const shown: CreatePhase = { kind: 'shown', token, label: 'x' };
+  assert.equal(createAfter(shown, { type: 'close' }), shown, 'close is ignored while the token is shown');
   assert.equal(createAfter(shown, { type: 'invalid', message: 'no' }), shown);
+  assert.deepEqual(createAfter(shown, { type: 'saved' }), { kind: 'closed' }, 'only saved leaves the shown phase');
+});
+
+test('close decisions: reopen while sending or shown, close otherwise', () => {
+  const token = fakeToken();
+  assert.equal(createCloseDecision({ kind: 'shown', token, label: 'x' }), 'reopen');
+  assert.equal(createCloseDecision({ kind: 'sending' }), 'reopen');
+  for (const phase of [{ kind: 'closed' }, { kind: 'form', problem: null }, { kind: 'unknown', message: 'm', label: 'x' }] as const) {
+    assert.equal(createCloseDecision(phase), 'close');
+  }
+  assert.equal(revokeCloseDecision({ kind: 'sending' }), 'reopen');
+  assert.equal(revokeCloseDecision({ kind: 'confirm', problem: null }), 'close');
+  assert.equal(revokeCloseDecision({ kind: 'unknown', message: 'm' }), 'close');
+});
+
+test('the unload warning is armed exactly while a one-time token is on screen', () => {
+  assert.equal(unloadWarningActive({ kind: 'shown', token: fakeToken(), label: 'x' }), true);
+  assert.equal(unloadWarningActive({ kind: 'sending' }), false);
+  assert.equal(unloadWarningActive({ kind: 'closed' }), false);
 });
 
 test('copy notice never contains a token value', () => {

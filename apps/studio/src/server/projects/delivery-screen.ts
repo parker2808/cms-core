@@ -25,7 +25,7 @@ export type DeliveryRequest =
   | { kind: 'redirect'; to: string }
   | { kind: 'not-available' }
   | { kind: 'invalid' }
-  | { kind: 'chooser'; actor: AuthenticatedActor }
+  | { kind: 'chooser'; actor: AuthenticatedActor; after: string | null }
   | { kind: 'project'; key: string; actor: AuthenticatedActor };
 
 /**
@@ -37,13 +37,21 @@ export function decideDeliveryRequest(input: {
   actor: Actor;
   hasSessionCookie: boolean;
   project: unknown;
+  /** The last project key of the previous chooser page (`?after=`); absent on the first page. */
+  after?: unknown;
 }): DeliveryRequest {
   const { actor } = input;
   if (actor === null) {
     return { kind: 'redirect', to: input.hasSessionCookie ? '/login?reason=expired' : '/login' };
   }
   if (!can(actor, 'delivery.manage', { scope: 'project' })) return { kind: 'not-available' };
-  if (input.project === undefined) return { kind: 'chooser', actor };
+  if (input.project === undefined) {
+    if (input.after === undefined) return { kind: 'chooser', actor, after: null };
+    if (typeof input.after !== 'string') return { kind: 'invalid' };
+    const after = projectKeySchema.safeParse(input.after);
+    if (!after.success) return { kind: 'invalid' };
+    return { kind: 'chooser', actor, after: after.data };
+  }
   if (typeof input.project !== 'string') return { kind: 'invalid' };
   const key = projectKeySchema.safeParse(input.project);
   if (!key.success) return { kind: 'invalid' };
@@ -73,14 +81,27 @@ export function buildDeliveryMessageView(state: 'not-available' | 'not-found'): 
   };
 }
 
-export function buildDeliveryChooserView(page: ProjectListPage): DeliveryScreenView {
+/**
+ * One page of the chooser. When more projects exist, the view links to the next page and names the last project it
+ * shows, so the projects after it are reachable and the link says where it starts. `onFirstPage` is false after an
+ * `?after=` page, which gets a link back to the first page.
+ */
+export function buildDeliveryChooserView(page: ProjectListPage, options: { onFirstPage: boolean }): DeliveryScreenView {
   const projects: DeliveryChooserItem[] = page.projects.map((project) => ({
     key: project.key,
     name: project.name,
     archived: project.archivedAt !== null,
     href: `/delivery?project=${encodeURIComponent(project.key)}`,
   }));
-  return { kind: 'chooser', projects, more: page.nextCursor !== null };
+  const last = page.projects.at(-1);
+  const next =
+    page.nextCursor !== null && last !== undefined
+      ? {
+          href: `/delivery?after=${encodeURIComponent(last.key)}`,
+          label: `Show the projects after ${last.key}`,
+        }
+      : null;
+  return { kind: 'chooser', projects, next, firstPageHref: options.onFirstPage ? null : '/delivery' };
 }
 
 function tokenRow(token: DeliveryTokenView, now: Date): DeliveryTokenRow {

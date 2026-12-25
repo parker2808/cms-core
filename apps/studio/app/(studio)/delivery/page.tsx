@@ -38,6 +38,7 @@ export default async function DeliveryPage({ searchParams }: { searchParams: Pro
     actor,
     hasSessionCookie: jar.has(sessionCookieName()),
     project: params.project,
+    after: params.after,
   });
   if (decision.kind === 'redirect') redirect(decision.to);
   if (decision.kind === 'not-available') return <DeliveryRoute view={buildDeliveryMessageView('not-available')} />;
@@ -52,7 +53,8 @@ export default async function DeliveryPage({ searchParams }: { searchParams: Pro
   };
   try {
     if (decision.kind === 'chooser') {
-      return <DeliveryRoute view={buildDeliveryChooserView(await listProjects(ctx))} />;
+      const page = await listProjects(ctx, decision.after === null ? {} : { cursor: decision.after });
+      return <DeliveryRoute view={buildDeliveryChooserView(page, { onFirstPage: decision.after === null })} />;
     }
     const detail = await getProject(ctx, decision.key);
     const [tokens, channels] = await Promise.all([

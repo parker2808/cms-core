@@ -62,7 +62,7 @@ test('project screen: heading, read address, the create trigger and a scrollable
   const html = render(PROJECT);
   assert.match(html, /<h1[^>]*>Delivery · lil\.p<\/h1>/);
   assert.match(html, /Tokens \(2 active of 10\)/);
-  assert.match(html, /<code>GET \/api\/delivery\/v1\/lil-p\/production<\/code>/);
+  assert.match(html, /<code style="[^"]*">GET \/api\/delivery\/v1\/lil-p\/production<\/code>/);
   assert.match(html, /<button type="button"[^>]*>Create token<\/button>/);
   assert.match(html, /<div class="studio-table-frame" role="region" tabindex="0" aria-label="Read tokens, lil\.p">/);
   assert.match(html, /aria-label="Revoke lil\.p production"/);
@@ -103,9 +103,51 @@ test('owner-only message and chooser render without a token table', () => {
   const chooser = render({
     kind: 'chooser',
     projects: [{ key: 'lil-p', name: 'lil.p', archived: false, href: '/delivery?project=lil-p' }],
-    more: false,
+    next: { href: '/delivery?after=lil-p', label: 'Show the projects after lil-p' },
+    firstPageHref: null,
   });
   assert.match(chooser, /<a href="\/delivery\?project=lil-p"/);
+  assert.match(chooser, /<a href="\/delivery\?after=lil-p"[^>]*>Show the projects after lil-p<\/a>/);
+  assert.doesNotMatch(chooser, /Back to the first projects/);
+});
+
+test('layout: the heading and the table cannot widen the page at 430 px; the table scrolls in its own region', () => {
+  const html = render(PROJECT);
+  assert.match(html, /<h1 tabindex="-1" style="overflow-wrap:anywhere;min-width:0">/);
+  assert.match(html, /<table style="min-width:44rem;border-collapse:collapse">/);
+  // Dates and prefixes do not wrap; labels and channel names do.
+  assert.match(html, /<td style="white-space:nowrap">1 Dec 2026, 09:00 UTC<\/td>/);
+  assert.match(html, /<td style="overflow-wrap:anywhere;min-width:0">lil\.p production<\/td>/);
+  const section = readFileSync(new URL('../src/client/delivery-screen.ts', import.meta.url), 'utf8');
+  assert.match(section, /gridTemplateColumns: 'minmax\(0, 1fr\)'/);
+});
+
+test('create dialog: cancel is prevented while busy or while the token is shown, and close is undone there', () => {
+  const text = readFileSync(new URL('../src/client/delivery-screen.ts', import.meta.url), 'utf8');
+  // The guard that stops an Escape from closing the one-time dialog. Removing it fails this row.
+  assert.match(
+    text,
+    /onCancel: \(event: Event\) => \{\s*if \(createCloseDecision\(create\) === 'reopen'\) event\.preventDefault\(\);\s*\}/,
+  );
+  assert.match(text, /if \(createCloseDecision\(create\) === 'reopen'\) \{\s*createDialogRef\.current\?\.showModal\(\);\s*return;\s*\}/);
+  assert.match(text, /if \(revokeCloseDecision\(revoke\) === 'reopen'\) event\.preventDefault\(\);/);
+});
+
+test('revoke dialog focuses Cancel first, never the destructive Revoke button', () => {
+  const text = readFileSync(new URL('../src/client/delivery-screen.ts', import.meta.url), 'utf8');
+  assert.match(text, /revokeCancelRef\.current\?\.focus\(\);/);
+  assert.doesNotMatch(text, /revokeConfirmRef/);
+});
+
+test('a one-time token holds the page: beforeunload is armed while shown and the created reply does not refresh the list', () => {
+  const text = readFileSync(new URL('../src/client/delivery-screen.ts', import.meta.url), 'utf8');
+  assert.match(text, /window\.addEventListener\('beforeunload', onBeforeUnload\);/);
+  assert.match(text, /if \(!unloadWarningActive\(create\)\) return;/);
+  const created = text.match(/if \(reply\.kind === 'created'\) \{([\s\S]*?)\} else if \(reply\.kind === 'unknown'\)/);
+  assert.ok(created, 'the created branch is present');
+  assert.doesNotMatch(created[1] ?? '', /onChanged/, 'no refresh while the token is on screen');
+  const saved = text.match(/function savedClose\(\): void \{([\s\S]*?)\n {2}\}/);
+  assert.match(saved?.[1] ?? '', /onChanged\(\);/, 'Saved, close refreshes the list');
 });
 
 test('client sources keep the token out of storage, the URL and logs', () => {

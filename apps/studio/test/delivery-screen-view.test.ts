@@ -46,6 +46,7 @@ test('decideDeliveryRequest: the owner sees the chooser without a project, and a
   assert.deepEqual(decideDeliveryRequest({ actor: OWNER, hasSessionCookie: true, project: undefined }), {
     kind: 'chooser',
     actor: OWNER,
+    after: null,
   });
   assert.deepEqual(decideDeliveryRequest({ actor: OWNER, hasSessionCookie: true, project: 'lil-p' }), {
     kind: 'project',
@@ -58,6 +59,16 @@ test('decideDeliveryRequest: a malformed or repeated project is invalid before a
   for (const project of ['Bad Key!', '', '../x', ['a', 'b'], 42]) {
     assert.deepEqual(decideDeliveryRequest({ actor: OWNER, hasSessionCookie: true, project }), { kind: 'invalid' }, String(project));
   }
+});
+
+test('decideDeliveryRequest: an after key pages the chooser, and a malformed one is invalid', () => {
+  assert.deepEqual(decideDeliveryRequest({ actor: OWNER, hasSessionCookie: true, project: undefined, after: 'lil-p' }), {
+    kind: 'chooser',
+    actor: OWNER,
+    after: 'lil-p',
+  });
+  assert.deepEqual(decideDeliveryRequest({ actor: OWNER, hasSessionCookie: true, project: undefined, after: '../x' }), { kind: 'invalid' });
+  assert.deepEqual(decideDeliveryRequest({ actor: OWNER, hasSessionCookie: true, project: undefined, after: ['a'] }), { kind: 'invalid' });
 });
 
 test('formatUtc prints a fixed UTC time with its zone', () => {
@@ -115,14 +126,28 @@ test('buildDeliveryProjectView marks an archived project and keeps an empty toke
 });
 
 test('chooser and message views', () => {
-  const chooser = buildDeliveryChooserView({
-    projects: [{ key: 'lil-p', name: 'lil.p', note: null, packageVersion: null, status: 'archived', archivedAt: NOW }],
-    nextCursor: 'lil-p',
-  });
+  const chooser = buildDeliveryChooserView(
+    {
+      projects: [{ key: 'lil-p', name: 'lil.p', note: null, packageVersion: null, status: 'archived', archivedAt: NOW }],
+      nextCursor: 'lil-p',
+    },
+    { onFirstPage: true },
+  );
   assert.deepEqual(chooser, {
     kind: 'chooser',
     projects: [{ key: 'lil-p', name: 'lil.p', archived: true, href: '/delivery?project=lil-p' }],
-    more: true,
+    next: { href: '/delivery?after=lil-p', label: 'Show the projects after lil-p' },
+    firstPageHref: null,
+  });
+  const lastPage = buildDeliveryChooserView(
+    { projects: [{ key: 'zeta', name: 'Zeta', note: null, packageVersion: null, status: 'active', archivedAt: null }], nextCursor: null },
+    { onFirstPage: false },
+  );
+  assert.deepEqual(lastPage, {
+    kind: 'chooser',
+    projects: [{ key: 'zeta', name: 'Zeta', archived: false, href: '/delivery?project=zeta' }],
+    next: null,
+    firstPageHref: '/delivery',
   });
   const denied = buildDeliveryMessageView('not-available');
   const missing = buildDeliveryMessageView('not-found');

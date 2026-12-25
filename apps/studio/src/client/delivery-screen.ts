@@ -6,16 +6,19 @@ import {
   channelBody,
   copyNotice,
   createAfter,
+  createCloseDecision,
   type CreatePhase,
   readCreateReply,
   readRevokeReply,
   REVOKE_DELAY_TEXT,
   revokeAfter,
+  revokeCloseDecision,
   revokePath,
   type RevokePhase,
   TOKEN_ENV_NAME,
   TOKEN_LABEL_MAX_LENGTH,
   tokensPath,
+  unloadWarningActive,
   validateLabel,
 } from './delivery-tokens-model.ts';
 import type { DeliveryScreenView, DeliveryTokenRow } from './delivery-view.ts';
@@ -29,9 +32,14 @@ type Notice = { tone: 'status' | 'alert'; text: string };
 
 const TARGET_STYLE = { minHeight: '44px', minWidth: '44px' } as const;
 const BUTTON_STYLE = { ...TARGET_STYLE, padding: '0 16px', maxWidth: '100%' } as const;
-const WRAP_STYLE = { overflowWrap: 'anywhere' } as const;
+// Long values (labels, channel names, package versions, paths, a token) wrap; short values (dates, prefixes) do not, and
+// the table keeps a minimum width so it scrolls inside its own region instead of squeezing its columns at 430 px.
+// minWidth 0 lets a flex or grid child shrink below its content, so one long word cannot widen the page at 430 px.
+const WRAP_STYLE = { overflowWrap: 'anywhere', minWidth: 0 } as const;
+const NOWRAP_STYLE = { whiteSpace: 'nowrap' } as const;
+const TABLE_STYLE = { minWidth: '44rem', borderCollapse: 'collapse' } as const;
 const CODE_STYLE = { overflowWrap: 'anywhere', userSelect: 'all' } as const;
-const CARD_STYLE = { display: 'grid', gap: '12px', marginBlock: '16px' } as const;
+const CARD_STYLE = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '12px', marginBlock: '16px', minWidth: 0 } as const;
 const DIALOG_STYLE = { width: 'min(42rem, calc(100vw - 32px))', maxWidth: '100%' } as const;
 const LABEL_ROW_STYLE = { ...TARGET_STYLE, display: 'inline-flex', alignItems: 'center', gap: '8px' } as const;
 
@@ -54,7 +62,7 @@ function ProjectScreen({ view, onChanged }: { view: ProjectView; onChanged: () =
   const createTitleRef = useRef<HTMLHeadingElement | null>(null);
   const labelInputRef = useRef<HTMLInputElement | null>(null);
   const revokeDialogRef = useRef<HTMLDialogElement | null>(null);
-  const revokeConfirmRef = useRef<HTMLButtonElement | null>(null);
+  const revokeCancelRef = useRef<HTMLButtonElement | null>(null);
   const revokeReturnRef = useRef<HTMLElement | null>(null);
   const createWasOpen = useRef(false);
   const revokeWasOpen = useRef(false);
@@ -98,8 +106,20 @@ function ProjectScreen({ view, onChanged }: { view: ProjectView; onChanged: () =
     }
     revokeWasOpen.current = true;
     if (!dialog.open) dialog.showModal();
-    revokeConfirmRef.current?.focus();
+    // Focus starts on Cancel: the destructive action is one deliberate Tab away, never the default Enter.
+    revokeCancelRef.current?.focus();
   }, [revoke.kind]);
+
+  // A reload or tab close is held while the one-time token is on screen (the tokens editor does the same for edits).
+  useEffect(() => {
+    if (!unloadWarningActive(create)) return;
+    function onBeforeUnload(event: BeforeUnloadEvent): void {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [create.kind]);
 
   function dispatchCreate(event: Parameters<typeof createAfter>[1]): void {
     setCreate((prev) => createAfter(prev, event));
@@ -131,12 +151,13 @@ function ProjectScreen({ view, onChanged }: { view: ProjectView; onChanged: () =
     const reply = readCreateReply(result);
     dispatchCreate({ type: 'reply', reply, label: checked.label });
     if (reply.kind === 'created') {
+      // No refresh while the token is on screen: the list reads again on "Saved, close" (savedClose).
       setNotice({ tone: 'status', text: `Token created for ${checked.label}. Copy it from the dialog now: it is shown once.` });
     } else if (reply.kind === 'unknown') {
       setNotice({ tone: 'alert', text: reply.message });
+      // No token is on screen for an unknown answer, so the page reads the list now to show any token that was made.
+      onChanged();
     }
-    // Both a created token and an unknown answer may change the list, so the page reads it again.
-    if (reply.kind !== 'rejected') onChanged();
   }
 
   async function copyToken(token: string): Promise<void> {
@@ -157,6 +178,8 @@ function ProjectScreen({ view, onChanged }: { view: ProjectView; onChanged: () =
     }
     setCopyText(null);
     dispatchCreate({ type: 'saved' });
+    // The token has left the page, so the list may read again: the new token appears in it.
+    onChanged();
   }
 
   function openRevoke(row: DeliveryTokenRow, trigger: HTMLElement): void {
@@ -290,20 +313,20 @@ function ProjectScreen({ view, onChanged }: { view: ProjectView; onChanged: () =
         : null,
       createElement('div', { key: 'actions', style: { display: 'flex', flexWrap: 'wrap', gap: '8px' } },
         createElement('button', {
-          key: 'confirm',
-          type: 'button',
-          ref: revokeConfirmRef,
-          disabled: revoking,
-          onClick: () => void submitRevoke(),
-          style: BUTTON_STYLE,
-        }, revoke.kind === 'unknown' ? 'Revoke again' : 'Revoke'),
-        createElement('button', {
           key: 'cancel',
           type: 'button',
+          ref: revokeCancelRef,
           disabled: revoking,
           onClick: () => setRevoke((prev) => revokeAfter(prev, { type: 'close' })),
           style: BUTTON_STYLE,
         }, 'Cancel'),
+        createElement('button', {
+          key: 'confirm',
+          type: 'button',
+          disabled: revoking,
+          onClick: () => void submitRevoke(),
+          style: BUTTON_STYLE,
+        }, revoke.kind === 'unknown' ? 'Revoke again' : 'Revoke'),
       ),
     );
   }
@@ -314,12 +337,12 @@ function ProjectScreen({ view, onChanged }: { view: ProjectView; onChanged: () =
         row.label,
         row.rotateHint ? createElement('div', null, 'Older than 180 days: rotate') : null,
       ),
-      createElement('td', null, createElement('code', { style: WRAP_STYLE }, `${row.prefix}…`)),
+      createElement('td', { style: NOWRAP_STYLE }, createElement('code', null, `${row.prefix}…`)),
       createElement('td', { style: WRAP_STYLE }, row.channel),
-      createElement('td', null, row.created),
-      createElement('td', null, row.lastUsed),
+      createElement('td', { style: NOWRAP_STYLE }, row.created),
+      createElement('td', { style: NOWRAP_STYLE }, row.lastUsed),
       createElement('td', { style: WRAP_STYLE }, row.packageVersion),
-      createElement('td', null,
+      createElement('td', { style: NOWRAP_STYLE },
         row.active
           ? createElement('button', {
               type: 'button',
@@ -334,7 +357,7 @@ function ProjectScreen({ view, onChanged }: { view: ProjectView; onChanged: () =
   );
 
   return createElement('div', null,
-    createElement('h1', { ref: headingRef, tabIndex: -1 }, `Delivery · ${view.name}`),
+    createElement('h1', { ref: headingRef, tabIndex: -1, style: WRAP_STYLE }, `Delivery · ${view.name}`),
     view.archived
       ? createElement('p', { role: 'status' }, 'This project is archived. Its tokens still work, and you can create and revoke them.')
       : null,
@@ -349,14 +372,14 @@ function ProjectScreen({ view, onChanged }: { view: ProjectView; onChanged: () =
         ? createElement('p', null, 'This project has no channels yet.')
         : createElement('ul', null, ...view.addresses.map((address) =>
             createElement('li', { key: address.channel, style: WRAP_STYLE },
-              createElement('code', null, `GET ${addressPath(view.key, address.channel)}`),
+              createElement('code', { style: WRAP_STYLE }, `GET ${addressPath(view.key, address.channel)}`),
               ` (${address.channel})`,
             ),
           )),
     ),
     createElement('section', { style: CARD_STYLE, 'aria-labelledby': 'delivery-tokens-heading' },
-      createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', justifyContent: 'space-between' } },
-        createElement('h2', { id: 'delivery-tokens-heading' }, `Tokens (${active.length} active of ${view.limit})`),
+      createElement('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', justifyContent: 'space-between', minWidth: 0 } },
+        createElement('h2', { id: 'delivery-tokens-heading', style: WRAP_STYLE }, `Tokens (${active.length} active of ${view.limit})`),
         createElement('button', { type: 'button', ref: createTriggerRef, onClick: openCreate, style: BUTTON_STYLE }, 'Create token'),
       ),
       createElement('p', { style: WRAP_STYLE },
@@ -364,31 +387,45 @@ function ProjectScreen({ view, onChanged }: { view: ProjectView; onChanged: () =
       view.tokens.length === 0
         ? createElement('p', null, 'No tokens yet. This project cannot read releases until you create the first token.')
         : createElement('div', { className: 'studio-table-frame', role: 'region', tabIndex: 0, 'aria-label': `Read tokens, ${view.name}` },
-            createElement('table', null,
+            createElement('table', { style: TABLE_STYLE },
               createElement('thead', null, createElement('tr', null,
                 ...['Label', 'Prefix', 'Channel', 'Created', 'Last used', 'Package reported', 'Revoke'].map((name) =>
-                  createElement('th', { key: name, scope: 'col' }, name),
+                  createElement('th', { key: name, scope: 'col', style: NOWRAP_STYLE }, name),
                 ),
               )),
               createElement('tbody', null, ...rows),
             ),
           ),
     ),
+    // Escape, Android back and a browser force-close all arrive as cancel or close. While a request is in flight or the
+    // one-time token is on screen, cancel is prevented and a close is undone (showModal again), so only the buttons leave.
     createElement('dialog', {
       ref: createDialogRef,
       'aria-labelledby': createTitleId,
-      onClose: () => dispatchCreate({ type: 'close' }),
+      onClose: () => {
+        if (createCloseDecision(create) === 'reopen') {
+          createDialogRef.current?.showModal();
+          return;
+        }
+        dispatchCreate({ type: 'close' });
+      },
       onCancel: (event: Event) => {
-        if (create.kind === 'sending') event.preventDefault();
+        if (createCloseDecision(create) === 'reopen') event.preventDefault();
       },
       style: DIALOG_STYLE,
     }, ...createBody),
     createElement('dialog', {
       ref: revokeDialogRef,
       'aria-labelledby': revokeTitleId,
-      onClose: () => setRevoke((prev) => revokeAfter(prev, { type: 'close' })),
+      onClose: () => {
+        if (revokeCloseDecision(revoke) === 'reopen') {
+          revokeDialogRef.current?.showModal();
+          return;
+        }
+        setRevoke((prev) => revokeAfter(prev, { type: 'close' }));
+      },
       onCancel: (event: Event) => {
-        if (revoke.kind === 'sending') event.preventDefault();
+        if (revokeCloseDecision(revoke) === 'reopen') event.preventDefault();
       },
       style: DIALOG_STYLE,
     }, ...revokeBody),
@@ -418,7 +455,12 @@ export function DeliveryScreen({ view, onChanged }: { view: DeliveryScreenView; 
               ),
             ),
           )),
-      view.more ? createElement('p', null, 'Only the first 25 projects are listed.') : null,
+      view.next === null
+        ? null
+        : createElement('p', null, createElement('a', { href: view.next.href, style: { ...TARGET_STYLE, display: 'inline-flex', alignItems: 'center', overflowWrap: 'anywhere' } }, view.next.label)),
+      view.firstPageHref === null
+        ? null
+        : createElement('p', null, createElement('a', { href: view.firstPageHref, style: { ...TARGET_STYLE, display: 'inline-flex', alignItems: 'center' } }, 'Back to the first projects')),
     );
   }
   return createElement(ProjectScreen, { view, onChanged });

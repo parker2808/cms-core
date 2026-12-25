@@ -131,9 +131,29 @@ export type CreateEvent =
   | { type: 'close' };
 
 /**
+ * Whether a native close of the create dialog (Escape, Android back, a browser force-close) must be undone. While a
+ * request is in flight, or while a one-time token is on screen, the dialog stays open: only "Saved, close" (or a
+ * definite outcome) leaves those phases. The screen calls preventDefault on cancel and showModal() on close when this
+ * says reopen.
+ */
+export function createCloseDecision(phase: CreatePhase): 'reopen' | 'close' {
+  return phase.kind === 'sending' || phase.kind === 'shown' ? 'reopen' : 'close';
+}
+
+/** The revoke dialog stays open while its request is in flight. */
+export function revokeCloseDecision(phase: RevokePhase): 'reopen' | 'close' {
+  return phase.kind === 'sending' ? 'reopen' : 'close';
+}
+
+/** A reload or tab close is held (beforeunload) while a one-time token is on screen, as the tokens editor does. */
+export function unloadWarningActive(phase: CreatePhase): boolean {
+  return phase.kind === 'shown';
+}
+
+/**
  * Create dialog transitions. A second submit while sending is ignored (no second request). The token exists only in
- * the `shown` phase; `saved` and `close` leave the phase without it, so the dialog holds no value once it closes.
- * Closing while a request is in flight is ignored: the answer must still land.
+ * the `shown` phase; only `saved` leaves it (a `close` is ignored there, so an accidental Escape cannot destroy the
+ * one-time value). `saved` drops the token from the state. Closing while a request is in flight is ignored too.
  */
 export function createAfter(phase: CreatePhase, event: CreateEvent): CreatePhase {
   switch (event.type) {
@@ -152,7 +172,7 @@ export function createAfter(phase: CreatePhase, event: CreateEvent): CreatePhase
     case 'saved':
       return phase.kind === 'shown' ? { kind: 'closed' } : phase;
     case 'close':
-      return phase.kind === 'sending' ? phase : { kind: 'closed' };
+      return createCloseDecision(phase) === 'reopen' ? phase : { kind: 'closed' };
   }
 }
 

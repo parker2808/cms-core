@@ -50,7 +50,10 @@ export type DeliveryScreenView =
   | {
       kind: 'chooser';
       projects: DeliveryChooserItem[];
-      more: boolean;
+      /** Link to the next page; its label names the last project shown on this page. Null when there is no next page. */
+      next: { href: string; label: string } | null;
+      /** Link back to the first page; null on the first page. */
+      firstPageHref: string | null;
     }
   | {
       kind: 'project';
