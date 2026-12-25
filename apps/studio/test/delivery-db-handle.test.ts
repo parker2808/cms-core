@@ -41,6 +41,7 @@ function fakeClient(calls: Call[]): unknown {
       findUnique: () => ({ name: 'production', releaseId: 'rel-1', revision: 2 }),
     }),
     channelMove: delegate('channelMove', { findMany: [] }),
+    projectWebhook: delegate('projectWebhook', { findUnique: null }),
     draft: delegate('draft', { findUnique: null, findMany: [] }),
     deliveryToken: delegate('deliveryToken', {
       findUnique: null,

@@ -558,8 +558,14 @@ const MOVE_LATEST_ROWS_FILE = 'src/server/db/move-latest-rows.ts';
 // guards as move-latest-rows.ts. The enqueue is the only Outbox writer; nothing else in src runs raw SQL on Outbox.
 const OUTBOX_ENQUEUE_FILE = 'src/server/db/outbox-enqueue.ts';
 const CHANNEL_HISTORY_LOCK_FILE = 'src/server/db/channel-history-lock.ts';
+// S6 P8: the ProjectWebhook row lock, one tagged $queryRaw FOR UPDATE on `tx` with an identifier interpolation. The
+// webhook writes are Prisma delegate calls on the transaction; nothing else runs raw SQL on ProjectWebhook.
+const WEBHOOK_LOCK_FILE = 'src/server/db/webhook-lock.ts';
 // S6 P5: the active delivery-token count (cap of 10). The same narrow block: one tagged $queryRaw on `tx`, a locking SELECT.
 const DELIVERY_TOKEN_LOCK_FILE = 'src/server/db/delivery-token-lock.ts';
+// S6 P8 (review P2 of dd184e5): the test-send limit's locking read of the AuditLog rows. One tagged $queryRaw FOR UPDATE on
+// `tx`, identifier interpolations only. Read-only: it never writes AuditLog.
+const WEBHOOK_TEST_LOCK_FILE = 'src/server/db/webhook-test-lock.ts';
 // S4 P7 fix: the draft lock helper, the same narrow block (tagged $queryRaw on `tx` only; no other raw form).
 const DRAFT_LOCK_FILE = 'src/server/db/draft-lock.ts';
 const PROJECT_LOCK_VALUE_IMPORT_MESSAGE =
@@ -886,7 +892,9 @@ export default tseslint.config(
       PUBLISH_LOCK_FILE,
       OUTBOX_ENQUEUE_FILE,
       CHANNEL_HISTORY_LOCK_FILE,
+      WEBHOOK_LOCK_FILE,
       DELIVERY_TOKEN_LOCK_FILE,
+      WEBHOOK_TEST_LOCK_FILE,
     ],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
@@ -919,7 +927,7 @@ export default tseslint.config(
     },
   },
   {
-    files: [OUTBOX_ENQUEUE_FILE, CHANNEL_HISTORY_LOCK_FILE, DELIVERY_TOKEN_LOCK_FILE],
+    files: [OUTBOX_ENQUEUE_FILE, CHANNEL_HISTORY_LOCK_FILE, WEBHOOK_LOCK_FILE, DELIVERY_TOKEN_LOCK_FILE, WEBHOOK_TEST_LOCK_FILE],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,

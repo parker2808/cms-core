@@ -293,6 +293,11 @@ function transactionFor(work: World, controls: Controls) {
       }
       return moved;
     },
+    projectWebhook: {
+      create: async () => null,
+      findUnique: async () => null,
+      updateMany: async () => ({ count: 0 }),
+    },
     channelMove: {
       createMany: async ({ data }: { data: Array<Record<string, unknown>> }) => {
         work.log.push('channelMove.createMany');

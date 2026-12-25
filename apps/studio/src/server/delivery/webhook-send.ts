@@ -45,10 +45,16 @@ export type WebhookSendOptions = {
   transport?: WebhookTransport;
 };
 
+// S6 P8 (Revision 1 R1.5 P4): the sender takes the signer's header and nothing else. A caller cannot add or
+// replace a header (Host included); the only headers on the wire are the three set below. One `v1` only (P3).
+export const WEBHOOK_SIGNATURE_HEADER_NAME = 'X-CMS-Signature';
+const SIGNATURE_HEADER_RE = /^t=[0-9]{1,12},v1=[0-9a-f]{64}$/;
+
 export type WebhookRequest = {
   url: string;
   body: string;
-  headers?: Record<string, string>;
+  /** The `X-CMS-Signature` value from the signer (`t=<sec>,v1=<hex>`). */
+  signature: string;
 };
 
 type ConnectStage = 'connect' | 'tls' | 'secure';
@@ -75,6 +81,10 @@ export function sendWebhook(
   const transport = options.transport ?? defaultTransport;
   const deadlineMs = options.deadlineMs ?? WEBHOOK_DEADLINE_MS;
 
+  if (typeof input.signature !== 'string' || !SIGNATURE_HEADER_RE.test(input.signature)) {
+    return Promise.reject(new Error('webhook signature header is malformed'));
+  }
+
   const url = parseWebhookUrl(input.url, port);
   if (!url) return Promise.resolve({ ok: false, code: 'invalid_url' });
 
@@ -90,9 +100,9 @@ export function sendWebhook(
 
   const body = input.body;
   const headers: Record<string, string> = {
-    ...(input.headers ?? {}),
     'content-type': 'application/json',
     'content-length': String(Buffer.byteLength(body)),
+    [WEBHOOK_SIGNATURE_HEADER_NAME]: input.signature,
   };
   const state: SendState = { failure: null, stage: 'connect' };
   const lookup = createWebhookLookup(resolve, policy, state);
@@ -110,7 +120,8 @@ export function sendWebhook(
 
     const req = transport(
       url,
-      { method: 'POST', agent: false, lookup, headers },
+      // rejectUnauthorized is set, not inherited: a certificate that does not verify for the host is `tls`.
+      { method: 'POST', agent: false, lookup, headers, rejectUnauthorized: true },
       (res) => {
         const status = res.statusCode ?? 0;
         res.on('error', () => undefined);

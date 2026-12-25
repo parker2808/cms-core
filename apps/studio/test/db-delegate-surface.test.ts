@@ -23,7 +23,7 @@ const calls: Call[] = [];
 
 const MODELS = [
   'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'deliveryToken', 'draft', 'itemBlob', 'member', 'project',
-  'rateLimitBucket', 'opsError', 'release', 'releaseItem', 'releaseProjectChecksum', 'session', 'user',
+  'projectWebhook', 'rateLimitBucket', 'opsError', 'release', 'releaseItem', 'releaseProjectChecksum', 'session', 'user',
 ];
 const ALL_OPS = [
   'count', 'create', 'createMany', 'delete', 'deleteMany', 'findFirst', 'findMany', 'findUnique', 'update', 'updateMany',
@@ -33,13 +33,14 @@ const ALL_OPS = [
 // Literal expectations, sorted. Not derived from the source under test.
 const DB_TOP = [
   '$disconnect', '$transaction', 'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'deliveryToken', 'draft',
-  'member', 'project', 'rateLimitBucket', 'session', 'user',
+  'member', 'project', 'projectWebhook', 'rateLimitBucket', 'session', 'user',
 ];
 const TX_TOP = [
   'account', 'advanceReleaseHead', 'auditIp', 'auditLog', 'channel', 'channelMove', 'countActiveDeliveryTokensForUpdate',
-  'countChannelHistoryForUpdate', 'deliveryToken', 'draft', 'enqueueOutbox', 'itemBlob', 'lockAllDrafts',
-  'lockAllProjects', 'lockDeliveryToken', 'lockDraft', 'lockLatestChannels', 'lockOwnerRows', 'lockProject', 'lockReleaseById',
-  'lockReleaseByIdempotencyKey', 'lockReleaseHead', 'lockReleaseItems', 'member', 'moveLatestChannels', 'project',
+  'countChannelHistoryForUpdate', 'countRecentWebhookTestsForUpdate', 'deliveryToken', 'draft', 'enqueueOutbox', 'itemBlob', 'lockAllDrafts',
+  'lockAllProjects', 'lockDeliveryToken', 'lockDraft', 'lockLatestChannels', 'lockOwnerRows', 'lockProject', 'lockProjectWebhook',
+  'lockReleaseById', 'lockReleaseByIdempotencyKey', 'lockReleaseHead', 'lockReleaseItems', 'member', 'moveLatestChannels',
+  'project', 'projectWebhook',
   'rateLimitBucket', 'readReleaseById', 'readReleaseHead', 'readReleaseItems', 'readReleasePage', 'readReleaseRecord',
   'release', 'releaseItem', 'releaseProjectChecksum', 'removeMemberRows', 'session', 'user',
 ];
@@ -53,6 +54,8 @@ const DB_DELEGATES: Record<string, string[]> = {
   draft: ['findMany', 'findUnique'],
   member: ['create', 'findUnique', 'update', 'updateMany'],
   project: ['findMany', 'findUnique'],
+  // S6 P8: the webhook row is a plain read on the client only; writes and the locking read are on the transaction.
+  projectWebhook: ['findUnique'],
   rateLimitBucket: ['findUnique', 'upsert'],
   session: ['create', 'delete', 'deleteMany', 'findMany', 'findUnique', 'update'],
   user: ['create', 'findUnique', 'update'],
@@ -66,6 +69,7 @@ const TX_DELEGATES: Record<string, string[]> = {
   draft: ['create', 'findMany', 'findUnique', 'updateMany'],
   member: ['create', 'findMany', 'findUnique', 'update', 'updateMany'],
   project: ['create', 'findMany', 'findUnique', 'update'],
+  projectWebhook: ['create', 'updateMany'],
   // S5 P5: create-only release rows, createMany for the batches; no update, delete or read delegate.
   itemBlob: ['createMany'],
   release: ['create'],
