@@ -36,6 +36,7 @@ export const AUDIT_ACTIONS = [
   'settings.change',
   'draft.import',
   'draft.revert',
+  'release.restore_to_draft',
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -58,6 +59,7 @@ const META_REQUIRED_ACTIONS = new Set<string>([
   'settings.change',
   'draft.import',
   'draft.revert',
+  'release.restore_to_draft',
 ]);
 
 /** Project PATCH fields that `project.update` may name. Field names only, never values. */
@@ -296,6 +298,12 @@ export function validateAuditMeta(action: string, meta: unknown): Record<string,
       requireString(obj, 'kind');
       requireString(obj, 'scope');
       requireString(obj, 'key');
+      break;
+    case 'release.restore_to_draft':
+      // S5 P12: the restored release's seq and the number of drafts written. Never a document or a name.
+      rejectUnknownKeys(obj, ['seq', 'changed']);
+      requireNumber(obj, 'seq');
+      requireNumber(obj, 'changed');
       break;
     default:
       throw new Error(`unknown audit action: ${action}`);

@@ -115,6 +115,9 @@ const ROWS: Row[] = [
   // With no release the editor and the owner are both 422 no_release; a release-backed answer (200) is covered by the revert unit tests.
   { dir: 'studio/drafts/tokens/[scope]/default/revert', method: 'POST', action: 'draft.edit', url: '/api/studio/drafts/tokens/alpha/default/revert', params: { scope: 'alpha' }, body: { expectedRevision: 0 }, status: [401, 404, 403, 422, 422, 404], ownerReason: 'no_release' },
   { dir: 'studio/drafts/tokens/[scope]/default/revert', method: 'POST', action: 'draft.edit', url: '/api/studio/drafts/tokens/gamma/default/revert', params: { scope: 'gamma' }, body: { expectedRevision: 0 }, status: [401, 404, 404, 404, 404, 404] },
+  // S5 P12 restore to drafts (owner only: release.rollback, with draft.edit.shared in the service). Every other actor is 403 before any read,
+  // anonymous is 401. The owner's answer is 404 here: the fake store has no release, so the id is unknown after the locks.
+  { dir: 'studio/releases/[id]/restore-to-draft', method: 'POST', action: 'release.rollback', url: '/api/studio/releases/rel-1/restore-to-draft', params: { id: 'rel-1' }, body: { expectedDraftSetChecksum: MATRIX_EMPTY_SET }, status: [401, 403, 403, 403, 404, 403] },
   // S4 P12a shared token import. Preview and apply both need draft.edit.shared (owner only), so the answers match the shared save. The body is a valid preview in every cell.
   { dir: 'studio/tokens/shared/import', method: 'POST', action: 'draft.edit.shared', url: '/api/studio/tokens/shared/import', params: {}, body: { css: '.cms-core { --builder-text: #101010 }' }, status: [401, 403, 403, 403, 200, 403] },
   // S4 P12b project token import. Preview and apply both need draft.edit on the path's project: an editor of it gets through, a viewer is 403, an unknown key and an unassigned key are both 404 (the matrix's `other` is assigned to p-beta only).
