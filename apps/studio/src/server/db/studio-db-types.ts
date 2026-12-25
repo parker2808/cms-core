@@ -148,6 +148,8 @@ export type StudioTx = {
   countChannelHistoryForUpdate: (projectKey: string, channelName: string) => Promise<number>;
   /** Count of the active (unrevoked) DeliveryToken rows of one project, each locked FOR UPDATE (S6 P5 cap of 10). */
   countActiveDeliveryTokensForUpdate: (projectId: string) => Promise<number>;
+  /** Test-send audit rows of one project at or after `since`, read FOR UPDATE (S6 P8 review P2). Transaction-bound only. */
+  countRecentWebhookTestsForUpdate: (projectId: string, since: Date) => Promise<number>;
   /** One DeliveryToken of one project, locked FOR UPDATE; null when the id is not in that project (S6 P5 revoke). */
   lockDeliveryToken: (projectId: string, tokenId: string) => Promise<LockedDeliveryToken | null>;
 };

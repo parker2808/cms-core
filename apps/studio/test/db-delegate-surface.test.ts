@@ -37,7 +37,7 @@ const DB_TOP = [
 ];
 const TX_TOP = [
   'account', 'advanceReleaseHead', 'auditIp', 'auditLog', 'channel', 'channelMove', 'countActiveDeliveryTokensForUpdate',
-  'countChannelHistoryForUpdate', 'deliveryToken', 'draft', 'enqueueOutbox', 'itemBlob', 'lockAllDrafts',
+  'countChannelHistoryForUpdate', 'countRecentWebhookTestsForUpdate', 'deliveryToken', 'draft', 'enqueueOutbox', 'itemBlob', 'lockAllDrafts',
   'lockAllProjects', 'lockDeliveryToken', 'lockDraft', 'lockLatestChannels', 'lockOwnerRows', 'lockProject', 'lockProjectWebhook',
   'lockReleaseById', 'lockReleaseByIdempotencyKey', 'lockReleaseHead', 'lockReleaseItems', 'member', 'moveLatestChannels',
   'project', 'projectWebhook',

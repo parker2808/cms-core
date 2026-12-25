@@ -1,6 +1,7 @@
 import { appendAuditLog } from '../audit/audit-repository.ts';
 import type { StudioDb, StudioTx } from '../db/studio-db-types.ts';
 import type { LockedProjectWebhook } from '../db/webhook-lock.ts';
+import { WEBHOOK_TEST_AUDIT_ACTION } from '../db/webhook-test-lock.ts';
 import { StudioHandlerError } from '../projects/service-error.ts';
 import type { WebhookPutBody } from './webhook-config-body.ts';
 import {
@@ -27,7 +28,7 @@ export const WEBHOOK_TEST_INTERVAL_MS = 10_000;
 
 const UPDATE_ACTION = 'delivery.webhook.update';
 const ROTATE_ACTION = 'delivery.webhook.rotate';
-const TEST_ACTION = 'delivery.webhook.test';
+const TEST_ACTION = WEBHOOK_TEST_AUDIT_ACTION;
 const TX_OPTIONS = { maxWait: 5000, timeout: 10000 } as const;
 
 // Authorization is `delivery.manage` (owner only), decided by defineRoute on the route resource before any handler
@@ -260,13 +261,14 @@ export async function testWebhook(ctx: WebhookCtx, key: string): Promise<Webhook
     const locked = await tx.lockProject(key);
     if (locked === null) throw new StudioHandlerError({ code: 'NOT_FOUND' });
     const projectId = locked.project.id;
-    const recent = await tx.auditLog.findMany({
-      // Strictly after the window start: an attempt exactly WEBHOOK_TEST_INTERVAL_MS ago does not count.
-      where: { projectId, action: TEST_ACTION, at: { gt: new Date(nowMs - WEBHOOK_TEST_INTERVAL_MS) } },
-      select: { id: true },
-      take: 1,
-    });
-    if (recent.length > 0) throw new StudioHandlerError({ code: 'RATE_LIMITED' });
+    // A locking read (review P2 of dd184e5): a plain read would see the start snapshot and miss a send that committed
+    // while this call waited on the project lock. The window is strict: an attempt exactly WEBHOOK_TEST_INTERVAL_MS
+    // ago does not count.
+    const recent = await tx.countRecentWebhookTestsForUpdate(
+      projectId,
+      new Date(nowMs - WEBHOOK_TEST_INTERVAL_MS),
+    );
+    if (recent > 0) throw new StudioHandlerError({ code: 'RATE_LIMITED' });
 
     const row = await tx.lockProjectWebhook(projectId);
     if (row === null) throw new StudioHandlerError({ code: 'NOT_FOUND' });

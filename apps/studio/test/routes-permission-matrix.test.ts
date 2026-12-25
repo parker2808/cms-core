@@ -424,7 +424,7 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     deliveryToken,
     $transaction: (fn: (tx: object) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) =>
       authTransaction((tx) =>
-        fn(Object.assign(tx, { project, channel, channelMove, draft, deliveryToken, countActiveDeliveryTokensForUpdate, lockDeliveryToken, lockProject, lockReleaseHead, lockReleaseById, countChannelHistoryForUpdate, enqueueOutbox, lockProjectWebhook, projectWebhook, auditLog: { ...tx.auditLog, findMany: async () => [] }, ...reviewReads, ...publishReads, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
+        fn(Object.assign(tx, { project, channel, channelMove, draft, deliveryToken, countActiveDeliveryTokensForUpdate, lockDeliveryToken, lockProject, lockReleaseHead, lockReleaseById, countChannelHistoryForUpdate, enqueueOutbox, lockProjectWebhook, projectWebhook, countRecentWebhookTestsForUpdate: async () => 0,...reviewReads, ...publishReads, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
         options),
   }) as unknown as StudioDb;
 }

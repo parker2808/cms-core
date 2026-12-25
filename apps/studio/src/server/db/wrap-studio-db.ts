@@ -23,6 +23,7 @@ import {
 import { removeMemberRowsOnTransaction } from './remove-member-rows.ts';
 import type { StudioDb, StudioTx } from './studio-db-types.ts';
 import { lockProjectWebhookOnTransaction } from './webhook-lock.ts';
+import { countRecentWebhookTestsOnTransaction } from './webhook-test-lock.ts';
 
 type PrismaTx = Prisma.TransactionClient;
 
@@ -376,6 +377,7 @@ function asStudioTx(tx: PrismaTx): StudioTx {
     countChannelHistoryForUpdate: (projectKey, channelName) =>
       countChannelHistoryOnTransaction(tx, projectKey, channelName),
     countActiveDeliveryTokensForUpdate: (projectId) => countActiveDeliveryTokensOnTransaction(tx, projectId),
+    countRecentWebhookTestsForUpdate: (projectId, since) => countRecentWebhookTestsOnTransaction(tx, projectId, since),
     lockDeliveryToken: (projectId, tokenId) => lockDeliveryTokenOnTransaction(tx, projectId, tokenId),
   };
 }

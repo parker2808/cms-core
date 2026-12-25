@@ -88,11 +88,14 @@ function fakeDb(world: World): StudioDb {
         world.audits.push({ ...data });
         return { id: `a-${world.audits.length}` };
       },
-      findMany: async ({ where }: { where: { projectId: string; action: string; at: { gt: Date } } }) =>
-        world.audits
-          .filter((a) => a.projectId === where.projectId && a.action === where.action && a.at.getTime() > where.at.gt.getTime())
-          .slice(0, 1)
-          .map((a) => ({ id: a.action })),
+    },
+    // The test-send limit's locking read (S6 P8 review P2). The fake serialises by the project lock above, as TiDB does.
+    countRecentWebhookTestsForUpdate: async (projectId: string, since: Date) => {
+      world.events.push('countRecentWebhookTests');
+      const hits = world.audits.filter(
+        (a) => a.projectId === projectId && a.action === 'delivery.webhook.test' && a.at.getTime() > since.getTime(),
+      );
+      return Math.min(hits.length, 1);
     },
   };
   const db = {

@@ -563,6 +563,9 @@ const CHANNEL_HISTORY_LOCK_FILE = 'src/server/db/channel-history-lock.ts';
 const WEBHOOK_LOCK_FILE = 'src/server/db/webhook-lock.ts';
 // S6 P5: the active delivery-token count (cap of 10). The same narrow block: one tagged $queryRaw on `tx`, a locking SELECT.
 const DELIVERY_TOKEN_LOCK_FILE = 'src/server/db/delivery-token-lock.ts';
+// S6 P8 (review P2 of dd184e5): the test-send limit's locking read of the AuditLog rows. One tagged $queryRaw FOR UPDATE on
+// `tx`, identifier interpolations only. Read-only: it never writes AuditLog.
+const WEBHOOK_TEST_LOCK_FILE = 'src/server/db/webhook-test-lock.ts';
 // S4 P7 fix: the draft lock helper, the same narrow block (tagged $queryRaw on `tx` only; no other raw form).
 const DRAFT_LOCK_FILE = 'src/server/db/draft-lock.ts';
 const PROJECT_LOCK_VALUE_IMPORT_MESSAGE =
@@ -891,6 +894,7 @@ export default tseslint.config(
       CHANNEL_HISTORY_LOCK_FILE,
       WEBHOOK_LOCK_FILE,
       DELIVERY_TOKEN_LOCK_FILE,
+      WEBHOOK_TEST_LOCK_FILE,
     ],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
@@ -923,7 +927,7 @@ export default tseslint.config(
     },
   },
   {
-    files: [OUTBOX_ENQUEUE_FILE, CHANNEL_HISTORY_LOCK_FILE, WEBHOOK_LOCK_FILE, DELIVERY_TOKEN_LOCK_FILE],
+    files: [OUTBOX_ENQUEUE_FILE, CHANNEL_HISTORY_LOCK_FILE, WEBHOOK_LOCK_FILE, DELIVERY_TOKEN_LOCK_FILE, WEBHOOK_TEST_LOCK_FILE],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,

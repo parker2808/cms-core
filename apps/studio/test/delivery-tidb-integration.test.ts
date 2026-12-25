@@ -8,8 +8,9 @@ import type { AuthenticatedActor } from '../src/server/auth/policy.ts';
 import { createDb } from '../src/server/db/index.ts';
 import { assertExactDatabaseUrl } from '../src/server/db/studio-db-target.ts';
 import type { OutboxScope, StudioDb, StudioTx } from '../src/server/db/studio-db-types.ts';
-import { putWebhookConfig, type WebhookCtx } from '../src/server/delivery/webhook-config.ts';
+import { putWebhookConfig, testWebhook, type WebhookCtx } from '../src/server/delivery/webhook-config.ts';
 import { decryptWebhookSecret, type WebhookKeyEnv } from '../src/server/delivery/webhook-secret.ts';
+import type { WebhookRequest } from '../src/server/delivery/webhook-send.ts';
 import { moveChannel } from '../src/server/projects/channel-pointer.ts';
 import type { ServiceCtx } from '../src/server/projects/create-project.ts';
 import { createDeliveryToken, DELIVERY_TOKEN_ACTIVE_LIMIT, type DeliveryTokenCtx, revokeDeliveryToken } from '../src/server/projects/delivery-tokens.ts';
@@ -612,6 +613,72 @@ outboxRow('S6 P8 R2: a rotation inside the window answers 409; dropPrevious rota
   assert.equal(cleared?.previousSecretCipher, null);
   assert.equal(cleared?.previousKeyVer, null);
   assert.equal(cleared?.previousExpiresAt, null);
+});
+
+// S6 P8 R3 (review P2 of dd184e5): two test sends at once. The first is paused after its locking count of the window's
+// test-send rows (it holds the project lock). The second must wait on the Project row. After the first commits, the
+// second counts that committed row and is limited (429), so exactly one ping is sent. The sender is injected: no network.
+/** The db whose test sends pause after the FOR UPDATE count returns (the project lock and the count are held). */
+function pausedAfterTestCount(db: StudioDb, afterCount: () => Promise<void>): StudioDb {
+  const transaction = db.$transaction.bind(db) as unknown as (
+    fn: (tx: StudioTx) => Promise<unknown>,
+    options: unknown,
+  ) => Promise<unknown>;
+  return overlay(db, {
+    $transaction: (fn: (tx: StudioTx) => Promise<unknown>, options: unknown) =>
+      transaction((tx) => {
+        const original = tx.countRecentWebhookTestsForUpdate.bind(tx);
+        const hooked = overlay(tx, {
+          countRecentWebhookTestsForUpdate: async (projectId: string, since: Date) => {
+            const count = await original(projectId, since);
+            await afterCount();
+            return count;
+          },
+        });
+        return fn(hooked);
+      }, options),
+  });
+}
+
+outboxRow('S6 P8 R3: two concurrent test sends; the second waits on the project lock and is limited (429), so one ping is sent', async ({ db, prisma, newKey }) => {
+  const key = newKey('s6p8-test');
+  const projectId = await seedProject(prisma, key);
+  const at = new Date();
+  await putWebhookConfig(webhookCtx(db, at), key, { url: WEBHOOK_URL });
+  const sent: string[] = [];
+  const send = async (request: WebhookRequest) => {
+    sent.push(request.url);
+    return { ok: true as const, status: 204 };
+  };
+
+  const paused = gate();
+  const release = gate();
+  const holderDb = pausedAfterTestCount(db, async () => {
+    paused.open();
+    await release.wait;
+  });
+  const holder = settle(testWebhook({ ...webhookCtx(holderDb, at), send }, key));
+  await untilPaused(paused, holder);
+
+  const waiter = settle(testWebhook({ ...webhookCtx(db, at), send }, key));
+  try {
+    assert.equal(await expectBlocked(prisma, waiter, 'Project'), 'blocked', 'the second test send must wait on the project row the first holds');
+  } finally {
+    release.open();
+  }
+  const first = await holder;
+  const second = await waiter;
+  assert.equal(first.ok, true, `the first test send must succeed: ${failureOf(first)}`);
+  assert.deepEqual(first.value, { ok: true });
+  assert.equal(second.ok, false, 'the second test send must be limited');
+  assert.ok(second.error instanceof StudioHandlerError, 'the refusal comes from the service, not the database');
+  assert.deepEqual([second.error.code, second.error.reason], ['RATE_LIMITED', null]);
+  assert.deepEqual(sent, [WEBHOOK_URL], 'exactly one ping is sent');
+  assert.equal(
+    await prisma.auditLog.count({ where: { projectId, action: 'delivery.webhook.test' } }),
+    1,
+    'one test send is audited; the limited one writes no row',
+  );
 });
 
 // ---------------------------------------------------------------------------------------------
