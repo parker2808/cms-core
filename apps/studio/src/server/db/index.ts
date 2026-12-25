@@ -1,6 +1,7 @@
 export { assertDatabaseUrl } from './assert-database-url.ts';
 export {
   getAuditIpRetentionDb,
+  getDeliveryDb,
   getOpsErrorMaintenanceDb,
   getOpsErrorRecorderDb,
   getRateLimitMaintenanceDb,
