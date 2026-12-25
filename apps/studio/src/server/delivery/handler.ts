@@ -34,6 +34,11 @@ export type DeliveryServiceDeps = {
   failureKey: (ip: string) => string | null;
   /** Runs after the response (Next after()). Tasks must not throw; the handler catches its own errors. */
   background: (task: () => Promise<void>) => void;
+  /**
+   * S6 P9: called for each authenticated request (never for a malformed or rejected one). Production schedules an
+   * Outbox drain through the shared read gate, at most once per 60 s per instance. Tests leave it unset.
+   */
+  drainOnRead?: (nowMs: number) => void;
   recordRevokedUse: (info: DeliveryAuditInfo & { tokenId: string; projectId: string }) => Promise<void>;
   recordIntegrity: (info: DeliveryAuditInfo & { seq: number; releaseId: string }) => Promise<void>;
   /** Code-only log line for the 503 catch-all. No message, stack, token or URL is ever passed. */
@@ -195,6 +200,7 @@ export function createDeliveryService(deps: DeliveryServiceDeps) {
       return errorResponse('RATE_LIMITED', requestId, { 'Retry-After': String(RETRY_AFTER_SECONDS) });
     }
     scheduleTouch(db, token, parsePackageHeader(request.headers.get('x-cms-package')), at);
+    deps.drainOnRead?.(nowMs);
 
     // Project and channel: identical 404 for every mismatch. The stored key is compared exactly (the collation may be
     // case-insensitive), and the token's project is the only project read.

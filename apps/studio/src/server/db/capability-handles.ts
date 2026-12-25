@@ -1,4 +1,17 @@
 import {
+  OUTBOX_DELETE_BATCH_MAX,
+  OUTBOX_LEASE_SECONDS,
+  OUTBOX_MAX_ATTEMPTS,
+  outboxRetentionCutoff,
+} from '../delivery/outbox-policy.ts';
+import {
+  claimOutboxRowOnTransaction,
+  failExhaustedLeasesOnTransaction,
+  findOutboxCandidatesOnTransaction,
+  finishOutboxRowOnTransaction,
+  readOutboxSendTargetOnTransaction,
+} from './outbox-claim.ts';
+import {
   AUDIT_IP_DELETE_BATCH_MAX,
   auditIpCutoff,
   OPS_ERROR_DELETE_BATCH_MAX,
@@ -12,12 +25,17 @@ import type {
   DeliveryReadDb,
   OpsErrorMaintenanceDb,
   OpsErrorRecorderDb,
+  OutboxDrainDb,
+  OutboxMaintenanceDb,
   RateLimitMaintenanceDb,
   RateLimitServiceDb,
   SessionMaintenanceDb,
   StudioDb,
 } from './studio-db-types.ts';
 import { readPrismaClientInStudioDbModule } from './wrap-studio-db.ts';
+
+const OUTBOX_TX_OPTIONS = { maxWait: 5000, timeout: 10000 } as const;
+const OUTBOX_EXPIRED_STATUSES: string[] = ['sent', 'stale'];
 
 export function getAuditIpRetentionDb(studio: StudioDb): AuditIpRetentionDb {
   const client = readPrismaClientInStudioDbModule(studio);
@@ -139,6 +157,59 @@ export function getOpsErrorMaintenanceDb(studio: StudioDb): OpsErrorMaintenanceD
         if (rows.length === 0) return 0;
         const result = await client.opsError.deleteMany({
           where: { id: { in: rows.map((row) => row.id) } },
+        });
+        return result.count;
+      },
+    },
+  };
+}
+
+/**
+ * Drain handle (S6 P9). Only src/server/delivery/drain.ts may import it. The send decision is one locking transaction,
+ * and the claim and finish are counted raw statements; no method here calls the network.
+ */
+export function getOutboxDrainDb(studio: StudioDb): OutboxDrainDb {
+  const client = readPrismaClientInStudioDbModule(studio);
+  const limits = { maxAttempts: OUTBOX_MAX_ATTEMPTS, leaseSeconds: OUTBOX_LEASE_SECONDS };
+  // Each method is one transaction of the statements in db/outbox-claim.ts; the policy values are passed in here.
+  return {
+    findCandidates: (limit) =>
+      client.$transaction((tx) => findOutboxCandidatesOnTransaction(tx, limit, OUTBOX_MAX_ATTEMPTS), OUTBOX_TX_OPTIONS),
+    failExhaustedLeases: () =>
+      client.$transaction((tx) => failExhaustedLeasesOnTransaction(tx, OUTBOX_MAX_ATTEMPTS), OUTBOX_TX_OPTIONS),
+    claim: (id, claimToken) =>
+      client.$transaction((tx) => claimOutboxRowOnTransaction(tx, id, claimToken, limits), OUTBOX_TX_OPTIONS),
+    readSendTarget: (row) =>
+      client.$transaction((tx) => readOutboxSendTargetOnTransaction(tx, row), OUTBOX_TX_OPTIONS),
+    finish: (id, claimToken, finish) =>
+      client.$transaction((tx) => finishOutboxRowOnTransaction(tx, id, claimToken, finish), OUTBOX_TX_OPTIONS),
+  };
+}
+
+/** Retention handle for the housekeeping cron (S6 P9): sent and stale rows only, by created time, in batches. */
+export function getOutboxMaintenanceDb(studio: StudioDb): OutboxMaintenanceDb {
+  const client = readPrismaClientInStudioDbModule(studio);
+  return {
+    outbox: {
+      async findExpired(now, take) {
+        if (!Number.isInteger(take)) throw new Error('take must be an integer');
+        const rows = await client.outbox.findMany({
+          where: { status: { in: OUTBOX_EXPIRED_STATUSES }, createdAt: { lt: outboxRetentionCutoff(now) } },
+          select: { id: true },
+          take: Math.min(Math.max(take, 1), OUTBOX_DELETE_BATCH_MAX),
+          orderBy: { createdAt: 'asc' },
+        });
+        return rows.map((row) => row.id);
+      },
+      async deleteExpired(ids, now) {
+        if (ids.length === 0) return 0;
+        if (ids.length > OUTBOX_DELETE_BATCH_MAX) throw new Error('too many ids');
+        const result = await client.outbox.deleteMany({
+          where: {
+            id: { in: ids },
+            status: { in: OUTBOX_EXPIRED_STATUSES },
+            createdAt: { lt: outboxRetentionCutoff(now) },
+          },
         });
         return result.count;
       },

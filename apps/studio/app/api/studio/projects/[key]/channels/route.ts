@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 import { getClientIp } from '../../../../../../src/server/audit/client-ip.ts';
+import { afterResponse } from '../../../../../../src/server/delivery/after-response.ts';
+import { scheduleOutboxDrain } from '../../../../../../src/server/delivery/drain.ts';
 import { defineRoute } from '../../../../../../src/server/http/define-route.ts';
 import { studioRouteInputSchema } from '../../../../../../src/server/http/route-structured-input.ts';
 import { addChannel } from '../../../../../../src/server/projects/channel-crud.ts';
@@ -31,10 +33,14 @@ export const POST = defineRoute({
   methods: ['POST'],
   input: studioRouteInputSchema(channelCreateBodySchema, emptySchema, keyParamsSchema),
   resolveResource: ({ params }, { db }) => resolveProjectResource(db, params.key),
-  handler: async ({ input, actor, db, requestId, request }) =>
-    addChannel(
+  handler: async ({ input, actor, db, requestId, request }) => {
+    const result = await addChannel(
       { db, actor, requestId, clientIp: getClientIp(request), releases: releasePort },
       input.params.key,
       input.body,
-    ),
+    );
+    // S6 P9: an added channel with a release queues one row (none without one; the drain then finds nothing).
+    await scheduleOutboxDrain(db, afterResponse);
+    return result;
+  },
 }).POST;

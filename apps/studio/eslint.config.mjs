@@ -557,6 +557,9 @@ const MOVE_LATEST_ROWS_FILE = 'src/server/db/move-latest-rows.ts';
 // S6 P7: the Outbox enqueue and the channel history seed. Each is a narrow tagged-raw block on `tx`, the same
 // guards as move-latest-rows.ts. The enqueue is the only Outbox writer; nothing else in src runs raw SQL on Outbox.
 const OUTBOX_ENQUEUE_FILE = 'src/server/db/outbox-enqueue.ts';
+// S6 P9: the drain's statements. Same guard set as the enqueue: `tx` raw forms only, no value imports; the limits are
+// passed in by the capability handle.
+const OUTBOX_CLAIM_FILE = 'src/server/db/outbox-claim.ts';
 const CHANNEL_HISTORY_LOCK_FILE = 'src/server/db/channel-history-lock.ts';
 // S6 P8: the ProjectWebhook row lock, one tagged $queryRaw FOR UPDATE on `tx` with an identifier interpolation. The
 // webhook writes are Prisma delegate calls on the transaction; nothing else runs raw SQL on ProjectWebhook.
@@ -891,6 +894,7 @@ export default tseslint.config(
       RELEASE_LOCK_FILE,
       PUBLISH_LOCK_FILE,
       OUTBOX_ENQUEUE_FILE,
+      OUTBOX_CLAIM_FILE,
       CHANNEL_HISTORY_LOCK_FILE,
       WEBHOOK_LOCK_FILE,
       DELIVERY_TOKEN_LOCK_FILE,
@@ -927,7 +931,7 @@ export default tseslint.config(
     },
   },
   {
-    files: [OUTBOX_ENQUEUE_FILE, CHANNEL_HISTORY_LOCK_FILE, WEBHOOK_LOCK_FILE, DELIVERY_TOKEN_LOCK_FILE, WEBHOOK_TEST_LOCK_FILE],
+    files: [OUTBOX_ENQUEUE_FILE, OUTBOX_CLAIM_FILE, CHANNEL_HISTORY_LOCK_FILE, WEBHOOK_LOCK_FILE, DELIVERY_TOKEN_LOCK_FILE, WEBHOOK_TEST_LOCK_FILE],
     linterOptions: SCOPED_LINTER_OPTS,
     rules: {
       ...SCOPED_STDIO_RULES,
