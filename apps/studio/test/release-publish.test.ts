@@ -111,7 +111,10 @@ test('P2 the first publish: head lock first, the review reads in order, and ever
     'auditLog.create',
     'moveLatestChannels',
     'channelMove.createMany',
+    'enqueueOutbox',
   ]);
+  // S6 P7: one release.published scope for the new release, enqueued after the moves in the same transaction.
+  assert.deepEqual(world.outboxScopes, [{ event: 'release.published', releaseId: 'rel-1' }]);
   // The sizing count (drafts 2 + latest channels 2) sets the timeout: 10000 + 10 * 4.
   assert.equal(txOptions.length, 2, 'sizing, then the publish transaction');
   assert.deepEqual(txOptions[1], { maxWait: 5000, timeout: 10040 });
@@ -286,6 +289,22 @@ test('P12 a failed audit append rolls back the release, blobs, items, head and c
   assert.equal(world.channelMoves.length, 0);
   assert.deepEqual(world.head, { releaseId: null, seq: 0 });
   assert.equal(world.channels.every((channel) => channel.releaseId === null), true);
+  assert.equal(world.opsErrors.length, 0, 'an ordinary failure is not an integrity failure');
+});
+
+test('P12b (S6 P7) a failed Outbox enqueue rolls back the whole publish: no release, no moves, no head, no scope kept', async () => {
+  const world = baseWorld();
+  const error = await rejectionOf(
+    publishRelease(ctxFor(fakeDb(world, { failOn: { enqueueOutbox: [new Error('outbox down')] } })), body(expectedChecksum(world))),
+  );
+  assert.equal((error as Error).message, 'outbox down');
+  assert.equal(world.releases.length, 0);
+  assert.equal(world.items.length, 0);
+  assert.equal(Object.keys(world.blobs).length, 0);
+  assert.equal(world.channelMoves.length, 0);
+  assert.deepEqual(world.head, { releaseId: null, seq: 0 });
+  assert.equal(world.channels.every((channel) => channel.releaseId === null), true);
+  assert.deepEqual(world.outboxScopes, []);
   assert.equal(world.opsErrors.length, 0, 'an ordinary failure is not an integrity failure');
 });
 

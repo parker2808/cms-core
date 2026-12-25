@@ -31,9 +31,10 @@ function clock(ctx: ServiceCtx): Date {
 /**
  * Adds a channel (S3 P10). The release head is locked first (S5 P6), then the project row, then the
  * channel names are read from that lock, so the count and the duplicate check see every concurrent add. An archived project is
- * refused (DP). The new channel points at the newest release for both policies (DP); a history row
- * with reason `create` is written only when that pointer is not null. One transaction; any throw
- * rolls back every write, including the audit row.
+ * refused (DP). The new channel points at the newest release for both policies (DP). A history row with
+ * reason `create` is always written (its toRelease is null when there is no release), and the revision is
+ * seeded above every earlier revision of the name (S6 P7). An enqueue happens only with a non-null release.
+ * One transaction; any throw rolls back every write, including the audit row.
  */
 export async function addChannel(
   ctx: ServiceCtx,
@@ -64,13 +65,16 @@ export async function addChannel(
       throw new StudioHandlerError({ code: 'CONFLICT', reason: verdict });
     }
 
+    // S6 P7 (R1.2 item 7): every earlier revision of this name has one history row, so the new revision is
+    // one above their count. A channel deleted and added again never reuses a revision a client may hold.
+    const earlierSteps = await tx.countChannelHistoryForUpdate(locked.project.key, name);
     const channel = await tx.channel.create({
       data: {
         projectId: locked.project.id,
         name,
         policy,
         releaseId,
-        revision: 1,
+        revision: earlierSteps + 1,
         updatedById: ctx.actor.memberId,
       },
     });
@@ -88,18 +92,21 @@ export async function addChannel(
       at,
     });
 
+    // The `create` row is written even with no release (R1.2 item 7), so each revision of this name has one row.
+    await tx.channelMove.create({
+      data: {
+        projectKey: locked.project.key,
+        channelName: name,
+        fromRelease: null,
+        toRelease: releaseId,
+        reason: 'create',
+        actorId: ctx.actor.memberId,
+        auditId: audit.id,
+      },
+    });
+    // A channel with no release has nothing to deliver, so nothing is enqueued (S6 P7).
     if (releaseId !== null) {
-      await tx.channelMove.create({
-        data: {
-          projectKey: locked.project.key,
-          channelName: name,
-          fromRelease: null,
-          toRelease: releaseId,
-          reason: 'create',
-          actorId: ctx.actor.memberId,
-          auditId: audit.id,
-        },
-      });
+      await tx.enqueueOutbox({ event: 'channel.moved', projectId: locked.project.id, channelName: name });
     }
   }, TX_OPTIONS);
   return { name };

@@ -128,6 +128,8 @@ export async function changePolicy(
         auditId: audit.id,
       },
     });
+    // S6 P7: every revision change enqueues, including a pin that keeps the release (R1.2 review note a).
+    await tx.enqueueOutbox({ event: 'channel.moved', projectId: locked.project.id, channelName: row.name });
     return { name: row.name, revision: change.toRevision, changed: true };
   }, TX_OPTIONS);
 }
@@ -229,6 +231,7 @@ export async function moveChannel(
         auditId: audit.id,
       },
     });
+    await tx.enqueueOutbox({ event: 'channel.moved', projectId: locked.project.id, channelName: row.name });
     return { name: row.name, revision: change.toRevision, changed: true };
   }, TX_OPTIONS);
 }
