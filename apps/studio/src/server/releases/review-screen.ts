@@ -1,0 +1,107 @@
+import type { ReviewScreenView } from '../../client/review-view.ts';
+import { SHARED_SCOPE } from '../tokens/read-tokens.ts';
+import { ratioText } from '../tokens/tokens-screen.ts';
+import type { ReleaseCheckIssue } from './release-checks.ts';
+import type { ReleaseReview } from './review.ts';
+
+// S5 U1: the text of the owner's review (ReleaseReview from review.ts) for the Review and publish page.
+// Pure: no DB, route or React import. Every string the page shows is built here, so the client module
+// only lays it out. Blocking issues are named as blocking, warnings as warnings, and nothing is shown by
+// colour alone. The screen shows no notes, checksums or creator, which the review does not return either.
+
+type Head = ReleaseReview['head'];
+type Channel = ReleaseReview['channels'][number];
+
+const CHANGE_LABEL = { added: 'Added', changed: 'Changed', removed: 'Removed' } as const;
+const MODE_LABEL = { light: 'Light', dark: 'Dark' } as const;
+const MIB = 1024 * 1024;
+
+/** Size as text in KiB, or MiB from one mebibyte. Used for document, release and limit sizes. */
+export function sizeText(bytes: number): string {
+  return bytes >= MIB ? `${(bytes / MIB).toFixed(2)} MiB` : `${(bytes / 1024).toFixed(1)} KiB`;
+}
+
+/** "Shared" for the shared layer, otherwise the project key as stored. */
+export function scopeLabel(scope: string): string {
+  return scope === SHARED_SCOPE ? 'Shared' : scope;
+}
+
+function releaseText(head: Head): string {
+  return head.releaseId === null ? 'No release yet.' : `Latest release r${head.seq}.`;
+}
+
+function channelNow(channel: Channel, head: Head): string {
+  if (channel.releaseId === null) return 'No release';
+  return channel.releaseId === head.releaseId ? `r${head.seq}` : 'An earlier release';
+}
+
+/** One check as a sentence. Every field is text the page renders, never a value that is not shown elsewhere. */
+export function checkText(issue: ReleaseCheckIssue, head: Head): string {
+  switch (issue.code) {
+    case 'unknown_item':
+      return `Unknown item ${issue.kind}/${issue.key} in ${scopeLabel(issue.scope)}.`;
+    case 'unparseable_doc':
+      return `${scopeLabel(issue.scope)}: the ${issue.key} document cannot be read.`;
+    case 'invalid_value':
+      return `${scopeLabel(issue.scope)}: invalid values: ${issue.names.join(', ')}.`;
+    case 'render_failed':
+      return `${scopeLabel(issue.scope)}: the tokens cannot be turned into CSS.`;
+    case 'contrast_text':
+      return `${scopeLabel(issue.scope)}, ${MODE_LABEL[issue.mode]}: ${issue.pair.fg} on ${issue.pair.bg} is ${ratioText(issue.ratio)}:1, under the 4.5:1 text minimum.`;
+    case 'size_doc':
+      return `${scopeLabel(issue.scope)} ${issue.key}: the document is ${sizeText(issue.sizeBytes)}, over the ${sizeText(issue.limit)} limit.`;
+    case 'size_release':
+      return `The release is ${sizeText(issue.sizeBytes)}, over the ${sizeText(issue.limit)} limit. Largest: ${issue.largest
+        .map((item) => `${item.kind}/${item.key} in ${scopeLabel(item.scope)}`)
+        .join('; ')}.`;
+    case 'no_changes':
+      return head.releaseId === null ? 'No drafts to publish yet.' : `Nothing to publish: no draft differs from r${head.seq}.`;
+    case 'orphan_names':
+      return `${scopeLabel(issue.scope)}: names not in this package, so they are not released: ${issue.names.join(', ')}.`;
+    case 'contrast_ui':
+      return `${scopeLabel(issue.scope)}, ${MODE_LABEL[issue.mode]}: ${issue.pair.fg} on ${issue.pair.bg} is ${ratioText(issue.ratio)}:1, under the 3:1 UI minimum.`;
+    case 'min_package':
+      return `${issue.projectKey} declares ${issue.declared ?? 'no'} package version; this release needs ${issue.minPackage} or later.`;
+  }
+}
+
+function publishNote(blocking: readonly ReleaseCheckIssue[], nothingToPublish: boolean): string {
+  if (nothingToPublish) return 'Publishing is blocked: there is nothing to publish.';
+  if (blocking.length > 0) return 'Publishing is blocked until the blocking issues are fixed.';
+  return 'No blocking issues. Publishing is not available in this view yet.';
+}
+
+/** The page's view of a review. Pure: the same review always gives the same view. */
+export function buildReviewScreenView(review: ReleaseReview): ReviewScreenView {
+  const { head } = review;
+  const nothingToPublish = review.checks.blocking.some((issue) => issue.code === 'no_changes');
+  const blocking = review.checks.blocking.filter((issue) => issue.code !== 'no_changes');
+  const changesEmpty = review.changes.length === 0;
+  return {
+    latest: releaseText(head),
+    next: `The next release is r${head.seq + 1}.`,
+    size: `${review.itemCount} items, ${sizeText(review.sizeBytes)}.`,
+    noChanges: changesEmpty ? checkText({ code: 'no_changes' }, head) : null,
+    changes: review.changes.map((change) => ({
+      item: `${change.kind}/${change.key}`,
+      scope: scopeLabel(change.scope),
+      change: CHANGE_LABEL[change.type],
+      revision: `revision ${change.revision}`,
+    })),
+    diff: review.diff.map((row) => ({
+      scope: scopeLabel(row.scope),
+      token: row.name,
+      mode: MODE_LABEL[row.mode],
+      before: row.before ?? 'Not set',
+      after: row.after ?? 'Removed',
+    })),
+    blocking: blocking.map((issue) => checkText(issue, head)),
+    warnings: review.checks.warnings.map((issue) => checkText(issue, head)),
+    publishNote: publishNote(blocking, nothingToPublish),
+    channels: review.channels.map((channel) => ({
+      channel: `${channel.projectKey} ${channel.channelName}`,
+      now: channelNow(channel, head),
+      moves: `r${head.seq + 1}`,
+    })),
+  };
+}
