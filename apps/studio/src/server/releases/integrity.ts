@@ -36,7 +36,8 @@ export function isReleaseIntegrityError(error: unknown): boolean {
 
 /**
  * Records one integrity failure: an OpsError row, then a `release.integrity_failed` audit row whose meta is
- * `seq`, the head seq the failed attempt read (0 when it read none). The caller still answers 500. If these
+ * `seq`, the seq the failed attempt was reading: the head seq for a publish, the release seq for a history read
+ * (0 when it read none). The caller still answers 500. If these
  * writes fail, only the code is logged: a logging failure must not replace the 500 with another error.
  */
 export async function recordReleaseIntegrityFailure(record: IntegrityRecord, seq: number): Promise<void> {
