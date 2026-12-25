@@ -120,6 +120,44 @@ test('tokens screen has no axe violations in shared and project views', async ({
   expect(overflow, 'horizontal overflow at 430 px with the 1440 sample').toBeLessThanOrEqual(0);
 });
 
+// S6 U1 (WF-9.1): the owner's delivery screen. The created token is read from the dialog once, copied out of the DOM
+// after Saved, and must not be in the page after the dialog closes.
+test('delivery screen has no axe violations and creates a token shown once', async ({ context, page }) => {
+  await useSessionCookie(context);
+  await page.goto(`/delivery?project=${E2E_PROJECT_KEY}`);
+  await expect(page).toHaveURL(/\/delivery\?project=e2e-tokens$/);
+  await expect(page.getByRole('heading', { name: `Delivery · ${E2E_PROJECT_NAME}` })).toBeVisible();
+  await expectAccessible(page);
+  // The dialog is named by its title, which changes with the phase: "Create read token" (form), "Creating token"
+  // (sending), then "Token created" (shown). Each locator below names the phase it is used in.
+  const createDialog = page.getByRole('dialog', { name: 'Create read token', exact: true });
+  const trigger = page.getByRole('button', { name: 'Create token', exact: true });
+  // A click before React hydrates does nothing, so each click is retried until the dialog opens.
+  await expect(async () => {
+    await trigger.click();
+    await expect(createDialog).toBeVisible();
+  }).toPass();
+  await createDialog.getByLabel('Label', { exact: true }).fill('e2e created');
+  await createDialog.getByRole('button', { name: 'Create token', exact: true }).click();
+  const shown = page.getByRole('dialog', { name: 'Token created', exact: true });
+  await expect(shown).toBeVisible();
+  const value = shown.locator('code');
+  await expect(value).toHaveText(/^cmsd_[0-9A-Za-z]{43}$/);
+  const token = (await value.textContent()) ?? '';
+  // Escape twice with the token on screen. The first is cancelled; a second one may force-close the dialog, and the
+  // close is undone. Both presses must leave the dialog open and the same token in it.
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(shown).toBeVisible();
+  await expect(value).toHaveText(token);
+  await expectAccessible(page);
+  await shown.getByRole('button', { name: 'Saved, close', exact: true }).click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  expect(await page.content(), 'token leaves the page after the dialog closes').not.toContain(token);
+  await expect(page.getByRole('region', { name: `Read tokens, ${E2E_PROJECT_NAME}` })).toContainText('e2e created');
+  await expectAccessible(page);
+});
+
 test('review screen has no axe violations and shows a before and after sample', async ({ context, page }) => {
   await useSessionCookie(context);
   await page.goto('/review');
