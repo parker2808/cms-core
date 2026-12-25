@@ -2,6 +2,7 @@ import type { PrismaClient } from '../../generated/prisma/client.ts';
 import type { LockedDeliveryToken } from './delivery-token-lock.ts';
 import type { DraftLockKey, LockedDraft } from './draft-lock.ts';
 import type { MovedLatestChannel } from './move-latest-rows.ts';
+import type { OutboxFinish, OutboxRow, OutboxSendDecision } from './outbox-claim.ts';
 import type { ProjectLock } from './project-lock.ts';
 import type { LockedPublishChannel, LockedPublishDraft, LockedPublishProject } from './publish-lock.ts';
 import type { LockedRelease, LockedReleaseHead, LockedReleaseItem, ReleaseRecord } from './release-lock.ts';
@@ -61,6 +62,9 @@ export type StudioTxDraft = PickOps<'draft', 'findUnique' | 'findMany' | 'create
 export type StudioDeliveryToken = PickOps<'deliveryToken', 'findMany'>;
 
 export type StudioTxDeliveryToken = PickOps<'deliveryToken', 'findMany' | 'create' | 'updateMany'>;
+
+/** Outbox rows (S6 P9): one plain read for the owner's list, on StudioDb. Every write is raw, in db/outbox-claim.ts. */
+export type StudioOutbox = PickOps<'outbox', 'findMany'>;
 
 /** Publish rows (S5 P5): create and createMany only, on StudioTx. No update, delete or read delegate: reads are locking raw reads. */
 export type StudioTxRelease = PickOps<'release', 'create'>;
@@ -176,6 +180,7 @@ export type StudioDb = {
   draft: StudioDraft;
   projectWebhook: StudioProjectWebhook;
   deliveryToken: StudioDeliveryToken;
+  outbox: StudioOutbox;
   $transaction: <R>(
     fn: (tx: StudioTx) => Promise<R>,
     options?: {
@@ -267,4 +272,29 @@ export type DeliveryReadDb = {
   findRelease: (id: string) => Promise<DeliveryReleaseRow | null>;
   findItems: (releaseId: string, scopes: string[]) => Promise<DeliveryItemRow[]>;
   findBlobs: (checksums: string[]) => Promise<DeliveryBlobRow[]>;
+};
+
+/**
+ * S6 P9 drain handle: the only way the drain reaches the Outbox. Each method is one statement or one short locking
+ * transaction (readSendTarget); no method makes a network call. Outside the drain nothing receives this handle.
+ */
+export type OutboxDrainDb = {
+  /** Plain read of due rows, at most `limit`. Ownership is decided by `claim`, never by this read. */
+  findCandidates: (limit: number) => Promise<OutboxRow[]>;
+  /** Fails rows whose lease expired after the last attempt. Returns the number of rows changed. */
+  failExhaustedLeases: () => Promise<number>;
+  /** Counted claim; the attempts count after the claim, or null when the row was not claimed. */
+  claim: (id: string, claimToken: string) => Promise<number | null>;
+  /** The locked decision for one claimed row (project, channel, webhook; no network inside). */
+  readSendTarget: (row: OutboxRow) => Promise<OutboxSendDecision>;
+  /** The guarded finish; false when the claim had already been lost. */
+  finish: (id: string, claimToken: string, finish: OutboxFinish) => Promise<boolean>;
+};
+
+/** S6 P9 retention handle (housekeeping): `sent` and `stale` rows older than the retention cut-off, in batches. */
+export type OutboxMaintenanceDb = {
+  outbox: {
+    findExpired: (now: Date, take: number) => Promise<string[]>;
+    deleteExpired: (ids: string[], now: Date) => Promise<number>;
+  };
 };

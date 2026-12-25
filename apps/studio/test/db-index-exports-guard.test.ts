@@ -14,6 +14,10 @@ const ALLOWED_INDEX_EXPORTS = [
   'getAuditIpRetentionDb',
   // S6 P6: narrow delivery read handle for the delivery route only (design section 4).
   'getDeliveryDb',
+  // S6 P9: the drain's handle (claim, finish, locked decision; only delivery/drain.ts uses it) and the retention handle
+  // (housekeeping only).
+  'getOutboxDrainDb',
+  'getOutboxMaintenanceDb',
   'getOpsErrorMaintenanceDb',
   // S5 P7: the create-only integrity recorder; lint lets only src/server/releases/integrity.ts import it.
   'getOpsErrorRecorderDb',
@@ -27,6 +31,11 @@ const ALLOWED_INDEX_EXPORTS = [
   'LockedOwnerRow',
   'OpsErrorMaintenanceDb',
   'OpsErrorRecorderDb',
+  'OutboxDrainDb',
+  'OutboxFinish',
+  'OutboxMaintenanceDb',
+  'OutboxRow',
+  'OutboxSendDecision',
   'OwnerLockReadOptions',
   'RateLimitMaintenanceDb',
   'RateLimitServiceDb',

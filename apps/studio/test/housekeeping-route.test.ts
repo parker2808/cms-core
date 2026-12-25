@@ -23,6 +23,7 @@ const DELEGATE_OPS: Record<string, string[]> = {
   auditLog: ['create', 'findMany'],
   member: ['create', 'findUnique', 'update', 'updateMany'],
   opsError: ['findMany', 'deleteMany'],
+  outbox: ['findMany', 'deleteMany'],
   rateLimitBucket: ['findMany', 'deleteMany', 'findUnique', 'upsert'],
   session: ['create', 'delete', 'deleteMany', 'findMany', 'findUnique', 'update'],
   user: ['create', 'findUnique', 'update'],
@@ -39,7 +40,7 @@ type Call = { model: string; op: string; args: Record<string, unknown> };
 /** Recording fake: findMany returns one row to delete, deleteMany returns the count set per model. */
 function recordingDb() {
   const calls: Call[] = [];
-  const counts: Record<string, number> = { session: 1, auditIp: 2, rateLimitBucket: 3, opsError: 4 };
+  const counts: Record<string, number> = { session: 1, auditIp: 2, rateLimitBucket: 3, opsError: 4, outbox: 5 };
   const failDeleteOn = new Set<string>();
   const client: Record<string, unknown> = {
     $disconnect: async () => {},
@@ -137,8 +138,8 @@ test('200 on a valid Bearer: no-store, all four deletes once in order, counts re
   const t1 = Date.now();
   assert.equal(r.status, 200);
   assert.equal(r.cache, 'no-store');
-  assert.deepEqual(r.body, { ok: true, deleted: { sessions: 1, auditIp: 2, rateLimit: 3, opsError: 4 } });
-  assert.deepEqual(deleteModels(fake.calls), ['session', 'auditIp', 'rateLimitBucket', 'opsError']);
+  assert.deepEqual(r.body, { ok: true, deleted: { sessions: 1, auditIp: 2, rateLimit: 3, opsError: 4, outbox: 5 } });
+  assert.deepEqual(deleteModels(fake.calls), ['session', 'auditIp', 'rateLimitBucket', 'opsError', 'outbox']);
   assert.ok(!r.text.includes(SECRET));
 
   const [sessionNow] = cutoffs(deleteCall(fake.calls, 'session'));
@@ -155,7 +156,7 @@ test('second valid run deletes nothing: zero counts, still 200 and no-store', as
   const r = await call({ headers: AUTH });
   assert.equal(r.status, 200);
   assert.equal(r.cache, 'no-store');
-  assert.deepEqual(r.body, { ok: true, deleted: { sessions: 0, auditIp: 0, rateLimit: 0, opsError: 0 } });
+  assert.deepEqual(r.body, { ok: true, deleted: { sessions: 0, auditIp: 0, rateLimit: 0, opsError: 0, outbox: 0 } });
 });
 
 test('valid Bearer with a missing or invalid DATABASE_URL: 500 {ok:false}, no-store, URL text absent', async () => {
@@ -176,8 +177,8 @@ test('one failing delete: all four tasks still run, that key is null, 500 with n
   const r = await call({ headers: AUTH });
   assert.equal(r.status, 500);
   assert.equal(r.cache, 'no-store');
-  assert.deepEqual(r.body, { ok: false, deleted: { sessions: 1, auditIp: null, rateLimit: 3, opsError: 4 } });
-  assert.deepEqual(deleteModels(fake.calls), ['session', 'auditIp', 'rateLimitBucket', 'opsError']);
+  assert.deepEqual(r.body, { ok: false, deleted: { sessions: 1, auditIp: null, rateLimit: 3, opsError: 4, outbox: 5 } });
+  assert.deepEqual(deleteModels(fake.calls), ['session', 'auditIp', 'rateLimitBucket', 'opsError', 'outbox']);
   assert.ok(!r.text.includes(SENTINEL));
 });
 
@@ -188,5 +189,5 @@ test('HEAD is not exported, but Next maps it to GET, so a HEAD with the Bearer a
   const r = await call({ method: 'HEAD', headers: AUTH });
   assert.equal(r.status, 200);
   assert.equal(r.cache, 'no-store');
-  assert.equal(deleteModels(fake.calls).length, 4);
+  assert.equal(deleteModels(fake.calls).length, 5);
 });

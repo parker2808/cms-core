@@ -4,12 +4,15 @@ export {
   getDeliveryDb,
   getOpsErrorMaintenanceDb,
   getOpsErrorRecorderDb,
+  getOutboxDrainDb,
+  getOutboxMaintenanceDb,
   getRateLimitMaintenanceDb,
   getRateLimitServiceDb,
   getSessionMaintenanceDb,
 } from './capability-handles.ts';
 export { createDb, type CreateDbDeps, type StudioDbConfig } from './create-db.ts';
 export { getHealthProbeDb } from './health-probe.ts';
+export type { OutboxFinish, OutboxRow, OutboxSendDecision } from './outbox-claim.ts';
 export type {
   AuditIpRetentionDb,
   HealthProbeDb,
@@ -17,6 +20,8 @@ export type {
   LockedOwnerRow,
   OpsErrorMaintenanceDb,
   OpsErrorRecorderDb,
+  OutboxDrainDb,
+  OutboxMaintenanceDb,
   OwnerLockReadOptions,
   RateLimitMaintenanceDb,
   RateLimitServiceDb,

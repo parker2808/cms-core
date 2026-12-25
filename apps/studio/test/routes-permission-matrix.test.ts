@@ -111,6 +111,11 @@ const ROWS: Row[] = [
   // Revoke: a token of alpha is revoked by the owner (200). A token id of beta, named under alpha, is 404 for the owner: the id matches nothing in alpha.
   { dir: 'studio/projects/[key]/delivery-tokens/[id]/revoke', method: 'POST', action: 'delivery.manage', url: '/api/studio/projects/alpha/delivery-tokens/dt-alpha-1/revoke', params: { key: 'alpha', id: 'dt-alpha-1' }, body: {}, status: [401, 404, 403, 403, 200, 404] },
   { dir: 'studio/projects/[key]/delivery-tokens/[id]/revoke', method: 'POST', action: 'delivery.manage', url: '/api/studio/projects/alpha/delivery-tokens/dt-beta-1/revoke', params: { key: 'alpha', id: 'dt-beta-1' }, body: {}, status: [401, 404, 403, 403, 404, 404] },
+  // S6 P9 Outbox list and resync (design section 6), owner only (delivery.manage). The list is empty in this world. The
+  // owner's resync of `production` answers 422 no_release (the matrix channel has no release), before any row is queued.
+  { dir: 'studio/projects/[key]/outbox', method: 'GET', action: 'delivery.manage', url: '/api/studio/projects/alpha/outbox', params: { key: 'alpha' }, status: [401, 404, 403, 403, 200, 404] },
+  { dir: 'studio/projects/[key]/outbox/resync', method: 'POST', action: 'delivery.manage', url: '/api/studio/projects/alpha/outbox/resync', params: { key: 'alpha' }, body: { channelName: 'production' }, status: [401, 404, 403, 403, 422, 404], ownerReason: 'no_release' },
+  { dir: 'studio/projects/[key]/outbox/resync', method: 'POST', action: 'delivery.manage', url: '/api/studio/projects/alpha/outbox/resync', params: { key: 'alpha' }, body: { channelName: 'production', scope: 'all' }, status: [401, 422, 422, 422, 422, 422] },
   // S4 P8 token read. The shared view needs any assignment, so an unassigned member gets 404 and every assigned member 200.
   { dir: 'studio/tokens', method: 'GET', action: 'project.read', url: '/api/studio/tokens?scope=shared', params: {}, status: [401, 404, 200, 200, 200, 200] },
   // Project view: an assignment to alpha is needed. "other" is assigned only to beta, and gamma is no project, so both are 404 like unassigned.
@@ -421,6 +426,8 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     channelMove,
     draft,
     projectWebhook: { findUnique: projectWebhook.findUnique },
+    // S6 P9: the owner's Outbox list reads no row in this world.
+    outbox: { findMany: async () => [] },
     deliveryToken,
     $transaction: (fn: (tx: object) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) =>
       authTransaction((tx) =>

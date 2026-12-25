@@ -707,6 +707,7 @@ test('B2-8 R57: expired AuditIp batch is deleted at sign-in; a rejecting delete 
     channelMove: { create: async () => null, findMany: async () => [] },
     draft: { create: async () => null, findMany: async () => [], findUnique: async () => null, updateMany: async () => null },
     projectWebhook: { create: async () => null, findUnique: async () => null, updateMany: async () => null },
+    outbox: { findMany: async () => [], deleteMany: async () => ({ count: 0 }) },
     deliveryToken: { create: async () => null, findFirst: async () => null, findMany: async () => [], updateMany: async () => null },
     auditIp: {
       create: base.auditIp.create,

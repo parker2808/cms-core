@@ -8,6 +8,8 @@ export const CONFLICT_REASONS = [
   'channel_protected',
   // S6 P8 (design section 5, R1.2 item 1): a second rotation while the previous secret's window is open.
   'rotation_pending',
+  // S6 P9: a resync for a channel whose project has no enabled webhook (nothing would be queued).
+  'webhook_not_enabled',
 ] as const;
 
 // S5 P7: the 422 answers of publish. `invalid_body` is a schema failure of the publish input (never a 500).

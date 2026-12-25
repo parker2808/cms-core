@@ -5,9 +5,10 @@ import { test } from 'node:test';
 import type { TokenSetDoc } from '@parker2808/cms-core/release';
 
 import type { AuthenticatedActor } from '../src/server/auth/policy.ts';
-import { createDb } from '../src/server/db/index.ts';
+import { createDb, getOutboxDrainDb } from '../src/server/db/index.ts';
 import { assertExactDatabaseUrl } from '../src/server/db/studio-db-target.ts';
-import type { OutboxScope, StudioDb, StudioTx } from '../src/server/db/studio-db-types.ts';
+import type { OutboxDrainDb, OutboxScope, StudioDb, StudioTx } from '../src/server/db/studio-db-types.ts';
+import { type OutboxDrainDeps, type OutboxSend, runOutboxDrain } from '../src/server/delivery/drain.ts';
 import { putWebhookConfig, testWebhook, type WebhookCtx } from '../src/server/delivery/webhook-config.ts';
 import { decryptWebhookSecret, type WebhookKeyEnv } from '../src/server/delivery/webhook-secret.ts';
 import type { WebhookRequest } from '../src/server/delivery/webhook-send.ts';
@@ -858,4 +859,197 @@ tokenRow('S6 P5 revoke race: two revokes of one token write one audit row and on
   assert.equal(again.value.revokedAt.getTime(), revoked.value.revokedAt.getTime(), 'the second answer carries the same time');
   const audits = await prisma.auditLog.findMany({ where: { projectId, action: 'delivery.token.revoke' }, select: { targetId: true } });
   assert.deepEqual(audits.map((row) => row.targetId), [tokenId], 'one revoke audit row, for the one token');
+});
+
+// ---------------------------------------------------------------------------------------------
+// S6 P9 (design section 6, Revision 1 R1.2 items 5 and 6): the Outbox drain on real TiDB.
+// O4 double claim: two drainers read the same candidates; the one that claims second sends nothing.
+// O5 expired lease: a drainer whose lease expired loses its finish; the second drainer's sent result stands.
+// O6 stale: rows for older revisions are stale once the channel moved again; only the current row is sent.
+// An expired lease after the eighth attempt is failed, never sent. Sends are counted by a fake transport (the drain's
+// only network seam); lease expiry is set by moving lockedUntil into the past, not by a clock. Pauses use the gates.
+// ---------------------------------------------------------------------------------------------
+
+type DrainHooks = { afterCandidates?: () => Promise<void> };
+
+/** Drain dependencies on the real handle. `afterCandidates` pauses one drainer between its candidate read and its claim. */
+function drainDepsFor(db: StudioDb, send: OutboxSend, hooks: DrainHooks = {}): OutboxDrainDeps {
+  const real = getOutboxDrainDb(db);
+  const drainDb: OutboxDrainDb = hooks.afterCandidates
+    ? {
+        ...real,
+        findCandidates: async (limit: number) => {
+          const rows = await real.findCandidates(limit);
+          await hooks.afterCandidates?.();
+          return rows;
+        },
+      }
+    : real;
+  return { drainDb, env: WEBHOOK_ENV, send, log: () => undefined };
+}
+
+/**
+ * A project with an enabled webhook and one published release, so its channel has one pending Outbox row. Returns the
+ * ids the rows need: the project, the draft (to publish again) and the first release.
+ */
+async function seedWebhookedRelease(db: StudioDb, prisma: IntegrationPrismaClient, key: string) {
+  const projectId = await seedProject(prisma, key);
+  const draftId = await seedDraft(prisma, key, DOC_A, 1);
+  await putWebhookConfig(webhookCtx(db, new Date()), key, { url: WEBHOOK_URL });
+  const first = await publishRelease(publishCtx(db), { idempotencyKey: randomUUID(), draftSetChecksum: await currentChecksum(db), notes: null });
+  return { projectId, draftId, firstId: first.id };
+}
+
+outboxRow('S6 P9 O4: two drainers read the same candidates; the one that claims second sends nothing', async ({ db, prisma, newKey }) => {
+  const key = newKey('s6p9-o4');
+  const { projectId } = await seedWebhookedRelease(db, prisma, key);
+  const rows = await prisma.outbox.findMany({ where: { projectId }, select: { id: true, status: true } });
+  assert.equal(rows.length, 1, 'the publish queued one row for the one channel');
+  assert.equal(rows[0]?.status, 'pending');
+  const rowId = rows[0]?.id ?? '';
+
+  const paused = gate();
+  const release = gate();
+  const sentByFirst: WebhookRequest[] = [];
+  const sentBySecond: WebhookRequest[] = [];
+  const first = settle(
+    runOutboxDrain(
+      drainDepsFor(
+        db,
+        async (request) => {
+          sentByFirst.push(request);
+          return { ok: true, status: 200 };
+        },
+        {
+          afterCandidates: async () => {
+            paused.open();
+            await release.wait;
+          },
+        },
+      ),
+    ),
+  );
+  await untilPaused(paused, first);
+  let winner: Awaited<ReturnType<typeof runOutboxDrain>>;
+  try {
+    winner = await runOutboxDrain(
+      drainDepsFor(db, async (request) => {
+        sentBySecond.push(request);
+        return { ok: true, status: 200 };
+      }),
+    );
+  } finally {
+    release.open();
+  }
+  const loser = await first;
+  assert.equal(winner.sent, 1, 'the second drainer claims the row and sends it');
+  assert.equal(loser.ok, true, `the first drainer finishes: ${failureOf(loser)}`);
+  if (!loser.ok) return;
+  assert.equal(loser.value.claimed, 0, 'the first drainer finds its claim gone');
+  assert.equal(sentByFirst.length, 0, 'the first drainer never sends');
+  assert.equal(sentBySecond.length, 1, 'exactly one send for the row');
+  assert.deepEqual(await prisma.outbox.findUnique({ where: { id: rowId }, select: { status: true, attempts: true } }), { status: 'sent', attempts: 1 });
+});
+
+outboxRow('S6 P9 O5: a drainer whose lease expired loses its finish; the second drainer result stands', async ({ db, prisma, newKey }) => {
+  const key = newKey('s6p9-o5');
+  const { projectId } = await seedWebhookedRelease(db, prisma, key);
+  const rowId = (await prisma.outbox.findFirst({ where: { projectId }, select: { id: true } }))?.id ?? '';
+  assert.notEqual(rowId, '', 'the publish queued the row');
+
+  const paused = gate();
+  const release = gate();
+  let sendsFromFirst = 0;
+  let sendsFromSecond = 0;
+  const first = settle(
+    runOutboxDrain(
+      drainDepsFor(db, async () => {
+        sendsFromFirst += 1;
+        // The first drainer holds its claim while its send is in flight, then reports a failure after the second one sent.
+        paused.open();
+        await release.wait;
+        return { ok: false, code: 'http_500' };
+      }),
+    ),
+  );
+  await untilPaused(paused, first);
+  // The lease passes: the row is claimable again. The test moves lockedUntil into the past rather than injecting a clock.
+  await prisma.outbox.update({ where: { id: rowId }, data: { lockedUntil: new Date(Date.now() - 60_000) } });
+  let winner: Awaited<ReturnType<typeof runOutboxDrain>>;
+  try {
+    winner = await runOutboxDrain(
+      drainDepsFor(db, async () => {
+        sendsFromSecond += 1;
+        return { ok: true, status: 200 };
+      }),
+    );
+  } finally {
+    release.open();
+  }
+  const loser = await first;
+  assert.equal(winner.sent, 1, 'the second drainer takes the expired lease and sends');
+  assert.equal(loser.ok, true, `the first drainer finishes: ${failureOf(loser)}`);
+  assert.equal(sendsFromFirst, 1);
+  assert.equal(sendsFromSecond, 1);
+  const stored = await prisma.outbox.findUnique({ where: { id: rowId }, select: { status: true, attempts: true, claimToken: true, lastError: true, sentAt: true } });
+  assert.equal(stored?.status, 'sent', 'the late failure of the first drainer changes nothing');
+  assert.equal(stored?.attempts, 2, 'the attempts are the two claims');
+  assert.equal(stored?.claimToken, null);
+  assert.equal(stored?.lastError, null, 'no failure code was written by the lost claim');
+  assert.notEqual(stored?.sentAt, null);
+});
+
+outboxRow('S6 P9 O6: rows for older revisions are stale once the channel moved again; only the current row is sent', async ({ db, prisma, newKey }) => {
+  const key = newKey('s6p9-o6');
+  const { projectId, draftId, firstId } = await seedWebhookedRelease(db, prisma, key);
+  // A second release queues a row for it; a manual move back to the first release queues a third row.
+  await prisma.draft.update({ where: { id: draftId }, data: { doc: DOC_B as never, checksum: 's6p9-o6-b', revision: 2 } });
+  await publishRelease(publishCtx(db), { idempotencyKey: randomUUID(), draftSetChecksum: await currentChecksum(db), notes: null });
+  const before = await prisma.channel.findFirst({ where: { projectId, name: 'production' }, select: { revision: true } });
+  assert.ok(before, 'the channel exists');
+  await moveChannel(ctxFor(db), key, 'production', { toReleaseId: firstId, reason: 'manual', expectedRevision: before.revision });
+  const current = await prisma.channel.findFirst({ where: { projectId, name: 'production' }, select: { revision: true } });
+  assert.ok(current);
+  assert.equal(await prisma.outbox.count({ where: { projectId, status: 'pending' } }), 3, 'three rows are pending before the drain');
+
+  const sent: WebhookRequest[] = [];
+  const report = await runOutboxDrain(
+    drainDepsFor(db, async (request) => {
+      sent.push(request);
+      return { ok: true, status: 200 };
+    }),
+  );
+
+  assert.equal(report.sent, 1, 'only the current revision is sent');
+  assert.equal(report.stale, 2, 'the two older rows are stale');
+  assert.equal(sent.length, 1, 'one send for the project');
+  assert.equal(await prisma.outbox.count({ where: { projectId, status: 'stale' } }), 2);
+  const sentRows = await prisma.outbox.findMany({ where: { projectId, status: 'sent' }, select: { channelRevision: true } });
+  assert.deepEqual(sentRows.map((row) => row.channelRevision), [current.revision], 'the sent row is the channel\'s current revision');
+});
+
+outboxRow('S6 P9: an expired lease after the eighth attempt is failed, and nothing is sent', async ({ db, prisma, newKey }) => {
+  const key = newKey('s6p9-exp');
+  const { projectId } = await seedWebhookedRelease(db, prisma, key);
+  const rowId = (await prisma.outbox.findFirst({ where: { projectId }, select: { id: true } }))?.id ?? '';
+  // The eighth attempt claimed the row and its drainer died: the lease is past.
+  await prisma.outbox.update({
+    where: { id: rowId },
+    data: { status: 'sending', attempts: 8, claimToken: 'token-expired-s6p9', lockedUntil: new Date(Date.now() - 60_000) },
+  });
+
+  const sent: WebhookRequest[] = [];
+  const report = await runOutboxDrain(
+    drainDepsFor(db, async (request) => {
+      sent.push(request);
+      return { ok: true, status: 200 };
+    }),
+  );
+
+  assert.equal(report.claimed, 0, 'an exhausted row is never claimed again');
+  assert.equal(sent.length, 0, 'nothing is sent for it');
+  assert.deepEqual(
+    await prisma.outbox.findUnique({ where: { id: rowId }, select: { status: true, lastError: true, claimToken: true } }),
+    { status: 'failed', lastError: 'lease_expired', claimToken: null },
+  );
 });
