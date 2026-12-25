@@ -91,6 +91,8 @@ export function PreviewScreen(props: {
   width: PreviewWidth;
   frameKey: number;
   failed: boolean;
+  /** True once the parent's listener is installed on the client. Until then no frame is rendered. */
+  mounted: boolean;
   onStage: (stage: PreviewStage) => void;
   onSide: (side: CompareSide) => void;
   onMode: (mode: PreviewMode) => void;
@@ -153,15 +155,19 @@ export function PreviewScreen(props: {
       : createElement(
           'div',
           { role: 'region', 'aria-label': 'Preview frame', style: { maxWidth: '100%', overflowX: 'auto' } },
-          createElement('iframe', {
-            key: `frame-${props.frameKey}`,
-            ref: props.frameRef,
-            src: PREVIEW_FRAME_PATH,
-            title: `Preview of ${data.projectName}`,
-            sandbox: 'allow-scripts',
-            onLoad: props.onLoad,
-            style: { ...FRAME_STYLE, width: `${props.width}px` },
-          }),
+          // The frame is created only after the parent's message listener is installed (on the client, after mount).
+          // Server markup has no frame, so the frame's `ready` can never arrive before the listener exists.
+          props.mounted
+            ? createElement('iframe', {
+                key: `frame-${props.frameKey}`,
+                ref: props.frameRef,
+                src: PREVIEW_FRAME_PATH,
+                title: `Preview of ${data.projectName}`,
+                sandbox: 'allow-scripts',
+                onLoad: props.onLoad,
+                style: { ...FRAME_STYLE, width: `${props.width}px` },
+              })
+            : createElement('p', { style: NOTE_STYLE }, 'Loading preview.'),
           props.failed
             ? createElement(
                 'div',
@@ -184,21 +190,32 @@ export function PreviewParent(props: { data: PreviewViewData }): ReactNode {
   const [width, setWidth] = useState<PreviewWidth>(DEFAULT_PREVIEW_WIDTH);
   const [frameKey, setFrameKey] = useState(0);
   const [snapshot, setSnapshot] = useState<HandshakeState>(INITIAL_HANDSHAKE);
+  const [mounted, setMounted] = useState(false);
 
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const stateRef = useRef<HandshakeState>(INITIAL_HANDSHAKE);
   const lastKeyRef = useRef<string | null>(null);
   const cssRef = useRef<{ css: string | null; mode: PreviewMode }>({ css: null, mode });
   cssRef.current = { css: cssFor(data, stage, side), mode };
+  const dataRef = useRef<PreviewViewData>(data);
 
   function apply(event: HandshakeEvent): void {
     const result = reduceHandshake(stateRef.current, event);
     stateRef.current = result.state;
     setSnapshot(result.state);
-    if (result.actions.some((action) => action.kind === 'reload')) {
-      lastKeyRef.current = null;
-      setFrameKey((key) => key + 1);
-    }
+    if (result.actions.some((action) => action.kind === 'reload')) restartFrame();
+  }
+
+  /**
+   * A new frame document: the old one is removed, the handshake starts again, and the 3 s timer restarts with the
+   * new frame. Every change of the shown stage, side, mode or data restarts the frame, so the parent never posts a
+   * new render into a document it has already loaded (a frame that navigated between loads could otherwise receive it).
+   */
+  function restartFrame(): void {
+    stateRef.current = INITIAL_HANDSHAKE;
+    setSnapshot(INITIAL_HANDSHAKE);
+    lastKeyRef.current = null;
+    setFrameKey((key) => key + 1);
   }
 
   /** Posts the current render when the handshake allows it and it differs from the last one posted. */
@@ -229,19 +246,24 @@ export function PreviewParent(props: { data: PreviewViewData }): ReactNode {
       sync();
     }
     window.addEventListener('message', onMessage);
+    // Only now may a frame exist: the listener is in place before the first iframe is rendered (see PreviewScreen).
+    setMounted(true);
     return () => window.removeEventListener('message', onMessage);
   }, []);
 
-  // A new frame document (frameKey) starts a new timeout.
+  // A new frame document (frameKey) starts a new timeout, and only once the frame exists.
   useEffect(() => {
+    if (!mounted) return;
     const timer = window.setTimeout(() => apply({ kind: 'timeout' }), PREVIEW_READY_TIMEOUT_MS);
     return () => window.clearTimeout(timer);
-  }, [frameKey]);
+  }, [frameKey, mounted]);
 
-  // Posting reads the chosen CSS and mode from refs; the dependencies say when to look again.
+  // New data restarts the frame (see restartFrame). The first render has nothing to restart.
   useEffect(() => {
-    sync();
-  }, [stage, side, mode, data]);
+    if (dataRef.current === data) return;
+    dataRef.current = data;
+    restartFrame();
+  }, [data]);
 
   return PreviewScreen({
     data,
@@ -251,16 +273,24 @@ export function PreviewParent(props: { data: PreviewViewData }): ReactNode {
     width,
     frameKey,
     failed: snapshot.failed,
-    onStage: setStage,
-    onSide: setSide,
-    onMode: setMode,
-    onWidth: setWidth,
-    onReload: () => {
-      stateRef.current = INITIAL_HANDSHAKE;
-      setSnapshot(INITIAL_HANDSHAKE);
-      lastKeyRef.current = null;
-      setFrameKey((key) => key + 1);
+    mounted,
+    onStage: (next) => {
+      if (next === stage) return;
+      setStage(next);
+      restartFrame();
     },
+    onSide: (next) => {
+      if (next === side) return;
+      setSide(next);
+      restartFrame();
+    },
+    onMode: (next) => {
+      if (next === mode) return;
+      setMode(next);
+      restartFrame();
+    },
+    onWidth: setWidth,
+    onReload: restartFrame,
     onLoad: () => {
       apply({ kind: 'load' });
       sync();

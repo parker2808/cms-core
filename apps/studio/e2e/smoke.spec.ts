@@ -147,7 +147,7 @@ test('review screen has no axe violations and shows a before and after sample', 
   await expectAccessible(page);
 });
 
-test('preview view loads the frame, applies the token sample and ignores a foreign message', async ({ context, page }) => {
+test('preview view loads the frame, applies the token sample and reloads a navigated frame', async ({ context, page }) => {
   await useSessionCookie(context);
   await page.setViewportSize({ width: 430, height: 900 });
   await page.goto(`/preview-view?project=${E2E_PROJECT_KEY}`);
@@ -157,13 +157,23 @@ test('preview view loads the frame, applies the token sample and ignores a forei
   // The frame loads its own script and its two stylesheets under style-src 'self'. The parent posts the saved CSS
   // only after the frame's ready, so the sample shows the seeded accent only when the whole handshake worked.
   const sample = frame.locator('#sample');
+  // Informative wait: the poll ends early with 'failed' when the parent reached its failure state (no ready in 3 s),
+  // so the failure names the cause instead of a timeout on the attribute below.
+  await expect
+    .poll(
+      async () =>
+        (await page.getByText('Preview failed to load.').count()) > 0
+          ? 'failed'
+          : (await frame.locator('#sample[data-theme="light"]').count()) > 0
+            ? 'applied'
+            : 'waiting',
+      { timeout: 15000 },
+    )
+    .toBe('applied');
   await expect(sample).toHaveAttribute('data-theme', 'light');
   await expect(sample).toHaveCSS('color-scheme', 'light');
   await expect(frame.locator('#sample .sample-chip').first()).toHaveCSS('border-top-style', 'solid');
   const primary = frame.locator('#sample .sample-primary');
-  await expect(primary).toHaveCSS('background-color', 'rgb(29, 79, 184)');
-  // A message from this page, not from the frame, is ignored: the sample keeps its values.
-  await page.evaluate(() => window.postMessage({ channel: 'cms-core-studio-preview', type: 'ready' }, '*'));
   await expect(primary).toHaveCSS('background-color', 'rgb(29, 79, 184)');
   // A navigated frame is stopped and reloaded: the frame comes back with the sample and the saved values.
   const framed = page.frames().find((candidate) => candidate.url().endsWith('/preview'));

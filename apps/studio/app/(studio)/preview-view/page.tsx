@@ -57,6 +57,12 @@ export default async function PreviewViewPage({ searchParams }: { searchParams: 
             ))}
           </ul>
         )}
+        {page.nextCursor === null ? null : (
+          <p>
+            Only the first {page.projects.length} projects are listed. A project not shown here opens at
+            <code>/preview-view?project=KEY</code>.
+          </p>
+        )}
       </section>
     );
   }
