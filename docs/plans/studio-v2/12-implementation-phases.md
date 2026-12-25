@@ -40,7 +40,7 @@ If the repo is private again on GitHub Free, required checks are not enforced. T
 | S2 | Studio shell, auth, CI, free-tier spikes | S0, S1 | 1, 2, 10 | merge; create Vercel project, GitHub OAuth App, TiDB cluster, env values; branch rule |
 | S3 | Projects and channels | S2 | 3 | merge; first expand migration on Production |
 | S4 | Tokens screen, `Draft` table | S3 | 4 | merge; `Draft` expand migration on Production |
-| S5 | Review, publish, rollback, preview (`Draft` moved to S4) | S4 | 8 | merge; migration with Release and the Channel FK |
+| S5 | Review, publish, rollback, preview (`Draft` moved to S4) | S4 | 8 | merge; the publish-tables expand migration (no Channel FK, as built) |
 | S6 | Delivery API, read tokens, webhook, Outbox | S5 | 9 | merge; `WEBHOOK_KEY_*` values |
 | S7 | Components screen | S6 | 5 | merge |
 | S8 | Pages screen, builder B5 | S7, B2 | 7, 1 | merge |
@@ -130,11 +130,20 @@ If the repo is private again on GitHub Free, required checks are not enforced. T
 ### S5: Draft, Review, publish, rollback, preview
 
 - Scope: Part 8.
-- Deliverables: `ItemBlob`, `Release` (with `idempotencyKey` and `bodyHash`), `ReleaseItem`, `ReleaseProjectChecksum` and `ReleaseHead` in one expand migration (`prisma/migrations/20261225000000_s5_release`, CREATE TABLE only; S5 P1 adds no SQL foreign key because `relationMode = prisma`, so the Channel to Release foreign key is a D1 drift item); the publish transaction in Part 8 section 5; Review (owner only); history; channel rollback; restore to draft; preview iframe with the handshake (P8-R17); WF-8.1 to WF-8.3.
+- Deliverables: `ItemBlob`, `Release` (with `idempotencyKey` and `bodyHash`), `ReleaseItem`, `ReleaseProjectChecksum` and `ReleaseHead` in one expand migration (`prisma/migrations/20261225000000_s5_release`, CREATE TABLE only; S5 P1 adds no SQL foreign key because `relationMode = prisma`, so there is no Channel to Release foreign key, as built; Parts 3, 8 and 10 record it); the publish transaction in Part 8 section 5; Review (owner only); history; channel rollback; restore to draft; preview iframe with the handshake (P8-R17); WF-8.1 to WF-8.3.
 - Acceptance: all-or-nothing publish; one release from two concurrent publishes; idempotent retry and 422 on a changed body; P8-R24 two-project test; a navigated preview frame gets no draft data; publish of 200 items measured against the S2 duration limit (P8-K1).
 - Writer must load: `prisma-best-practices`, `db-migration-safety`, `postgres-schema-design`, `web-api-security-review`.
 - Reviewer must load: `review-rubric`, `web-api-security-review`, `db-migration-safety`, `test-coverage-review`.
 - Risks: transaction size or duration on free tiers (P8-K1, P8-K2).
+- Status (25 Dec 2026, D1 closing docs): built on `main` in PRs #194 to #214 (the publish tables, checks, release document, locks, publish service and route, review, history, revert, restore, the review, releases and preview screens, and the preview frame). **Not deployed.** Not done:
+  1. The Production migrations `20261224000000_s4_draft` and `20261225000000_s5_release` have not run, because nothing is deployed. The Vercel Production build of `main` runs `prisma migrate deploy` itself (`apps/studio/scripts/vercel-build-plan.mjs`, P10-R4). The owner's step is to approve the S4 and S5 migrations before Production is linked to `main` (Part 10 section 3; owner setup runbook section 4).
+  2. Nothing is deployed.
+  3. The publish, revert, rollback and restore dialogs are not exercised in a browser; the CI `e2e` job opens the pages only. The preview frame at 768 and 1440 px has no browser check.
+  4. The TiDB rows run only in CI: publish rows R1 to R5, R6a, R6b, R6d, R8, R9, R10 and the 0.1 rem row in `release-tidb-integration.test.ts`; revert row R11 in `release-revert-tidb-integration.test.ts`; restore rows R12 and R13 in `release-restore-tidb-integration.test.ts`; and rows R6c and R7 in `project-tidb-integration.test.ts`, on the TiDB container that `studio-gate` starts. They were not run in the workspace that wrote this status. No TiDB row runs a successful restore.
+  5. V1 (publish timing, P8-K1) is BLOCKED, not run: a Preview build never runs migrations, and no step seeds 200 synthetic items, so both prerequisites are missing (`docs/runbooks/studio-s2h-run.md`, section 12). V2 and V3 are not measured.
+  6. Not built: Download JSON (S9), the Operations-screen flag for P8-E10 (S9), the Outbox row and the delivery routes (S6), the component, page, fragment, SEO and h1 checks (S7, S8, S11), and the min-package warning on `/releases`.
+
+  Part 8 section 5 lists where the code differs from the design above.
 
 ### S6: Delivery API, read tokens, webhook, Outbox
 

@@ -6,7 +6,7 @@ Status: run sheet (PR P6), revised 24 Dec 2026 after review of `9bea76d`, agains
 
 - Names only. No value, URL, host, account id, email or secret goes in this file, a PR, a commit or chat.
 - Type every database URL at the hidden prompt (step 5.2). Never put it on a command line or in a file.
-- Run the steps in number order. Every prerequisite is an earlier step. Each checklist row ID is covered by exactly one step; V1 to V3 are blocked (step 12).
+- Run the steps in number order. Every prerequisite is an earlier step. Each checklist row ID is covered by exactly one step; V1 is BLOCKED (step 12); V2 and V3 are not measured.
 - `docs/runbooks/studio-owner-setup.md` governs every Vercel, GitHub and TiDB Cloud action and the env var names. It is cited here as "setup §N". This sheet adds the migration and approval gates.
 - Database names: `spike_s2h_run1` (then `spike_s2h_run2`, and so on) for the cloud probes, `spike_s2h_rehearsal1` for the loopback rehearsal, and `spike_s2h_other` only as a name that must not match.
 - Which client: TiDB Cloud and Production SQL run in the TiDB Cloud console SQL editor, or another MySQL client you already use. The `node --input-type=module -e` lines are for the loopback rehearsal only.
@@ -263,7 +263,7 @@ Record "deferred, not passed" for the serverless HTTP driver: the design keeps T
 
 ## 12. Blocked (not run)
 
-- **V1:** needs the publish route from S5; none is on `main`.
+- **V1:** BLOCKED, not run. The publish route is on `main` (`POST /api/studio/releases`, PR #207; its `maxDuration` is 60 s). Two steps are missing: a Preview build never runs migrations, and no step seeds 200 synthetic items. Record V1 as blocked until both exist. No command is given here.
 - **V2 and V3:** not measured. P4 was cut in the design (Revision 1), so no synthetic route ships. Documented limits only.
 
 ## 13. OWNER: return the results
