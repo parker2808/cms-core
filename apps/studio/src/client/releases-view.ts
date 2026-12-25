@@ -6,15 +6,25 @@
  * no import of the ./release entry. The server builds every string (src/server/releases/releases-screen.ts), so this
  * file only lays them out and renders them as text.
  *
- * Navigation is plain links and GET forms, so every control works without script. The heading takes focus when
- * the view changes (focusKey), so a screen reader announces the new view. Each table sits in its own scrolling
- * frame, reachable from the keyboard, so the page itself never scrolls sideways at 430 px. Status is text, never
- * colour alone. The client module exports only components (the server pages import them).
+ * Navigation is plain links and GET forms, so every control works without script. Both selects of a comparison are
+ * required. The heading takes focus when the view changes (focusKey), so a screen reader announces the new view. Each
+ * table sits in its own scrolling frame, reachable from the keyboard, so the page itself never scrolls sideways at
+ * 430 px. Status is text, never colour alone. The client module exports only components (the server pages import them).
  */
 
 import { createElement, type ReactNode, useEffect, useRef } from 'react';
 
 export type ReleasesOptionView = { value: string; label: string };
+
+/**
+ * The releases a comparison can pick from. `note` says which releases are listed, always. When `unavailableText` is
+ * set, no pair can be chosen and the form is replaced by that text; otherwise the form offers `options`.
+ */
+export type ReleaseCompareChoicesView = {
+  options: readonly ReleasesOptionView[];
+  note: string;
+  unavailableText: string | null;
+};
 
 export type ReleaseListRowView = {
   /** "r12". */
@@ -38,11 +48,12 @@ export type ReleasesListView = {
   focusKey: string;
   owner: boolean;
   rows: readonly ReleaseListRowView[];
-  /** Shown instead of the table when there are no releases yet. */
+  /** Shown instead of the table when there are no releases on the page. */
   emptyText: string | null;
   olderHref: string | null;
   newestHref: string | null;
-  options: readonly ReleasesOptionView[];
+  /** The releases the compare form on this page offers. */
+  compare: ReleaseCompareChoicesView;
 };
 
 export type ReleaseDetailView = {
@@ -61,7 +72,9 @@ export type ReleaseDetailView = {
   itemsEmptyText: string | null;
   /** The id of this release (sent with the compare form). */
   release: string;
-  options: readonly ReleasesOptionView[];
+  compare: ReleaseCompareChoicesView;
+  /** Shown above the compare form when a compare key was sent with nothing chosen, or null. */
+  compareNotice: string | null;
   backHref: string;
 };
 
@@ -79,9 +92,12 @@ export type ReleaseCompareView = {
   focusKey: string;
   heading: string;
   summary: string;
+  /** Column labels: the older and the newer release, for example "r11" and "r12". */
+  beforeLabel: string;
+  afterLabel: string;
   rows: readonly ReleaseCompareRowView[];
   emptyText: string | null;
-  options: readonly ReleasesOptionView[];
+  compare: ReleaseCompareChoicesView;
   from: string;
   to: string;
   backHref: string;
@@ -153,42 +169,87 @@ function linkOrNull(href: string | null, label: string): ReactNode {
   return href === null ? null : createElement('a', { href, style: LINK_STYLE }, label);
 }
 
-function optionsSelect(id: string, label: string, name: string, options: readonly ReleasesOptionView[], selected: string | null): ReactNode {
+/** A required select. The placeholder is the empty value, which the browser refuses to submit. */
+function optionsSelect(id: string, label: string, name: string, options: readonly ReleasesOptionView[]): ReactNode {
   return createElement(
     'div',
     { style: FIELD_STYLE },
     createElement('label', { htmlFor: id }, label),
     createElement(
       'select',
-      { id, name, defaultValue: selected ?? '', style: CONTROL_STYLE },
+      { id, name, required: true, defaultValue: '', style: CONTROL_STYLE },
       createElement('option', { value: '' }, 'Choose a release'),
       ...options.map((option) => createElement('option', { key: option.value, value: option.value }, option.label)),
     ),
   );
 }
 
-/** The compare form for the list: two selects, both native, submitted as GET. */
-function CompareTwoForm({ options, focusKey }: { options: readonly ReleasesOptionView[]; focusKey: string }): ReactNode {
+/**
+ * The choice note (which releases are listed), then either the form or the text that replaces it. The note always
+ * shows, so the reader knows which releases a comparison can use.
+ */
+function CompareChoices({
+  choices,
+  form,
+}: {
+  choices: ReleaseCompareChoicesView;
+  form: () => ReactNode;
+}): ReactNode {
+  const replaced = choices.unavailableText;
   return createElement(
-    'form',
-    { key: focusKey, method: 'get', action: '/releases', style: FORM_STYLE, 'aria-labelledby': 'compare-two-title' },
-    createElement('h2', { id: 'compare-two-title', style: { margin: 0, width: '100%' } }, 'Compare two releases'),
-    optionsSelect('compare-from', 'Compare from', 'release', options, null),
-    optionsSelect('compare-to', 'Compare to', 'compare', options, null),
-    createElement('button', { type: 'submit', style: CONTROL_STYLE }, 'Compare'),
+    'div',
+    null,
+    createElement('p', { style: NOTE_STYLE }, choices.note),
+    replaced === null ? form() : replaced === choices.note ? null : createElement('p', null, replaced),
+  );
+}
+
+/** The compare form for the list: two required selects, submitted as GET. */
+function CompareTwoForm({ choices }: { choices: ReleaseCompareChoicesView }): ReactNode {
+  return createElement(
+    'section',
+    { style: SECTION_STYLE, 'aria-labelledby': 'compare-two-title' },
+    createElement('h2', { id: 'compare-two-title' }, 'Compare two releases'),
+    createElement(CompareChoices, {
+      choices,
+      form: () =>
+        createElement(
+          'form',
+          { method: 'get', action: '/releases', style: FORM_STYLE },
+          optionsSelect('compare-from', 'Compare from', 'release', choices.options),
+          optionsSelect('compare-to', 'Compare to', 'compare', choices.options),
+          createElement('button', { type: 'submit', style: CONTROL_STYLE }, 'Compare'),
+        ),
+    }),
   );
 }
 
 /** The compare form on one release: this release is sent as `release`, the other is chosen here. */
-function CompareWithForm({ release, options }: { release: string; options: readonly ReleasesOptionView[] }): ReactNode {
-  const others = options.filter((option) => option.value !== release);
+function CompareWithForm({
+  release,
+  choices,
+  notice,
+}: {
+  release: string;
+  choices: ReleaseCompareChoicesView;
+  notice: string | null;
+}): ReactNode {
   return createElement(
-    'form',
-    { method: 'get', action: '/releases', style: FORM_STYLE, 'aria-labelledby': 'compare-with-title' },
-    createElement('h2', { id: 'compare-with-title', style: { margin: 0, width: '100%' } }, 'Compare with another release'),
-    createElement('input', { type: 'hidden', name: 'release', value: release }),
-    optionsSelect('compare-with', 'Compare with', 'compare', others, null),
-    createElement('button', { type: 'submit', style: CONTROL_STYLE }, 'Compare'),
+    'section',
+    { style: SECTION_STYLE, 'aria-labelledby': 'compare-with-title' },
+    createElement('h2', { id: 'compare-with-title' }, 'Compare with another release'),
+    notice === null ? null : createElement('p', { role: 'status' }, notice),
+    createElement(CompareChoices, {
+      choices,
+      form: () =>
+        createElement(
+          'form',
+          { method: 'get', action: '/releases', style: FORM_STYLE },
+          createElement('input', { type: 'hidden', name: 'release', value: release }),
+          optionsSelect('compare-with', 'Compare with', 'compare', choices.options),
+          createElement('button', { type: 'submit', style: CONTROL_STYLE }, 'Compare'),
+        ),
+    }),
   );
 }
 
@@ -244,7 +305,7 @@ function DetailBody({ view }: { view: ReleaseDetailView }): ReactNode {
     ),
     createElement('p', null, `Channels pointing here: ${view.channels}`),
     view.owner ? createElement('p', { style: NOTE_STYLE }, `Notes: ${view.notes ?? 'None'}`) : null,
-    createElement(CompareWithForm, { release: view.release, options: view.options }),
+    createElement(CompareWithForm, { release: view.release, choices: view.compare, notice: view.compareNotice }),
     view.itemsEmptyText !== null
       ? createElement('p', { role: 'status' }, view.itemsEmptyText)
       : createElement(
@@ -272,13 +333,13 @@ function CompareBody({ view }: { view: ReleaseCompareView }): ReactNode {
     'div',
     null,
     createElement('p', null, createElement('a', { href: view.backHref, style: LINK_STYLE }, 'Back to all releases')),
-    createElement(CompareWithForm, { release: view.from, options: view.options }),
+    createElement(CompareWithForm, { release: view.from, choices: view.compare, notice: null }),
     createElement('p', { role: 'status' }, view.summary),
     view.emptyText !== null
       ? createElement('p', null, view.emptyText)
       : tableFrame(
           'Token values that differ',
-          ['Item', 'Scope', 'Token', 'Mode', 'Before', 'After'],
+          ['Item', 'Scope', 'Token', 'Mode', view.beforeLabel, view.afterLabel],
           view.rows.map((row, index) =>
             createElement(
               'tr',
@@ -310,7 +371,7 @@ export function ReleasesScreen({ view }: { view: ReleasesScreenView }): ReactNod
         null,
         'Every release is an immutable snapshot of the tokens. This page only reads: nothing is published, rolled back or restored here.',
       ),
-      createElement(CompareTwoForm, { options: view.options, focusKey: view.focusKey }),
+      createElement(CompareTwoForm, { choices: view.compare }),
       createElement(ListBody, { view }),
     );
   }

@@ -1,11 +1,12 @@
 import type {
+  ReleaseCompareChoicesView,
   ReleaseCompareRowView,
   ReleaseListRowView,
   ReleasesMessageView,
   ReleasesOptionView,
   ReleasesScreenView,
 } from '../../client/releases-view.ts';
-import type { ReleaseChannelRef, ReleaseDetail, ReleaseDiff, ReleaseListPage, ReleaseSummary } from './read-releases.ts';
+import type { ReleaseChannelRef, ReleaseDetail, ReleaseDiff, ReleaseListPage } from './read-releases.ts';
 import { RELEASES_ROUTE } from './releases-page.ts';
 import { itemsText, scopeLabel, sizeText } from './review-screen.ts';
 
@@ -24,6 +25,9 @@ const WHEN_FORMAT = new Intl.DateTimeFormat('en-GB', {
   minute: '2-digit',
   hourCycle: 'h23',
 });
+
+/** Shown in place of the compare choices when the first page of releases could not be read. */
+export const CHOICES_UNAVAILABLE_TEXT = 'The release choices could not load, so comparing is not available right now.';
 
 /** The created time in ICT, as text (the list and detail show ICT and say so). */
 export function whenText(date: Date): string {
@@ -51,11 +55,6 @@ export function channelsText(channels: readonly ReleaseChannelRef[]): string {
   return channels.map((channel) => `${channel.projectKey} ${channel.name} (${channel.policy})`).join('; ');
 }
 
-/** The option list for the compare selects: one per release on the page, newest first. */
-export function optionsOf(releases: readonly ReleaseSummary[]): ReleasesOptionView[] {
-  return releases.map((release) => ({ value: release.id, label: releaseLabel(release.seq) }));
-}
-
 /** The token names a stored doc carries, as text. A doc without a values object is not counted as zero. */
 function valuesText(doc: unknown): string {
   if (typeof doc !== 'object' || doc === null || !('values' in doc)) return 'Unreadable';
@@ -63,6 +62,49 @@ function valuesText(doc: unknown): string {
   if (typeof values !== 'object' || values === null) return 'Unreadable';
   const count = Object.keys(values).length;
   return count === 1 ? '1 token name' : `${count} token names`;
+}
+
+function releaseCountText(count: number): string {
+  return count === 1 ? '1 release' : `${count} releases`;
+}
+
+/**
+ * The compare choices for one view. `onPage` is the list view, whose choices are the releases on that page; the
+ * detail and comparison views offer the newest page of releases. `exclude` is the release already chosen (not
+ * offered again). A comparison needs one choice besides the chosen release, and two on the list. When there are
+ * not enough choices, or the page could not be read, `unavailableText` replaces the form and says why.
+ */
+export function buildCompareChoices(
+  page: ReleaseListPage | null,
+  opts: { exclude: string | null; onPage: boolean },
+): ReleaseCompareChoicesView {
+  if (page === null) {
+    return { options: [], note: CHOICES_UNAVAILABLE_TEXT, unavailableText: CHOICES_UNAVAILABLE_TEXT };
+  }
+  const count = page.releases.length;
+  const olderNote = page.nextCursor === null ? '' : ' Older releases cannot be picked here.';
+  let note: string;
+  if (count === 0) {
+    note = opts.onPage ? 'There are no releases on this page to choose from.' : 'There are no releases to choose from.';
+  } else if (opts.onPage) {
+    note = `Choices are the ${releaseCountText(count)} on this page.${olderNote}`;
+  } else if (page.nextCursor === null) {
+    note = `Choices are all ${releaseCountText(count)}.`;
+  } else {
+    note = `Choices are the newest ${releaseCountText(count)}. Older releases cannot be picked here.`;
+  }
+  const options: ReleasesOptionView[] = page.releases
+    .filter((release) => release.id !== opts.exclude)
+    .map((release) => ({ value: release.id, label: releaseLabel(release.seq) }));
+  const needed = opts.exclude === null ? 2 : 1;
+  let unavailableText: string | null = null;
+  if (options.length < needed) {
+    unavailableText =
+      opts.exclude === null
+        ? 'Comparing needs at least two releases on this page.'
+        : 'There is no other release to compare with.';
+  }
+  return { options, note, unavailableText };
 }
 
 /** The list view of one page. `cursor` is the page's own cursor (null on the first page). */
@@ -79,22 +121,31 @@ export function buildReleasesListView(
     notes: opts.owner ? (release.notes ?? null) : null,
     openHref: releasesHref({ release: release.id }),
   }));
+  let emptyText: string | null = null;
+  if (page.releases.length === 0) {
+    emptyText =
+      opts.cursor === null ? 'No releases yet. Nothing has been published.' : 'There are no older releases.';
+  }
   return {
     kind: 'list',
     focusKey: `list:${opts.cursor ?? 'first'}`,
     owner: opts.owner,
     rows,
-    emptyText: page.releases.length === 0 && opts.cursor === null ? 'No releases yet. Nothing has been published.' : null,
+    emptyText,
     olderHref: page.nextCursor === null ? null : releasesHref({ cursor: page.nextCursor }),
     newestHref: opts.cursor === null ? null : releasesHref(),
-    options: optionsOf(page.releases),
+    compare: buildCompareChoices(page, { exclude: null, onPage: true }),
   };
 }
 
-/** One release. The checksum, notes and creator are the owner's only: they are not set for anyone else. */
+/**
+ * One release. The checksum, notes and creator are the owner's only: they are not set for anyone else. `choices` is
+ * the newest page of releases, or null when that page could not be read (the release still shows, without the form).
+ * `compareEmpty` is true when the query had a compare key with nothing chosen.
+ */
 export function buildReleaseDetailView(
   detail: ReleaseDetail,
-  opts: { owner: boolean; options: readonly ReleasesOptionView[] },
+  opts: { owner: boolean; choices: ReleaseListPage | null; compareEmpty: boolean },
 ): Extract<ReleasesScreenView, { kind: 'detail' }> {
   const label = releaseLabel(detail.seq);
   const chips = [
@@ -120,44 +171,55 @@ export function buildReleaseDetailView(
     })),
     itemsEmptyText: detail.items.length === 0 ? 'No items in this release that you can see.' : null,
     release: detail.id,
-    options: opts.options,
+    compare: buildCompareChoices(opts.choices, { exclude: detail.id, onPage: false }),
+    compareNotice: opts.compareEmpty ? 'Choose a release to compare with.' : null,
     backHref: releasesHref(),
   };
 }
 
 /**
- * The comparison of two releases, from the one in the path to the other. Counts and rows cover only the items the
- * viewer can see (the read filters first). A comparison with no differing value says so.
+ * The comparison of two releases, always ordered oldest to newest by seq, whichever one the path named. The rows are
+ * turned to match (a diff read the other way swaps before and after), and the columns are labelled with the release
+ * numbers. Counts and rows cover only the items the viewer can see (the read filters first).
  */
 export function buildReleaseCompareView(
   diff: ReleaseDiff,
-  opts: { owner: boolean; options: readonly ReleasesOptionView[] },
+  opts: { owner: boolean; choices: ReleaseListPage | null },
 ): Extract<ReleasesScreenView, { kind: 'compare' }> {
-  const from = releaseLabel(diff.before.seq);
-  const to = releaseLabel(diff.after.seq);
+  const reversed = diff.before.seq > diff.after.seq;
+  const older = reversed ? diff.after : diff.before;
+  const newer = reversed ? diff.before : diff.after;
+  const from = releaseLabel(older.seq);
+  const to = releaseLabel(newer.seq);
   const visibility = opts.owner ? '' : ' Only the items you can see are counted.';
   const count = diff.changedItems === 1 ? '1 item changed' : `${diff.changedItems} items changed`;
-  const rows: ReleaseCompareRowView[] = diff.rows.map((row) => ({
-    item: row.key,
-    scope: scopeLabel(row.scope),
-    token: row.name,
-    mode: MODE_LABEL[row.mode],
-    before: row.before ?? 'Not set',
-    after: row.after ?? 'Removed',
-  }));
+  const rows: ReleaseCompareRowView[] = diff.rows.map((row) => {
+    const before = reversed ? row.after : row.before;
+    const after = reversed ? row.before : row.after;
+    return {
+      item: row.key,
+      scope: scopeLabel(row.scope),
+      token: row.name,
+      mode: MODE_LABEL[row.mode],
+      before: before ?? 'Not set',
+      after: after ?? 'Removed',
+    };
+  });
   const none = opts.owner
     ? `No token value differs between ${from} and ${to}.`
     : `No token value you can see differs between ${from} and ${to}.`;
   return {
     kind: 'compare',
-    focusKey: `compare:${diff.before.id}:${diff.after.id}`,
+    focusKey: `compare:${older.id}:${newer.id}`,
     heading: 'Compare releases',
     summary: `From ${from} to ${to}: ${count}.${visibility}`,
+    beforeLabel: from,
+    afterLabel: to,
     rows,
     emptyText: rows.length === 0 ? none : null,
-    options: opts.options,
-    from: diff.before.id,
-    to: diff.after.id,
+    compare: buildCompareChoices(opts.choices, { exclude: older.id, onPage: false }),
+    from: older.id,
+    to: newer.id,
     backHref: releasesHref(),
   };
 }
