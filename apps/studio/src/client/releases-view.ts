@@ -384,7 +384,7 @@ export function ReleasesScreen({
       createElement(
         'p',
         null,
-        'Every release is an immutable snapshot of the tokens. This page only reads: nothing is published, rolled back or restored here.',
+        "Every release is an immutable snapshot of the tokens. This page only reads: nothing is published here. The owner can move a channel or restore drafts from a release's own page.",
       ),
       createElement(CompareTwoForm, { choices: view.compare }),
       createElement(ListBody, { view }),

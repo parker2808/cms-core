@@ -11,11 +11,11 @@
  * own scrolling frame, and long names wrap inside their cells.
  */
 
-import { createElement, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
+import { createElement, type ReactNode, type RefObject, useEffect, useId, useReducer, useRef, useState } from 'react';
 
 import { PublishControl } from './publish-dialog.ts';
 import { RevertControl } from './revert-dialog.ts';
-import { CHANGES_HEADING_ID, focusMovesToChanges, type RevertOutcome } from './review-actions.ts';
+import { CHANGES_HEADING_ID, focusMovesToChanges, type RevertOutcome, revertOutcomeAfter } from './review-actions.ts';
 import { PreviewFrame, SAMPLE_DESCRIPTION } from './tokens-preview.ts';
 
 /** The Revert control of one changed row (S5 U2). Absent when there is no release to revert to. */
@@ -404,7 +404,7 @@ export function ReviewSample({ sample }: { sample: ReviewSampleView }): ReactNod
  * The Publish section (S5 U2): the notes, the Publish trigger and its confirm dialog, and a link back to editing.
  * Shown only with actions. The dialog names every live channel that moves, so it is built from the channel rows.
  */
-function publishSection(view: ReviewScreenView, onChanged: () => void): ReactNode {
+function publishSection(view: ReviewScreenView, onChanged: () => void, onPublished: () => void): ReactNode {
   if (view.actions === null) return null;
   return section('review-publish-heading', 'Publish', [
     createElement(PublishControl, {
@@ -412,6 +412,7 @@ function publishSection(view: ReviewScreenView, onChanged: () => void): ReactNod
       actions: view.actions,
       channels: view.channels.map((row) => row.channel),
       onChanged,
+      onPublished,
     }),
     createElement('p', { key: 'back' }, createElement('a', { href: '/tokens', style: LINK_STYLE }, 'Back to editing')),
   ]);
@@ -425,7 +426,8 @@ function publishSection(view: ReviewScreenView, onChanged: () => void): ReactNod
  */
 export function ReviewScreen({ view, onChanged = noop }: { view: ReviewScreenView; onChanged?: () => void }): ReactNode {
   // The revert outcome is held here, so the row that reported it can leave the table without taking its message along.
-  const [outcome, setOutcome] = useState<RevertOutcome | null>(null);
+  // A revert replaces the held outcome, and a successful publish clears it (revertOutcomeAfter).
+  const [outcome, dispatchOutcome] = useReducer(revertOutcomeAfter, null);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   useEffect(() => {
     // After every change of the view (a refresh) and of the held outcome. A refresh that removes a row also removes its
@@ -453,12 +455,17 @@ export function ReviewScreen({ view, onChanged = noop }: { view: ReviewScreenVie
     ),
     createElement('p', { role: 'status' }, `${view.latest} ${view.next}`),
     createElement('p', null, view.size),
-    changesSection(view, { onChanged, outcome, onOutcome: setOutcome, headingRef }),
+    changesSection(view, {
+      onChanged,
+      outcome,
+      onOutcome: (next: RevertOutcome) => dispatchOutcome({ type: 'revert', outcome: next }),
+      headingRef,
+    }),
     diffSection(view),
     view.sample === null ? null : createElement(ReviewSample, { key: 'sample', sample: view.sample }),
     checksSection(view),
     impactSection(view),
-    publishSection(view, onChanged),
+    publishSection(view, onChanged, () => dispatchOutcome({ type: 'published' })),
   );
 }
 

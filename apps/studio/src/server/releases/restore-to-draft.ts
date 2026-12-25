@@ -187,7 +187,11 @@ async function runRestoreAttempt(ctx: ServiceCtx, attempt: Attempt): Promise<Res
     const reader = lockingReleaseReader(tx);
     const inputs = await readReleaseInputs({ ...reader, head: async () => head });
     const read = computeReleaseSnapshot(inputs);
-    if (read.draftSetChecksum !== input.expectedDraftSetChecksum) throw stale();
+    if (read.draftSetChecksum !== input.expectedDraftSetChecksum) {
+      // An unknown release is 404 whatever the checksum says. This plain read locks nothing and writes nothing.
+      if ((await tx.readReleaseById(input.releaseId)) === null) throw new StudioHandlerError({ code: 'NOT_FOUND' });
+      throw stale();
+    }
 
     // 3. The target release, locked after the other rows. Its items are verified before any document is used.
     const target = await tx.lockReleaseById(input.releaseId);
@@ -254,8 +258,9 @@ async function runRestoreAttempt(ctx: ServiceCtx, attempt: Attempt): Promise<Res
 }
 
 /**
- * Restores every non-archived token draft to release `releaseId` (S5 P12). `can()` runs before any read. A checksum
- * mismatch, or a release changed since the client read the review, is 409 stale. An integrity failure is recorded
+ * Restores every non-archived token draft to release `releaseId` (S5 P12). `can()` runs before any read. An unknown
+ * release is 404, whatever the checksum. A checksum mismatch, or a release changed since the client read the review, is
+ * 409 stale. An integrity failure is recorded
  * after its transaction has rolled back, and the original error is rethrown so the route answers 500. A busy database
  * error reaches the HTTP layer, which answers 409 busy.
  */

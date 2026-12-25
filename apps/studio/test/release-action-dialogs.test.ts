@@ -16,6 +16,7 @@ import { buildReleaseDetailView } from '../src/server/releases/releases-screen.t
 
 const read: OwnerActionsRead = {
   draftSetChecksum: 'd'.repeat(64),
+  draftsIntegrityCode: null,
   projects: [
     { key: 'alpha', status: 'active' },
     { key: 'gamma', status: 'archived' },
@@ -56,7 +57,8 @@ test('owner: both triggers, the channel choice and the named restore changes are
   const html = render(detailView(true, read));
   assert.match(html, /<h2 id="release-actions-heading" tabindex="-1">Owner actions<\/h2>/);
   assert.equal((html.match(/id="release-actions-heading"/g) ?? []).length, 1);
-  assert.match(html, />Roll back a channel to r12</);
+  assert.match(html, />Move a channel to r12</);
+  assert.doesNotMatch(html, /Roll back/, 'a move can point a channel forward as well as back, so the page never says roll back');
   assert.match(html, />Restore r12 to drafts</);
   assert.match(html, /<option value="alpha\/production">alpha production<\/option>/);
   assert.match(html, /aria-label="What restore changes"/);
@@ -69,22 +71,22 @@ test('owner: both triggers, the channel choice and the named restore changes are
 test('owner: the dialogs are native modal dialogs with a title each', () => {
   const html = render(detailView(true, read));
   assert.equal((html.match(/<dialog/g) ?? []).length, 2);
-  assert.match(html, /<h2 id="[^"]+" style="[^"]*">Roll back a channel to r12\?<\/h2>/);
+  assert.match(html, /<h2 id="[^"]+" style="[^"]*">Move a channel to r12\?<\/h2>/);
   assert.match(html, /<h2 id="[^"]+" style="[^"]*">Restore r12 to drafts\?<\/h2>/);
 });
 
 test('member: no owner actions at all, even when the actions were passed', () => {
   const html = render(detailView(false, read));
   assert.doesNotMatch(html, /Owner actions/);
-  assert.doesNotMatch(html, /Roll back a channel/);
+  assert.doesNotMatch(html, /Move a channel/);
   assert.doesNotMatch(html, /Restore r12 to drafts/);
   assert.doesNotMatch(html, /<dialog/);
 });
 
-test('owner with no channel to move: the rollback trigger is gone and the reason is shown', () => {
+test('owner with no channel to move: the move trigger is gone and the reason is shown', () => {
   const html = render(detailView(true, { ...read, channels: [] }));
-  assert.doesNotMatch(html, />Roll back a channel to r12</);
-  assert.match(html, /none can be rolled back to r12/);
+  assert.doesNotMatch(html, />Move a channel to r12</);
+  assert.match(html, /none can be moved to r12/);
   assert.match(html, />Restore r12 to drafts</, 'restore is still offered');
 });
 
@@ -92,8 +94,17 @@ test('owner with the drafts unreadable: restore is unavailable, no trigger and n
   const html = render(detailView(true, null));
   assert.doesNotMatch(html, />Restore r12 to drafts</);
   assert.match(html, /The drafts could not be read, so restoring is not available right now\./);
-  assert.match(html, /The channels could not be read, so rolling back is not available right now\./);
+  assert.match(html, /The channels could not be read, so moving a channel is not available right now\./);
   assert.doesNotMatch(html, /dddddddd/);
+});
+
+test('owner with only the drafts unreadable (rollback still readable): the move trigger stays, restore says drafts', () => {
+  // Item 1: a latest release that fails its integrity check must not make the channel moves unavailable.
+  const html = render(detailView(true, { ...read, draftSetChecksum: null, draftsIntegrityCode: 'BLOB_CHECKSUM' }));
+  assert.match(html, />Move a channel to r12</);
+  assert.doesNotMatch(html, />Restore r12 to drafts</);
+  assert.match(html, /The drafts could not be read, so restoring is not available right now\./);
+  assert.doesNotMatch(html, /The channels could not be read/);
 });
 
 test('the checksum the restore sends is not shown as text on the page', () => {

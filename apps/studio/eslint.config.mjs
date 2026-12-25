@@ -502,12 +502,24 @@ const BOUNDARY_GUARDS = [
   { selector: 'ObjectPattern > Property[key.value="$parent"]', message: BOUNDARY_MESSAGE },
 ];
 
+// S5 P7: the static recorder ban (importBans) cannot see import(), and a dynamic import of the db index reaches the
+// recorder through its module namespace. Literal import() of the db index is banned wherever the recorder is banned.
+const DYNAMIC_RECORDER_MESSAGE =
+  'Dynamic import() of the db index could reach getOpsErrorRecorderDb, which only src/server/releases/integrity.ts may use (S5 P7, design R2.3).';
+const RECORDER_DYNAMIC_GUARDS = [
+  {
+    selector: `ImportExpression[source.value=/${DB_INDEX_SRC.replaceAll('/', '\\u002F')}/i]`,
+    message: DYNAMIC_RECORDER_MESSAGE,
+  },
+];
+
 // Literal import() of privileged db internals or generated Prisma, case-insensitive.
 const DYNAMIC_PRIVILEGED_GUARDS = [
   {
     selector: `ImportExpression[source.value=/${PRIVILEGED_IMPORT_SRC.replaceAll('/', '\\u002F')}/i]`,
     message: DYNAMIC_PRIVILEGED_MESSAGE,
   },
+  ...RECORDER_DYNAMIC_GUARDS,
 ];
 
 // Health probe: RAW_SQL_ALL with the plain tagged $queryRaw selector narrowed to computed tags only;
@@ -747,8 +759,8 @@ function importBans({ stdio = false, authjs = false, prisma = false, internals =
   const patterns = [];
   if (stdio) paths.push(...STDIO_PATHS);
   if (recorder) {
-    // S5 P7: the create-only OpsError recorder is handed out to the release integrity module only. This covers
-    // ordinary static imports only: a dynamic import() of the recorder is not blocked by lint.
+    // S5 P7: the create-only OpsError recorder is handed out to the release integrity module only. This covers the
+    // static imports; a literal import() of the db index is banned by RECORDER_DYNAMIC_GUARDS (DYNAMIC_PRIVILEGED_GUARDS).
     patterns.push({ regex: DB_INDEX_SRC, importNamePattern: '^getOpsErrorRecorderDb$', message: RECORDER_MESSAGE });
   }
   if (authjs) {

@@ -135,7 +135,7 @@ If the repo is private again on GitHub Free, required checks are not enforced. T
 - Writer must load: `prisma-best-practices`, `db-migration-safety`, `postgres-schema-design`, `web-api-security-review`.
 - Reviewer must load: `review-rubric`, `web-api-security-review`, `db-migration-safety`, `test-coverage-review`.
 - Risks: transaction size or duration on free tiers (P8-K1, P8-K2).
-- Status (25 Dec 2026, D1 closing docs): built on `main` in PRs #194 to #213 (the publish tables, checks, release document, locks, publish service and route, review, history, revert, restore, the review, releases and preview screens, and the preview frame). **Not deployed.** Not done:
+- Status (25 Dec 2026, D1 closing docs): built on `main` in PRs #194 to #214 (the publish tables, checks, release document, locks, publish service and route, review, history, revert, restore, the review, releases and preview screens, and the preview frame). **Not deployed.** Not done:
   1. The Production migrations `20261224000000_s4_draft` and `20261225000000_s5_release` have not been run. Agents never run them; the owner runs them before the first deploy (Part 10 section 3, and the owner setup runbook section 4).
   2. Nothing is deployed.
   3. The publish, revert, rollback and restore dialogs are not exercised in a browser; the CI `e2e` job opens the pages only. The preview frame at 768 and 1440 px has no browser check.

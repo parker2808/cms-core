@@ -5,8 +5,9 @@ import { StudioHandlerError } from '../projects/service-error.ts';
 // no next/*, no DB, no React, so the page file stays thin and these rules are tested directly (the same split as
 // review-page.ts for /review).
 //
-// The integrity log line is not written here: the P10 read service (read-releases.ts) writes the OpsError, the audit
-// row and the structured log once, after its transaction has rolled back. The page only rethrows to error.tsx.
+// The integrity records are not written here: the P10 read service (read-releases.ts) writes the OpsError, the audit
+// row and the structured log for each failed read, after its transaction has rolled back. The page only rethrows to
+// error.tsx. The owner actions read (U4, release-actions-read.ts) logs its drafts failure by code only.
 
 export const RELEASES_ROUTE = '/releases';
 

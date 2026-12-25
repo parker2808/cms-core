@@ -119,6 +119,22 @@ export function dialogProblemFor(memory: PublishMemory): ActionProblem | null {
 }
 
 /**
+ * The two actions the dialog offers besides cancel. `reload` (the review is read again) is offered after a stale refusal
+ * with no record, and after a refused retry of a record: the refusal said an earlier attempt may have published, so the
+ * owner can reload and check Release history. `send` (the same request again, while a record exists, or the publish
+ * itself) is withheld only after a stale refusal with no record, where the same body would be refused again. After a
+ * refused retry both are offered, so the same request stays available: a reload alone could leave the owner stuck
+ * with unchanged drafts (a refused CSRF or sign-in retry is only settled by sending the same key again).
+ */
+export function publishDialogActionsFor(input: { problem: ActionProblem | null; memory: PublishMemory }): {
+  reload: boolean;
+  send: boolean;
+} {
+  const staleWithoutRecord = input.problem?.stale === true && input.memory.pending === null;
+  return { reload: input.memory.refusedRetry || staleWithoutRecord, send: !staleWithoutRecord };
+}
+
+/**
  * The line outside the dialog. It follows the record: while the record exists and no retry was refused it says the
  * same request can be sent again; after a refused retry, or once the record is dropped, it never does.
  */

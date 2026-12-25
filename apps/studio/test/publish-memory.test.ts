@@ -7,6 +7,7 @@ import {
   memoryAfter,
   notesLocked,
   planSend,
+  publishDialogActionsFor,
   type PublishMemory,
   SAME_REQUEST_LABEL,
   shownNotes,
@@ -111,6 +112,31 @@ test('unknown, then a refusal of the retry: the record is unchanged, the wording
   // The record still names the same key and body if the owner sends it again.
   const retry = planSend({ memory: refused, draftSetChecksum: C1, notes: 'typed by the owner', held: null, make: () => 'nope' });
   assert.equal(retry.keyState.key, sentKey);
+});
+
+test('a stale refusal with no record offers only a reload; the same request is withheld, as the same body would be refused again', () => {
+  const stale = readPublishReply(fail('CONFLICT', { status: 409, reason: 'stale' }));
+  if (stale.ok) assert.fail('expected a refusal');
+  assert.deepEqual(publishDialogActionsFor({ problem: stale.problem, memory: EMPTY_PUBLISH_MEMORY }), { reload: true, send: false });
+});
+
+test('an unknown outcome offers the same request and no reload; a stale refusal with a record keeps the record (same request only)', () => {
+  const { memory } = unknownAttempt('Ship the new tone', C1);
+  assert.deepEqual(publishDialogActionsFor({ problem: dialogProblemFor(memory), memory }), { reload: false, send: true });
+  assert.deepEqual(
+    publishDialogActionsFor({ problem: { message: 'stale', signIn: false, stale: true, unknown: false }, memory }),
+    { reload: false, send: true },
+  );
+});
+
+test('after a refused retry both "Reload the review" and "Send the same request again" are offered: a reload alone could leave the owner stuck', () => {
+  // The reviewer's P2: a refused CSRF or sign-in retry is settled only by sending the same key again. Reload must not replace it.
+  const { memory } = unknownAttempt('Ship the new tone', C1);
+  const refused = memoryAfter(memory, { type: 'refused' });
+  assert.deepEqual(publishDialogActionsFor({ problem: dialogProblemFor(refused), memory: refused }), { reload: true, send: true });
+  // The same request is still the only body the record sends, so offering it is safe.
+  const sent = planSend({ memory: refused, draftSetChecksum: C1, notes: 'typed by the owner', held: null, make: () => 'nope' });
+  assert.equal(sent.keyState.key, memory.pending?.key);
 });
 
 test('a refusal with no record changes nothing: the plain refusal is shown by the dialog, and the memory is the same object', () => {

@@ -325,7 +325,8 @@ test('review screen: the focus rule runs in the screen after every view change a
     /useEffect\(\(\) => \{[\s\S]*?focusMovesToChanges\(\{[\s\S]*?\}\);[\s\S]*?if \(moves\) headingRef\.current\?\.focus\(\);[\s\S]*?\}, \[view, outcome\]\);/,
     'the decision and the heading focus run in the effect keyed on [view, outcome]',
   );
-  assert.match(source, /const \[outcome, setOutcome\] = useState<RevertOutcome \| null>\(null\);/);
+  assert.match(source, /const \[outcome, dispatchOutcome\] = useReducer\(revertOutcomeAfter, null\);/);
+  assert.match(source, /publishSection\(view, onChanged, \(\) => dispatchOutcome\(\{ type: 'published' \}\)\)/, 'a successful publish clears the held outcome');
   assert.match(source, /\], headingRef\);/, 'the Changes section takes the heading ref');
   assert.match(source, /tabIndex: -1 \}/, 'the ref-carrying heading is focusable from script');
 });

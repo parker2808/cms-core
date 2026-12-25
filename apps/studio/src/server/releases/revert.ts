@@ -8,7 +8,8 @@ import { resolveProjectResource, UNKNOWN_PROJECT_RESOURCE_ID } from '../projects
 import { StudioHandlerError } from '../projects/service-error.ts';
 import { SHARED_SCOPE, TOKEN_DRAFT_KEY, TOKEN_DRAFT_KIND } from '../tokens/read-tokens.ts';
 import type { TokenSaveTarget } from '../tokens/save-tokens.ts';
-import { hashCanonical } from './release-doc.ts';
+import { isReleaseIntegrityError, recordReleaseIntegrityFailure } from './integrity.ts';
+import { hashCanonical, ReleaseDataError } from './release-doc.ts';
 
 // Revert service for the review screen (S5 P11; design 2.5, with Revision 1 item 4 and R1.1).
 // It copies the latest release's document for one token scope back into the draft. It never deletes a
@@ -80,19 +81,24 @@ async function authorize(ctx: ServiceCtx, target: TokenSaveTarget): Promise<void
 /**
  * The document the release holds for one token scope: the stored document of its item, or an empty document
  * when the release has no item for that scope. The items are read under lock and the one blob this copies is
- * verified against its checksum. A mismatch is a plain error (the route answers 500 and nothing is written).
+ * verified against its checksum. A mismatch is an integrity failure (BLOB_CHECKSUM): the transaction rolls back, the
+ * failure is recorded outside it, and the route answers 500. `observed.seq` is the release seq this attempt read.
  */
-async function releasedDoc(tx: StudioTx, releaseId: string, scope: string): Promise<TokenSetDoc> {
+async function releasedDoc(
+  tx: StudioTx,
+  releaseId: string,
+  scope: string,
+  observed: { seq: number },
+): Promise<TokenSetDoc> {
   const release = await tx.lockReleaseById(releaseId);
   if (release === null) throw new Error('release head names a release that does not exist');
+  observed.seq = release.seq;
   const items = await tx.lockReleaseItems(releaseId, release.itemCount);
   const item = items.find(
     (row) => row.kind === TOKEN_DRAFT_KIND && row.scope === scope && row.key === TOKEN_DRAFT_KEY,
   );
   if (item === undefined) return emptyDoc();
-  if (hashCanonical(item.doc) !== item.blobChecksum) {
-    throw new Error('release blob does not match its checksum');
-  }
+  if (hashCanonical(item.doc) !== item.blobChecksum) throw new ReleaseDataError('BLOB_CHECKSUM');
   return item.doc as TokenSetDoc;
 }
 
@@ -141,6 +147,8 @@ async function writeDraft(
  * - project scope: lock the project (unknown = NOT_FOUND, archived = 409) and use the stored key as the scope;
  * - lock the draft row (current read); a read revision different from expectedRevision is 409 stale;
  * - an unchanged copy writes nothing and audits nothing; otherwise write and append `draft.revert`.
+ * An integrity failure (a stored blob that does not match its checksum) is recorded after the transaction has rolled
+ * back, as restore does, and the original error is rethrown so the route answers 500.
  */
 export async function revertTokens(
   ctx: ServiceCtx,
@@ -148,7 +156,33 @@ export async function revertTokens(
   input: TokenRevertInput,
 ): Promise<TokenRevertResult> {
   await authorize(ctx, target);
+  const observed = { seq: 0 };
+  try {
+    return await revertAttempt(ctx, target, input, observed);
+  } catch (error) {
+    if (isReleaseIntegrityError(error)) {
+      await recordReleaseIntegrityFailure(
+        {
+          db: ctx.db,
+          actorId: ctx.actor.memberId,
+          requestId: ctx.requestId,
+          clientIp: ctx.clientIp,
+          at: ctx.now?.() ?? new Date(),
+        },
+        observed.seq,
+      );
+    }
+    throw error;
+  }
+}
 
+/** One attempt: the whole write transaction. Throws to roll back; nothing is kept unless every check passes. */
+async function revertAttempt(
+  ctx: ServiceCtx,
+  target: TokenSaveTarget,
+  input: TokenRevertInput,
+  observed: { seq: number },
+): Promise<TokenRevertResult> {
   return ctx.db.$transaction(async (tx: StudioTx): Promise<TokenRevertResult> => {
     const releaseId = await ctx.releases.lockNewest(tx);
     if (releaseId === null) throw noRelease();
@@ -169,7 +203,7 @@ export async function revertTokens(
     const readRevision = row?.revision ?? 0;
     if (readRevision !== input.expectedRevision) throw stale();
 
-    const doc = await releasedDoc(tx, releaseId, scope);
+    const doc = await releasedDoc(tx, releaseId, scope, observed);
     if (canonicalStringify(row?.doc ?? emptyDoc()) === canonicalStringify(doc)) {
       return { scope, revision: readRevision, changed: false };
     }
