@@ -5,7 +5,13 @@ import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { ReviewOwnerOnlyPanel, ReviewScreen, type ReviewScreenView } from '../src/client/review-view.ts';
+import {
+  ReviewOwnerOnlyPanel,
+  ReviewSampleSection,
+  type ReviewSampleView,
+  ReviewScreen,
+  type ReviewScreenView,
+} from '../src/client/review-view.ts';
 import { isCurrentNavPath, StudioNav } from '../src/client/studio-shell.ts';
 
 // S5 U1: the read-only review markup. Owner panel, one h1, the framed tables, escaping, and no controls.
@@ -23,6 +29,7 @@ function view(overrides: Partial<ReviewScreenView> = {}): ReviewScreenView {
     warnings: [],
     publishNote: 'No blocking issues. Publishing is not available in this view yet.',
     channels: [{ channel: 'lil-p production', now: 'r12', moves: 'r13' }],
+    sample: null,
     ...overrides,
   };
 }
@@ -42,9 +49,10 @@ test('review screen: it renders no button, form or input (read only)', () => {
 
 test('review screen: each table sits in a named, focusable scrolling frame and names its columns', () => {
   const html = renderToStaticMarkup(createElement(ReviewScreen, { view: view() }));
-  for (const name of ['Changed items', 'Token value changes', 'Live channels']) {
+  for (const name of ['Changed items', 'Token value changes', 'Channel pointers']) {
     assert.match(html, new RegExp(`class="studio-table-frame" role="region" tabindex="0" aria-label="${name}"`));
   }
+  assert.doesNotMatch(html, /aria-label="Live channels"/, 'the channel table region must not repeat the section heading');
   assert.match(html, /<th scope="col"[^>]*>Item<\/th>/);
   assert.match(html, /<th scope="col"[^>]*>Before<\/th>/);
   assert.match(html, /<th scope="col"[^>]*>After<\/th>/);
@@ -145,6 +153,73 @@ test('review screen: the diff shows the view empty notice when no value differs'
   );
   assert.match(html, /<p>No token values to release yet\.<\/p>/);
   assert.doesNotMatch(html, /aria-label="Token value changes"/);
+});
+
+function sampleView(overrides: Partial<ReviewSampleView> = {}): ReviewSampleView {
+  return {
+    label: 'lil.p (lil-p)',
+    scopes: [
+      { label: 'Shared', href: '/review?scope=shared', current: false },
+      { label: 'lil.p (lil-p)', href: '/review?scope=lil-p', current: true },
+    ],
+    beforeNote: 'Before: the latest release, r12.',
+    afterNote: 'After: the next release, r13.',
+    before: { css: '.cms-core.studio-review-before{--builder-accent:#cc0000}', scopeClass: 'studio-review-before' },
+    after: { css: '.cms-core.studio-review-after{--builder-accent:#aa0000}', scopeClass: 'studio-review-after' },
+    colorNames: ['builder-accent'],
+    ...overrides,
+  };
+}
+
+test('review sample: the scope links name the scope and mark the current one', () => {
+  const html = renderToStaticMarkup(createElement(ReviewScreen, { view: view({ sample: sampleView() }) }));
+  assert.match(html, /<nav aria-label="Sample scope">/);
+  assert.match(html, /<a href="\/review\?scope=shared" style="[^"]*">Shared<\/a>/);
+  assert.match(html, /<a href="\/review\?scope=lil-p" style="[^"]*" aria-current="true">lil\.p \(lil-p\)<\/a>/);
+});
+
+test('review sample: the Before and After toggle starts on After, and the shown side carries its own scoped style', () => {
+  const html = renderToStaticMarkup(createElement(ReviewScreen, { view: view({ sample: sampleView() }) }));
+  assert.match(html, /<button type="button" aria-pressed="false"[^>]*>Before<\/button>/);
+  assert.match(html, /<button type="button" aria-pressed="true"[^>]*>After<\/button>/);
+  assert.match(html, /<style>\.cms-core\.studio-review-after\{--builder-accent:#aa0000\}<\/style>/);
+  assert.doesNotMatch(html, /studio-review-before/, 'the hidden side is not rendered');
+});
+
+test('review sample: the before side renders its own style, with a named region and the description', () => {
+  const html = renderToStaticMarkup(
+    createElement(ReviewSampleSection, { sample: sampleView(), side: 'before', onSide: () => undefined, id: 'test' }),
+  );
+  assert.match(html, /<button type="button" aria-pressed="true"[^>]*>Before<\/button>/);
+  assert.match(html, /<style>\.cms-core\.studio-review-before\{--builder-accent:#cc0000\}<\/style>/);
+  assert.match(html, /class="studio-table-frame" role="region" tabindex="0" aria-label="Before and after sample"/);
+  assert.doesNotMatch(html, /aria-label="Preview sample"/);
+  assert.match(html, /Sample contents: headings/);
+  assert.match(html, /Before: the latest release, r12\./);
+  assert.match(html, /After: the next release, r13\./);
+});
+
+test('review sample: a side that cannot be scoped shows the unavailable notice and no sample', () => {
+  const html = renderToStaticMarkup(
+    createElement(ReviewSampleSection, {
+      sample: sampleView({ after: { css: null, scopeClass: 'studio-review-after' } }),
+      side: 'after',
+      onSide: () => undefined,
+      id: 'test',
+    }),
+  );
+  assert.match(html, /<p role="status"[^>]*>Preview is not available\. The values could not be shown here\.<\/p>/);
+  assert.doesNotMatch(html, /<style>|studio-review-after/);
+});
+
+test('review sample: it sits after the value diff and before the checks, and is absent without a sample', () => {
+  const html = renderToStaticMarkup(createElement(ReviewScreen, { view: view({ sample: sampleView() }) }));
+  const diff = html.indexOf('Value changes');
+  const sample = html.indexOf('>Before and after<');
+  const checks = html.indexOf('>Checks<');
+  assert.ok(diff !== -1 && diff < sample && sample < checks, 'diff, then sample, then checks');
+  const none = renderToStaticMarkup(createElement(ReviewScreen, { view: view() }));
+  assert.doesNotMatch(none, /Sample scope|Before and after/);
 });
 
 test('owner-only panel: names the owner rule, one h1, and a 44 px link home, with no review data', () => {

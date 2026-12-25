@@ -169,7 +169,7 @@ test('checkText: each issue code gives one sentence with its scope, names and ra
 });
 
 test('checkText: with no release yet, no_changes says there are no drafts', () => {
-  assert.equal(checkText({ code: 'no_changes' }, { releaseId: null, seq: 0 }), 'Nothing to publish yet: no token value is saved.');
+  assert.equal(checkText({ code: 'no_changes' }, { releaseId: null, seq: 0 }), 'Nothing to publish yet: there is no token value to release.');
 });
 
 test('review view: a held draft with no changes never says nothing differs; it names the blocking issue and does not move channels', () => {

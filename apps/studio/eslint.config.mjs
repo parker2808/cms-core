@@ -747,7 +747,8 @@ function importBans({ stdio = false, authjs = false, prisma = false, internals =
   const patterns = [];
   if (stdio) paths.push(...STDIO_PATHS);
   if (recorder) {
-    // S5 P7: the create-only OpsError recorder is handed out to the release integrity module only.
+    // S5 P7: the create-only OpsError recorder is handed out to the release integrity module only. This covers
+    // ordinary static imports only: a dynamic import() of the recorder is not blocked by lint.
     patterns.push({ regex: DB_INDEX_SRC, importNamePattern: '^getOpsErrorRecorderDb$', message: RECORDER_MESSAGE });
   }
   if (authjs) {

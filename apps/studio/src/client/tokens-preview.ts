@@ -243,6 +243,8 @@ export function PreviewFrame(props: {
   colorNames: readonly string[];
   /** Id of the text description outside the sample (what the sample contains). */
   describedBy: string;
+  /** The region's name. The token screen keeps the default; the review sample names its own. */
+  name?: string;
 }): ReactNode {
   return createElement(
     'div',
@@ -250,7 +252,7 @@ export function PreviewFrame(props: {
       className: 'studio-table-frame',
       role: 'region',
       tabIndex: 0,
-      'aria-label': 'Preview sample',
+      'aria-label': props.name ?? 'Preview sample',
       'aria-describedby': props.describedBy,
     },
     createElement(

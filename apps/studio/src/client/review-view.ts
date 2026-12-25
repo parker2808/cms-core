@@ -1,16 +1,19 @@
 'use client';
 
 /**
- * Review and publish read screen (S5 U1; WF-8.1 without its actions). Owner only: the page renders
- * ReviewOwnerOnlyPanel for anyone else and reads no review data. Pure markup: no next/*, no hooks, and no
- * import of the ./release entry. The server builds every string (src/server/releases/review-screen.ts), so
- * this file only lays them out and renders them as text.
+ * Review and publish read screen (S5 U1; WF-8.1 without its actions; S5 U1b adds the before and after sample).
+ * Owner only: the page renders ReviewOwnerOnlyPanel for anyone else and reads no review data. No next/* and no
+ * import of the ./release entry. The server builds every string and every CSS string
+ * (src/server/releases/review-screen.ts, review-sample.ts), so this file only lays them out and renders them as
+ * text. The one piece of state is which side of the sample shows (ReviewSample).
  *
  * Status is text, never colour alone. Width: a 430 px phone must not scroll the page. Each table sits in its
  * own scrolling frame, and long names wrap inside their cells.
  */
 
-import { createElement, type ReactNode } from 'react';
+import { createElement, type ReactNode, useId, useState } from 'react';
+
+import { PreviewFrame, SAMPLE_DESCRIPTION } from './tokens-preview.ts';
 
 export type ReviewChangeRowView = {
   /** Kind and key, for example "tokens/default". */
@@ -43,6 +46,32 @@ export type ReviewChannelRowView = {
   moves: string;
 };
 
+export type ReviewSampleScopeView = {
+  /** "Shared", or the project's name with its key, as text. */
+  label: string;
+  /** The page with this scope selected. */
+  href: string;
+  current: boolean;
+};
+
+/** One side of the before and after sample: scoped CSS (null when it cannot be shown) and its scope class. */
+export type ReviewSampleSideView = { css: string | null; scopeClass: string };
+
+export type ReviewSampleView = {
+  /** The scope the sample shows, as text. */
+  label: string;
+  /** The scopes this review changes, shared first. */
+  scopes: readonly ReviewSampleScopeView[];
+  /** What the before side is, as text: the latest release, or the package values before any release. */
+  beforeNote: string;
+  /** What the after side is, as text: the next release. */
+  afterNote: string;
+  before: ReviewSampleSideView;
+  after: ReviewSampleSideView;
+  /** Colour token names in schema order: one swatch each. */
+  colorNames: readonly string[];
+};
+
 export type ReviewScreenView = {
   /** "Latest release r12." or "No release yet." */
   latest: string;
@@ -62,6 +91,8 @@ export type ReviewScreenView = {
   /** Whether publishing is blocked, as text. */
   publishNote: string;
   channels: readonly ReviewChannelRowView[];
+  /** The before and after sample, or null when no scope changes. */
+  sample: ReviewSampleView | null;
 };
 
 const LINK_STYLE = {
@@ -82,6 +113,10 @@ const HEAD_STYLE = { padding: '8px', textAlign: 'left', verticalAlign: 'top' } a
 const CELL_STYLE = { padding: '8px', textAlign: 'left', verticalAlign: 'top', overflowWrap: 'break-word' } as const;
 const NOTE_STYLE = { overflowWrap: 'anywhere' } as const;
 const LIST_STYLE = { margin: '0 0 12px', paddingLeft: '1.25em', overflowWrap: 'anywhere' } as const;
+const SCOPE_LIST_STYLE = { display: 'flex', flexWrap: 'wrap', gap: '8px', listStyle: 'none', margin: '0 0 12px', padding: 0 } as const;
+const SIDE_GROUP_STYLE = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px', margin: '0 0 12px' } as const;
+const SIDE_BUTTON_STYLE = { minHeight: '44px', minWidth: '44px', padding: '0 12px', maxWidth: '100%', overflowWrap: 'anywhere' } as const;
+const SIDE_CURRENT_STYLE = { fontWeight: 700, textDecoration: 'underline', textUnderlineOffset: '4px' } as const;
 
 function tableFrame(name: string, headers: readonly string[], rows: readonly ReactNode[]): ReactNode {
   return createElement(
@@ -176,6 +211,7 @@ function impactSection(view: ReviewScreenView): ReactNode {
       createElement('td', { style: CELL_STYLE }, row.moves),
     ),
   );
+  // The region is named for its pointers, not "Live channels", which is the heading of this same section.
   return section('review-impact-heading', 'Live channels', [
     createElement(
       'p',
@@ -184,14 +220,111 @@ function impactSection(view: ReviewScreenView): ReactNode {
     ),
     view.channels.length === 0
       ? createElement('p', { key: 'none' }, 'No live channel is on the latest pointer.')
-      : tableFrame('Live channels', ['Channel', 'Now', 'After publish'], rows),
+      : tableFrame('Channel pointers', ['Channel', 'Now', 'After publish'], rows),
   ]);
+}
+
+export type ReviewSampleSide = 'before' | 'after';
+
+const SIDES: readonly ReviewSampleSide[] = ['before', 'after'];
+const SIDE_LABEL: Record<ReviewSampleSide, string> = { before: 'Before', after: 'After' };
+
+function sideToggle(side: ReviewSampleSide, pressed: boolean, onClick: () => void): ReactNode {
+  return createElement(
+    'button',
+    {
+      key: side,
+      type: 'button',
+      'aria-pressed': pressed,
+      onClick,
+      style: pressed ? { ...SIDE_BUTTON_STYLE, ...SIDE_CURRENT_STYLE } : SIDE_BUTTON_STYLE,
+    },
+    SIDE_LABEL[side],
+  );
+}
+
+/**
+ * The before and after sample as plain markup (no hooks), so a test can walk its tree. The sample is the S4
+ * token preview shape: a light sample at 390 px in its own scrolling frame, with its scoped CSS in a style
+ * element. Scope links are plain links to the page with another scope. When a side cannot be scoped, it shows
+ * the unavailable notice and no sample, because a sample with the wrong values would mislead.
+ */
+export function ReviewSampleSection(props: {
+  sample: ReviewSampleView;
+  side: ReviewSampleSide;
+  onSide: (side: ReviewSampleSide) => void;
+  id: string;
+}): ReactNode {
+  const { sample } = props;
+  const current = sample[props.side];
+  const noteId = `${props.id}-note`;
+  return createElement(
+    'section',
+    { 'aria-labelledby': 'review-sample-heading', style: SECTION_STYLE },
+    createElement('h2', { id: 'review-sample-heading' }, 'Before and after'),
+    createElement('p', { key: 'scope', style: NOTE_STYLE }, `Sample for ${sample.label}.`),
+    createElement(
+      'nav',
+      { key: 'scopes', 'aria-label': 'Sample scope' },
+      createElement(
+        'ul',
+        { style: SCOPE_LIST_STYLE },
+        ...sample.scopes.map((scope) =>
+          createElement(
+            'li',
+            { key: scope.href },
+            createElement(
+              'a',
+              { href: scope.href, style: LINK_STYLE, 'aria-current': scope.current ? 'true' : undefined },
+              scope.label,
+            ),
+          ),
+        ),
+      ),
+    ),
+    createElement(
+      'div',
+      { key: 'sides', role: 'group', 'aria-label': 'Sample side', style: SIDE_GROUP_STYLE },
+      ...SIDES.map((side) => sideToggle(side, props.side === side, () => props.onSide(side))),
+    ),
+    createElement('p', { key: 'before-note', style: NOTE_STYLE }, sample.beforeNote),
+    createElement('p', { key: 'after-note', style: NOTE_STYLE }, sample.afterNote),
+    current.css === null
+      ? createElement(
+          'p',
+          { key: 'unavailable', role: 'status', style: NOTE_STYLE },
+          'Preview is not available. The values could not be shown here.',
+        )
+      : createElement(
+          'div',
+          { key: 'frame' },
+          createElement('p', { id: noteId, style: NOTE_STYLE }, SAMPLE_DESCRIPTION),
+          PreviewFrame({
+            css: current.css,
+            scopeClass: current.scopeClass,
+            mode: 'light',
+            width: 390,
+            inputId: `${props.id}-input`,
+            colorNames: sample.colorNames,
+            describedBy: noteId,
+            name: 'Before and after sample',
+          }),
+        ),
+  );
+}
+
+/** The sample's one piece of state: which side shows. It starts on after, the next release. */
+export function ReviewSample({ sample }: { sample: ReviewSampleView }): ReactNode {
+  const [side, setSide] = useState<ReviewSampleSide>('after');
+  const id = useId();
+  return ReviewSampleSection({ sample, side, onSide: setSide, id });
 }
 
 /**
  * The review screen body: heading, the latest and next release, the size, the changes, the flat value
- * diff, the checks, and the channels that would move. Read only: it renders no button or form. The shell
- * provides the main landmark.
+ * diff, the before and after sample, the checks, and the channels that would move. The only controls are the
+ * sample's scope links and its Before and After toggle; nothing is published or changed. The shell provides the
+ * main landmark.
  */
 export function ReviewScreen({ view }: { view: ReviewScreenView }): ReactNode {
   return createElement(
@@ -207,6 +340,7 @@ export function ReviewScreen({ view }: { view: ReviewScreenView }): ReactNode {
     createElement('p', null, view.size),
     changesSection(view),
     diffSection(view),
+    view.sample === null ? null : createElement(ReviewSample, { key: 'sample', sample: view.sample }),
     checksSection(view),
     impactSection(view),
   );
