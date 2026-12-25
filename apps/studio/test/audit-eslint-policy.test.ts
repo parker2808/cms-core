@@ -425,7 +425,8 @@ test('matrix metadata: lint targets discovered from eslint.config.mjs', () => {
 test('matrix exact pin counts and lint targets', () => {
   assert.equal(RAW_FORMS.length, 131);
   assert.equal(MUTATION_FORMS.length, 29);
-  assert.equal(LINT_TARGETS.length, 13);
+  // 14: the S5 P7 integrity module has its own import block (recorder ban exempt), so it is a lint target too.
+  assert.equal(LINT_TARGETS.length, 14);
   const relPaths = LINT_TARGETS.map((t) => t.relPath).sort();
   assert.deepEqual(relPaths, [
     'app/__matrix-lint-probe/route.ts',
@@ -440,6 +441,7 @@ test('matrix exact pin counts and lint targets', () => {
     'src/server/db/capability-handles.ts',
     'src/server/db/create-db.ts',
     'src/server/ratelimit/rate-limit-bucket.ts',
+    'src/server/releases/integrity.ts',
     'src/server/structured-log/__matrix-lint-probe.ts',
   ]);
 });

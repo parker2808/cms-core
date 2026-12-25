@@ -169,6 +169,16 @@ export type OpsErrorMaintenanceDb = {
   };
 };
 
+/**
+ * Create-only recorder for integrity rows (S5 P7, design R2.3). Handed out by getOpsErrorRecorderDb only to the
+ * release integrity module, never on StudioDb: StudioDb has no opsError, which the type traps pin.
+ */
+export type OpsErrorRecorderDb = {
+  opsError: {
+    create: (row: { id: string; route: string; code: string; message: string }) => Promise<void>;
+  };
+};
+
 export type RateLimitServiceDb = {
   rateLimitBucket: PickOps<'rateLimitBucket', 'findUnique' | 'upsert'>;
 };

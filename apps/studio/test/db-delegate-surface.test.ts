@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import {
   getAuditIpRetentionDb,
+  getOpsErrorRecorderDb,
   getRateLimitMaintenanceDb,
   getRateLimitServiceDb,
 } from '../src/server/db/capability-handles.ts';
@@ -22,7 +23,7 @@ const calls: Call[] = [];
 
 const MODELS = [
   'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'itemBlob', 'member', 'project', 'rateLimitBucket',
-  'release', 'releaseItem', 'releaseProjectChecksum', 'session', 'user',
+  'opsError', 'release', 'releaseItem', 'releaseProjectChecksum', 'session', 'user',
 ];
 const ALL_OPS = [
   'count', 'create', 'createMany', 'delete', 'deleteMany', 'findFirst', 'findMany', 'findUnique', 'update', 'updateMany',
@@ -337,6 +338,23 @@ test('capability handles expose only their own key sets and route to the client 
   const maintenance = getRateLimitMaintenanceDb(db);
   assert.deepEqual(sortedKeys(maintenance), ['rateLimitBucket']);
   assert.deepEqual(sortedKeys(maintenance.rateLimitBucket), ['deleteExpired', 'findExpired']);
+});
+
+test('the integrity recorder is create-only and sends its one create to the client; StudioDb has no opsError (S5 P7)', async () => {
+  const { fakeClient, clientModels } = makeFakeClient();
+  const db = wrapPrismaClientAsStudioDb(fakeClient as never);
+  const recorder = getOpsErrorRecorderDb(db);
+  assert.deepEqual(sortedKeys(recorder), ['opsError']);
+  assert.deepEqual(sortedKeys(recorder.opsError), ['create']);
+
+  calls.length = 0;
+  const row = { id: 'e1', route: 'releases', code: 'RELEASE_INTEGRITY', message: 'release integrity check failed' };
+  await recorder.opsError.create(row);
+  const [call] = calls;
+  assert.ok(call);
+  assertCall(call, { fake: 'client', model: 'opsError', op: 'create', raw: clientModels });
+  assert.deepEqual(call.args, { data: row });
+  assert.equal('opsError' in db, false);
 });
 
 const WRITE_OPS: Array<[string, string]> = [
