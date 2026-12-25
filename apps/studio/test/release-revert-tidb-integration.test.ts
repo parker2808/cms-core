@@ -6,27 +6,32 @@ import type { TokenSetDoc } from '@parker2808/cms-core/release';
 
 import type { AuthenticatedActor } from '../src/server/auth/policy.ts';
 import { createDb } from '../src/server/db/index.ts';
-import type { StudioDb } from '../src/server/db/studio-db-types.ts';
+import type { StudioDb, StudioTx } from '../src/server/db/studio-db-types.ts';
+import type { ServiceCtx } from '../src/server/projects/create-project.ts';
 import { releasePort } from '../src/server/projects/project-resource.ts';
 import { StudioHandlerError } from '../src/server/projects/service-error.ts';
 import { hashCanonical } from '../src/server/releases/release-doc.ts';
 import { revertTokens } from '../src/server/releases/revert.ts';
+import { saveTokens } from '../src/server/tokens/save-tokens.ts';
 import type { IntegrationPrismaClient } from './studio-integration-db-access.ts';
 import { integrationPrisma } from './studio-integration-prisma.ts';
 
-// S5 P11, design row R11 (revert vs save, TiDB). A project's token save holds the draft row FOR UPDATE and
-// bumps its revision, then waits. A revert that was started with the old revision must wait on the draft
-// lock (it cannot settle while the save holds the row), and when the save commits it must answer 409 stale
-// and must not overwrite the save. The release is a fixture: a Release with one ItemBlob and ReleaseItem,
-// and the single ReleaseHead row pointed at it. The head row is restored (or removed) in `finally`.
+// S5 P11, design row R11 (revert vs save, TiDB). The real saveTokens runs, paused by a hook after its
+// lockDraft call returns: it holds the project row (taken first, as in saveTokens) and the draft row FOR
+// UPDATE, the same locks and lock order as the product save. A revert started with the revision the client
+// read must not settle while the save holds them. When the save commits, the revert must answer 409 stale
+// and must not overwrite the save's document. Revert locks head, then project, then draft, so it waits on the
+// project row, which the save holds. The release is a fixture: a Release with one ItemBlob and ReleaseItem, and
+// the single ReleaseHead row pointed at it. The head row is restored (or removed) in `finally`.
 // Real TiDB only: runs in CI through test:integration; skipped without STUDIO_TIDB_TEST_URL outside CI.
 
 const tidbUrl = process.env.STUDIO_TIDB_TEST_URL?.trim();
 const ciEnabled = process.env.CI === 'true' || process.env.CI === '1';
 const TIMEOUT_MS = 180_000;
-const TX_OPTIONS = { maxWait: 5000, timeout: 30_000 };
 const SETTLE_MS = 800;
 const OWNER: AuthenticatedActor = { memberId: 'm-owner-rv', role: 'owner', projects: {} };
+
+type Outcome<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
 function unique(prefix: string): string {
   return `${prefix}-${randomBytes(6).toString('hex')}`;
@@ -34,6 +39,13 @@ function unique(prefix: string): string {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function settle<T>(work: Promise<T>): Promise<Outcome<T>> {
+  return work.then(
+    (value): Outcome<T> => ({ ok: true, value }),
+    (error: unknown): Outcome<T> => ({ ok: false, error }),
+  );
 }
 
 async function errorOf(promise: Promise<unknown>): Promise<StudioHandlerError> {
@@ -44,6 +56,41 @@ async function errorOf(promise: Promise<unknown>): Promise<StudioHandlerError> {
     return error;
   }
   assert.fail('expected the revert to be refused');
+}
+
+// A database handle whose transactions call `afterDraftLock` once the save's lockDraft call has returned its
+// row. Every other member is forwarded unchanged, so the save runs its real statements.
+function withDraftLockHook(db: StudioDb, afterDraftLock: () => Promise<void>): StudioDb {
+  const transaction = db.$transaction.bind(db) as unknown as (
+    fn: (tx: StudioTx) => Promise<unknown>,
+    options?: unknown,
+  ) => Promise<unknown>;
+  const hookedDb = new Proxy(db, {
+    get(target, prop) {
+      if (prop === '$transaction') {
+        return (fn: (tx: StudioTx) => Promise<unknown>, options?: unknown) =>
+          transaction((tx) => fn(hookedTx(tx)), options);
+      }
+      const value: unknown = Reflect.get(target, prop, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  function hookedTx(tx: StudioTx): StudioTx {
+    return new Proxy(tx, {
+      get(target, prop) {
+        if (prop === 'lockDraft') {
+          return async (key: Parameters<StudioTx['lockDraft']>[0]) => {
+            const row = await target.lockDraft(key);
+            await afterDraftLock();
+            return row;
+          };
+        }
+        const value: unknown = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+  }
+  return hookedDb as unknown as StudioDb;
 }
 
 test(
@@ -61,6 +108,7 @@ test(
     const stamp = randomBytes(6).toString('hex');
     const releaseDoc: TokenSetDoc = { schemaVersion: 1, values: { 'builder-accent': { light: `#${stamp.slice(0, 6)}` } } };
     const draftDoc: TokenSetDoc = { schemaVersion: 1, values: { 'builder-accent': { light: '#0000ff' } } };
+    const saveDoc: TokenSetDoc = { schemaVersion: 1, values: { 'builder-accent': { light: '#00ff00' } } };
     const releaseId = unique('rel-r11');
     const releaseSeq = 1_900_000_000 + Math.floor(Math.random() * 1_000_000);
     const blobChecksum = hashCanonical(releaseDoc);
@@ -68,8 +116,8 @@ test(
 
     let projectId: string | undefined;
     let draftId: string | undefined;
-    let holderRelease: (() => void) | undefined;
-    let holder: Promise<void> | undefined;
+    let releaseSave: (() => void) | undefined;
+    let save: Promise<Outcome<unknown>> | undefined;
     try {
       const project = await prisma.project.create({ data: { key, name: 'Revert R11', imageHosts: [] } });
       projectId = project.id;
@@ -98,25 +146,30 @@ test(
         update: { releaseId, seq: releaseSeq },
       });
 
-      // The save: locks the draft row, bumps the revision (as a save's compare-and-swap does), and waits.
-      let markLocked!: () => void;
-      const locked = new Promise<void>((resolve) => {
-        markLocked = resolve;
+      // The real save, paused after its draft lock. It holds the project row and the draft row until released.
+      let markHeld!: () => void;
+      const held = new Promise<void>((resolve) => {
+        markHeld = resolve;
       });
       let letCommit!: () => void;
       const mayCommit = new Promise<void>((resolve) => {
         letCommit = resolve;
       });
-      holderRelease = () => letCommit();
-      holder = prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT \`id\` FROM \`Draft\` WHERE \`id\` = ${draftId} FOR UPDATE`;
-        markLocked();
-        await mayCommit;
-        await tx.$executeRaw`UPDATE \`Draft\` SET \`revision\` = \`revision\` + 1 WHERE \`id\` = ${draftId}`;
-      }, TX_OPTIONS);
-      await locked;
+      releaseSave = () => letCommit();
+      const saveCtx: ServiceCtx = {
+        db: withDraftLockHook(db, async () => {
+          markHeld();
+          await mayCommit;
+        }),
+        actor: OWNER,
+        requestId: 'req-r11-save',
+        clientIp: null,
+        releases: releasePort,
+      };
+      save = settle(saveTokens(saveCtx, { scope: 'project', key }, { expectedRevision: 1, doc: saveDoc }));
+      await held;
 
-      // The revert starts with the revision the client read (1). It must wait on the draft row.
+      // The revert starts with the revision the client read (1). It must not settle while the save holds the rows.
       const revert = revertTokens(
         { db, actor: OWNER, requestId: 'req-r11', clientIp: null, releases: releasePort },
         { scope: 'project', key },
@@ -127,21 +180,23 @@ test(
         () => 'settled',
       );
       const early = await Promise.race([probe, sleep(SETTLE_MS).then(() => 'pending')]);
-      assert.equal(early, 'pending', 'revert settled while the save still holds the draft row: it did not wait');
+      assert.equal(early, 'pending', 'revert settled while the save still holds the project and draft rows: it did not wait');
 
       letCommit();
-      await holder;
+      const saved = await save;
+      assert.equal(saved.ok, true, 'the save must commit');
+      assert.deepEqual(saved.ok ? saved.value : null, { scope: key, revision: 2, changed: true });
       const error = await errorOf(revert);
       assert.equal(error.code, 'CONFLICT');
       assert.equal(error.reason, 'stale');
 
-      // The save's revision (2) is kept and the release document was not written over it.
+      // The save's document and revision (2) are kept: the release document was not written over them.
       const row = await prisma.draft.findUnique({ where: { id: draftId } });
       assert.equal(row?.revision, 2);
-      assert.deepEqual(row?.doc, draftDoc);
+      assert.deepEqual(row?.doc, saveDoc);
     } finally {
-      holderRelease?.();
-      await holder?.catch(() => undefined);
+      releaseSave?.();
+      await save?.catch(() => undefined);
       if (draftId) await prisma.draft.deleteMany({ where: { id: draftId } }).catch(() => undefined);
       await prisma.releaseItem.deleteMany({ where: { releaseId } }).catch(() => undefined);
       await prisma.release.deleteMany({ where: { id: releaseId } }).catch(() => undefined);
