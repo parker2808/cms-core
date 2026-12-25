@@ -38,7 +38,8 @@ const TX_TOP = [
   'account', 'advanceReleaseHead', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'itemBlob', 'lockAllDrafts',
   'lockAllProjects', 'lockDraft', 'lockLatestChannels', 'lockOwnerRows', 'lockProject', 'lockReleaseById',
   'lockReleaseByIdempotencyKey', 'lockReleaseHead', 'lockReleaseItems', 'member', 'moveLatestChannels', 'project',
-  'rateLimitBucket', 'release', 'releaseItem', 'releaseProjectChecksum', 'removeMemberRows', 'session', 'user',
+  'rateLimitBucket', 'readReleaseById', 'readReleaseHead', 'readReleaseItems', 'release', 'releaseItem',
+  'releaseProjectChecksum', 'removeMemberRows', 'session', 'user',
 ];
 const DB_DELEGATES: Record<string, string[]> = {
   account: ['create', 'findFirst'],
@@ -149,7 +150,7 @@ test('db and tx expose exactly the allow-listed delegate ops and no $parent', as
     assert.equal(typeof tx.moveLatestChannels, 'function');
     assert.equal(typeof tx.removeMemberRows, 'function');
     for (const name of [
-      'lockReleaseHead', 'advanceReleaseHead', 'lockReleaseById', 'lockReleaseByIdempotencyKey', 'lockReleaseItems',
+      'lockReleaseHead', 'readReleaseHead', 'readReleaseById', 'readReleaseItems', 'advanceReleaseHead', 'lockReleaseById', 'lockReleaseByIdempotencyKey', 'lockReleaseItems',
       'lockAllProjects', 'lockLatestChannels', 'lockAllDrafts',
     ] as const) {
       assert.equal(typeof tx[name], 'function', name);

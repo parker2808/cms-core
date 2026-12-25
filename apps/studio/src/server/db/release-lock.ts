@@ -129,6 +129,12 @@ export async function lockReleaseItemsOnTransaction(
     WHERE \`ReleaseItem\`.\`releaseId\` = ${releaseId}
     ORDER BY \`ReleaseItem\`.\`kind\`, \`ReleaseItem\`.\`scope\`, \`ReleaseItem\`.\`key\`
     FOR UPDATE`;
+  return toLockedItems(rows, itemCount);
+}
+
+type ItemRow = Omit<LockedReleaseItem, 'doc'> & { doc: string };
+
+function toLockedItems(rows: ItemRow[], itemCount: number): LockedReleaseItem[] {
   if (rows.length !== itemCount) throw new ReleaseItemsIntegrityError();
   return rows.map((row) => ({
     kind: row.kind,
@@ -137,4 +143,43 @@ export async function lockReleaseItemsOnTransaction(
     blobChecksum: row.blobChecksum,
     doc: JSON.parse(row.doc),
   }));
+}
+
+// Plain snapshot reads (S5 P9a review, design 2.6). They take no lock and insert nothing. Inside one
+// transaction every plain read sees the same start snapshot, so review gets one consistent view and never
+// waits on publish or a save. Publish uses the locking reads above, never these.
+
+/** Plain read of the head. A missing row is the empty head: no release, seq 0. */
+export async function readReleaseHeadOnTransaction(tx: ReleaseLockTx): Promise<LockedReleaseHead> {
+  const rows = await tx.$queryRaw<LockedReleaseHead[]>`
+    SELECT \`releaseId\`, \`seq\`
+    FROM \`ReleaseHead\`
+    WHERE \`id\` = ${HEAD_ID}`;
+  const head = rows[0];
+  return head === undefined ? { releaseId: null, seq: 0 } : { releaseId: head.releaseId, seq: head.seq };
+}
+
+/** Plain read of one release by id. The column is case-insensitive: the caller compares the id exactly. */
+export async function readReleaseByIdOnTransaction(tx: ReleaseLockTx, id: string): Promise<LockedRelease | null> {
+  const rows = await tx.$queryRaw<LockedRelease[]>`
+    SELECT \`id\`, \`seq\`, \`checksum\`, \`idempotencyKey\`, \`bodyHash\`, \`itemCount\`, \`sizeBytes\`
+    FROM \`Release\`
+    WHERE \`id\` = ${id}`;
+  return rows[0] ?? null;
+}
+
+/** Plain read of a release's items joined to their blobs; the same join and count check as the locking read. */
+export async function readReleaseItemsOnTransaction(
+  tx: ReleaseLockTx,
+  releaseId: string,
+  itemCount: number,
+): Promise<LockedReleaseItem[]> {
+  const rows = await tx.$queryRaw<ItemRow[]>`
+    SELECT \`ReleaseItem\`.\`kind\`, \`ReleaseItem\`.\`scope\`, \`ReleaseItem\`.\`key\`,
+      \`ReleaseItem\`.\`blobChecksum\`, CAST(\`ItemBlob\`.\`doc\` AS CHAR) AS \`doc\`
+    FROM \`ReleaseItem\`
+    INNER JOIN \`ItemBlob\` ON \`ItemBlob\`.\`checksum\` = \`ReleaseItem\`.\`blobChecksum\`
+    WHERE \`ReleaseItem\`.\`releaseId\` = ${releaseId}
+    ORDER BY \`ReleaseItem\`.\`kind\`, \`ReleaseItem\`.\`scope\`, \`ReleaseItem\`.\`key\``;
+  return toLockedItems(rows, itemCount);
 }

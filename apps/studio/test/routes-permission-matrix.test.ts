@@ -103,6 +103,9 @@ const ROWS: Row[] = [
   { dir: 'studio/tokens/[scope]/import', method: 'POST', action: 'draft.edit', url: '/api/studio/tokens/gamma/import', params: { scope: 'gamma' }, body: { css: '.cms-core { --builder-text: #101010 }' }, status: [401, 404, 404, 404, 404, 404] },
   // A key that fails projectKeySchema is 422 for every signed-in actor (ALPHA is not a project key).
   { dir: 'studio/tokens/[scope]/import', method: 'POST', action: 'draft.edit', url: '/api/studio/tokens/ALPHA/import', params: { scope: 'ALPHA' }, body: { css: '.cms-core { --builder-text: #101010 }' }, status: [401, 422, 422, 422, 422, 422] },
+  // S5 P9a release review (design section 4): owner only, so every other signed-in actor is 403 with no data read.
+  // The owner's answer is 200 with the review body (the fake storage has no drafts, so no change and no publish).
+  { dir: 'studio/review', method: 'GET', action: 'release.publish', url: '/api/studio/review', params: {}, status: [401, 403, 403, 403, 200, 403] },
 ];
 
 const API_DIR = fileURLToPath(new URL('../app/api/', import.meta.url));
@@ -203,7 +206,7 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
       const row = world.projects.find((p) => (where.key !== undefined ? p.key === where.key : p.id === where.id));
       return row ? pick(row, select) : null;
     },
-    async findMany({ where, take, select }: { where: Where & { id?: { in: string[] } }; take?: number; select?: Record<string, boolean> }) {
+    async findMany({ where = {}, take, select }: { where?: Where & { id?: { in: string[] } }; take?: number; select?: Record<string, boolean> }) {
       const rows = world.projects
         .filter((p) => where.key === undefined || (typeof where.key === 'object' && String(p.key) > where.key.gt))
         .filter((p) => where.status === undefined || p.status === where.status)
@@ -246,16 +249,18 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     },
   };
   const draft = {
+    // A read with no filter (the S5 P9a review's snapshot) returns every draft, as Prisma does.
     async findMany({
-      where,
+      where = {},
       select,
     }: {
-      where: { kind: string; key: string; scope: { in: string[] } };
+      where?: { kind?: string; key?: string; scope?: { in: string[] } };
       select?: Record<string, boolean>;
     }) {
-      return world.drafts
-        .filter((d) => d.kind === where.kind && d.key === where.key && where.scope.in.includes(String(d.scope)))
-        .map((d) => pick(d, select));
+      const match = (d: Json) =>
+        where.kind === undefined ||
+        (d.kind === where.kind && d.key === where.key && (where.scope?.in ?? []).includes(String(d.scope)));
+      return world.drafts.filter(match).map((d) => pick(d, select));
     },
     // S4 P9a: the shared save reads one row by its unique key, then creates it or compares and swaps by {id, revision}.
     async findUnique({ where, select }: { where: { kind_scope_key: { kind: string; scope: string; key: string } }; select?: Record<string, boolean> }) {
@@ -291,6 +296,13 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
   // The release store is empty (S5 P6): an empty head (no newest release) and no release row for any id.
   const lockReleaseHead = async () => ({ releaseId: null, seq: 0 });
   const lockReleaseById = async () => null;
+  // S5 P9a: the owner's review reads with plain snapshot reads (no lock). The fake has no releases, so the head
+  // is empty and the review reads the in-memory projects, channels and drafts.
+  const reviewReads = {
+    readReleaseHead: async () => ({ releaseId: null, seq: 0 }),
+    readReleaseById: async () => null,
+    readReleaseItems: async () => [],
+  };
   const authTransaction = auth.$transaction.bind(auth);
   return Object.assign(auth, {
     project,
@@ -299,7 +311,7 @@ function storage(auth: ReturnType<typeof createAuthTestDb>): StudioDb {
     draft,
     $transaction: (fn: (tx: object) => Promise<unknown>, options?: { maxWait?: number; timeout?: number }) =>
       authTransaction((tx) =>
-        fn(Object.assign(tx, { project, channel, channelMove, draft, lockProject, lockReleaseHead, lockReleaseById, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
+        fn(Object.assign(tx, { project, channel, channelMove, draft, lockProject, lockReleaseHead, lockReleaseById, ...reviewReads, lockDraft: (key: { kind: string; scope: string; key: string }) => draft.findUnique({ where: { kind_scope_key: key } }) })),
         options),
   }) as unknown as StudioDb;
 }
@@ -379,5 +391,24 @@ test('P18 matrix: each (route, method) x actor has the literal status; a non-2xx
     }
     world = freshWorld();
     assert.deepEqual(mismatches, []);
+  });
+});
+
+// S5 P9a: the owner's review is an authenticated JSON body, so it is no-store, and the review writes nothing.
+test('S5 P9a review: the owner GET is no-store JSON with an empty release and nothing written', async () => {
+  await withMatrix(async ({ auth, sessions, modules }) => {
+    world = freshWorld();
+    const before = snapshot(auth);
+    const row = ROWS.find((r) => r.dir === 'studio/review')!;
+    const handler = modules.get(row.dir)![row.method] as Handler;
+    const response = await handler(requestFor(sessions.owner, row) as never, { params: Promise.resolve(row.params) });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const body = (await response.json()) as { head: Json; changes: unknown[]; canPublish: boolean };
+    assert.deepEqual(body.head, { seq: 0, releaseId: null });
+    assert.deepEqual(body.changes, []);
+    assert.equal(body.canPublish, false, 'no change means nothing to publish');
+    assert.equal(snapshot(auth), before, 'the review writes no state');
+    world = freshWorld();
   });
 });
