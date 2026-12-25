@@ -239,7 +239,7 @@ function narrowDelegates(c: PrismaTx) {
       findUnique: plainArgs(c.draft.findUnique.bind(c.draft)),
       findMany: plainArgs(c.draft.findMany.bind(c.draft)),
     },
-  } satisfies Omit<StudioDb, '$transaction' | '$disconnect'>;
+  } satisfies Omit<StudioDb, '$transaction' | '$disconnect' | 'opsError'>;
 }
 
 /** Project.imageHosts is a Json column: its array value is the only non-scalar write field allowed. */
@@ -310,6 +310,9 @@ function asStudioTx(tx: PrismaTx): StudioTx {
 export function wrapPrismaClientAsStudioDb(client: PrismaClient): StudioDb {
   const studio: StudioDb = {
     ...narrowDelegates(client),
+    // S5 P7: create-only, on StudioDb only; never on StudioTx, so a failed transaction cannot carry it. Read
+    // at call time, so a client without the model still wraps (only a call reaches it).
+    opsError: { create: guard((args: unknown) => client.opsError.create(args as never)) },
     $disconnect: () => client.$disconnect(),
     $transaction(fn, options) {
       return client.$transaction(async (tx) => fn(asStudioTx(tx)), options);

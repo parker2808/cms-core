@@ -8,7 +8,14 @@ export const CONFLICT_REASONS = [
   'channel_protected',
 ] as const;
 
-export const VALIDATION_REASONS = ['confirm_mismatch', 'release_not_found'] as const;
+// S5 P7: the three 422 answers of publish (new reasons, design section 4).
+export const VALIDATION_REASONS = [
+  'confirm_mismatch',
+  'release_not_found',
+  'idempotency_mismatch',
+  'checks_failed',
+  'no_changes',
+] as const;
 
 export type ConflictReason = (typeof CONFLICT_REASONS)[number];
 export type ValidationReason = (typeof VALIDATION_REASONS)[number];

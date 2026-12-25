@@ -22,7 +22,7 @@ const calls: Call[] = [];
 
 const MODELS = [
   'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'itemBlob', 'member', 'project', 'rateLimitBucket',
-  'release', 'releaseItem', 'releaseProjectChecksum', 'session', 'user',
+  'opsError', 'release', 'releaseItem', 'releaseProjectChecksum', 'session', 'user',
 ];
 const ALL_OPS = [
   'count', 'create', 'createMany', 'delete', 'deleteMany', 'findFirst', 'findMany', 'findUnique', 'update', 'updateMany',
@@ -32,7 +32,7 @@ const ALL_OPS = [
 // Literal expectations, sorted. Not derived from the source under test.
 const DB_TOP = [
   '$disconnect', '$transaction', 'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'member',
-  'project', 'rateLimitBucket', 'session', 'user',
+  'opsError', 'project', 'rateLimitBucket', 'session', 'user',
 ];
 const TX_TOP = [
   'account', 'advanceReleaseHead', 'auditIp', 'auditLog', 'channel', 'channelMove', 'draft', 'itemBlob', 'lockAllDrafts',
@@ -49,13 +49,19 @@ const DB_DELEGATES: Record<string, string[]> = {
   channelMove: ['findMany'],
   draft: ['findMany', 'findUnique'],
   member: ['create', 'findUnique', 'update', 'updateMany'],
+  // S5 P7: create-only, for integrity rows written after a failed transaction.
+  opsError: ['create'],
   project: ['findMany', 'findUnique'],
   rateLimitBucket: ['findUnique', 'upsert'],
   session: ['create', 'delete', 'deleteMany', 'findMany', 'findUnique', 'update'],
   user: ['create', 'findUnique', 'update'],
 };
+// opsError is on the db root only (S5 P7), so the tx map starts from the db map without it.
+const TX_BASE_DELEGATES: Record<string, string[]> = Object.fromEntries(
+  Object.entries(DB_DELEGATES).filter(([model]) => model !== 'opsError'),
+);
 const TX_DELEGATES: Record<string, string[]> = {
-  ...DB_DELEGATES,
+  ...TX_BASE_DELEGATES,
   channel: ['create', 'deleteMany', 'findMany', 'updateMany'],
   channelMove: ['create', 'createMany', 'findMany'],
   draft: ['create', 'findMany', 'findUnique', 'updateMany'],
@@ -376,7 +382,8 @@ function assertWritesReject(root: object, ops: Array<[string, string]>) {
 test('every write op rejects a nested relation write before the raw op runs', () => {
   const { fakeClient } = makeFakeClient();
   const db = wrapPrismaClientAsStudioDb(fakeClient as never);
-  assertWritesReject(db, WRITE_OPS);
+  // S5 P7: opsError exists on the db root only (not on StudioTx), so it is checked here and not in the tx list.
+  assertWritesReject(db, [...WRITE_OPS, ['opsError', 'create']]);
 });
 
 test('tx write ops reject a nested relation write too', async () => {
