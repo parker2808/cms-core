@@ -122,8 +122,8 @@ function fakeStudio(seed: Seed = {}) {
   };
 
   const releases: ReleasePort = {
-    newestId: async () => {
-      reads.push('releases.newestId');
+    lockNewest: async () => {
+      reads.push('releases.lockNewest');
       return seed.newest === undefined ? 'r-2' : seed.newest;
     },
     exists: async (_tx, id) => {
@@ -176,6 +176,8 @@ test('M2: a pinned channel changed to latest moves to the newest release and wri
   const studio = fakeStudio();
   const result = await changePolicy(ctxFor(owner, studio), 'alpha', 'staging', { policy: 'latest', expectedRevision: 1 });
   assert.deepEqual(result, { name: 'staging', revision: 2, changed: true });
+  // The release head is locked first (S5 P6), then the project: policy changes never take the project before the head.
+  assert.deepEqual(studio.reads.slice(0, 2), ['releases.lockNewest', 'tx.lockProject']);
   assert.equal(row(studio, 'staging').policy, 'latest');
   assert.equal(row(studio, 'staging').releaseId, 'r-2');
   assert.deepEqual(writes(studio, 'channelMove'), [

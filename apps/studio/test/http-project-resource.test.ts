@@ -186,6 +186,8 @@ function projectTables(auth: AuthDb): StudioDb {
       channels: channels.filter((c) => c.projectId === row.id).map((c) => ({ ...c })),
     };
   };
+  // Create project takes the release head first (S5 P6). The fake store has no release rows: an empty head.
+  const lockReleaseHead = async () => ({ releaseId: null, seq: 0 });
   const authTransaction = auth.$transaction.bind(auth);
   return Object.assign(auth, {
     project,
@@ -194,7 +196,7 @@ function projectTables(auth: AuthDb): StudioDb {
       fn: (tx: object) => Promise<unknown>,
       options?: { maxWait?: number; timeout?: number },
     ) =>
-      authTransaction((tx) => fn(Object.assign(tx, { project, channel, lockProject })), options),
+      authTransaction((tx) => fn(Object.assign(tx, { project, channel, lockProject, lockReleaseHead })), options),
   }) as unknown as StudioDb;
 }
 

@@ -150,7 +150,7 @@ import {
   STUDIO_ACTIONS,
 } from '../src/server/auth/policy.ts';
 import type { ServiceCtx } from '../src/server/projects/create-project.ts';
-import { noReleases } from '../src/server/projects/project-resource.ts';
+import { releasePort } from '../src/server/projects/project-resource.ts';
 import { listProjects } from '../src/server/projects/read-projects.ts';
 import { IMPORT_CSS_MAX_LENGTH } from '../src/server/tokens/import-css.ts';
 import { buildPreviewView, previewScopeKeys, scopeTokenCss } from '../src/server/tokens/preview-view.ts';
@@ -1481,7 +1481,7 @@ const TOKEN_UNASSIGNED: AuthenticatedActor = { memberId: 'm-none', role: 'member
 
 function tokenCtx(actor: AuthenticatedActor, drafts: StubDraft[], projects: StubProject[] = TOKEN_PROJECTS): ServiceCtx {
   const db = tokenStudio(projects, drafts);
-  return { db, actor, requestId: 'req-token-test', clientIp: null, releases: noReleases } as unknown as ServiceCtx;
+  return { db, actor, requestId: 'req-token-test', clientIp: null, releases: releasePort } as unknown as ServiceCtx;
 }
 
 // Builds the screen the way the page does: readTokens, then the project metadata, then listProjects.

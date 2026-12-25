@@ -5,7 +5,7 @@ import { defineRoute } from '../../../../../../../src/server/http/define-route.t
 import { studioRouteInputSchema } from '../../../../../../../src/server/http/route-structured-input.ts';
 import { deleteChannel } from '../../../../../../../src/server/projects/channel-crud.ts';
 import { changePolicy } from '../../../../../../../src/server/projects/channel-pointer.ts';
-import { noReleases, resolveProjectResource } from '../../../../../../../src/server/projects/project-resource.ts';
+import { releasePort, resolveProjectResource } from '../../../../../../../src/server/projects/project-resource.ts';
 import {
   channelDeleteBodySchema,
   channelNameSchema,
@@ -23,7 +23,7 @@ export const PATCH = defineRoute({
   resolveResource: ({ params }, { db }) => resolveProjectResource(db, params.key),
   handler: async ({ input, actor, db, requestId, request }) =>
     changePolicy(
-      { db, actor, requestId, clientIp: getClientIp(request), releases: noReleases },
+      { db, actor, requestId, clientIp: getClientIp(request), releases: releasePort },
       input.params.key,
       input.params.name,
       input.body,
@@ -37,7 +37,7 @@ export const DELETE = defineRoute({
   resolveResource: ({ params }, { db }) => resolveProjectResource(db, params.key),
   handler: async ({ input, actor, db, requestId, request }) =>
     deleteChannel(
-      { db, actor, requestId, clientIp: getClientIp(request), releases: noReleases },
+      { db, actor, requestId, clientIp: getClientIp(request), releases: releasePort },
       input.params.key,
       input.params.name,
       input.body.confirmName,

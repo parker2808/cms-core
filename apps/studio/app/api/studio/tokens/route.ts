@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { getClientIp } from '../../../../src/server/audit/client-ip.ts';
 import { defineRoute } from '../../../../src/server/http/define-route.ts';
 import { studioRouteInputSchema } from '../../../../src/server/http/route-structured-input.ts';
-import { noReleases, resolveProjectResource } from '../../../../src/server/projects/project-resource.ts';
+import { releasePort, resolveProjectResource } from '../../../../src/server/projects/project-resource.ts';
 import { projectKeySchema } from '../../../../src/server/projects/project-validation.ts';
 import { readTokens, type TokenReadTarget } from '../../../../src/server/tokens/read-tokens.ts';
 
@@ -30,7 +30,7 @@ export const GET = defineRoute({
         ? { scope: 'shared' }
         : { scope: 'project', key: input.query.scope };
     return readTokens(
-      { db, actor, requestId, clientIp: getClientIp(request), releases: noReleases },
+      { db, actor, requestId, clientIp: getClientIp(request), releases: releasePort },
       target,
     );
   },

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { getClientIp } from '../../../../../../src/server/audit/client-ip.ts';
 import { defineRoute } from '../../../../../../src/server/http/define-route.ts';
 import { studioRouteInputSchema } from '../../../../../../src/server/http/route-structured-input.ts';
-import { noReleases, resolveProjectResource } from '../../../../../../src/server/projects/project-resource.ts';
+import { releasePort, resolveProjectResource } from '../../../../../../src/server/projects/project-resource.ts';
 import { projectKeySchema } from '../../../../../../src/server/projects/project-validation.ts';
 import { applyTokenImport, previewTokenImport } from '../../../../../../src/server/tokens/import-tokens.ts';
 import { tokenImportBodySchema } from '../../../../../../src/server/tokens/token-import-body.ts';
@@ -30,7 +30,7 @@ export const POST = defineRoute({
   input: studioRouteInputSchema(tokenImportBodySchema, emptySchema, scopeParamsSchema),
   resolveResource: ({ params }, { db }) => resolveProjectResource(db, params.scope),
   handler: async ({ input, actor, db, requestId, request }) => {
-    const ctx = { db, actor, requestId, clientIp: getClientIp(request), releases: noReleases };
+    const ctx = { db, actor, requestId, clientIp: getClientIp(request), releases: releasePort };
     const target = { scope: 'project', key: input.params.scope } as const;
     const { css, apply } = input.body;
 

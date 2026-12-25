@@ -12,7 +12,7 @@ import { readStudioAuthEnv, sessionCookieName } from '../../../src/server/auth/a
 import { getStudioSession } from '../../../src/server/auth/index.ts';
 import { isWorkspaceOwner } from '../../../src/server/auth/policy.ts';
 import { getSharedStudioDb } from '../../../src/server/db/studio-db-singleton.ts';
-import { noReleases } from '../../../src/server/projects/project-resource.ts';
+import { releasePort } from '../../../src/server/projects/project-resource.ts';
 import { listProjects } from '../../../src/server/projects/read-projects.ts';
 import { StudioHandlerError } from '../../../src/server/projects/service-error.ts';
 import { buildPreviewView, previewScopeKeys } from '../../../src/server/tokens/preview-view.ts';
@@ -55,7 +55,7 @@ export default async function TokensPage({ searchParams }: { searchParams: Promi
   if (decision.kind === 'no-assignment') return <NoAssignmentPanel />;
 
   const db = getSharedStudioDb(readStudioAuthEnv().databaseUrl);
-  const ctx = { db, actor: decision.actor, requestId: randomUUID(), clientIp: null, releases: noReleases };
+  const ctx = { db, actor: decision.actor, requestId: randomUUID(), clientIp: null, releases: releasePort };
 
   let view: TokenReadView;
   let project: TokenProjectMeta | null = null;
