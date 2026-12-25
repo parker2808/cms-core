@@ -46,7 +46,7 @@ The rehearsal URL is `mysql://root@127.0.0.1:<PORT>/spike_s2h_rehearsal1`. Walke
 ## 3. OWNER: decisions and approvals before any cloud action
 
 - **Plan and account type (V8, V9):** record both in the checklist before you create anything. Hobby is for personal or non-commercial use only (setup §1, step 1). Private-repo deploy from an organization account is not in the docs; check it yourself.
-- **Approvals, in writing, before step 4:** the Vercel project and the GitHub connection; the first Production deploy; both migrations in step 4.2.
+- **Approvals, in writing, before step 4:** the Vercel project and the GitHub connection; the first Production deploy; every migration listed in step 4.2.
 
 Walked: not applicable (decisions only).
 
@@ -56,7 +56,7 @@ Follow setup §1 in order (steps 2 to 8), with setup §2, §3 and §4. Do not co
 
 **4.1 Connecting the repository starts a Production build.** Connecting the project, or any push to `main`, is a Production deployment (setup §1, step 8). With `DATABASE_URL` set for Production, that build runs `prisma migrate deploy` before `next build` (setup §4). Connect only when every Production value in 4.3 is set and the deploy is approved.
 
-**4.2 Both migrations run on the first Production build.** `main` at `2d725d3` holds two migrations in `prisma/migrations`: `20261210000000_s2d_auth_ops_initial` and `20261223000000_s3b_project_channel`. The first Production build applies both. The second is the S3 expand migration and needs its own owner approval (setup §4). The build does not run for Preview.
+**4.2 Every migration in `prisma/migrations` is applied on the first Production build.** The build runs `prisma migrate deploy`, which applies each migration in that folder that is not yet applied. The migrations on `main`, and the owner approval each one needs, are listed in the owner setup runbook section 4 (`docs/runbooks/studio-owner-setup.md`). Approve every listed migration in writing before step 4. The build does not run for Preview.
 
 **4.3 Production env values** (names from setup §2; values only in Vercel): `AUTH_SECRET`, `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET`, `DATABASE_URL`, `STUDIO_ORIGIN`, `STUDIO_OWNER_GITHUB_ID`, `AUDIT_IP_PEPPER_CURRENT`, `AUDIT_IP_PEPPER_<n>`, `CRON_SECRET` (at least 16 characters). Set `STUDIO_OWNER_GITHUB_ID` before the first sign-in: the owner's Member row (`role` `owner`, `status` `active`) is created at that sign-in (`apps/studio/src/server/auth/sign-in-policy.ts`).
 
