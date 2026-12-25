@@ -8,9 +8,9 @@ import type { AuthenticatedActor } from '../src/server/auth/policy.ts';
 import { createDb } from '../src/server/db/index.ts';
 import { assertExactDatabaseUrl } from '../src/server/db/studio-db-target.ts';
 import type { OutboxScope, StudioDb, StudioTx } from '../src/server/db/studio-db-types.ts';
-import { createDeliveryToken, DELIVERY_TOKEN_ACTIVE_LIMIT, type DeliveryTokenCtx, revokeDeliveryToken } from '../src/server/delivery/tokens.ts';
 import { moveChannel } from '../src/server/projects/channel-pointer.ts';
 import type { ServiceCtx } from '../src/server/projects/create-project.ts';
+import { createDeliveryToken, DELIVERY_TOKEN_ACTIVE_LIMIT, type DeliveryTokenCtx, revokeDeliveryToken } from '../src/server/projects/delivery-tokens.ts';
 import { releasePort } from '../src/server/projects/project-resource.ts';
 import { StudioHandlerError } from '../src/server/projects/service-error.ts';
 import { type PublishCtx, publishRelease } from '../src/server/releases/publish.ts';
@@ -507,7 +507,8 @@ outboxRow('S6 P7 O3: a webhook committed while the publish is paused after the h
 // caller is paused inside its transaction, after its locked read. The second caller must show up in
 // DATA_LOCK_WAITS on the Project row before the first may commit, so its transaction had begun before that commit:
 // the snapshot condition under which a plain read would still see the old state. Real service calls throughout;
-// only the pause is a hook. Without the lock (a plain count, or no project lock), both callers succeed.
+// only the pause is a hook. Expected to fail without the lock (a plain count, or no project lock): both callers
+// would then succeed. Not run locally (no database here); CI on the disposable database is the evidence.
 // ---------------------------------------------------------------------------------------------
 
 const TOKEN_OWNER: AuthenticatedActor = { memberId: 'm-s6p5-owner', role: 'owner', projects: {} };

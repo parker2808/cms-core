@@ -435,7 +435,7 @@ test('symlink non-route file under app', (t) => symAssert(t, 'symlink non-route 
 
 const studioRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const checkRoutesScript = join(studioRoot, 'scripts', 'check-routes.mjs');
-const countsStdoutLine = 'discovered: 28 wrapped: 23 allowlisted: 5 failed: 0';
+const countsStdoutLine = 'discovered: 29 wrapped: 23 allowlisted: 6 failed: 0';
 
 test('check-routes real app tree', () => {
   const r = checkRoutes({ studioRoot, allowlist: ROUTE_ALLOWLIST });
@@ -450,6 +450,7 @@ test('check-routes real app tree', () => {
   assert.deepEqual(r.discovered, [
     'app/api/auth/[...nextauth]/route.ts',
     'app/api/cron/housekeeping/route.ts',
+    'app/api/delivery/v1/[project]/[channel]/route.ts',
     'app/api/health/route.ts',
     'app/api/studio/_test/project-read/route.ts',
     'app/api/studio/_test/wrapper/route.ts',
@@ -478,7 +479,7 @@ test('check-routes real app tree', () => {
     'app/preview/route.ts',
   ]);
   assert.equal(r.counts.wrapped, 23);
-  assert.equal(r.counts.allowlisted, 5);
+  assert.equal(r.counts.allowlisted, 6);
   assert.equal(r.counts.failed, 0);
 });
 
@@ -497,6 +498,7 @@ test('check-routes ROUTE_ALLOWLIST constant', () => {
       { path: 'app/api/health/route.ts', methods: ['GET'] },
       { path: 'app/api/studio/session/csrf/route.ts', methods: ['GET', 'POST'] },
       { path: 'app/api/cron/housekeeping/route.ts', methods: ['GET'] },
+      { path: 'app/api/delivery/v1/[project]/[channel]/route.ts', methods: ['GET'] },
       { path: 'app/preview/route.ts', methods: ['GET'] },
     ],
   );
@@ -535,6 +537,7 @@ test('check-server-actions CLI files-scanned matches scanned', () => {
   w(tmpStudio, 'app/api/health/route.ts', 'export async function GET(){}');
   w(tmpStudio, 'app/api/studio/session/csrf/route.ts', 'export async function GET(){} export async function POST(){}');
   w(tmpStudio, 'app/api/cron/housekeeping/route.ts', 'export async function GET(){}');
+  w(tmpStudio, 'app/api/delivery/v1/[project]/[channel]/route.ts', 'export async function GET(){}');
   w(tmpStudio, 'app/preview/route.ts', 'export function GET(){}');
   w(tmpStudio, 'src/a.ts', AF('export const a = defineAction(cfg);'));
   const sa = checkServerActions({ studioRoot: tmpStudio });

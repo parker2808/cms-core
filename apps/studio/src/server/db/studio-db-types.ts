@@ -227,3 +227,29 @@ export type HealthProbeDb = {
 
 /** The health check builds the probe inside its shared promise, so db construction can throw there. */
 export type HealthProbeFactory = () => HealthProbeDb | Promise<HealthProbeDb>;
+
+/** S6 P6 delivery read handle: reads for GET /api/delivery/v1 and one conditional token touch. No write but the touch. */
+export type DeliveryTokenRow = {
+  id: string;
+  projectId: string;
+  hash: string;
+  channelName: string | null;
+  revokedAt: Date | null;
+  lastUsedAt: Date | null;
+};
+export type DeliveryProjectRow = { id: string; key: string };
+export type DeliveryChannelRow = { name: string; releaseId: string | null; revision: number };
+export type DeliveryReleaseRow = { id: string; seq: number; checksum: string; minPackage: string; createdAt: Date };
+export type DeliveryItemRow = { kind: string; scope: string; key: string; blobChecksum: string };
+export type DeliveryBlobRow = { checksum: string; doc: unknown };
+export type DeliveryReadDb = {
+  findTokenByPrefix: (prefix: string) => Promise<DeliveryTokenRow | null>;
+  /** One conditional UPDATE: only when lastUsedAt is null or before `staleBefore`. */
+  touchToken: (id: string, staleBefore: Date, now: Date, lastPackage: string | null) => Promise<void>;
+  findProjectById: (id: string) => Promise<DeliveryProjectRow | null>;
+  findChannel: (projectId: string, name: string) => Promise<DeliveryChannelRow | null>;
+  findProjectChecksum: (releaseId: string, projectKey: string) => Promise<string | null>;
+  findRelease: (id: string) => Promise<DeliveryReleaseRow | null>;
+  findItems: (releaseId: string, scopes: string[]) => Promise<DeliveryItemRow[]>;
+  findBlobs: (checksums: string[]) => Promise<DeliveryBlobRow[]>;
+};

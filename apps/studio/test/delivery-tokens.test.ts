@@ -11,7 +11,7 @@ import {
   type DeliveryTokenCtx,
   listDeliveryTokens,
   revokeDeliveryToken,
-} from '../src/server/delivery/tokens.ts';
+} from '../src/server/projects/delivery-tokens.ts';
 import { StudioHandlerError } from '../src/server/projects/service-error.ts';
 
 // S6 P5 service rows (design section 3, Revision 1 R1.2 item 4). A fake studio whose transactions stage writes and

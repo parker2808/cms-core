@@ -1,14 +1,14 @@
 import { appendAuditLog } from '../audit/audit-repository.ts';
 import { type AuthenticatedActor, can } from '../auth/policy.ts';
 import type { StudioDb, StudioTx } from '../db/studio-db-types.ts';
-import { StudioHandlerError } from '../projects/service-error.ts';
-import type { DeliveryTokenCreateBody } from './token-body.ts';
+import type { DeliveryTokenCreateBody } from '../delivery/token-body.ts';
 import {
   type DeliveryRandomSource,
   deliveryTokenPrefix,
   generateDeliveryToken,
   hashDeliveryToken,
-} from './token-format.ts';
+} from '../delivery/token-format.ts';
+import { StudioHandlerError } from './service-error.ts';
 
 // S6 P5 (design section 3, Revision 1 R1.2 item 4): the delivery read-token service behind the three management
 // routes. Owner only (`delivery.manage`). A token is returned once, by create, and is never stored, logged or

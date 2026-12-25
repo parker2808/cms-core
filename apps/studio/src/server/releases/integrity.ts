@@ -17,7 +17,8 @@ const ITEMS_MISMATCH_CODE = 'RELEASE_ITEMS_MISMATCH';
 
 export type IntegrityRecord = {
   db: StudioDb;
-  actorId: string;
+  /** Null for the unauthenticated delivery read (S6 P6): no actor, the audit row keeps the IP only. */
+  actorId: string | null;
   requestId: string;
   clientIp: string | null;
   at: Date;

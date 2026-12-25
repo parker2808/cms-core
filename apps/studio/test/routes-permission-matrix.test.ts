@@ -66,6 +66,8 @@ const EXCLUDED: Record<string, string> = {
   'auth/[...nextauth]': 'Auth.js sign-in and CSRF; not defineRoute (P2-R35 deviation)',
   health: 'unauthenticated health probe (P2-R35 allowlist)',
   'cron/housekeeping': 'cron route with its own secret (P2-R64)',
+  'delivery/v1/[project]/[channel]':
+    'S6 P6 delivery read: per-project bearer token, not a session route; GET only; covered by test/delivery-*.test.ts',
   'studio/session/csrf': 'CSRF issue route; not defineRoute (P2-R35 deviation)',
   'studio/_test/project-read': 'test harness, not a project route; used by http-wrapper.test.ts',
   'studio/_test/wrapper': 'test harness, not a project route; used by http-wrapper.test.ts',

@@ -12,6 +12,8 @@ const ALLOWED_INDEX_EXPORTS = [
   'CreateDbDeps',
   'StudioDbConfig',
   'getAuditIpRetentionDb',
+  // S6 P6: narrow delivery read handle for the delivery route only (design section 4).
+  'getDeliveryDb',
   'getOpsErrorMaintenanceDb',
   // S5 P7: the create-only integrity recorder; lint lets only src/server/releases/integrity.ts import it.
   'getOpsErrorRecorderDb',

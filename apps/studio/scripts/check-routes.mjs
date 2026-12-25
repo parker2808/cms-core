@@ -30,6 +30,12 @@ export const ROUTE_ALLOWLIST = Object.freeze([
       'P2-R64: Vercel Cron authenticates with CRON_SECRET, not a session; not behind defineRoute',
   }),
   Object.freeze({
+    path: 'app/api/delivery/v1/[project]/[channel]/route.ts',
+    methods: Object.freeze(['GET']),
+    reason:
+      'S6 P6 (design section 4): a project server reads with a per-project bearer read token; no cookie, session or CSRF is read, no CORS header is sent, and only GET is exported; not behind defineRoute',
+  }),
+  Object.freeze({
     path: 'app/preview/route.ts',
     methods: Object.freeze(['GET']),
     reason:

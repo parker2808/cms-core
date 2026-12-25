@@ -2,9 +2,9 @@ import { z } from 'zod';
 
 import { getClientIp } from '../../../../../../../../src/server/audit/client-ip.ts';
 import { deliveryTokenIdSchema } from '../../../../../../../../src/server/delivery/token-body.ts';
-import { revokeDeliveryToken } from '../../../../../../../../src/server/delivery/tokens.ts';
 import { defineRoute } from '../../../../../../../../src/server/http/define-route.ts';
 import { studioRouteInputSchema } from '../../../../../../../../src/server/http/route-structured-input.ts';
+import { revokeDeliveryToken } from '../../../../../../../../src/server/projects/delivery-tokens.ts';
 import { resolveProjectResource } from '../../../../../../../../src/server/projects/project-resource.ts';
 import { projectKeySchema } from '../../../../../../../../src/server/projects/project-validation.ts';
 
