@@ -12,13 +12,16 @@ const EXPECTED_MODELS = [
   'AuditLog',
   'Channel',
   'ChannelMove',
+  'DeliveryToken',
   'Draft',
   'ItemBlob',
   'Member',
   'OpsCounter',
   'OpsError',
+  'Outbox',
   'Project',
   'ProjectMember',
+  'ProjectWebhook',
   'RateLimitBucket',
   'Release',
   'ReleaseHead',
@@ -155,4 +158,82 @@ test('P2-R17 P2-R19 P2-R21 P2-R26 P2-R46 P2-R51 P10-R3: auth and ops schema shap
       'publish tables have no relations (relationMode prisma)',
     );
   }
+
+  // S6 P2 delivery tables (S6 design section 2): exact column attributes, no relations.
+  const deliveryTokenBlock = block('DeliveryToken');
+  assert.match(deliveryTokenBlock, /id\s+String\s+@id @default\(cuid\(\)\)/);
+  assert.match(deliveryTokenBlock, /projectId\s+String\s*\n/, 'projectId has no length (VARCHAR 191)');
+  assert.match(
+    deliveryTokenBlock,
+    /prefix\s+String\s+@unique @db\.VarChar\(16\)/,
+    'prefix is the unique lookup key',
+  );
+  assert.match(deliveryTokenBlock, /hash\s+String\s+@db\.VarChar\(64\)/, 'hash is sha256 hex');
+  assert.match(deliveryTokenBlock, /label\s+String\s+@db\.VarChar\(60\)/);
+  assert.match(
+    deliveryTokenBlock,
+    /channelName\s+String\?\s+@db\.VarChar\(30\)/,
+    'null channelName means all channels',
+  );
+  assert.match(deliveryTokenBlock, /createdById\s+String\s*\n/);
+  assert.match(deliveryTokenBlock, /createdAt\s+DateTime\s+@default\(now\(\)\)/);
+  assert.match(deliveryTokenBlock, /lastUsedAt\s+DateTime\?/);
+  assert.match(deliveryTokenBlock, /lastPackage\s+String\?\s+@db\.VarChar\(20\)/);
+  assert.match(deliveryTokenBlock, /revokedAt\s+DateTime\?/);
+  assert.match(deliveryTokenBlock, /@@index\(\[projectId\]\)/);
+  assert.doesNotMatch(deliveryTokenBlock, /^\s+token\s/m, 'the whole token is never stored');
+
+  const projectWebhookBlock = block('ProjectWebhook');
+  assert.match(projectWebhookBlock, /projectId\s+String\s+@id\s*\n/);
+  assert.match(projectWebhookBlock, /url\s+String\s+@db\.VarChar\(500\)/);
+  assert.match(projectWebhookBlock, /secretCipher\s+String\s+@db\.VarChar\(200\)/);
+  assert.match(projectWebhookBlock, /keyVer\s+Int\s*\n/);
+  assert.match(projectWebhookBlock, /previousSecretCipher\s+String\?\s+@db\.VarChar\(200\)/);
+  assert.match(projectWebhookBlock, /previousKeyVer\s+Int\?/, 'previousKeyVer decrypts the previous secret');
+  assert.match(projectWebhookBlock, /previousExpiresAt\s+DateTime\?/, 'previousExpiresAt ends the overlap');
+  assert.match(projectWebhookBlock, /enabled\s+Boolean\s+@default\(true\)/);
+  assert.match(projectWebhookBlock, /updatedAt\s+DateTime\s+@updatedAt/);
+
+  const outboxBlock = block('Outbox');
+  assert.match(outboxBlock, /id\s+String\s+@id @db\.VarChar\(36\)/);
+  assert.match(outboxBlock, /projectId\s+String\s*\n/);
+  assert.match(outboxBlock, /channelName\s+String\s+@db\.VarChar\(30\)/);
+  assert.match(outboxBlock, /releaseId\s+String\s*\n/);
+  assert.match(outboxBlock, /channelRevision\s+Int\s*\n/);
+  assert.match(outboxBlock, /event\s+String\s+@db\.VarChar\(30\)/);
+  assert.match(outboxBlock, /status\s+String\s+@default\("pending"\) @db\.VarChar\(10\)/);
+  assert.match(outboxBlock, /claimToken\s+String\?\s+@db\.VarChar\(36\)/);
+  assert.match(outboxBlock, /lockedUntil\s+DateTime\?/);
+  assert.match(outboxBlock, /attempts\s+Int\s+@default\(0\)/);
+  assert.match(outboxBlock, /nextAttemptAt\s+DateTime\s*\n/);
+  assert.match(outboxBlock, /lastError\s+String\?\s+@db\.VarChar\(300\)/);
+  assert.match(outboxBlock, /createdAt\s+DateTime\s+@default\(now\(\)\)/);
+  assert.match(outboxBlock, /sentAt\s+DateTime\?/);
+  assert.match(outboxBlock, /@@index\(\[status, nextAttemptAt\]\)/);
+  assert.match(outboxBlock, /@@index\(\[projectId, createdAt\]\)/);
+
+  for (const deliveryBlock of [deliveryTokenBlock, projectWebhookBlock, outboxBlock]) {
+    assert.notEqual(deliveryBlock, '', 'delivery model present in schema');
+    assert.doesNotMatch(
+      deliveryBlock,
+      /@relation/,
+      'delivery tables have no relations (relationMode prisma)',
+    );
+  }
+});
+
+test('S6 P2 expand-only migration: CREATE TABLE only, no foreign keys or enums', () => {
+  const sql = readFileSync(
+    join(repoRoot, 'prisma', 'migrations', '20261226000000_s6_delivery', 'migration.sql'),
+    'utf8',
+  );
+  const statements = sql
+    .split(';')
+    .map((statement) => statement.replace(/--[^\n]*/g, '').trim())
+    .filter((statement) => statement !== '');
+  assert.equal(statements.length, 3, 'three statements, one per delivery table');
+  for (const statement of statements) {
+    assert.match(statement, /^CREATE TABLE `(DeliveryToken|ProjectWebhook|Outbox)` \(/);
+  }
+  assert.doesNotMatch(sql, /FOREIGN KEY|REFERENCES|\bALTER\b|\bDROP\b|\bENUM\b/i);
 });

@@ -257,3 +257,60 @@ model ReleaseHead {
   releaseId String?
   seq       Int     @default(0)
 }
+
+// Delivery tables (S6 design section 2; S6 P2). Expand only: CREATE TABLE only, no SQL foreign keys
+// (relationMode = prisma), no DB enums. Written by the token, webhook and Outbox services only.
+
+// Read token (S6 design section 3). The whole token is never stored: prefix is the lookup key and
+// hash is the sha256 hex of the whole token.
+model DeliveryToken {
+  id          String    @id @default(cuid())
+  projectId   String
+  prefix      String    @unique @db.VarChar(16) // first 12 chars
+  hash        String    @db.VarChar(64) // sha256 hex of the whole token
+  label       String    @db.VarChar(60)
+  channelName String?   @db.VarChar(30) // null = all channels
+  createdById String
+  createdAt   DateTime  @default(now())
+  lastUsedAt  DateTime?
+  lastPackage String?   @db.VarChar(20)
+  revokedAt   DateTime?
+
+  @@index([projectId])
+}
+
+// Webhook config, one row per project (S6 design section 5). Secrets are AES-256-GCM ciphertexts
+// with AAD = projectId; the key lives in an env var, never in this table.
+model ProjectWebhook {
+  projectId            String    @id
+  url                  String    @db.VarChar(500)
+  secretCipher         String    @db.VarChar(200)
+  keyVer               Int
+  previousSecretCipher String?   @db.VarChar(200)
+  previousKeyVer       Int? // new vs Part 9: needed to decrypt
+  previousExpiresAt    DateTime? // new vs Part 9: ends the overlap
+  enabled              Boolean   @default(true)
+  updatedAt            DateTime  @updatedAt
+}
+
+// Webhook outbox (S6 design section 6). Rows are written in the same transaction as the pointer
+// change and drained after the response. Times come from the database clock (UTC_TIMESTAMP(3)).
+model Outbox {
+  id              String    @id @db.VarChar(36)
+  projectId       String
+  channelName     String    @db.VarChar(30)
+  releaseId       String
+  channelRevision Int
+  event           String    @db.VarChar(30) // release.published | channel.moved
+  status          String    @default("pending") @db.VarChar(10) // pending|sending|sent|failed|stale
+  claimToken      String?   @db.VarChar(36) // new vs Part 9: owner of the lease
+  lockedUntil     DateTime?
+  attempts        Int       @default(0)
+  nextAttemptAt   DateTime
+  lastError       String?   @db.VarChar(300) // fixed code only
+  createdAt       DateTime  @default(now())
+  sentAt          DateTime?
+
+  @@index([status, nextAttemptAt])
+  @@index([projectId, createdAt])
+}
