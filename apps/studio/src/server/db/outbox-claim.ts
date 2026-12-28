@@ -12,7 +12,7 @@ import type { Prisma } from '../../generated/prisma/client.ts';
 //   channel, webhook), so it cannot decide on a state that a pointer change is still writing. No network call runs
 //   inside that transaction.
 // - Only fixed codes reach lastError. No URL, secret, signature, cipher or response body is read into this module.
-// The limits come from the caller (delivery/outbox-policy.ts through the capability handle), so this file imports
+// The limits come from the caller (db/outbox-limits.ts through the capability handle), so this file imports
 // types only.
 
 export type OutboxRow = {

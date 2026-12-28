@@ -1,16 +1,16 @@
 import {
-  OUTBOX_DELETE_BATCH_MAX,
-  OUTBOX_LEASE_SECONDS,
-  OUTBOX_MAX_ATTEMPTS,
-  outboxRetentionCutoff,
-} from '../delivery/outbox-policy.ts';
-import {
   claimOutboxRowOnTransaction,
   failExhaustedLeasesOnTransaction,
   findOutboxCandidatesOnTransaction,
   finishOutboxRowOnTransaction,
   readOutboxSendTargetOnTransaction,
 } from './outbox-claim.ts';
+import {
+  OUTBOX_DELETE_BATCH_MAX,
+  OUTBOX_LEASE_SECONDS,
+  OUTBOX_MAX_ATTEMPTS,
+  outboxRetentionCutoff,
+} from './outbox-limits.ts';
 import {
   AUDIT_IP_DELETE_BATCH_MAX,
   auditIpCutoff,
