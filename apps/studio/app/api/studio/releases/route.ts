@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 import { getClientIp } from '../../../../src/server/audit/client-ip.ts';
+import { afterResponse } from '../../../../src/server/delivery/after-response.ts';
+import { scheduleOutboxDrain } from '../../../../src/server/delivery/drain.ts';
 import { defineRoute } from '../../../../src/server/http/define-route.ts';
 import { studioRouteInputSchema } from '../../../../src/server/http/route-structured-input.ts';
 import { publishRelease } from '../../../../src/server/releases/publish.ts';
@@ -49,6 +51,8 @@ export const POST = defineRoute({
       { db, actor, requestId, clientIp: getClientIp(request) },
       { idempotencyKey, draftSetChecksum: input.body.draftSetChecksum, notes: input.body.notes },
     );
+    // S6 P9: the publish queued Outbox rows; the drain sends them after this answer.
+    await scheduleOutboxDrain(db, afterResponse);
     return { id: result.id, seq: result.seq };
   },
 }).POST;

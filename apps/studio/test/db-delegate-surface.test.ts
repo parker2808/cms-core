@@ -23,7 +23,7 @@ const calls: Call[] = [];
 
 const MODELS = [
   'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'deliveryToken', 'draft', 'itemBlob', 'member', 'project',
-  'projectWebhook', 'rateLimitBucket', 'opsError', 'release', 'releaseItem', 'releaseProjectChecksum', 'session', 'user',
+  'projectWebhook', 'rateLimitBucket', 'opsError', 'outbox', 'release', 'releaseItem', 'releaseProjectChecksum', 'session', 'user',
 ];
 const ALL_OPS = [
   'count', 'create', 'createMany', 'delete', 'deleteMany', 'findFirst', 'findMany', 'findUnique', 'update', 'updateMany',
@@ -33,14 +33,14 @@ const ALL_OPS = [
 // Literal expectations, sorted. Not derived from the source under test.
 const DB_TOP = [
   '$disconnect', '$transaction', 'account', 'auditIp', 'auditLog', 'channel', 'channelMove', 'deliveryToken', 'draft',
-  'member', 'project', 'projectWebhook', 'rateLimitBucket', 'session', 'user',
+  'member', 'outbox', 'project', 'projectWebhook', 'rateLimitBucket', 'session', 'user',
 ];
 const TX_TOP = [
   'account', 'advanceReleaseHead', 'auditIp', 'auditLog', 'channel', 'channelMove', 'countActiveDeliveryTokensForUpdate',
   'countChannelHistoryForUpdate', 'countRecentWebhookTestsForUpdate', 'deliveryToken', 'draft', 'enqueueOutbox', 'itemBlob', 'lockAllDrafts',
   'lockAllProjects', 'lockDeliveryToken', 'lockDraft', 'lockLatestChannels', 'lockOwnerRows', 'lockProject', 'lockProjectWebhook',
   'lockReleaseById', 'lockReleaseByIdempotencyKey', 'lockReleaseHead', 'lockReleaseItems', 'member', 'moveLatestChannels',
-  'project', 'projectWebhook',
+  'outbox', 'project', 'projectWebhook',
   'rateLimitBucket', 'readReleaseById', 'readReleaseHead', 'readReleaseItems', 'readReleasePage', 'readReleaseRecord',
   'release', 'releaseItem', 'releaseProjectChecksum', 'removeMemberRows', 'session', 'user',
 ];
@@ -53,6 +53,8 @@ const DB_DELEGATES: Record<string, string[]> = {
   deliveryToken: ['findMany'],
   draft: ['findMany', 'findUnique'],
   member: ['create', 'findUnique', 'update', 'updateMany'],
+  // S6 P9: the owner's Outbox list is the only read; every write is a raw statement in db/outbox-claim.ts.
+  outbox: ['findMany'],
   project: ['findMany', 'findUnique'],
   // S6 P8: the webhook row is a plain read on the client only; writes and the locking read are on the transaction.
   projectWebhook: ['findUnique'],

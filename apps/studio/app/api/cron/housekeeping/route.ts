@@ -1,4 +1,5 @@
 import { getSharedStudioDb } from '../../../../src/server/db/studio-db-singleton.ts';
+import { drainOutboxForStudio } from '../../../../src/server/delivery/drain.ts';
 import { isCronAuthorized } from '../../../../src/server/housekeeping/cron-auth.ts';
 import {
   buildHousekeepingTasks,
@@ -21,6 +22,18 @@ function tryBuildTasks(): HousekeepingTasks | null {
 }
 
 /**
+ * S6 P9: a run of this route also drains the Outbox (design section 6). The drain never throws, and its result is not
+ * part of the housekeeping answer. The rows wait for the next trigger if the drain cannot run.
+ */
+async function drainOutbox(): Promise<void> {
+  try {
+    await drainOutboxForStudio(getSharedStudioDb(process.env.DATABASE_URL ?? ''));
+  } catch {
+    // No database handle: nothing to drain now.
+  }
+}
+
+/**
  * Daily housekeeping for Vercel Cron (P2-R64). Bearer CRON_SECRET only: no session, cookie or query string.
  * Next maps HEAD to this GET, so HEAD also runs the deletes. A hung query blocks later tasks (open gap P2-R45).
  */
@@ -31,5 +44,6 @@ export async function GET(request: Request) {
   const tasks = tryBuildTasks();
   if (!tasks) return Response.json({ ok: false }, { status: 500, headers: NO_STORE });
   const result = await runHousekeeping(tasks);
+  await drainOutbox();
   return Response.json(result, { status: result.ok ? 200 : 500, headers: NO_STORE });
 }

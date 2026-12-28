@@ -3,13 +3,16 @@ import { cleanupExpiredSessions } from '../auth/session-service.ts';
 import {
   getAuditIpRetentionDb,
   getOpsErrorMaintenanceDb,
+  getOutboxMaintenanceDb,
   getRateLimitMaintenanceDb,
   type StudioDb,
 } from '../db/index.ts';
 import { deleteStaleRateLimitBuckets } from '../ratelimit/rate-limit-bucket.ts';
 import { trimOpsErrors } from './ops-error-trim.ts';
+import { deleteExpiredOutboxRows } from './outbox-retention.ts';
 
-export const HOUSEKEEPING_KEYS = ['sessions', 'auditIp', 'rateLimit', 'opsError'] as const;
+// S6 P9: `outbox` deletes sent and stale Outbox rows past the 30-day retention (design section 6).
+export const HOUSEKEEPING_KEYS = ['sessions', 'auditIp', 'rateLimit', 'opsError', 'outbox'] as const;
 export type HousekeepingKey = (typeof HOUSEKEEPING_KEYS)[number];
 export type HousekeepingTasks = Record<HousekeepingKey, () => Promise<number>>;
 export type HousekeepingResult = { ok: boolean; deleted: Record<HousekeepingKey, number | null> };
@@ -21,6 +24,7 @@ export function buildHousekeepingTasks(db: StudioDb, now: Date): HousekeepingTas
     auditIp: () => deleteExpiredAuditIpRows(getAuditIpRetentionDb(db), now),
     rateLimit: () => deleteStaleRateLimitBuckets(getRateLimitMaintenanceDb(db), now),
     opsError: () => trimOpsErrors(getOpsErrorMaintenanceDb(db)),
+    outbox: () => deleteExpiredOutboxRows(getOutboxMaintenanceDb(db), now),
   };
 }
 
@@ -31,6 +35,7 @@ export async function runHousekeeping(tasks: HousekeepingTasks): Promise<Houseke
     auditIp: null,
     rateLimit: null,
     opsError: null,
+    outbox: null,
   };
   let ok = true;
   for (const key of HOUSEKEEPING_KEYS) {

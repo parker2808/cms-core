@@ -24,6 +24,7 @@ const DELEGATE_OPS: Record<string, string[]> = {
   auditLog: ['create', 'findMany'],
   member: ['create', 'findUnique', 'update', 'updateMany'],
   opsError: ['findMany', 'deleteMany'],
+  outbox: ['findMany', 'deleteMany'],
   rateLimitBucket: ['findMany', 'deleteMany', 'findUnique', 'upsert'],
   session: ['create', 'delete', 'deleteMany', 'findMany', 'findUnique', 'update'],
   user: ['create', 'findUnique', 'update'],
@@ -72,8 +73,9 @@ test('row 5: the four tasks run once each with one now, the default caps, and ex
       auditIp: [{ auditId: 'a1' }, { auditId: 'a2' }],
       rateLimitBucket: [{ key: 'k1' }, { key: 'k2' }, { key: 'k3' }],
       opsError: [{ id: 'o1' }, { id: 'o2' }, { id: 'o3' }, { id: 'o4' }],
+      outbox: [{ id: 'ob-1' }],
     },
-    { session: 1, auditIp: 2, rateLimitBucket: 3, opsError: 4 },
+    { session: 1, auditIp: 2, rateLimitBucket: 3, opsError: 4, outbox: 5 },
   );
   const tasks = buildHousekeepingTasks(db, NOW);
   assert.deepEqual(Object.keys(tasks).sort(), [...HOUSEKEEPING_KEYS].sort());
@@ -81,7 +83,7 @@ test('row 5: the four tasks run once each with one now, the default caps, and ex
   const result = await runHousekeeping(tasks);
   assert.deepEqual(result, {
     ok: true,
-    deleted: { sessions: 1, auditIp: 2, rateLimit: 3, opsError: 4 },
+    deleted: { sessions: 1, auditIp: 2, rateLimit: 3, opsError: 4, outbox: 5 },
   });
   assert.deepEqual(
     calls.map((c) => `${c.model}.${c.op}`),
@@ -94,11 +96,13 @@ test('row 5: the four tasks run once each with one now, the default caps, and ex
       'rateLimitBucket.deleteMany',
       'opsError.findMany',
       'opsError.deleteMany',
+      'outbox.findMany',
+      'outbox.deleteMany',
     ],
   );
   assert.deepEqual(
     calls.filter((c) => c.op === 'findMany').map((c) => c.args.take),
-    [100, 500, 500, 500],
+    [100, 500, 500, 500, 500],
   );
   assert.deepEqual(calls[0]!.args.where, { expires: { lt: NOW } });
   assert.deepEqual(calls[2]!.args.where, { at: { lt: auditIpCutoff(NOW) } });
@@ -110,7 +114,7 @@ test('row 5b: an empty run reports zero for each table with ok true', async () =
   const result = await runHousekeeping(buildHousekeepingTasks(db, NOW));
   assert.deepEqual(result, {
     ok: true,
-    deleted: { sessions: 0, auditIp: 0, rateLimit: 0, opsError: 0 },
+    deleted: { sessions: 0, auditIp: 0, rateLimit: 0, opsError: 0, outbox: 0 },
   });
   assert.equal(calls.filter((c) => c.op === 'deleteMany').length, 0);
 });
@@ -156,7 +160,7 @@ test('row 6b: every task failing gives four nulls, ok false, and still runs all 
   assert.deepEqual(called, [...HOUSEKEEPING_KEYS]);
   assert.deepEqual(result, {
     ok: false,
-    deleted: { sessions: null, auditIp: null, rateLimit: null, opsError: null },
+    deleted: { sessions: null, auditIp: null, rateLimit: null, opsError: null, outbox: null },
   });
   assert.equal(JSON.stringify(result).includes(SENTINEL), false);
 });
@@ -165,6 +169,6 @@ test('row 6c: a throwing handle getter fails only its own task', async () => {
   const db = { session: { findMany: async () => [] } } as unknown as StudioDb;
   assert.deepEqual(await runHousekeeping(buildHousekeepingTasks(db, NOW)), {
     ok: false,
-    deleted: { sessions: 0, auditIp: null, rateLimit: null, opsError: null },
+    deleted: { sessions: 0, auditIp: null, rateLimit: null, opsError: null, outbox: null },
   });
 });

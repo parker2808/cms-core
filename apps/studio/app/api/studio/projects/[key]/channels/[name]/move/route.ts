@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 import { getClientIp } from '../../../../../../../../src/server/audit/client-ip.ts';
+import { afterResponse } from '../../../../../../../../src/server/delivery/after-response.ts';
+import { scheduleOutboxDrain } from '../../../../../../../../src/server/delivery/drain.ts';
 import { defineRoute } from '../../../../../../../../src/server/http/define-route.ts';
 import { studioRouteInputSchema } from '../../../../../../../../src/server/http/route-structured-input.ts';
 import { moveChannel } from '../../../../../../../../src/server/projects/channel-pointer.ts';
@@ -23,11 +25,15 @@ export const POST = defineRoute({
   methods: ['POST'],
   input: studioRouteInputSchema(channelMoveBodySchema, emptySchema, channelParamsSchema),
   resolveResource: ({ params }, { db }) => resolveProjectResource(db, params.key),
-  handler: async ({ input, actor, db, requestId, request }) =>
-    moveChannel(
+  handler: async ({ input, actor, db, requestId, request }) => {
+    const result = await moveChannel(
       { db, actor, requestId, clientIp: getClientIp(request), releases: releasePort },
       input.params.key,
       input.params.name,
       input.body,
-    ),
+    );
+    // S6 P9: a real move queued a row; a no-op queued nothing and needs no drain.
+    if (result.changed) await scheduleOutboxDrain(db, afterResponse);
+    return result;
+  },
 }).POST;

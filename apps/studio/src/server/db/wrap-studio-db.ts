@@ -252,6 +252,10 @@ function narrowDelegates(c: PrismaTx) {
     deliveryToken: {
       findMany: plainArgs(c.deliveryToken.findMany.bind(c.deliveryToken)),
     },
+    // S6 P9: the owner's Outbox list (plain read). Writes are raw and live in db/outbox-claim.ts.
+    outbox: {
+      findMany: plainArgs(c.outbox.findMany.bind(c.outbox)),
+    },
   } satisfies Omit<StudioDb, '$transaction' | '$disconnect'>;
 }
 

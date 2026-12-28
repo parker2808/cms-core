@@ -42,6 +42,7 @@ function fakeClient(calls: Call[]): unknown {
     }),
     channelMove: delegate('channelMove', { findMany: [] }),
     projectWebhook: delegate('projectWebhook', { findUnique: null }),
+    outbox: delegate('outbox', { findMany: [] }),
     draft: delegate('draft', { findUnique: null, findMany: [] }),
     deliveryToken: delegate('deliveryToken', {
       findUnique: null,

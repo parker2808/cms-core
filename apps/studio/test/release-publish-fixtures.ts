@@ -298,6 +298,7 @@ function transactionFor(work: World, controls: Controls) {
       findUnique: async () => null,
       updateMany: async () => ({ count: 0 }),
     },
+    outbox: { findMany: async () => [] },
     channelMove: {
       createMany: async ({ data }: { data: Array<Record<string, unknown>> }) => {
         work.log.push('channelMove.createMany');

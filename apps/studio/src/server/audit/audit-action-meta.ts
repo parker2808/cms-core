@@ -46,9 +46,11 @@ const DELIVERY_TOKEN_PREFIX = 'delivery.token.';
 // only: never the URL, a secret, a signature or a response.
 const DELIVERY_WEBHOOK_PREFIX = 'delivery.webhook.';
 const DELIVERY_AUDIT_PREFIXES: readonly string[] = [DELIVERY_TOKEN_PREFIX, DELIVERY_WEBHOOK_PREFIX];
+// S6 P9 (design section 6): the owner's resync of one channel's Outbox row. Meta is `operation` and `projectId` only.
+const DELIVERY_AUDIT_ACTIONS: readonly string[] = ['delivery.resync'];
 
 function isDeliveryAction(action: string): boolean {
-  return DELIVERY_AUDIT_PREFIXES.some((prefix) => action.startsWith(prefix));
+  return DELIVERY_AUDIT_ACTIONS.includes(action) || DELIVERY_AUDIT_PREFIXES.some((prefix) => action.startsWith(prefix));
 }
 
 const META_REQUIRED_ACTIONS = new Set<string>([
